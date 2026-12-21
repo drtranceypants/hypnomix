@@ -65,6 +65,17 @@ LIVE = {"seq": 0, "cmd": None, "seen": 0.0, "dir": "", "cursor": -1}
 PROBE = {"hub": None, "error": ""}    # the probe hub (UDP from HypnomixProbe devices in Live)
 AB = {"id": "", "state": "A", "since": 0.0, "last": 0.0, "match": True, "acc": {}, "skip": 0.6}
 MAX_BODY = 1_000_000                   # the largest request body taken (the biggest real one is a few kilobytes)
+# Remix Mode sends its whole build back to be rendered (the notes of every new part): a 248-bar song is about
+# 1.4 MB, the longest one Remix lays out (1024 bars) about 6 MB. Only that route takes more than MAX_BODY.
+MAX_REMIX_BODY = 16_000_000
+LARGE_BODY_PATHS = frozenset({"/api/daw/remix/render_stems"})
+
+
+def body_limit(path: str) -> int:
+    """The largest request body taken on this path."""
+    return MAX_REMIX_BODY if path in LARGE_BODY_PATHS else MAX_BODY
+
+
 IDLE_SECONDS = 60                      # a connection that sends nothing for this long is closed (nothing here streams)
 READ_SECONDS = 30                      # once a request starts, all of it (head and body) must arrive within this, however slowly it drips
 HIDDEN = {"app", "install", "store"}   # not offered in the Tools tab (install asks questions; app is this; store has its own tab)
@@ -3115,9 +3126,12 @@ def make_handler(port):
                 return self.send(400, {"error": "bad request: Content-Length is negative"}, close=True)
             if not (cl.isascii() and cl.isdigit()):
                 return self.send(400, {"error": "bad request: Content-Length is not a number"}, close=True)
-            n = int(cl) if len(cl) < 19 else MAX_BODY + 1
-            if n > MAX_BODY:
-                return self.send(413, {"error": f"that request is too large (the limit is {MAX_BODY // 1000} KB)"}, close=True)
+            limit = body_limit(u.path)
+            n = int(cl) if len(cl) < 19 else limit + 1
+            if n > limit:
+                return self.send(413, {"error": f"that request is too large (the limit is {limit // 1000} KB)"}, close=True)
+            if n > MAX_BODY and not AC.is_authorized(self.headers, TOKEN):   # a big body only from the app's own page
+                return self.send(403, {"error": "open the app's own page to do this"}, close=True)
             raw = self.rfile.read(n) if n else b""
             self._disarm()                                       # the whole request has arrived (or the clock ended it: below)
             if len(raw) < n:

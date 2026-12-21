@@ -367,14 +367,19 @@ console.log(JSON.stringify([
   remixGateNote({ran: true, verdict: 'pass', checks_run: [1,2,3,4,5,6,7,8,9], fader_db: {pad: -6.5}, fader_start_db: {pad: -6.5}}),
   remixGateNote({ran: true, verdict: 'review', failed_checks: [9], fader_db: {pad: -9.5}, fader_start_db: {pad: -6.5}}),
   remixGateNote({ran: false}),
+  remixGateNote({ran: false, reason: 'The remix stems are empty or too short to judge.'}),
+  remixGateNote({ran: true, verdict: 'review', failed_checks: [3]}),
   remixGateNote({ran: true, verdict: 'pass', checks_run: [1,2,3,4,5,6,7,8,9], fader_db: {sub_bass: -6.0}, fader_start_db: {sub_bass: -8.5}}),
   remixGateNote({ran: true, verdict: 'review', failed_checks: [8], fader_db: {sub_bass: -6.0, pad: -8.0}, fader_start_db: {sub_bass: -8.5, pad: -6.5}}),
 ]));"""
-        a, b, c, up, both = json.loads(self._node(script))
+        a, b, c, why, peaks, up, both = json.loads(self._node(script))
         self.assertEqual(a, "Release Gate: all 9 checks passed.")
         self.assertIn("the vocal sits low under the music", b)
         self.assertIn("turned down by up to 3.0 dB", b)
         self.assertEqual(c, "")
+        # the HypnoDAW pass: a gate that didn't run said nothing, and +4.5 dBTP peaks read "close to clipping"
+        self.assertEqual(why, "Release Gate: not checked. The remix stems are empty or too short to judge.")
+        self.assertIn("over it", peaks)
         # review #6: a lift (thin low end, bare a cappella gaps) was announced as "turned down"
         self.assertIn("turned up by up to 2.5 dB", up)
         self.assertNotIn("down", up)

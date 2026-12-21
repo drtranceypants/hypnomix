@@ -3309,7 +3309,7 @@
   /* ── transport bar ── */
   HX.$('#btnPlay').addEventListener('click', () => HX.toggle());
   HX.$('#btnStop').addEventListener('click', () => HX.stop());
-  HX.$('#btnStart').addEventListener('click', () => HX.locate(0));
+  HX.$('#btnStart').addEventListener('click', () => (HX.goToStart ? HX.goToStart() : HX.locate(0)));
   HX.$('#btnRec').addEventListener('click', () => HX.toggleRec());
   HX.$('#btnLoop').addEventListener('click', () => HX.toggleLoop());
   const btnPunchIn = HX.$('#btnPunchIn'), btnPunchOut = HX.$('#btnPunchOut');
@@ -5698,7 +5698,7 @@
       return;
     }
     switch (true) {
-      case k === 'Home' || k === 'Enter': e.preventDefault(); HX.locate(0); break;
+      case k === 'Home' || k === 'Enter': e.preventDefault(); (HX.goToStart ? HX.goToStart() : HX.locate(0)); break;
       case k === 'End': HX.locate(S.session.lengthBeats - 4); break;
       case k === 'ArrowLeft': e.preventDefault(); HX.locate(Math.max(0, Math.floor(beat / 4 - (e.shiftKey ? 4 : 1) + 0.001) * 4)); HX.scrollToBeat(HX.pos()); break;
       case k === 'ArrowRight': e.preventDefault(); HX.locate((Math.floor(beat / 4 + 0.001) + (e.shiftKey ? 4 : 1)) * 4); HX.scrollToBeat(HX.pos()); break;

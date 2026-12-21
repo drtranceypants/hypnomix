@@ -1657,7 +1657,7 @@
   const GATE_PLAIN = {
     1: 'the sample rate or length needs a look',
     2: 'there is a silent or muted gap',
-    3: 'peaks are close to clipping',
+    3: 'peaks are too loud (close to clipping or over it)',
     4: 'the mix sounds squashed',
     5: 'the level jumps suddenly',
     6: 'the tone is unbalanced (too much low end, mud or harshness)',
@@ -1667,7 +1667,13 @@
     10: 'the start or the end needs a listen',
   };
   function remixGateNote(g) {
-    if (!g || !g.ran) return '';
+    if (!g) return '';
+    if (!g.ran) {
+      /* say that the check didn't run, and why, instead of saying nothing */
+      const why = String(g.reason || '').trim();
+      if (!why) return '';
+      return 'Release Gate: not checked. ' + why.charAt(0).toUpperCase() + why.slice(1) + (/[.!?]$/.test(why) ? '' : '.');
+    }
     const fd = g.fader_db || {};
     let cut = 0;
     let lift = 0;

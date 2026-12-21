@@ -66,6 +66,18 @@ later(function () { print(JSON.stringify({ calls: calls, playing: HX.T.playing, 
         self.assertIn("L.loop:true", r["calls"])                 # the engine plays the loop (range, then loop play)
         self.assertFalse([c for c in r["calls"] if c.startswith("play:")])
 
+    def test_play_after_go_to_start_starts_at_the_start_not_an_old_insert_marker(self):
+        # the HypnoDAW pass: a click at bar 319, then Go to start and Play, played from bar 319 (past the song's end)
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.S.ui = HX.S.ui || {}; HX.S.ui.view = 'arrange'; HX.S.ui.insertBeat = 1272;
+HX.goToStart();
+later(function () { HX.play(); later(function () {
+  print(JSON.stringify({ playing: HX.T.playing, from: HX.T.anchorBeat, insert: HX.S.ui.insertBeat })); }); });
+""", self.FILES)
+        self.assertTrue(r["playing"])
+        self.assertEqual(r["from"], 0)
+        self.assertEqual(r["insert"], 0)
+
     def test_turning_the_loop_off_while_playing_plays_on(self):
         r = run_js(self, TRACKS + ENGINE + r"""
 HX.S.session.loop.on = true; HX.T.playing = true; HX.T.anchorBeat = 9;

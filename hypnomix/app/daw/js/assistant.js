@@ -2913,7 +2913,7 @@
   function commands() {
     const c = [
       { k: 'Transport', n: 'Play / Stop', kb: 'Space', run: HX.toggle },
-      { k: 'Transport', n: 'Go to start', kb: 'Home', run: () => HX.locate(0) },
+      { k: 'Transport', n: 'Go to start', kb: 'Home', run: () => (HX.goToStart ? HX.goToStart() : HX.locate(0)) },
       { k: 'Transport', n: 'Toggle loop', kb: 'L', run: HX.toggleLoop },
       { k: 'Transport', n: 'Toggle metronome', kb: 'K', run: () => HX.toggleMetro() },
       { k: 'Assistant', n: 'Voice Mode (Talk to Assistant)', kb: IS_MAC ? '⌥⇧V' : 'Alt+Shift+V', run: () => HX.toggleAssistantVoice && HX.toggleAssistantVoice() },

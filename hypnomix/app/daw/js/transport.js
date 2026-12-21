@@ -338,6 +338,12 @@
     Object.keys(S.launched).forEach((k) => delete S.launched[k]);
     HX.emit('transport'); HX.emit('launch');
   };
+  /* Go to start (⏮, Home): the playhead and the insert marker both go to 1.1.1. Play starts at the insert marker when there
+     is one, so leaving it where it was made the next Play jump back there (even past the end of the song). */
+  HX.goToStart = function () {
+    if (S.ui && typeof S.ui.insertBeat === 'number') S.ui.insertBeat = 0;
+    return HX.locate(0);
+  };
   HX.locate = function (beat, quiet) {
     if (!quiet && busy()) return;
     beat = Math.max(0, Number.isFinite(+beat) ? +beat : 0);

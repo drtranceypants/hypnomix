@@ -193,6 +193,20 @@ class App(unittest.TestCase):
         self.assertEqual((c, len(big)), (200, self.S.MAX_BODY - 1))                              # a body just under the limit is taken
         self.assertEqual(self.S.make_handler(1).timeout, self.S.IDLE_SECONDS)
 
+    def test_remix_render_takes_a_full_length_songs_build(self):
+        # Remix Mode posts its whole build back to render it: about 1.4 MB for a 248-bar song (it was refused with 413)
+        big = b'{"pad":"' + b"a" * (self.S.MAX_BODY + 400_000) + b'"}'
+        tok = {"X-Hypnomix": self.S.TOKEN}
+        c, h, body = self.raw("POST", "/api/daw/remix/render_stems", dict(tok, **{"Content-Length": str(len(big))}), big)
+        self.assertNotEqual(c, 413, body[:200])
+        self.assertIn(c, (200, 400), body[:200])                       # read, then refused for having no remix in it
+        c, h, _ = self.raw("POST", "/api/daw/remix/render_stems", dict(tok, **{"Content-Length": str(self.S.MAX_REMIX_BODY + 1)}))
+        self.assertEqual((c, h.get("connection")), (413, "close"))
+        c, h, _ = self.raw("POST", "/api/daw/remix/render_stems", {"Content-Length": str(len(big))})  # no token: not read
+        self.assertEqual((c, h.get("connection")), (403, "close"))
+        c, h, _ = self.raw("POST", "/api/ab/state", dict(tok, **{"Content-Length": str(len(big))}))     # other routes keep 1 MB
+        self.assertEqual((c, h.get("connection")), (413, "close"))
+
     def test_the_librarys_own_error_pages_carry_the_headers_too(self):
         for method, path in (("OPTIONS", "/"), ("PUT", "/api/state"), ("DELETE", "/"), ("HEAD", "/")):
             code, h, body = self.raw(method, path)
