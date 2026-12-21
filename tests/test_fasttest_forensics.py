@@ -51,6 +51,13 @@ def has_pytest():
 
 
 class Forensics(unittest.TestCase):
+    def setUp(self):
+        env = unittest.mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("GITHUB_ACTIONS", None)  # GitHub's CI sets it, and the runner under test then adds ::warning lines
+                                                # (only the test that sets it on purpose should see them)
+
     def run_runner(self, files, extra=(), runner="unittest"):
         """Run fasttest over a throwaway repository holding these test files; return (exit status, its output)."""
         ft = load()

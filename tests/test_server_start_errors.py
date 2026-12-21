@@ -4,6 +4,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -25,16 +26,26 @@ class HomeThatIsAFile(unittest.TestCase):
             for d in ("home", "app", "tmp", "out", "user"):
                 (root / d).mkdir()
             (root / "hm").write_text("not a folder", encoding="utf-8")
+            spy = root / "spy"                # every Python this start launches writes a line (its own start is the 1st)
+            spy.mkdir()
+            (spy / "sitecustomize.py").write_text(
+                "import os\nwith open(os.environ['HX_TEST_STARTS'], 'a', encoding='utf-8') as f:\n    f.write(str(os.getpid()) + '\\n')\n",
+                encoding="utf-8")
             env = {k: v for k, v in os.environ.items() if not k.startswith(("HYPNOMIX_", "ANTHROPIC", "OPENAI", "GEMINI"))}
             env.update(HOME=str(root / "home"), USERPROFILE=str(root / "home"), HYPNOMIX_HOME=str(root / "hm"),
                        HYPNOMIX_APP_HOME=str(root / "app"), HYPNOMIX_USER_HOME=str(root / "user"),
                        HYPNOMIX_OUT=str(root / "out"), TMPDIR=str(root / "tmp"), TEMP=str(root / "tmp"), TMP=str(root / "tmp"),
                        HYPNOMIX_DAW="0", HYPNOMIX_DISKCARE="off", HYPNOMIX_UPDATE_URL="http://127.0.0.1:9/none",
-                       PYTHONIOENCODING="utf-8", NO_PROXY="*", PYTHONPATH=str(ROOT) + os.pathsep + os.environ.get("PYTHONPATH", ""))
+                       PYTHONIOENCODING="utf-8", NO_PROXY="*", HX_TEST_STARTS=str(root / "starts.log"),
+                       PYTHONPATH=os.pathsep.join([str(spy), str(ROOT), os.environ.get("PYTHONPATH", "")]))
             proc = subprocess.run([sys.executable, "-m", "hypnomix.app.server", "--port", str(_free_port()), "--no-open",
                                    "--no-daw", "--home", str(root / "app")], cwd=str(root), env=env, capture_output=True,
                                   text=True, encoding="utf-8", timeout=120)
+            time.sleep(1.0)                   # a helper started just before the exit has had time to write its line
+            starts = (root / "starts.log").read_text(encoding="utf-8").split()
         out = proc.stdout + proc.stderr
+        self.assertEqual(len(starts), 1, f"the failed start launched {len(starts) - 1} more Python process(es), which "
+                                         f"keep running in its folder (on Windows that folder then can't be deleted)")
         self.assertNotEqual(proc.returncode, 0, out[-2000:])
         self.assertNotIn("Traceback", out, out[-3000:])
         self.assertIn("HypnoMix can't save its files in", out)
