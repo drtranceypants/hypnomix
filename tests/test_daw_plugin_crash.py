@@ -253,10 +253,11 @@ HX.pluginHealth.check({ hungPlugin: true }).then(function () {
         self.assertNotIn("Plug-in turned off: StillScanning.vst3", titles1)
         hung = [d for d in r["firstDialogs"] if "au:hung-synth" in d["title"]]
         self.assertEqual(len(hung), 1, r["firstDialogs"])
-        self.assertIn("hung the audio thread", hung[0]["body"])
+        self.assertIn("froze the audio, so it was switched off", hung[0]["body"])
+        self.assertNotIn("audio thread", hung[0]["body"])                  # the engine's reason only repeated it in jargon
         self.assertNotIn("after a crash", hung[0]["body"])
         self.assertEqual([d["title"] for d in r["secondDialogs"]], ["Plug-in turned off: au:same-id"])
-        self.assertIn("blocklisted after a crash", r["secondDialogs"][0]["body"])
+        self.assertIn("switched off after a crash", r["secondDialogs"][0]["body"])
 
 
 class OneDialogAtATimeAndHonestRetry(unittest.TestCase):

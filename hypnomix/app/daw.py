@@ -1230,7 +1230,7 @@ NO_ENGINE_YET = "HypnoDAW's audio engine is not on this computer"   # Engine.att
 
 EXIT_CAUSES = {3: "The audio device was disconnected.", 4: "The audio device changed its sample rate.",
                9: "The engine hit a fatal error.", 70: "The engine hit an unexpected error.",
-               75: "A plug-in hung the audio thread."}
+               75: "A plug-in froze the audio."}
 EXIT_LINE = re.compile(r"hypnomix-engine exiting with code (\d+)")
 CRASH_LINE = re.compile(r"hypnomix-engine crashed: signal (\d+)")
 
@@ -4125,7 +4125,7 @@ class Engine:
                 self._last_exit = cause_text
                 if code == 75:
                     self.hung_plugin, self.hung_at = True, round(now, 3)
-                    self.error = "a plug-in hung the audio thread (exit code 75); starting the engine again on the same session"
+                    self.error = "a plug-in froze the audio (exit code 75); starting the engine again on the same session"
                 else:
                     self.error = f"the engine stopped (exit code {code}); starting it again on the same session"
                 if (was_starting or self.crashed_plugin or code == 75) and (now - self._last_crash_reported_at > 5.0):

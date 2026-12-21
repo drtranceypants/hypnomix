@@ -398,13 +398,16 @@
       const name = friendlyName(item);
       const st = item.kind || item.status || 'failed';
       let what = name + ' could not be loaded.';
-      if (st === 'bypassed') what = name + ' was bypassed by the watchdog to keep audio running.';
+      if (st === 'bypassed') what = name + ' was switched off to keep the audio running.';
       else if (st === 'blocklisted') {
         what = HANG_RE.test(item.reason || '')
-          ? name + ' hung the audio thread and was blocklisted.'
-          : name + ' was blocklisted after a crash.';
+          ? name + ' froze the audio, so it was switched off.'
+          : name + ' was switched off after a crash.';
       } else what = name + ' failed during plug-in scanning.';
-      const why = friendlyReason(item.reason);
+      /* the engine's own words ("Hung audio thread past watchdog limit", "Crashed engine during previous load") only repeat
+         the sentence above in jargon; any other reason is shown */
+      const said = st === 'blocklisted' && (HANG_RE.test(item.reason || '') || /crash/i.test(item.reason || ''));
+      const why = said ? '' : friendlyReason(item.reason);
       const reason = why ? ' (' + why + ')' : '';
       return what + reason + ' Your session is safe.';
     },

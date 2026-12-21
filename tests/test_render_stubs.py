@@ -66,8 +66,8 @@ class StubsOnTheRenderPath(unittest.TestCase):
         self.assertEqual(sorted(RS.stub_names(r)), ["ACE EQ on Vocal Bus", "Master Limiter on Master"])
         msg = r["message"]
         self.assertIn("2 plug-ins did nothing in this render (loaded switched off)", msg)
-        self.assertIn("ACE EQ on Vocal Bus (it hung the audio thread earlier)", msg)
-        self.assertIn("Master Limiter on Master (it crashed the engine during an earlier load)", msg)
+        self.assertIn("ACE EQ on Vocal Bus (it froze the audio earlier)", msg)
+        self.assertIn("Master Limiter on Master (it crashed HypnoDAW when it was loaded before)", msg)
 
     def test_a_blocklist_entry_is_matched_by_the_unique_id_the_description_holds(self):
         # the blocklist names only an id, and the track's plug-in list has none: without plugin_get_description no
@@ -313,7 +313,7 @@ class PluginsTheEngineLeftOut(unittest.TestCase):
             tracks=self.TRACKS, infos=self._infos()))
         self.assertTrue(r["checked"], r)
         self.assertEqual(sorted(RS.stub_names(r)), ["ACE EQ on Vocal Bus", "Big Limiter on Master"])
-        self.assertIn("ACE EQ on Vocal Bus (it hung the audio thread earlier)", r["message"])
+        self.assertIn("ACE EQ on Vocal Bus (it froze the audio earlier)", r["message"])
         self.assertIn("Big Limiter on Master (it is not installed or did not load", r["message"])
         self.assertNotIn("Gone Synth", r["message"])  # its track is muted: not on the render path
         self.assertNotIn("cannot list", r["message"])
@@ -330,14 +330,36 @@ class PluginsTheEngineLeftOut(unittest.TestCase):
             tracks=self.TRACKS, infos=self._infos(missing_key=False)))
         self.assertTrue(r["checked"], r)
         self.assertEqual(r["stubs"], [])
-        self.assertIn("cannot list plug-ins it left out when it opened the session", r["message"])
-        self.assertIn("blocklist holds 2 plug-ins", r["message"])
+        self.assertIn("can't say which plug-ins it left out of the session", r["message"])
+        self.assertIn("It keeps 2 plug-ins switched off", r["message"])
+        self.assertIn("Update the engine in Setup → Extras", r["message"])
         self.assertEqual(r["unverified"], ["aufx-ZBOZ-iZtp", "urn:ardour:a-eq"])
         self.assertEqual(RS.render_report_lines(r), [r["message"]])
 
     def test_an_old_engine_with_an_empty_blocklist_stays_quiet(self):
         r = RS.check_render_stubs(_engine_answers(tracks=self.TRACKS, infos=self._infos(missing_key=False)))
         self.assertEqual((r["stubs"], r["message"]), ([], ""))
+
+
+class TheWarningIsInPlainWords(unittest.TestCase):
+    """Beginners read these in a render's report: no engine words (audio thread, blocklist, watchdog, placeholder)."""
+    JARGON = ("audio thread", "blocklist", "watchdog", "placeholder", "HypnoMix Studio", "engine version")
+
+    def test_every_reason_and_note_is_plain(self):
+        texts = [RS._why(r, b) for r in ("Hung audio thread past watchdog limit", "Crashed engine during previous load",
+                                         "", "odd reason") for b in (False, True)]
+        stubs = PluginsTheEngineLeftOut.TRACKS
+        t = PluginsTheEngineLeftOut()
+        for missing_key in (True, False):
+            r = RS.check_render_stubs(_engine_answers(
+                blocklist=[{"id": "urn:ardour:a-eq", "reason": "Hung audio thread past watchdog limit"},
+                           {"id": "aufx-ZBOZ-iZtp", "reason": "Crashed engine during previous load"}],
+                tracks=stubs, infos=t._infos(missing_key=missing_key)))
+            self.assertTrue(r["message"], r)
+            texts.append(r["message"])
+        for text in texts:
+            for word in self.JARGON:
+                self.assertNotIn(word.lower(), text.lower(), text)
 
 
 if __name__ == "__main__":
