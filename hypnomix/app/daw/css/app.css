@@ -2965,6 +2965,13 @@ button { cursor: default; }
 .hx-width-val { font: 600 var(--fs-2xs)/1 var(--mono); color: var(--tx2); min-width: 34px; text-align: right; white-space: nowrap; }
 .arr-zoom .hx-width-slider { width: clamp(64px, calc(76px * var(--ui-scale)), 104px); margin: 0 2px; }
 
+/* A narrow Mixer bar (Assistant docked at the side, small window, big zoom): the width group drops its
+   label and readout, as the Session bar does, so More ▾ stays on the page instead of past its right edge */
+.view-mixer .mx-bar { container: mxbar / inline-size; }
+@container mxbar (max-width: 520px) {
+  .hx-width-ctl .hx-width-lbl, .hx-width-ctl .hx-width-val { display: none; }
+}
+
 /* ───────────── session clip grid ───────────── */
 :root { --sg-play: #38e56e; --sg-play-text: #4ef284; --sg-play-bg: rgba(56, 229, 110, 0.14); --sg-rec: #ff5566; }
 [data-theme="session-mid-dark"] {

@@ -1368,6 +1368,47 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_mixer_more_button_stays_on_the_page_beside_a_side_assistant(self) -> None:
+        """800x600 at 125% with the Assistant docked at the side leaves the Mixer a 360 px bar. Its track-width
+        group (label, slider, readout, Fit) stayed 313 px wide, so More \u25be was pushed past the window's right
+        edge, out of reach. In a bar that narrow the label and readout step aside, as in the Session bar."""
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            document.querySelectorAll('.tour-offer, .tour-nudge, .toast, #su-banner').forEach(e => e.remove());
+            const more = document.querySelector('#viewMixer .mx-bar .hx-more-btn');
+            if (!more || !more.getBoundingClientRect().width) return null;
+            const r = more.getBoundingClientRect();
+            const hit = document.elementFromPoint(Math.min(innerWidth - 1, r.left + r.width / 2), r.top + r.height / 2);
+            const bar = more.closest('.mx-bar');
+            return { right: Math.round(r.right), vw: innerWidth, hits: !!(hit && more.contains(hit)), hit: hit ? (hit.id || hit.className) : null,
+                     barOver: bar.scrollWidth - bar.clientWidth, side: !document.getElementById('app').classList.contains('as-bottom-dock') };
+        }"""
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                for css_w, css_h, zoom in ((640, 480, 1.25), (640, 400, 2.0)):
+                    ctx = browser.new_context(viewport={"width": css_w, "height": css_h}, device_scale_factor=zoom)
+                    page = ctx.new_page()
+                    page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && HX.emulator && HX.enterDemo && HX.toggleAssistantBottomDock", timeout=15000)
+                    page.evaluate("() => { HX.enterDemo(); HX.setView('mixer'); HX.toggleAssistantBottomDock(false, true); const a = document.getElementById('app'); if (a.classList.contains('dock-min')) HX.toggleDock(); }")
+                    self._settle(page, "() => { const m = document.querySelector('#viewMixer .mx-bar .hx-more-btn'); return !!m && m.getBoundingClientRect().right <= innerWidth + 1; }")
+                    page.wait_for_timeout(300)
+                    res = page.evaluate(js)
+                    where = f"{round(css_w * zoom)}x{round(css_h * zoom)} at {round(zoom * 100)}%"
+                    self.assertIsNotNone(res, f"{where}: the Mixer bar's More button is missing")
+                    self.assertTrue(res["side"], f"{where}: expected the Assistant docked at the side: {res}")
+                    self.assertLessEqual(res["right"], res["vw"] + 1, f"{where}: More \u25be runs past the window edge: {res}")
+                    self.assertTrue(res["hits"], f"{where}: a click on More \u25be lands on {res['hit']}: {res}")
+                    ctx.close()
+            finally:
+                browser.close()
+
     def test_modular_module_names_print_above_patch_cables(self) -> None:
         """Wave 46: a cord resting across a second-row faceplate (DLY-2, CHAMBER REVERB) never hides the module name.
         The cable canvas is made hit-testable for the probe, so elementFromPoint reports the true paint order."""
