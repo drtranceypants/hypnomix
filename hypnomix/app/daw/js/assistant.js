@@ -886,10 +886,24 @@
     HX.toggleAssistantBottomDock = (force, skipSave) => setBottomDock(typeof force === 'boolean' ? force : !app.classList.contains('as-bottom-dock'), !!skipSave);
     let userForcedChatInClip = false;
     let userForcedChatInView = false;
+    /* A short window (small screen, big zoom) has no room for the open Assistant under the view:
+       its usual height would leave the view a sliver and draw the Assistant over it. Then it folds
+       to the one-line bar, as on the Review page, and opens on a click, a reply or a drag. */
+    const soloTooShort = () => {
+      if (!isBottomSolo()) return false;
+      const sc = getScale();
+      const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
+      const appH = measureChromeH('.appbar', Math.round(28 * sc));
+      const topH = app.classList.contains('top-min') ? 0 : measureChromeH('.topbar', Math.round(66 * sc));
+      const stH = measureChromeH('footer.status', Math.round(28 * sc));
+      const soloH = Math.max(148, Math.min(190, 120 * sc));
+      const keepView = Math.round(180 * Math.min(1.15, sc));
+      return vh - appH - topH - stH - soloH < keepView;
+    };
     const isReviewCompactEligible = () => {
       if (!app || !app.classList.contains('as-bottom-dock') || app.classList.contains('as-floating') || app.classList.contains('dock-min')) return false;
       const view = (S.ui && S.ui.view) || (app.dataset && app.dataset.view) || '';
-      return view === 'review';
+      return view === 'review' || soloTooShort();
     };
     function syncSoloCompactState() {
       if (!app || !root) return;
@@ -906,6 +920,13 @@
       if (HX.arrange) HX.arrange.dirty = true;
     }
     HX._syncAssistantCompact = syncSoloCompactState;
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      let compactRaf = 0;
+      window.addEventListener('resize', () => {
+        if (compactRaf || typeof requestAnimationFrame !== 'function') return;
+        compactRaf = requestAnimationFrame(() => { compactRaf = 0; syncSoloCompactState(); });
+      });
+    }
     HX.setSoloAssistantExpanded = (on) => {
       soloChatExpanded = !!on;
       if (!soloChatExpanded) awaitingReplyPopup = false;

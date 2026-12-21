@@ -1267,6 +1267,53 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 finally:
                     browser.close()
 
+    def test_short_window_keeps_the_view_clear_of_the_docked_assistant(self) -> None:
+        """A 1024x640 window at 150% (or 800x600 at 125%) leaves about 200 px between the bars. The docked
+        Assistant used to keep its 180 px there, so the view row shrank to 20 px and the Remix page was drawn
+        under the chat. In a window that short the Assistant folds to its one-line bar instead."""
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            document.querySelectorAll('.tour-offer, .tour-nudge, .toast, #su-banner').forEach(e => e.remove());
+            const a = document.getElementById('app'), m = document.getElementById('main'), b = document.getElementById('bottomRow');
+            const mr = m.getBoundingClientRect(), br = b.getBoundingClientRect();
+            const x = mr.left + mr.width / 2, y = mr.top + Math.max(1, Math.min(mr.height, br.top - mr.top) / 2);
+            const hit = document.elementFromPoint(x, y);
+            return { cls: a.className, room: Math.round(br.top - mr.top), mainBottom: Math.round(mr.bottom), barTop: Math.round(br.top),
+                     barH: Math.round(br.height), hitsView: !!(hit && m.contains(hit)), hit: hit ? (hit.id || hit.className || hit.tagName) : null };
+        }"""
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                for css_w, css_h, zoom, short in ((683, 427, 1.5, True), (640, 480, 1.25, True), (1440, 900, 1.0, False)):
+                    ctx = browser.new_context(viewport={"width": css_w, "height": css_h}, device_scale_factor=zoom)
+                    page = ctx.new_page()
+                    page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && HX.emulator && HX.enterDemo", timeout=15000)
+                    page.evaluate("() => HX.enterDemo()")
+                    for view in ("remix", "mixer"):
+                        page.evaluate("(v) => { HX.setView(v); document.querySelectorAll('.tour-offer, .tour-nudge, .toast, #su-banner').forEach(e => e.remove()); }", view)
+                        self._settle(page, "() => { const a = document.getElementById('app'); return a && a.classList.contains('as-bottom-dock'); }")
+                        page.wait_for_timeout(400)
+                        res = page.evaluate(js)
+                        where = f"{round(css_w * zoom)}x{round(css_h * zoom)} at {round(zoom * 100)}%, {view}"
+                        self.assertIn("as-bottom-dock", res["cls"], f"{where}: expected the Assistant docked at the bottom: {res}")
+                        if short:
+                            self.assertIn("as-solo-compact", res["cls"], f"{where}: the Assistant should fold to its bar: {res}")
+                            self.assertGreaterEqual(res["room"], 120, f"{where}: the view gets too little height: {res}")
+                            self.assertLessEqual(res["mainBottom"], res["barTop"] + 1, f"{where}: the view is drawn under the Assistant: {res}")
+                            self.assertTrue(res["hitsView"], f"{where}: a click in the view lands on {res['hit']}: {res}")
+                        else:
+                            self.assertNotIn("as-solo-compact", res["cls"], f"{where}: a tall window keeps the open Assistant: {res}")
+                            self.assertGreaterEqual(res["barH"], 140, f"{where}: the open Assistant lost its height: {res}")
+                    ctx.close()
+            finally:
+                browser.close()
+
     def test_modular_module_names_print_above_patch_cables(self) -> None:
         """Wave 46: a cord resting across a second-row faceplate (DLY-2, CHAMBER REVERB) never hides the module name.
         The cable canvas is made hit-testable for the probe, so elementFromPoint reports the true paint order."""

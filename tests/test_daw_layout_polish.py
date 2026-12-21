@@ -165,7 +165,7 @@ class PhoneWidthNoSideScroll(unittest.TestCase):
         self.assertIn(".status { gap: var(--s3); overflow: hidden; }", block)
 
     def test_review_assistant_bar_input_can_shrink_on_a_phone(self):
-        self.assertIn("@media (max-width: 600px) {\n  html .app[data-view=\"review\"].as-bottom-dock.as-solo-compact "
+        self.assertIn("@media (max-width: 600px) {\n  html .app.as-bottom-dock.as-solo-compact "
                       ".assistant.as-compact-bar .as-input { min-width: 0; }", self.app)
 
 

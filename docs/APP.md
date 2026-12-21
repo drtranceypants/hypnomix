@@ -149,7 +149,7 @@ Also supports 5 themes (Studio Dark, Deep Midnight, Cool Slate, Daylight, Warm P
 one number (short-term LUFS) at every width; momentary LUFS, true peak and correlation are in the status bar. The status
 bar names the engine **HypnoMix engine** and its version (`MCP · HypnoMix engine 0.5.1 · … tools · … kHz · meters
 streaming`): never the name the engine's MCP surface gives itself in its `initialize` reply, so renaming that surface
-changes nothing on the page. The Assistant's header (its tag, tabs and two buttons) clips inside the dock rather than widening the page at 700 to 1000 px. Tests: `tests/test_daw_topbar.py`, `tests/test_daw_narrow_screens.py`.
+changes nothing on the page. The Assistant's header (its tag, tabs and two buttons) clips inside the dock rather than widening the page at 700 to 1000 px. In a window too short for both the open Assistant and about 180 px of the view (1024x640 at 150% page zoom, 800x600 at 125%), the Assistant docked at the bottom folds to its one-line bar, as it does on the Review page; a click, a reply or a drag on its top edge opens it. Tests: `tests/test_daw_topbar.py`, `tests/test_daw_narrow_screens.py`, `tests/test_daw_ui_geometry_browser.py`.
 
 **Plug-in notices.** When the engine lists `plugin_scan_status` and `plugin_blocklist` (`tools/list`, read at runtime; the feature is hidden
 otherwise), a plug-in that failed its scan, was blocklisted after a crash or audio-thread hang (exit code 75 sets `hung_plugin` and `hung_at` in `ENGINE.status()` until a start the person asks for; the page acts on each `hung_at` once, a reload included), or was bypassed by the watchdog gets one calm dialog per
