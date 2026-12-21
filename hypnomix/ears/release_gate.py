@@ -897,6 +897,14 @@ def _detect_clicks(data: np.ndarray, sr: int) -> Tuple[int, List[float], int]:
             y = np.asarray(col[a:b], dtype=np.float64)
             if len(y) < 8:
                 continue
+            # At the file's first and last samples there was no room for the 3 ms each side the impulse test needs,
+            # so a click in the first or last 3 ms was never found. Extend the audio with its edge sample there (a
+            # flat extension adds no impulse of its own) and count clicks only inside the file.
+            pad_l = margin if a == 0 else 0
+            pad_r = margin if b == n else 0
+            if pad_l or pad_r:
+                y = np.concatenate((np.full(pad_l, y[0]), y, np.full(pad_r, y[-1])))
+                a -= pad_l
             d2 = np.abs(np.diff(y, 2))
             loc = np.sqrt(np.maximum(0.0, uniform_filter1d(d2 * d2, win))) + 1e-6
             hits = np.flatnonzero((d2 > CLICK_MIN_D2) & (d2 > CLICK_CAND_SCORE * loc))
@@ -943,7 +951,9 @@ def _detect_clicks(data: np.ndarray, sr: int) -> Tuple[int, List[float], int]:
             is_click = (best_rr <= CLICK_RESIDUAL_MAX) & (best_sc >= CLICK_IMPULSE_SCORE_MIN) & (best_amp >= 0.5 * CLICK_MIN_D2)
             ignored += int(np.count_nonzero(~is_click))
             for idx in np.flatnonzero(is_click):
-                clicks.append((int(best_c[idx]) + a, float(best_amp[idx])))
+                pos = int(best_c[idx]) + a
+                if 0 <= pos < n:
+                    clicks.append((pos, float(best_amp[idx])))
     if not clicks:
         return 0, [], ignored
     clicks.sort(key=lambda e: e[0])
