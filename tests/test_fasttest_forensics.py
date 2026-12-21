@@ -11,6 +11,7 @@ import os
 import re
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +21,17 @@ CRASH_MID_TEST = ("import os, unittest\nclass T(unittest.TestCase):\n    def tes
                   "    def test_2_dies(self):\n        os._exit(139)\n")
 CRASH_AT_IMPORT = "import os\nos._exit(134)\nimport unittest\n"
 ABORTS = "import os, unittest\nclass T(unittest.TestCase):\n    def test_abort(self):\n        os.abort()\n"
+# a real native crash (a read of address 0: SIGSEGV or SIGBUS on POSIX, an access violation 0xC0000005 on Windows), the
+# first time only (CRASHES_ONCE: a marker file says it has crashed) or every time
+SEGFAULT = "import faulthandler\nfaulthandler._read_null()\n"
+CRASHES_ONCE = ("import os, unittest\nclass T(unittest.TestCase):\n    def test_1_fine(self):\n        pass\n"
+                "    def test_2_crashes_once(self):\n"
+                "        mark = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crashed-once.mark')\n"
+                "        if not os.path.exists(mark):\n"
+                "            open(mark, 'w', encoding='utf-8').close()\n"
+                "            " + SEGFAULT.replace("\n", "\n            ").rstrip() + "\n")
+CRASHES_ALWAYS = ("import unittest\nclass T(unittest.TestCase):\n    def test_1_fine(self):\n        pass\n"
+                  "    def test_2_crashes(self):\n        " + SEGFAULT.replace("\n", "\n        ").rstrip() + "\n")
 HANGS = "import time, unittest\nclass T(unittest.TestCase):\n    def test_hang(self):\n        time.sleep(120)\n"
 
 
@@ -120,6 +132,64 @@ class Forensics(unittest.TestCase):
             env = ft.child_env(Path(td), Path(td) / "numba", Path(td) / "mpl")
         self.assertEqual(env["PYTHONFAULTHANDLER"], "1")
         self.assertEqual(env["PYTHONUNBUFFERED"], "1")
+
+
+class CrashRetry(Forensics):
+    """A file whose child died of a native crash (the numba segfaults of the 2026-12-20 CI) runs once more on its own: a
+    pass then passes the run with a CRASH RETRY line; a second crash, a timeout, an abort or a chosen exit status fail."""
+
+    def test_a_file_that_crashes_once_passes_on_its_retry_and_the_run_says_so(self):
+        rc, out = self.run_runner({"test_a_ok.py": OK, "test_b_crash_once.py": CRASHES_ONCE, "test_c_ok.py": OK})
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"group g1 DIED \(exit -?\d+\) while running test_b_crash_once\.py; re-running 1 remaining "
+                              r"files and test_b_crash_once\.py once more on its own \((SIGSEGV|SIGBUS|access violation 0xC0000005)\: CRASH RETRY\)")
+        self.assertRegex(out, r"CRASH RETRY: test_b_crash_once\.py crashed in group g1 \(\S.*\) and passed when run again on its own")
+        # a (2) + c (2) + b's two tests once: the first try's pass is taken back, not counted twice
+        self.assertEqual(self.summary(out), (6, 0, 0), out)
+        self.assertNotIn("::warning", out.replace("CRASH RETRY", ""), "the GitHub annotation is only for GitHub Actions")
+
+    def test_on_github_actions_the_retry_is_a_warning_on_the_run_page(self):
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            rc, out = self.run_runner({"test_a_ok.py": OK, "test_b_crash_once.py": CRASHES_ONCE})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("::warning title=Native crash, passed on retry::test_b_crash_once.py crashed", out)
+
+    def test_a_file_that_crashes_again_fails_the_run(self):
+        rc, out = self.run_runner({"test_a_ok.py": OK, "test_b_crashes.py": CRASHES_ALWAYS, "test_c_ok.py": OK})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("did not pass when run again on its own (group g1c): that fails the run", out)
+        bad = self.failed_lines(out)
+        self.assertEqual(len(bad), 1, out)
+        self.assertTrue(bad[0].startswith("test_b_crashes.py::(group g1c DIED"), bad)
+        self.assertEqual(self.summary(out)[:2], (5, 1), out)       # a, c and b's first test (in the retry), b failed once
+
+    def test_a_chosen_exit_status_and_an_abort_are_never_retried(self):
+        rc, out = self.run_runner({"test_a_ok.py": OK, "test_b_crash.py": CRASH_MID_TEST})
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("CRASH RETRY", out)
+        if os.name != "nt":
+            rc, out = self.run_runner({"test_a_ok.py": OK, "test_b_aborts.py": ABORTS})
+            self.assertEqual(rc, 1, out)
+            self.assertNotIn("CRASH RETRY", out)
+
+    def test_only_so_many_files_are_retried_in_one_run(self):
+        ft = load()
+        files = {f"test_{c}_crash_once.py": CRASHES_ONCE.replace("crashed-once.mark", f"crashed-once-{c}.mark") for c in "abc"}
+        rc, out = self.run_runner(files)
+        self.assertEqual(ft.MAX_CRASH_RETRIES, 2)
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(len(re.findall(r"and passed when run again on its own", out.split("=" * 70)[0])), 2, out)
+        bad = self.failed_lines(out)
+        self.assertEqual(len(bad), 1, out)
+        self.assertTrue(bad[0].startswith("test_c_crash_once.py::"), bad)
+
+    def test_native_crash_reads_signals_and_the_windows_code_only(self):
+        ft = load()
+        import signal
+        self.assertEqual(ft.native_crash(-signal.SIGSEGV), "SIGSEGV")
+        self.assertEqual(ft.native_crash(3221225477), "access violation 0xC0000005")
+        for rc in (0, 1, 139, 134, -getattr(signal, "SIGABRT", 6), -getattr(signal, "SIGKILL", 9), None):
+            self.assertIsNone(ft.native_crash(rc), rc)
 
 
 class Shuffle(unittest.TestCase):

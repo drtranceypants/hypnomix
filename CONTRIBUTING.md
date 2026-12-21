@@ -125,7 +125,11 @@ Library. To try a change safely, run it in an instance that cannot reach any of 
      import it. `--changed BASE` uses another base. Run the whole suite before you open the pull request.
    - `--jobs N` sets the number of groups (default: CPU count minus 2, at most 8). `--list` shows the groups and stops.
    - `--record` runs everything and rewrites `tests/.durations.json`. Do it now and then, so the groups stay balanced.
-   - `--shard i/n` runs slice i of n of the files. CI runs three slices per system and Python.
+   - `--shard i/n` runs slice i of n of the files. CI runs five slices per system and Python.
+   - **A native crash** (a segfault, or an access violation on Windows) in the middle of a file sends that file round once
+     more on its own. If it passes, the run passes and prints a `CRASH RETRY` line (a warning on the GitHub run page); if
+     it crashes or fails again, the run fails. Test failures, timeouts and aborts are never retried. A crash that comes
+     back is a bug to find, not noise.
    - **A test that cannot run beside others** goes in the `SERIAL` table at the top of `tools/fasttest.py`, with a one-line
      reason. Try to fix it first: bind port 0 instead of a fixed port, and use a temporary folder instead of a fixed file
      name. Files in `SERIAL` run one at a time after the parallel groups. `--serial FILE` does the same for one run.
