@@ -162,9 +162,9 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          xcrun notarytool store-credentials hypnomix --apple-id "$APPLE_ID" \
-            --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          packaging/mac/save_notary_credentials.sh hypnomix "$RUNNER_TEMP/build.keychain"
           echo "HYPNOMIX_NOTARY_PROFILE=hypnomix" >> "$GITHUB_ENV"
+          echo "HYPNOMIX_NOTARY_KEYCHAIN=$RUNNER_TEMP/build.keychain" >> "$GITHUB_ENV"
       - name: Build
         env:
           HYPNOMIX_SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
@@ -203,6 +203,14 @@ jobs:
           name: mac-${{ matrix.arch }}-${{ matrix.edition }}
           path: packaging/dist/*.dmg
           if-no-files-found: error
+      - name: Keep the disk image of a failed job      # Apple may still accept it: see notarize.sh, HYPNOMIX_NOTARY_SUBMISSION
+        if: ${{ failure() && env.HAS_NOTARY == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: failed-mac-${{ matrix.arch }}-${{ matrix.edition }}
+          path: packaging/dist/*.dmg
+          if-no-files-found: ignore
+          overwrite: true
       - name: Remove the signing certificate      # a self-hosted Mac keeps its disk between jobs
         if: ${{ always() && env.HAS_CERT == 'true' }}
         run: security delete-keychain "$RUNNER_TEMP/build.keychain" || true

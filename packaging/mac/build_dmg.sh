@@ -22,6 +22,7 @@
 #   HYPNOMIX_SIGN_ID="Developer ID Application: Name (TEAMID)"   sign with your Developer ID
 #   HYPNOMIX_NOTARY_PROFILE=hypnomix                             then notarise and staple, using a profile saved
 #                                                               with: xcrun notarytool store-credentials hypnomix
+#   HYPNOMIX_NOTARY_KEYCHAIN=FILE                                the keychain that profile is in (default: the login keychain)
 set -euo pipefail
 arch="" appout="" edition="standalone" engine_kit="" engine_archive="" native_plugins_dir="${HYPNOMIX_NATIVE_PLUGINS_DIR:-}"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -45,7 +46,7 @@ while [ $# -gt 0 ]; do
       fi
       ;;
     --bundle-native-plugins=*) native_plugins_dir="${1#--bundle-native-plugins=}"; shift ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     -*) echo "unknown option $1"; exit 1 ;;
     *) arch="$1"; shift ;;
   esac
@@ -281,26 +282,15 @@ plugin_bundles() {
     find "$res/plugins" -mindepth 2 -maxdepth 2 \( -name '*.clap' -o -name '*.vst3' -o -name '*.component' \) -print0
   fi
 }
-# Hundreds of files each get a time from Apple's timestamp server. When it refuses one, ask again instead of losing the build.
-sign() {
-  local try said
-  for try in 1 2 3 4 5; do
-    if said="$(codesign --force --timestamp --sign "$HYPNOMIX_SIGN_ID" "$@" 2>&1)"; then return 0; fi
-    case "$said" in *timestamp*) ;; *) break ;; esac
-    if [ "$try" -lt 5 ]; then echo "   the timestamp server did not answer; trying again ($try)"; sleep "${HYPNOMIX_RETRY_WAIT:-$((try * 10))}"; fi
-  done
-  echo "could not sign: $said" >&2
-  return 1
-}
 if [ -n "${HYPNOMIX_SIGN_ID:-}" ]; then
   ent="$here/entitlements.plist"
   machos | while IFS= read -r -d '' f; do
-    sign --options runtime --entitlements "$ent" "$f"
+    "$here/codesign_retry.sh" --options runtime --entitlements "$ent" "$f"
   done
   plugin_bundles | while IFS= read -r -d '' f; do
-    sign --options runtime "$f"
+    "$here/codesign_retry.sh" --options runtime "$f"
   done
-  sign --options runtime --entitlements "$ent" "$app"
+  "$here/codesign_retry.sh" --options runtime --entitlements "$ent" "$app"
 else
   n=0
   while IFS= read -r -d '' f; do codesign --force --sign - "$f" 2>/dev/null || { echo "could not sign $f"; exit 1; }; n=$((n + 1)); done < <(machos)
@@ -334,9 +324,11 @@ rm -f "$dmg"
 # ULFO (Apple LZFSE, supported since macOS 10.11; well below our macOS 12 minimum): ~3x faster and smaller than UDZO zlib-9
 hdiutil create -quiet -volname "$volname" -srcfolder "$stage" -fs HFS+ -format ULFO "$dmg"
 if [ -n "${HYPNOMIX_SIGN_ID:-}" ]; then
-  sign "$dmg"
+  "$here/codesign_retry.sh" "$dmg"
   if [ -n "${HYPNOMIX_NOTARY_PROFILE:-}" ]; then
-    "$here/notarize.sh" "$dmg" --keychain-profile "$HYPNOMIX_NOTARY_PROFILE"
+    login=(--keychain-profile "$HYPNOMIX_NOTARY_PROFILE")
+    [ -z "${HYPNOMIX_NOTARY_KEYCHAIN:-}" ] || login+=(--keychain "$HYPNOMIX_NOTARY_KEYCHAIN")
+    "$here/notarize.sh" "$dmg" "${login[@]}"
   fi
 fi
 echo "built $dmg ($(du -h "$dmg" | cut -f1))"
