@@ -125,8 +125,10 @@ class Base(unittest.TestCase):
         if token:
             h["Authorization"] = f"Bearer {token}"
         data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
+        if data is not None:
+            h.setdefault("Content-Type", "application/json")
         try:
-            c.request(method, base + route, data, h)
+            c.request(method, base + route, data, {k: v for k, v in h.items() if v is not None})
             r = c.getresponse()
             out = r.read()
         finally:
@@ -248,6 +250,38 @@ class WhoGetsIn(Base):
         now[0] += SL.WRONG_WINDOW
         self.assertEqual(self.call("POST", "pair", {"code": code, "device": "A"})[0], 200)
 
+    def test_a_guesser_cannot_keep_the_owner_out(self):
+        pairing, now = self.studio.pairing, [1000.0]
+        pairing._now = lambda: now[0]
+        with self.assertRaises(SL.Refused):                        # no code is out: nothing to guess, nothing counted
+            pairing.pair("000000", "A", "10.0.0.66")
+        self.assertEqual(pairing._wrong, {})
+        code = pairing.new_code()
+        wrong = f"{(int(code) + 1) % 10 ** 6:06d}"
+
+        def guess(address, code=wrong):
+            with self.assertRaises(SL.Refused) as r:
+                pairing.pair(code, "A", address)
+            return r.exception.status
+        self.assertEqual([guess("10.0.0.66") for _ in range(7)], [403] * 5 + [429] * 2)
+        self.assertEqual(guess("10.0.0.66", code), 429)
+        self.assertTrue(pairing.pair(code, "The owner", "10.0.0.7"))      # another address is not held back
+        pairing.new_code()                                         # and a new code starts afresh for everyone
+        self.assertEqual(guess("10.0.0.66", "000000" if pairing.code()[0] != "000000" else "000001"), 403)
+
+    def test_a_code_ends_after_fifty_wrong_ones_from_anywhere(self):
+        pairing = self.studio.pairing
+        code = pairing.new_code()
+        wrong = f"{(int(code) + 1) % 10 ** 6:06d}"
+        for i in range(SL.WRONG_TOTAL):
+            self.assertIsNotNone(pairing.code(), i)
+            with self.assertRaises(SL.Refused):
+                pairing.pair(wrong, "A", f"10.0.0.{i}")
+        self.assertIsNone(pairing.code())
+        with self.assertRaises(SL.Refused):
+            pairing.pair(code, "A", "10.0.0.200")
+        self.assertTrue(pairing.pair(pairing.new_code(), "A", "10.0.0.200"))
+
     def test_codes_and_tokens_are_compared_in_constant_time(self):
         token = self.pair()
         with mock.patch.object(SL.hmac, "compare_digest", wraps=SL.hmac.compare_digest) as same:
@@ -328,6 +362,31 @@ class BadRequests(Base):
                      {"code": "123456", "device": ""}, {"code": "123456", "device": "x" * 65}, {"code": "123456", "device": "A", "x": 1}):
             self.refused(self.call("POST", "pair", body), 400)
         self.assertEqual(self.engine.writes(), [])
+
+    def test_a_body_must_say_it_is_json(self):
+        token, code = self.pair(), self.studio.pairing.new_code()
+        for kind in (None, "", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data", "text/json", "application/jsonp"):
+            h = {"Content-Type": kind}
+            self.refused(self.call("POST", "pair", {"code": code, "device": "A"}, headers=h), 415)
+            self.refused(self.call("POST", "transport", {"action": "play"}, token=token, headers=h), 415)
+            self.refused(self.call("POST", "track", {"id": "117", "mute": True}, token=token, headers=h), 415)
+            self.refused(self.call("POST", "unpair", {}, token=token, headers=h), 415)
+        self.assertEqual(self.engine.writes(), [])
+        self.assertEqual(self.call("POST", "transport", {"action": "play"}, token=token, headers={"Content-Type": "Application/JSON; charset=utf-8"})[0], 200)
+        self.assertEqual(self.call("POST", "unpair", token=token)[0], 200)      # nothing sent, nothing to name
+
+    def test_half_a_character_pair_breaks_nothing(self):
+        lone = "\ud800"
+        token = self.pair("Phone " + lone)
+        self.assertEqual(self.studio.status()["devices"][0]["name"], "Phone")
+        self.refused(self.call("POST", "track", {"id": lone, "mute": True}, token=token), 404)
+        self.refused(self.call("POST", "transport", {"action": lone}, token=token), 400)
+        self.refused(self.call("POST", "pair", {"code": lone * 6, "device": "A"}), 400)
+        self.refused(self.call("POST", "track", {"id": "117", lone: 1}, token=token), 400)
+        self.engine.routes[1]["name"] = "Drums " + lone
+        time.sleep(1.1)
+        d = self.call("GET", "state", token=token)[1]
+        self.assertEqual(d["tracks"][0]["name"], "Drums ?")
 
     def test_too_large_is_413_and_a_wrong_method_405(self):
         token = self.pair()

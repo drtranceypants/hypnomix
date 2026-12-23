@@ -16,11 +16,13 @@ How others are kept out:
   bind      only this computer's own private addresses, each by name: the local network's and Tailscale's. Never
             0.0.0.0, never a public address, and a caller from a public address is dropped before it is read
   code      a device pairs once with a 6-digit code made on this computer. It works once, for 5 minutes. After 5 wrong
-            codes in a minute no code is taken, not even the right one
+            codes in a minute from one address, no code is taken from that address, not even the right one. After 50
+            from anywhere the code ends. A new code starts afresh, so nobody can keep the owner out by guessing
   token     pairing gives the device 32 random bytes. Only their SHA-256 is kept, in an owner-only file, and it is compared
             in constant time. Every route but hello and pair needs it, and forgetting a device ends it at once
   browsers  a request with Origin or Sec-Fetch-Site is refused (the apps send neither), and so is a Host that is not a
-            local name, so a web page cannot use a visitor's browser to get in
+            local name, so a web page cannot use a visitor's browser to get in. A body must say it is application/json,
+            which a page cannot do without asking first
   limits    4 KB a request, 32 connections, 10 s for a whole request to arrive
   answers   no route reads or writes a file, runs a command or returns a path; the engine's own messages stay here
 
@@ -57,7 +59,8 @@ IDLE_SECONDS = 20
 READ_SECONDS = 10
 CODE_SECONDS = 300.0
 WRONG_WINDOW = 60.0
-WRONG_MAX = 5
+WRONG_MAX = 5                    # from one address in WRONG_WINDOW
+WRONG_TOTAL = 50                  # from everywhere, for one code: a guesser's chance stays under 1 in 20,000
 ENGINE_SECONDS = 2.5              # for one whole answer: the apps give up after 4
 SETTLE_SECONDS = 0.5              # the engine applies mute, solo and the transport a moment after it says yes
 WATCH_SECONDS = 5.0               # how soon a new address (Wi-Fi changed, Tailscale started) is listened on
@@ -119,6 +122,11 @@ def _dict(value):
     return value if isinstance(value, dict) else {}
 
 
+def _text(value):
+    """A name as text that every device can read: half a character pair (a lone surrogate) is not, in the apps' JSON."""
+    return str(value or "").encode("utf-8", "replace").decode("utf-8")
+
+
 def _list(value):
     return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
 
@@ -131,7 +139,7 @@ class Pairing:
         self.path, self._now = path, now
         self._lock = threading.RLock()
         self._code, self._born = None, 0.0
-        self._wrong = []
+        self._wrong, self._wrong_total = {}, 0                     # {address: when its wrong codes came}, for this code
         self._on, self._devices = self._load()
 
     def _load(self):
@@ -166,6 +174,7 @@ class Pairing:
     def new_code(self):
         with self._lock:
             self._code, self._born = f"{secrets.randbelow(10 ** 6):06d}", self._now()
+            self._wrong, self._wrong_total = {}, 0
             return self._code
 
     def drop_code(self):
@@ -178,17 +187,20 @@ class Pairing:
             left = CODE_SECONDS - (self._now() - self._born)
             return (self._code, left) if self._code is not None and left > 0 else None
 
-    def pair(self, code, device):
-        """The right code -> a new token. Refused otherwise."""
+    def pair(self, code, device, address=""):
+        """The right code -> a new token. Refused otherwise. `address` is the caller's."""
         with self._lock:
-            now = self._now()
-            self._wrong = [t for t in self._wrong if now - t < WRONG_WINDOW]
-            if len(self._wrong) >= WRONG_MAX:
-                raise Refused(429, "Too many wrong codes. Try again in a minute.")
-            live = self.code()
+            now, live = self._now(), self.code()
+            wrong = [t for t in self._wrong.get(address, []) if now - t < WRONG_WINDOW]
+            if live and len(wrong) >= WRONG_MAX:
+                raise Refused(429, "Too many wrong codes. Try again in a minute, or make a new code on the desktop.")
             right = hmac.compare_digest(code.encode(), (live[0] if live else "none").encode())
             if not (live and right):
-                self._wrong.append(now)
+                if live:                                           # without a code there is nothing to guess
+                    self._wrong[address] = wrong + [now]
+                    self._wrong_total += 1
+                    if self._wrong_total >= WRONG_TOTAL:
+                        self._code = None
                 raise Refused(403, "That code is wrong, already used or expired.")
             token = secrets.token_urlsafe(32)
             name = "".join(c if c.isprintable() else " " for c in device).strip() or "A device"
@@ -413,7 +425,7 @@ class Desktop:
             name = self._name[1] if self._name[0] == url else "Session"
             return {"rev": 0, "session": {"name": name, "sample_rate": None, "dirty": None},
                     "transport": {"rolling": None, "bpm": None, "bar": None, "beat": None}, "meters": None, "tracks": []}
-        self._name = (url, str(info.get("sessionName") or "Session"))
+        self._name = (url, _text(info.get("sessionName")) or "Session")
         at = _dict(info.get("transport"))
         rate = _number(info.get("sampleRate"))
         bar, beat = bar_and_beat(_dict(tempo), _number(at.get("sample")), rate)
@@ -441,7 +453,7 @@ class Desktop:
     def _track(listed, detail, peaks):
         gain, pan = _number(_dict(detail.get("fader")).get("db")), _number(_dict(detail.get("pan")).get("position"))
         flag = lambda key: detail[key] if isinstance(detail.get(key), bool) else None
-        return {"id": listed["id"], "name": str(listed.get("name") or ""),
+        return {"id": listed["id"], "name": _text(listed.get("name")),
                 "gain_db": None if gain is None else max(SILENT_DB, gain),
                 "pan": None if pan is None else round(1 - 2 * pan, 4) + 0.0,          # the engine: 0 right, 1 left
                 "mute": flag("mute"), "solo": flag("solo"), "peak_db": peaks.get(listed["id"])}
@@ -671,6 +683,9 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, "Content-Length is not valid.")
         if int(size) > MAX_BODY:
             raise Refused(413, "The request is too large.")
+        kinds = self.headers.get_all("Content-Type") or []
+        if int(size) and (len(kinds) != 1 or self.headers.get_content_type() != "application/json"):
+            raise Refused(415, "Send the body as application/json.")
         data = self.rfile.read(int(size))
         if len(data) < int(size):
             raise Refused(400, "The request ended early.")
@@ -703,7 +718,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, "The code must be 6 digits.")
         if not isinstance(device, str) or not 1 <= len(device) <= 64:
             raise Refused(400, "The device name must be 1 to 64 characters.")
-        return {"token": self.server.pairing.pair(code, device)}
+        return {"token": self.server.pairing.pair(code, device, self.client_address[0])}
 
     def _unpair(self, device):
         self._body(optional=True)

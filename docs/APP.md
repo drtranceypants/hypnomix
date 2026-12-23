@@ -811,7 +811,7 @@ The HypnoMix app for iPhone, iPad and Mac can play, stop and mix the session tha
    too, until you press **Turn off**. For one run only, start with `hypnomix app --studio-link` (add one of this computer's own
    private addresses to listen on only that one).
 2. Press **Show a pairing code**, then type the address and the code in the app. A code works once, for 5 minutes. After 5
-   wrong codes, no code is taken for a minute.
+   wrong codes, that device has to wait a minute; other devices do not. **Show a new code** ends the wait.
 3. **Forget** next to a device ends its access at once.
 
 What it opens: a second, separate server (`hypnomix/app/studio_link.py`) on this computer's private network and Tailscale
