@@ -624,5 +624,108 @@ __STEM_SEPARATE_JS__
         self.assertTrue(any("ML extra" in t for t in out["toasts"]), out["toasts"])
 
 
+class TestNativeStemsCppBackend(unittest.TestCase):
+    def _make_fake_stems_bin(self, bin_path: Path, *, sleep_s: float = 0.0) -> Path:
+        script = f"""#!/usr/bin/env python3
+import os, sys, time, wave
+from pathlib import Path
+
+args = sys.argv[1:]
+out_dir = Path(args[args.index("--out") + 1])
+out_dir.mkdir(parents=True, exist_ok=True)
+model_name = Path(args[args.index("--model") + 1]).name
+
+sys.stderr.write("[stems] segment 1/2\\r")
+sys.stderr.flush()
+if {sleep_s!r} > 0:
+    time.sleep({sleep_s!r})
+sys.stderr.write("[stems] segment 2/2\\n")
+sys.stderr.flush()
+
+stems = ("vocals", "instrumental") if "roformer" in model_name else ("drums", "bass", "other", "vocals")
+for name in stems:
+    p = out_dir / f"{{name}}.wav"
+    with wave.open(str(p), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(44100)
+        wf.writeframes(b"\\x00\\x00" * 4410)
+    print(str(p))
+"""
+        bin_path.write_text(script, encoding="utf-8")
+        bin_path.chmod(0o755)
+        return bin_path
+
+    def test_native_discovery_progress_and_daw_stems_integration(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            fake_bin = self._make_fake_stems_bin(td_p / "stems-split")
+            models_dir = td_p / "models"
+            models_dir.mkdir()
+            (models_dir / "htdemucs-42M-v1.0-F16.gguf").write_bytes(b"GGUF")
+            (models_dir / "mel_band_roformer_kim-0.2B-v1.0-F16.gguf").write_bytes(b"GGUF")
+            src = _write_test_wav(td_p / "song.wav", sr=44100, channels=2)
+
+            env = {
+                "HYPNOMIX_STEMS_BIN": str(fake_bin),
+                "HYPNOMIX_STEMS_MODELS_DIR": str(models_dir),
+                "HYPNOMIX_STEMS_BACKEND": "auto",
+            }
+            with mock.patch.dict("os.environ", env, clear=False):
+                # ml_available() must be True even when audio_separator/demucs are absent
+                with mock.patch("importlib.util.find_spec", return_value=None):
+                    self.assertTrue(ears_separate.native_available("4stem"))
+                    self.assertTrue(ears_separate.native_available("vocals"))
+                    self.assertTrue(daw_stems.ml_available())
+                    self.assertEqual(daw_stems.active_backend(), "stems.cpp")
+
+                seen_progress: list[float] = []
+                res = daw_stems.run_separation(
+                    src,
+                    mode="vocals",
+                    clip_name="Lead",
+                    progress_cb=lambda frac, _state: seen_progress.append(frac),
+                )
+                self.assertTrue(res["ok"], res)
+                self.assertEqual(res["backend"], "stems.cpp")
+                self.assertEqual(res["model"], "mel_band_roformer_kim")
+                self.assertEqual([s["role"] for s in res["stems"]], ["vocals", "instrumental"])
+                # Segment 1/2 (0.575) and 2/2 (0.85) should have been reported
+                self.assertTrue(any(0.50 < p < 0.85 for p in seen_progress), seen_progress)
+
+                # Backend override to python disables native discovery
+                with mock.patch.dict("os.environ", {"HYPNOMIX_STEMS_BACKEND": "python"}, clear=False):
+                    self.assertFalse(ears_separate.native_available("4stem"))
+
+    def test_native_subprocess_terminates_promptly_on_cancel(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            fake_bin = self._make_fake_stems_bin(td_p / "stems-split", sleep_s=15.0)
+            models_dir = td_p / "models"
+            models_dir.mkdir()
+            (models_dir / "htdemucs-42M-v1.0-F16.gguf").write_bytes(b"GGUF")
+            src = _write_test_wav(td_p / "slow.wav", sr=44100, channels=2)
+
+            env = {
+                "HYPNOMIX_STEMS_BIN": str(fake_bin),
+                "HYPNOMIX_STEMS_MODELS_DIR": str(models_dir),
+                "HYPNOMIX_STEMS_BACKEND": "native",
+            }
+            cancel = threading.Event()
+            timer = threading.Timer(0.35, cancel.set)
+            timer.start()
+            t0 = time.monotonic()
+            try:
+                with mock.patch.dict("os.environ", env, clear=False):
+                    res = daw_stems.run_separation(src, mode="4stem", cancel_event=cancel)
+            finally:
+                timer.cancel()
+            elapsed = time.monotonic() - t0
+            self.assertFalse(res["ok"])
+            self.assertTrue(res.get("cancelled"), res)
+            self.assertLess(elapsed, 4.0, f"cancel took too long: {elapsed:.2f}s")
+            self.assertFalse(Path(res["output_dir"]).exists())
+
+
 if __name__ == "__main__":
     unittest.main()

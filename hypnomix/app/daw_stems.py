@@ -379,15 +379,28 @@ def _ml_install_hint() -> str:
         )
 
 
-def ml_available() -> bool:
-    """Return True if either audio_separator or demucs is importable in this Python."""
+def active_backend(mode: str | None = None) -> str:
+    """Return the active stem separation backend: 'stems.cpp', 'audio-separator', or 'none'."""
     try:
-        return (
+        from hypnomix.ears import separate as ears_separate
+        if callable(getattr(ears_separate, "native_available", None)) and ears_separate.native_available(mode):
+            return "stems.cpp"
+    except Exception:
+        pass
+    try:
+        if (
             importlib.util.find_spec("audio_separator") is not None
             or importlib.util.find_spec("demucs") is not None
-        )
+        ):
+            return "audio-separator"
     except Exception:
-        return False
+        pass
+    return "none"
+
+
+def ml_available() -> bool:
+    """Return True if native stems.cpp or Python audio_separator/demucs is available."""
+    return active_backend() != "none"
 
 
 def _read_wav_float(path: Path) -> tuple[np.ndarray, int, int, int]:
@@ -609,9 +622,26 @@ def run_separation(
     out_dir.mkdir(parents=True, exist_ok=True)
     _report(0.3, "running")
 
+    def _call_separate(src_str: str, dest_str: str, target_mode: str) -> dict[str, Any]:
+        try:
+            return ears_separate.separate_to(
+                src_str,
+                dest_str,
+                model=target_mode,
+                cancel_event=cancel_event,
+                progress_cb=_report,
+            )
+        except TypeError:
+            # Backward compatibility for test doubles or legacy callables taking (src, dest, model=...)
+            return ears_separate.separate_to(src_str, dest_str, model=target_mode)
+
+    backend_used = active_backend(mode)
+    if backend_used == "stems.cpp" and mode == "vocals":
+        model_used = "mel_band_roformer_kim"
+
     raw_out: dict[str, Any] = {}
     try:
-        raw_out = ears_separate.separate_to(str(resolved_src), str(out_dir), model=mode)
+        raw_out = _call_separate(str(resolved_src), str(out_dir), mode)
     except ImportError as exc:
         _cleanup_failed_dir(out_dir, created_here)
         hint_msg = str(exc).strip() or _ml_install_hint()
@@ -640,7 +670,7 @@ def run_separation(
                     # Files half-written by the model that just failed must not
                     # sit next to the fallback's stems in this run's folder.
                     _clear_dir_files(out_dir)
-                four_out =ears_separate.separate_to(str(resolved_src), str(out_dir), model="4stem")
+                four_out = _call_separate(str(resolved_src), str(out_dir), "4stem")
                 norm_map = {_normalize_role(k): Path(v) for k, v in (four_out or {}).items() if Path(v).is_file()}
                 vocal_wav = norm_map.get("vocals")
                 inst_wav = norm_map.get("instrumental")
@@ -729,6 +759,7 @@ def run_separation(
         "progress": 1.0,
         "mode": mode,
         "model": model_used,
+        "backend": backend_used,
         "source_path": str(resolved_src),
         "output_dir": str(out_dir),
         "stems": stems,
@@ -1027,6 +1058,7 @@ def handle_get(path: str, query: dict[str, Any] | None = None) -> tuple[int, dic
         return 200, {
             "ok": True,
             "ml_available": ml_available(),
+            "backend": active_backend(),
             "modes": {
                 k: {"id": v["id"], "model": v["model"], "label": v["label"], "roles": list(v["roles"])}
                 for k, v in STEM_MODES.items()

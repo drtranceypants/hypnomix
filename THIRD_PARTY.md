@@ -35,6 +35,15 @@ reference repositories (kept outside this MIT repository; none of their GPL sour
 [MuScriptor](https://github.com/muscriptor/muscriptor) CLI (MIT code by Kyutai and Mirelo; model weights downloaded
 separately by the user under their own CC BY-NC 4.0 licence). Neither MuScriptor code nor weights are bundled in HypnoMix.
 
+## stems.cpp (optional native stem-separation CLI, MIT)
+`hypnomix/ears/separate.py` and `hypnomix/app/daw_stems.py` automatically use a locally installed
+[stems.cpp](https://github.com/betweentwomidnights/stems.cpp) (`stems-split`) binary and MIT-licensed GGUF checkpoints
+when present in `~/.hypnomix/bin/` and `~/.hypnomix/models/stems/` (zero Python ML dependencies at inference time):
+- **stems.cpp** by `ath (tinycrops)` and `betweentwomidnights` (`thepatch`), built on GGML — **MIT licence**.
+- **HTDemucs v4** (`htdemucs`, `htdemucs_6s`) by Meta Research — **MIT licence**.
+- **Mel-Band RoFormer** (`mel_band_roformer_kim`) by KimberleyJSN — **MIT licence**.
+- Neither `stems.cpp` source nor model weights are checked into this repository; HypnoMix stays **MIT** and invokes `stems-split` as a separate CLI process when installed.
+
 ## Dependencies
 numpy, scipy (BSD) · soundfile (BSD) · sounddevice (MIT) · pyloudnorm (MIT) · librosa (ISC) ·
 matplotlib (PSF-based) · python-osc (Unlicense) · noisereduce (MIT).
