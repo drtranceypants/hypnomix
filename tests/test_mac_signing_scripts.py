@@ -24,13 +24,13 @@ class WithFakeTools(unittest.TestCase):
 
     def tool(self, name, body):
         program = self.dir / "bin" / name
-        program.write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.dir}/calls.txt"\n{body}\n')
+        program.write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.dir}/calls.txt"\n{body}\n', encoding="utf-8")
         program.chmod(0o755)
 
     @property
     def calls(self):
         log = self.dir / "calls.txt"
-        return log.read_text() if log.exists() else ""
+        return log.read_text(encoding="utf-8") if log.exists() else ""
 
 
 class NotarizeTests(WithFakeTools):
@@ -44,7 +44,7 @@ esac""")
 
     def notarize(self, name, *args):
         (self.dir / name).touch()
-        return subprocess.run([str(MAC / "notarize.sh"), str(self.dir / name), *(args or ("--keychain-profile", "p"))], env=self.env, capture_output=True, text=True)
+        return subprocess.run([str(MAC / "notarize.sh"), str(self.dir / name), *(args or ("--keychain-profile", "p"))], env=self.env, capture_output=True, text=True, encoding="utf-8")
 
     def test_accepted_disk_image_is_stapled_and_checked(self):
         self.notary(ACCEPTED)
@@ -85,10 +85,10 @@ esac""")
 
 class BuildScriptTests(WithFakeTools):
     def run_function(self, name, call):
-        text = (MAC / "build_dmg.sh").read_text()
+        text = (MAC / "build_dmg.sh").read_text(encoding="utf-8")
         function = re.search(rf"^{name}\(\) \{{\n.*?^\}}", text, re.M | re.S).group(0)
         script = f'set -euo pipefail\nHYPNOMIX_SIGN_ID=-\nres="/nowhere"\n{function}\n{call}\necho went on'
-        return subprocess.run(["bash", "-c", script], env=self.env, capture_output=True, text=True)
+        return subprocess.run(["bash", "-c", script], env=self.env, capture_output=True, text=True, encoding="utf-8")
 
     def test_a_build_without_plugins_goes_on(self):
         r = self.run_function("plugin_bundles", "plugin_bundles | while IFS= read -r -d '' f; do echo \"$f\"; done")
@@ -117,7 +117,7 @@ class SecretsTests(unittest.TestCase):
     def check(self, **changes):
         env = {k: v for k, v in os.environ.items() if k not in self.GOOD}
         env.update({k: v for k, v in {**self.GOOD, **changes}.items() if v is not None})
-        r = subprocess.run([str(MAC / "check_signing_secrets.sh")], env=env, capture_output=True, text=True)
+        r = subprocess.run([str(MAC / "check_signing_secrets.sh")], env=env, capture_output=True, text=True, encoding="utf-8")
         for value in self.GOOD.values():
             self.assertNotIn(value, r.stdout + r.stderr, "a secret was printed")
         return r
