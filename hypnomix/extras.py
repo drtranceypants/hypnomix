@@ -11,11 +11,50 @@ A source install (a venv or any other Python) gets them installed into that same
 
 Importing HypnoMix adds the extras folder to sys.path when it exists (hypnomix/__init__.py), so the app, its
 `hypnomix` command and the agents all see them."""
-import os, re, shutil, site, subprocess, sys, sysconfig, threading, time
+import hashlib, os, platform, re, shutil, site, subprocess, sys, sysconfig, tempfile, threading, time, urllib.request, zipfile
 from importlib import metadata, util
 from pathlib import Path
 
+STEMS_CPP_VERSION = "v0.1.10"
+STEMS_CPP_BIN_ASSETS = {
+    ("darwin", "arm64"): (
+        f"https://github.com/betweentwomidnights/stems.cpp/releases/download/{STEMS_CPP_VERSION}/stems-{STEMS_CPP_VERSION}-macos-universal.zip",
+        "fc895fb2f770a3a698e5fbae67510a7673d443b44c1ac5580c41e556ada5d47c",
+    ),
+    ("darwin", "x86_64"): (
+        f"https://github.com/betweentwomidnights/stems.cpp/releases/download/{STEMS_CPP_VERSION}/stems-{STEMS_CPP_VERSION}-macos-universal.zip",
+        "fc895fb2f770a3a698e5fbae67510a7673d443b44c1ac5580c41e556ada5d47c",
+    ),
+    ("windows", "x86_64"): (
+        f"https://github.com/betweentwomidnights/stems.cpp/releases/download/{STEMS_CPP_VERSION}/stems-{STEMS_CPP_VERSION}-windows-x64-standalone.zip",
+        "7c62ca5a6048948aa2dd832d5cef11199ea207f76e14bf6a09f98e5ff1fdfa11",
+    ),
+    ("linux", "x86_64"): (
+        f"https://github.com/betweentwomidnights/stems.cpp/releases/download/{STEMS_CPP_VERSION}/stems-{STEMS_CPP_VERSION}-linux-x64-core.zip",
+        "751590eea45de67d81355cda422821c10dd5ccaa02ebbc98e67a18d1146febcd",
+    ),
+    ("linux", "arm64"): (
+        f"https://github.com/betweentwomidnights/stems.cpp/releases/download/{STEMS_CPP_VERSION}/stems-{STEMS_CPP_VERSION}-linux-arm64-core.zip",
+        "2ae488343aa050947b39b7b53024f7067d245c8aa633d63fa7528f177818c0bf",
+    ),
+}
+
+STEMS_CPP_MODELS = (
+    ("htdemucs-42M-v1.0-F16.gguf", "https://huggingface.co/thepatch/htdemucs-GGUF/resolve/main/htdemucs-42M-v1.0-F16.gguf"),
+    ("htdemucs_6s-27M-v1.0-F16.gguf", "https://huggingface.co/thepatch/htdemucs-GGUF/resolve/main/htdemucs_6s-27M-v1.0-F16.gguf"),
+    ("mel_band_roformer_kim-0.2B-v1.0-F16.gguf", "https://huggingface.co/thepatch/mel-band-roformer-kim-GGUF/resolve/main/mel_band_roformer_kim-0.2B-v1.0-F16.gguf"),
+)
+
 EXTRAS = {
+    "stems_native": dict(
+        title="Fast stem separation (native, zero Python)",
+        modules=[],
+        license="MIT (stems.cpp, HTDemucs v4, Kim Mel-Band RoFormer)",
+        size="about 615 MB (8 MB binary + 3 MIT F16 models)",
+        commands=["separate"],
+        what="Native GPU/CPU stem separation (4-stem, 6-stem, Vocals/Instrumental) — 3x faster and 6x lighter on RAM than PyTorch.",
+        no_pip=True,
+    ),
     "reference": dict(title="Reference matching", modules=["matchering"], license="GPL-3.0 (matchering)",
                       size="about 150 MB", commands=["reference"],
                       what="Compares your master with a song you want to sound like and says what it would take: level, tone, width."),
@@ -107,6 +146,15 @@ def requirements(name):
 
 
 def installed(name):
+    if name == "stems_native":
+        try:
+            from hypnomix.ears import separate as ears_separate
+            return (
+                ears_separate.find_native_binary() is not None
+                and all(ears_separate.find_native_model(m) is not None for m in ("4stem", "6stem", "vocals"))
+            )
+        except Exception:
+            return False
     return all(util.find_spec(m) is not None for m in EXTRAS[name]["modules"])
 
 
@@ -179,7 +227,7 @@ def status():
         with _lock:
             j = dict(_jobs.get(k, {}))
         rows.append(dict(id=k, **{x: e[x] for x in ("title", "license", "size", "commands", "what")},
-                         included=bool(e.get("included")), installed=installed(k),
+                         included=bool(e.get("included")), no_pip=bool(e.get("no_pip")), installed=installed(k),
                          running=bool(j.get("running")), ok=j.get("ok"), log=j.get("log", "")[-6000:]))
     return dict(extras=rows, bundled=bundled(), pip=can_install(), where=_tilde(base_dir() if bundled() else sys.prefix))   # home-relative: a screenshot of Setup does not show the account name
 
@@ -248,21 +296,147 @@ def _run(name, cmds, env):
         job.update(running=False, ok=ok, ended=time.time())
 
 
+def _platform_key():
+    sysname = platform.system().lower()
+    mach = platform.machine().lower()
+    if mach in ("amd64", "x86_64"):
+        arch = "x86_64"
+    elif mach in ("arm64", "aarch64"):
+        arch = "arm64"
+    else:
+        arch = mach
+    return (sysname, arch)
+
+
+def _download_file(url, dest, job, expected_sha256=None, timeout=120):
+    if not str(url).startswith("https://"):
+        raise ValueError(f"refusing non-HTTPS download URL: {url}")
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    h = hashlib.sha256()
+    req = urllib.request.Request(url, headers={"User-Agent": "HypnoDAW-Setup/1.0"})
+    written = 0
+    last_mb = -1
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp, open(part, "wb") as fh:
+            total = int(resp.headers.get("Content-Length") or 0)
+            while True:
+                chunk = resp.read(131072)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                h.update(chunk)
+                written += len(chunk)
+                mb = written // (10 * 1024 * 1024)
+                if mb != last_mb and mb > 0:
+                    last_mb = mb
+                    pct = f" ({100 * written // total}%)" if total > 0 else ""
+                    _log(job, f"  {dest.name}: {written / (1024 * 1024):.1f} MB{pct}\n")
+        digest = h.hexdigest().lower()
+        if expected_sha256 and digest != expected_sha256.lower():
+            raise ValueError(f"SHA-256 mismatch for {dest.name}: got {digest}, expected {expected_sha256}")
+        part.replace(dest)
+        _log(job, f"  saved {dest.name} ({written / (1024 * 1024):.1f} MB)\n")
+        return dest
+    except BaseException:
+        try:
+            if part.exists():
+                part.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _extract_stems_zip(zip_path, bin_dir, job):
+    bin_dir = Path(bin_dir)
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    want_names = {"stems-split", "stems-split.exe"}
+    lib_exts = (".dylib", ".dll", ".so")
+    extracted = []
+    with zipfile.ZipFile(str(zip_path), "r") as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            parts = Path(info.filename).parts
+            if any(p in ("..", "") or p.startswith("/") or ":" in p for p in parts):
+                raise ValueError(f"unsafe path in archive: {info.filename}")
+            base = Path(info.filename).name
+            if base in want_names or any(base.endswith(ext) or f"{ext}." in base for ext in lib_exts):
+                target = bin_dir / base
+                with zf.open(info, "r") as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                if base in want_names and os.name != "nt":
+                    target.chmod(0o755)
+                extracted.append(base)
+    if not any(n in want_names for n in extracted):
+        raise RuntimeError(f"archive {zip_path.name} did not contain stems-split")
+    _log(job, f"  installed {', '.join(sorted(extracted))} -> {bin_dir}\n")
+
+
+def _run_stems_native(name):
+    job = _jobs[name]
+    ok = True
+    try:
+        from hypnomix.ears import separate as ears_separate
+        bin_dir = ears_separate._hypnomix_home() / "bin"
+        models_dir = ears_separate.native_models_dir()
+        models_dir.mkdir(parents=True, exist_ok=True)
+
+        if ears_separate.find_native_binary() is not None:
+            _log(job, f"stems-split binary already installed at {ears_separate.find_native_binary()}\n")
+        else:
+            pkey = _platform_key()
+            asset = STEMS_CPP_BIN_ASSETS.get(pkey)
+            if not asset:
+                raise RuntimeError(f"no prebuilt stems.cpp binary for {pkey[0]}/{pkey[1]}")
+            url, sha = asset
+            _log(job, f"Downloading stems.cpp {STEMS_CPP_VERSION} ({pkey[0]}/{pkey[1]})...\n")
+            with tempfile.TemporaryDirectory(prefix="hypnomix-stems-dl-") as td:
+                zpath = _download_file(url, Path(td) / Path(url).name, job, expected_sha256=sha)
+                _extract_stems_zip(zpath, bin_dir, job)
+
+        for fname, url in STEMS_CPP_MODELS:
+            dest = models_dir / fname
+            if dest.is_file() and dest.stat().st_size > 0:
+                _log(job, f"Model already present: {fname}\n")
+                continue
+            _log(job, f"Downloading {fname}...\n")
+            _download_file(url, dest, job)
+
+        ok = installed(name)
+        if ok:
+            _log(job, "Native stem separation is ready.\n")
+        else:
+            _log(job, "Download finished, but stems-split or one of the models could not be verified.\n")
+    except Exception as e:
+        ok = False
+        _log(job, f"\n{e}\n")
+    with _lock:
+        job.update(running=False, ok=ok, ended=time.time())
+
+
 def install(name):
     if name not in EXTRAS or EXTRAS[name].get("included"):
         raise ValueError(f"no extra to install called '{name}'")
-    if not can_install() and not bundled():
-        raise ValueError(f"No pip or uv to install with. In a terminal, in the HypnoMix folder: uv pip install -e \".[{name}]\"")
-    if not can_install():
-        raise ValueError("This copy of the app has no pip to install extras with. Download the newest installer from "
-                         "hypnomix.bradfieldenterprises.org/download/ and install it over this one.")
-    with _lock:                                  # check and claim in one step: two quick clicks start one pip, not two
+    is_native = bool(EXTRAS[name].get("no_pip"))
+    if not is_native:
+        if not can_install() and not bundled():
+            raise ValueError(f"No pip or uv to install with. In a terminal, in the HypnoMix folder: uv pip install -e \".[{name}]\"")
+        if not can_install():
+            raise ValueError("This copy of the app has no pip to install extras with. Download the newest installer from "
+                             "hypnomix.bradfieldenterprises.org/download/ and install it over this one.")
+    with _lock:                                  # check and claim in one step: two quick clicks start one install, not two
         if _jobs.get(name, {}).get("running"):
             busy = True
         else:
             busy = False
             _jobs[name] = dict(running=True, ok=None, started=time.time(), log="")
     if busy:
+        return status()
+    if is_native and name == "stems_native":
+        _log(_jobs[name], f"Installing native stem separation (stems.cpp {STEMS_CPP_VERSION})...\n")
+        threading.Thread(target=_run_stems_native, args=(name,), daemon=True).start()
         return status()
     try:
         cmds, env = commands(name)
