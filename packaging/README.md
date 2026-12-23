@@ -177,7 +177,9 @@ Unsigned installers work, but macOS Gatekeeper and Windows SmartScreen ask peopl
 
 - **Mac**: with an Apple Developer ID (Apple Developer Program, $99 a year) set `HYPNOMIX_SIGN_ID` and
   `HYPNOMIX_NOTARY_PROFILE` (see the top of `build_dmg.sh`), or add the secrets listed at the top of the workflow.
-  `mac/entitlements.plist` holds the hardened-runtime exceptions Python needs.
+  `mac/entitlements.plist` holds the hardened-runtime exceptions Python needs. In CI all six secrets must be set, or none
+  (`mac/check_signing_secrets.sh`), and `mac/notarize.sh` fails the build with Apple's log unless Apple accepted it.
+  Try it with **Run workflow** before pushing a tag: that signs and notarises without making a release.
 - **Windows**: set `HYPNOMIX_SIGNTOOL` to a signtool command line with a code-signing certificate. An OV
   certificate still shows SmartScreen until the file builds reputation; an EV certificate does not.
 
