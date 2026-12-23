@@ -276,16 +276,31 @@ machos() {
     sort -z -t $'\t' -k1,1nr | while IFS= read -r -d '' l; do printf '%s\0' "${l#*$'\t'}"; done
 }
 # each plug-in bundle is its own signed unit (the seal covers its resources), signed whole, before the app that holds it
-plugin_bundles() { [ -d "$res/plugins" ] && find "$res/plugins" -mindepth 2 -maxdepth 2 \( -name '*.clap' -o -name '*.vst3' -o -name '*.component' \) -print0; }
+plugin_bundles() {
+  if [ -d "$res/plugins" ]; then   # not `[ -d ] && find`: without plug-ins that returns 1, and pipefail ends the build with no message
+    find "$res/plugins" -mindepth 2 -maxdepth 2 \( -name '*.clap' -o -name '*.vst3' -o -name '*.component' \) -print0
+  fi
+}
+# Hundreds of files each get a time from Apple's timestamp server. When it refuses one, ask again instead of losing the build.
+sign() {
+  local try said
+  for try in 1 2 3 4 5; do
+    if said="$(codesign --force --timestamp --sign "$HYPNOMIX_SIGN_ID" "$@" 2>&1)"; then return 0; fi
+    case "$said" in *timestamp*) ;; *) break ;; esac
+    if [ "$try" -lt 5 ]; then echo "   the timestamp server did not answer; trying again ($try)"; sleep "${HYPNOMIX_RETRY_WAIT:-$((try * 10))}"; fi
+  done
+  echo "could not sign: $said" >&2
+  return 1
+}
 if [ -n "${HYPNOMIX_SIGN_ID:-}" ]; then
   ent="$here/entitlements.plist"
   machos | while IFS= read -r -d '' f; do
-    codesign --force --timestamp --options runtime --entitlements "$ent" --sign "$HYPNOMIX_SIGN_ID" "$f"
+    sign --options runtime --entitlements "$ent" "$f"
   done
   plugin_bundles | while IFS= read -r -d '' f; do
-    codesign --force --timestamp --options runtime --sign "$HYPNOMIX_SIGN_ID" "$f"
+    sign --options runtime "$f"
   done
-  codesign --force --timestamp --options runtime --entitlements "$ent" --sign "$HYPNOMIX_SIGN_ID" "$app"
+  sign --options runtime --entitlements "$ent" "$app"
 else
   n=0
   while IFS= read -r -d '' f; do codesign --force --sign - "$f" 2>/dev/null || { echo "could not sign $f"; exit 1; }; n=$((n + 1)); done < <(machos)
@@ -319,11 +334,9 @@ rm -f "$dmg"
 # ULFO (Apple LZFSE, supported since macOS 10.11; well below our macOS 12 minimum): ~3x faster and smaller than UDZO zlib-9
 hdiutil create -quiet -volname "$volname" -srcfolder "$stage" -fs HFS+ -format ULFO "$dmg"
 if [ -n "${HYPNOMIX_SIGN_ID:-}" ]; then
-  codesign --force --timestamp --sign "$HYPNOMIX_SIGN_ID" "$dmg"
+  sign "$dmg"
   if [ -n "${HYPNOMIX_NOTARY_PROFILE:-}" ]; then
-    echo "-- notarising (a few minutes)"
-    xcrun notarytool submit "$dmg" --keychain-profile "$HYPNOMIX_NOTARY_PROFILE" --wait
-    xcrun stapler staple "$dmg"
+    "$here/notarize.sh" "$dmg" --keychain-profile "$HYPNOMIX_NOTARY_PROFILE"
   fi
 fi
 echo "built $dmg ($(du -h "$dmg" | cut -f1))"
