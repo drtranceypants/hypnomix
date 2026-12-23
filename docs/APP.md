@@ -802,6 +802,29 @@ cut). On the demo song, Review's findings are scripted.
 | `HYPNOMIX_TEST_HOOKS` | tests only: `1` adds two routes that make a real crash on demand (`POST /api/test/crash`, `POST /api/test/jobcrash`, token as for every POST), to try the crash record and the page's notice. Not set in a normal run: the routes do not exist then |
 | `HYPNOMIX_HOME`, `HYPNOMIX_APP_HOME`, `HYPNOMIX_USER_HOME`, `HYPNOMIX_OUT` | where the settings, the app's work folder, the home folder Disk care measures and the default output folder are. A test run sets all four (and `HOME`) to folders that exist: `tests/_isolate.py` does it for the unit tests when they are unset |
 
+## Studio Link: a phone or tablet as a remote
+
+The HypnoMix app for iPhone, iPad and Mac can play, stop and mix the session that is open here, and show its meters.
+**It is off until you turn it on**, and with it off nothing on another device can reach HypnoMix.
+
+1. Open Preferences → Studio Link (`http://127.0.0.1:8791/studio-link`) and press **Turn on**. It stays on for the next start
+   too, until you press **Turn off**. For one run only, start with `hypnomix app --studio-link` (add one of this computer's own
+   private addresses to listen on only that one).
+2. Press **Show a pairing code**, then type the address and the code in the app. A code works once, for 5 minutes. After 5
+   wrong codes, no code is taken for a minute.
+3. **Forget** next to a device ends its access at once.
+
+What it opens: a second, separate server (`hypnomix/app/studio_link.py`) on this computer's private network and Tailscale
+addresses, by name, never on `0.0.0.0` or a public address. It has six routes (`/api/link/v1/hello`, `pair`, `state`,
+`transport`, `track`, `unpair`) and none of the app's own. All but the first two need the device's token; HypnoMix keeps
+only a SHA-256 of it, in `~/.hypnomix/studio-link.json` (mode `0600`). Requests from web pages are refused. A device cannot
+open, save, export or delete anything.
+
+**On ordinary Wi-Fi the connection is not encrypted**: someone on the same network could read the token and control the
+session too. Use it on a network you trust, or with [Tailscale](https://tailscale.com), which encrypts it.
+
+A value that is not known is shown as not known: loudness without the engine's meter stream, or the bar during a tempo ramp.
+
 ## The installed app (Mac and Windows)
 
 The installers on the [download page](https://hypnomix.bradfieldenterprises.org) install the same app with its own

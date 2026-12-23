@@ -1,0 +1,933 @@
+"""Studio Link: the HypnoMix phone and tablet apps as a remote for the session open on this computer. Off by default.
+
+The app's own server listens on 127.0.0.1 only, and that does not change. When the owner turns Studio Link on (at
+http://127.0.0.1:8791/studio-link, or `--studio-link` for one run), a SECOND, separate server starts. It serves these
+routes and nothing else, so no other part of the app can be reached from another device:
+
+    GET  /api/link/v1/hello       who this is (no token)
+    POST /api/link/v1/pair        a pairing code for a token (no token)
+    GET  /api/link/v1/state       session, transport, meters and tracks
+    POST /api/link/v1/transport   play, stop or return to the start
+    POST /api/link/v1/track       one track's gain, pan, mute or solo
+    POST /api/link/v1/unpair      forget the device that asks
+
+How others are kept out:
+
+  bind      only this computer's own private addresses, each by name: the local network's and Tailscale's. Never
+            0.0.0.0, never a public address, and a caller from a public address is dropped before it is read
+  code      a device pairs once with a 6-digit code made on this computer. It works once, for 5 minutes. After 5 wrong
+            codes in a minute no code is taken, not even the right one
+  token     pairing gives the device 32 random bytes. Only their SHA-256 is kept, in an owner-only file, and it is compared
+            in constant time. Every route but hello and pair needs it, and forgetting a device ends it at once
+  browsers  a request with Origin or Sec-Fetch-Site is refused (the apps send neither), and so is a Host that is not a
+            local name, so a web page cannot use a visitor's browser to get in
+  limits    4 KB a request, 32 connections, 10 s for a whole request to arrive
+  answers   no route reads or writes a file, runs a command or returns a path; the engine's own messages stay here
+
+What stays open: the connection is plain HTTP. Tailscale encrypts it. On ordinary Wi-Fi someone on the same network could
+read a token and use the same routes, which the page says next to the switch.
+
+A number that is not known is null, never 0 and never an old value.
+"""
+import hashlib
+import hmac
+import ipaddress
+import json
+import math
+import os
+import platform
+import re
+import secrets
+import socket
+import sys
+import threading
+import time
+import traceback
+from http.server import BaseHTTPRequestHandler
+
+from hypnomix.app import access as AC
+from hypnomix.core.serve import LocalServer
+
+BASE = "/api/link/v1/"
+LINK_VERSION = 1
+MAX_BODY = 4096
+MAX_CONNECTIONS = 32
+MAX_DEVICES = 32
+IDLE_SECONDS = 20
+READ_SECONDS = 10
+CODE_SECONDS = 300.0
+WRONG_WINDOW = 60.0
+WRONG_MAX = 5
+ENGINE_SECONDS = 2.5              # for one whole answer: the apps give up after 4
+SETTLE_SECONDS = 0.5              # the engine applies mute, solo and the transport a moment after it says yes
+WATCH_SECONDS = 5.0               # how soon a new address (Wi-Fi changed, Tailscale started) is listened on
+SILENT_DB = -120.0
+ENGINE_SILENT_DB = -193.0         # the bottom of the engine's fader
+NETWORKS = [ipaddress.ip_network(n) for n in
+            ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10")]
+
+
+class Refused(Exception):
+    """An answer that is not 200: the status and one plain sentence."""
+
+    def __init__(self, status, message, headers=None):
+        super().__init__(message)
+        self.status, self.message, self.headers = status, message, headers or {}
+
+
+class Busy(Exception):
+    """The engine is there but did not answer in time (an export, an import, a long edit)."""
+
+
+def shareable(address):
+    """True for an IPv4 address of a private network or Tailscale: the only kind this listens on."""
+    try:
+        ip = ipaddress.IPv4Address(address)
+    except ValueError:
+        return False
+    return any(ip in n for n in NETWORKS)
+
+
+def own_addresses():
+    """This computer's address on the local network and on Tailscale, as far as it has them. Connecting a UDP socket
+    sends nothing: it only asks the system which of its addresses it would use."""
+    found = []
+    for target in ("192.0.2.1", "100.100.100.100"):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            try:
+                s.connect((target, 9))
+                address = s.getsockname()[0]
+            except OSError:
+                continue
+        if shareable(address) and address not in found:
+            found.append(address)
+    return found
+
+
+def _number(value):
+    """A finite number as a float, or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        value = float(value)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _list(value):
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+# ---------------------------------------------------------------- pairing
+class Pairing:
+    """The one pairing code, the paired devices and the saved switch. Everything here is under one lock."""
+
+    def __init__(self, path, now=time.monotonic):
+        self.path, self._now = path, now
+        self._lock = threading.RLock()
+        self._code, self._born = None, 0.0
+        self._wrong = []
+        self._on, self._devices = self._load()
+
+    def _load(self):
+        """What was saved. A file that cannot be read or makes no sense means off, with nobody paired."""
+        try:
+            d = json.loads(self.path.read_text(encoding="utf-8"))
+            devices = [{"id": str(x["id"]), "name": str(x["name"])[:64], "paired": float(x["paired"]), "sha256": x["sha256"]}
+                       for x in d["devices"]]
+            if not all(isinstance(x["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", x["sha256"]) for x in devices):
+                raise ValueError("not a hash")
+            return d["on"] is True, devices
+        except (OSError, ValueError, KeyError, TypeError):
+            return False, []
+
+    def _save(self, on, devices):
+        """Write first, change what is in use after: a write that fails (OSError) changes nothing."""
+        tmp = self.path.with_name(self.path.name + ".new")
+        AC._write_owner_only(tmp, json.dumps({"on": on, "devices": devices}, indent=1) + "\n")
+        os.replace(tmp, self.path)
+        self._on, self._devices = on, devices
+
+    @property
+    def on(self):
+        with self._lock:
+            return self._on
+
+    def set_on(self, on):
+        with self._lock:
+            if on != self._on:
+                self._save(on, self._devices)
+
+    def new_code(self):
+        with self._lock:
+            self._code, self._born = f"{secrets.randbelow(10 ** 6):06d}", self._now()
+            return self._code
+
+    def drop_code(self):
+        with self._lock:
+            self._code = None
+
+    def code(self):
+        """(the code, seconds it has left), or None when there is none to use."""
+        with self._lock:
+            left = CODE_SECONDS - (self._now() - self._born)
+            return (self._code, left) if self._code is not None and left > 0 else None
+
+    def pair(self, code, device):
+        """The right code -> a new token. Refused otherwise."""
+        with self._lock:
+            now = self._now()
+            self._wrong = [t for t in self._wrong if now - t < WRONG_WINDOW]
+            if len(self._wrong) >= WRONG_MAX:
+                raise Refused(429, "Too many wrong codes. Try again in a minute.")
+            live = self.code()
+            right = hmac.compare_digest(code.encode(), (live[0] if live else "none").encode())
+            if not (live and right):
+                self._wrong.append(now)
+                raise Refused(403, "That code is wrong, already used or expired.")
+            token = secrets.token_urlsafe(32)
+            name = "".join(c if c.isprintable() else " " for c in device).strip() or "A device"
+            new = {"id": secrets.token_hex(8), "name": name, "paired": time.time(),
+                   "sha256": hashlib.sha256(token.encode()).hexdigest()}
+            self._code = None                                      # used, even if it cannot be saved
+            try:
+                self._save(self._on, (self._devices + [new])[-MAX_DEVICES:])
+            except OSError:
+                raise Refused(503, "The desktop could not save the pairing.") from None
+            return token
+
+    def device_of(self, token):
+        """The paired device a token belongs to, or None. Looks at every one, so the time says nothing."""
+        probe = hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
+        with self._lock:
+            found = None
+            for d in self._devices:
+                if hmac.compare_digest(probe, d["sha256"]):
+                    found = d["id"]
+            return found
+
+    def forget(self, device_id):
+        with self._lock:
+            left = [d for d in self._devices if d["id"] != device_id]
+            if len(left) == len(self._devices):
+                return False
+            self._save(self._on, left)
+            return True
+
+    def devices(self):
+        with self._lock:
+            return [{k: d[k] for k in ("id", "name", "paired")} for d in self._devices]
+
+
+# ---------------------------------------------------------------- the open session
+class Loudness:
+    """The newest frame of the engine's meter stream, read only while a device keeps asking. LUFS, true peak and a true
+    RMS come from nowhere else (meters_get's master RMS is on the K-14 scale, 3 dB higher)."""
+    KEEP_SECONDS = 10.0
+    STALE_SECONDS = 1.5
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._thread, self._asked, self._stopped = None, 0.0, False
+        self._frame, self._at, self._url = None, 0.0, None
+
+    def latest(self, engine):
+        with self._lock:
+            now = time.monotonic()
+            self._asked = now
+            if not self._stopped and (self._thread is None or not self._thread.is_alive()):
+                self._thread = threading.Thread(target=self._run, args=(engine,), name="studio-link-meters", daemon=True)
+                self._thread.start()
+            fresh = self._frame is not None and now - self._at < self.STALE_SECONDS and self._url == engine.url()
+            return self._frame if fresh else None
+
+    def stop(self):
+        with self._lock:
+            self._stopped, self._frame = True, None
+
+    def _wanted(self):
+        with self._lock:
+            return not self._stopped and time.monotonic() - self._asked < self.KEEP_SECONDS
+
+    def _run(self, engine):
+        from hypnomix.app import daw_meters as DM
+        while self._wanted():
+            client, url = None, engine.url()
+            try:
+                info = DM.stream_info(engine)
+                if info:
+                    client = DM.Client("127.0.0.1", info["port"], f"/meters?token={info['token']}", timeout=3.0)
+                    if client.status == 101:
+                        client.send({"rate": 5})
+                        while self._wanted() and engine.url() == url:
+                            frame = client.recv()
+                            if frame is None:
+                                break
+                            if isinstance(frame, dict) and frame.get("type") == "meters":
+                                with self._lock:
+                                    self._frame, self._at, self._url = frame, time.monotonic(), url
+            except (OSError, EOFError, ValueError, KeyError, IndexError):      # it went away: asked again below
+                pass
+            finally:
+                if client is not None:
+                    client.close()
+            time.sleep(0.5)
+
+
+def bar_and_beat(tempo_map, sample, rate):
+    """The bar and beat (from 1) at a sample, from the engine's tempo_get_map; (None, None) where the map does not say it
+    plainly: a tempo that ramps, or a bar marker that renumbers what follows."""
+    tempos, meters = _list(tempo_map.get("tempos")), _list(tempo_map.get("meters"))
+    if sample is None or not rate or not tempos or not meters or tempo_map.get("bbtMarkers"):
+        return None, None
+    now = sample / rate + 1e-6
+    try:
+        tempo = [t for t in tempos if t["time"] <= now][-1]
+        meter = [m for m in meters if m["time"] <= now][-1]
+        if tempo.get("ramped"):
+            return None, None
+        start = max(tempo, meter, key=lambda x: x["time"])           # the later of the two: the tempo holds from there on
+        per_bar = int(meter["divisionsPerBar"])
+        beats = (start["bbt"]["beat"] - 1 + start["bbt"].get("ticks", 0) / 1920
+                 + (now - start["time"]) * tempo["quarterBpm"] / 60 * meter["noteValue"] / 4)
+        return int(start["bbt"]["bar"] + beats // per_bar), int(beats % per_bar) + 1
+    except (IndexError, KeyError, TypeError, ValueError, ZeroDivisionError):
+        return None, None
+
+
+class Desktop:
+    """The session open in the app's engine, in the words of the link. `engine` is a daw.Engine (default: the app's)."""
+
+    def __init__(self, engine=None):
+        self._given, self.loudness = engine, Loudness()
+        self._lock = threading.RLock()
+        self._state, self._until = None, 0.0
+        self._rev, self._name = 0, (None, "Session")
+
+    @property
+    def engine(self):
+        if self._given is not None:
+            return self._given
+        from hypnomix.app import daw as DW
+        return DW.ENGINE
+
+    def hello(self):
+        import hypnomix
+        from hypnomix.app import daw as DW
+        name = "".join(c for c in platform.node().split(".")[0] if c.isprintable())[:64]
+        return {"product": "HypnoDAW" if DW.STATE["daw"] else "HypnoMix", "version": hypnomix.__version__,
+                "link_version": LINK_VERSION, "name": name or "This computer"}
+
+    # ------------------------------------------------ asking the engine
+    def _ask(self, calls, deadline):
+        """[(tool, arguments)] -> their replies in order: a dict, or None for one the engine refused. Busy when it did
+        not answer them all. It goes through Engine.rpc, so a change marks the session unsaved like one made on the page."""
+        batch = [{"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+                 for i, (tool, arguments) in enumerate(calls)]
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise Busy()
+        code, raw = self.engine.rpc(batch, left)
+        try:
+            replies = {r.get("id"): r for r in _list(json.loads(raw or b"null"))}
+        except ValueError:
+            raise Busy() from None
+        if code != 200 or len(replies) < len(calls):
+            raise Busy()
+        out = []
+        for i in range(len(calls)):
+            result = _dict(replies.get(i, {}).get("result"))
+            data = result.get("structuredContent")
+            out.append(data if isinstance(data, dict) and not result.get("isError") else None)
+        return out
+
+    def _until_true(self, call, done, deadline):
+        """Read `call` again until done(reply), for half a second at most."""
+        end = min(deadline, time.monotonic() + SETTLE_SECONDS)
+        while time.monotonic() < end:
+            if done(_dict(self._ask([call], deadline)[0])):
+                return
+            time.sleep(0.02)
+
+    def _levels(self, deadline):
+        """(the master's id, its loudness or None, {route id: peak in dB}): from the stream, else from meters_get."""
+        frame = self.loudness.latest(self.engine)
+        if frame is None:
+            polled = _dict(self._ask([("meters_get", {})], deadline)[0])
+            peaks = {str(r.get("id")): self._level(r, "peakDb") for r in _list(polled.get("routes"))}
+            return _dict(polled.get("master")).get("id"), None, peaks
+        peaks = {str(r.get("id")): self._level({"p": self._loudest(r)}, "p") for r in _list(frame.get("routes"))}
+        master = _dict(frame.get("master"))
+        return master.get("id"), master, peaks
+
+    @staticmethod
+    def _level(route, key):
+        """A meter that is there and says null is silent (the engine cannot write minus infinity)."""
+        if key not in route:
+            return None
+        level = _number(route[key])
+        return SILENT_DB if level is None else max(SILENT_DB, level)
+
+    @staticmethod
+    def _loudest(route):
+        return max((p for p in map(_number, route.get("peakDb") or []) if p is not None), default=None)
+
+    def _tracks(self, listed, master):
+        """The tracks and buses a device is shown: not the master."""
+        rows = _list(_dict(listed).get("tracks"))
+        if master is None:                                          # an engine without meters: the bus the session came with
+            master = next((t.get("id") for t in rows if t.get("type") == "bus" and t.get("name") == "Master"), None)
+        return [t for t in rows if isinstance(t.get("id"), str) and t["id"] != master and not t.get("hidden")]
+
+    # ------------------------------------------------ the state
+    def state(self):
+        """What is true now. Two devices, or one that asks very often, share an answer for as long as it is worth:
+        0.1 s, more when the session is so large that reading it takes a while."""
+        with self._lock:
+            began = time.monotonic()
+            if self._state is None or began >= self._until:
+                self._state = self._read(began + ENGINE_SECONDS)
+                done = time.monotonic()
+                self._until = done + max(0.1, min(1.0, 4 * (done - began)))
+            return dict(self._state, rev=self._rev)
+
+    def _read(self, deadline):
+        engine = self.engine
+        if not engine.connected():
+            return {"rev": 0, "session": None, "transport": None, "meters": None, "tracks": []}
+        url = engine.url()
+        try:
+            info, listed, tempo = self._ask([("session_get_info", {}), ("tracks_list", {"includeHidden": False}),
+                                             ("tempo_get_map", {})], deadline)
+            if info is None:
+                raise Busy()
+            master, loud, peaks = self._levels(deadline)
+            rows = self._tracks(listed, master)
+            details = self._ask([("track_get_info", {"id": t["id"]}) for t in rows], deadline) if rows else []
+        except Busy:                                                # a session is open and nothing more is known
+            name = self._name[1] if self._name[0] == url else "Session"
+            return {"rev": 0, "session": {"name": name, "sample_rate": None, "dirty": None},
+                    "transport": {"rolling": None, "bpm": None, "bar": None, "beat": None}, "meters": None, "tracks": []}
+        self._name = (url, str(info.get("sessionName") or "Session"))
+        at = _dict(info.get("transport"))
+        rate = _number(info.get("sampleRate"))
+        bar, beat = bar_and_beat(_dict(tempo), _number(at.get("sample")), rate)
+        rolling = at.get("rolling")
+        return {
+            "rev": 0,
+            "session": {"name": self._name[1], "sample_rate": rate,
+                        "dirty": bool(engine.unsaved()) if engine.mode == "engine" else None},
+            "transport": {"rolling": rolling if isinstance(rolling, bool) else None, "bpm": _number(at.get("bpm")),
+                          "bar": bar, "beat": beat},
+            "meters": self._meters(loud),
+            "tracks": [self._track(t, _dict(d), peaks) for t, d in zip(rows, details)],
+        }
+
+    @staticmethod
+    def _meters(master):
+        if master is None:
+            return None
+        crest = [p - r for p, r in zip(map(_number, master.get("peakDb") or []), map(_number, master.get("rmsDb") or []))
+                 if p is not None and r is not None]
+        return {"integrated_lufs": _number(master.get("integratedLufs")), "short_term_lufs": _number(master.get("shortTermLufs")),
+                "true_peak_dbtp": _number(master.get("truePeakDb")), "crest_db": round(max(crest), 2) if crest else None}
+
+    @staticmethod
+    def _track(listed, detail, peaks):
+        gain, pan = _number(_dict(detail.get("fader")).get("db")), _number(_dict(detail.get("pan")).get("position"))
+        flag = lambda key: detail[key] if isinstance(detail.get(key), bool) else None
+        return {"id": listed["id"], "name": str(listed.get("name") or ""),
+                "gain_db": None if gain is None else max(SILENT_DB, gain),
+                "pan": None if pan is None else round(1 - 2 * pan, 4) + 0.0,          # the engine: 0 right, 1 left
+                "mute": flag("mute"), "solo": flag("solo"), "peak_db": peaks.get(listed["id"])}
+
+    # ------------------------------------------------ the two changes
+    def _change(self, work):
+        """Run one change alone and answer with the state it left."""
+        deadline = time.monotonic() + ENGINE_SECONDS                 # waiting for the lock counts
+        with self._lock:
+            if not self.engine.connected():
+                raise Refused(409, "No session is open.")
+            try:
+                changed = work(deadline)
+            except Busy:
+                self._state = None                                  # it may or may not have happened
+                raise Refused(409, "The desktop is busy. Try again in a moment.") from None
+            if changed:
+                self._rev += 1
+            self._state = None
+            return self.state()
+
+    def transport(self, body):
+        if set(body) - {"action"}:
+            raise Refused(400, "Unknown field in the request.")
+        action = body.get("action")
+        if not isinstance(action, str) or action not in ("play", "stop", "return"):
+            raise Refused(400, "The action must be play, stop or return.")
+
+        def work(deadline):
+            read = ("transport_get_state", {})
+            before = _dict(self._ask([read], deadline)[0])
+            if action != "return" and before.get("rolling") is (action == "play"):
+                return False
+            tool = {"play": "transport_play", "stop": "transport_stop", "return": "transport_goto_start"}[action]
+            if self._ask([(tool, {})], deadline)[0] is None:
+                raise Refused(409, "The desktop cannot do that right now. It may be exporting.")
+            was = _number(before.get("sample")) or 0
+
+            def done(now):
+                if action != "return":
+                    return now.get("rolling") is (action == "play")
+                at = _number(now.get("sample"))                     # it stops for a moment on the way there
+                there = now.get("rolling") is before.get("rolling") and now.get("state") != "locating"
+                return there and at is not None and (at < was or at == 0)
+            self._until_true(read, done, deadline)
+            return True
+        return self._change(work)
+
+    def track(self, body):
+        wanted = {k: v for k, v in body.items() if k != "id"}
+        if not isinstance(body.get("id"), str):
+            raise Refused(400, "The track id must be a string.")
+        if set(wanted) - {"gain_db", "pan", "mute", "solo"}:
+            raise Refused(400, "Unknown field in the request.")
+        if not wanted:
+            raise Refused(400, "Nothing to change.")
+        for key, low, high in (("gain_db", SILENT_DB, 6.0), ("pan", -1.0, 1.0)):
+            if key in wanted:
+                value = _number(wanted[key])
+                if value is None:
+                    raise Refused(400, f"{key} must be a number.")
+                if not low <= value <= high:
+                    raise Refused(400, f"{key} must be between {low:g} and {high:g}.")
+                wanted[key] = value
+        for key in ("mute", "solo"):
+            if key in wanted and not isinstance(wanted[key], bool):
+                raise Refused(400, f"{key} must be true or false.")
+
+        def work(deadline):
+            master, _, _ = self._levels(deadline)
+            row = next((t for t in self._tracks(self._ask([("tracks_list", {"includeHidden": False})], deadline)[0], master)
+                        if t["id"] == body["id"]), None)
+            if row is None:
+                raise Refused(404, "No track with that id.")
+            read = ("track_get_info", {"id": row["id"]})
+            now = self._track(row, _dict(self._ask([read], deadline)[0]), {})
+            if "pan" in wanted and now["pan"] is None:
+                raise Refused(400, "This track has no pan.")
+            new = {k: v for k, v in wanted.items() if now[k] != v}
+            calls = {
+                "gain_db": lambda v: ("track_set_fader_db", {"db": ENGINE_SILENT_DB if v <= SILENT_DB else v}),
+                "pan": lambda v: ("track_set_pan", {"position": (1 - v) / 2}),
+                "mute": lambda v: ("track_set_mute", {"value": v}),
+                "solo": lambda v: ("track_set_solo", {"value": v}),
+            }
+            if not new:
+                return False
+            made = [calls[k](v) for k, v in new.items()]
+            replies = self._ask([(tool, dict(a, id=row["id"])) for tool, a in made], deadline)
+            if None in replies:
+                self._state = None
+                raise Refused(409, "The desktop did not accept that change.")
+            flags = {k: v for k, v in new.items() if k in ("mute", "solo")}
+            if flags:
+                self._until_true(read, lambda d: all(d.get(k) is v for k, v in flags.items()), deadline)
+            return True
+        return self._change(work)
+
+
+# ---------------------------------------------------------------- the second server
+def _no_constant(name):
+    raise ValueError(name)
+
+
+def _no_repeats(pairs):
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a repeated key")
+    return out
+
+
+class LinkServer(LocalServer):
+    """Listens on one address and answers the link's routes only. close() ends open connections too."""
+    daemon_threads = True
+
+    def __init__(self, address, pairing, desktop, watchdog):
+        self.pairing, self.desktop, self.watchdog = pairing, desktop, watchdog
+        self._room = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self._live, self._live_lock, self._closed = set(), threading.Lock(), False
+        super().__init__(address, Handler)
+        threading.Thread(target=self.serve_forever, args=(0.1,), name="studio-link", daemon=True).start()
+
+    def verify_request(self, request, client_address):
+        return shareable(client_address[0]) or client_address[0].startswith("127.")
+
+    def process_request(self, request, client_address):
+        if not self._room.acquire(blocking=False):
+            return self.shutdown_request(request)
+        with self._live_lock:
+            self._live.add(request)
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with self._live_lock:
+                self._live.discard(request)
+            self._room.release()
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], OSError):               # someone hanging up is not news
+            traceback.print_exc()
+
+    @property
+    def closed(self):
+        return self._closed
+
+    def close(self):
+        self._closed = True
+        self.shutdown()
+        self.server_close()
+        with self._live_lock:
+            live = list(self._live)
+        for connection in live:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version, sys_version = "HypnoMix", ""
+    timeout = IDLE_SECONDS
+    disable_nagle_algorithm = True
+
+    def log_message(self, *a):
+        pass
+
+    def handle_one_request(self):
+        clock = None
+        self._read_all = False
+        try:
+            if not self.rfile.peek(1):
+                self.close_connection = True
+                return
+            clock = self.server.watchdog.arm(READ_SECONDS, self._give_up)
+            super().handle_one_request()
+        except (OSError, ValueError):
+            self.close_connection = True
+        finally:
+            self.server.watchdog.disarm(clock)
+
+    def _give_up(self):
+        if not self._read_all:                                      # the clock is for the request, not for the answer
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def send_error(self, code, message=None, explain=None):
+        """The library's own refusals (a bad request line, a method it has never heard of), as the link words them."""
+        self.close_connection = True
+        if code == 501:
+            code, message = 405, "Method not allowed"
+        self._send(code, {"error": (message or "Bad request").rstrip(".") + "."})
+
+    def _send(self, status, payload, headers=None):
+        data = json.dumps(payload, allow_nan=False).encode()
+        self.send_response(status)
+        for k, v in {"Content-Type": "application/json; charset=utf-8", "Content-Length": str(len(data)),
+                     "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", **(headers or {})}.items():
+            self.send_header(k, v)
+        if not self._read_all:                                      # what was not read would be taken for the next request
+            self.close_connection = True
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def _from_an_app(self):
+        """Not a browser, and asking for this computer by an address or a local name."""
+        if self.headers.get("Origin") is not None or self.headers.get("Sec-Fetch-Site") is not None:
+            return False
+        host = (self.headers.get("Host") or "").lower().rsplit(":", 1)[0]
+        return host == self.server.server_address[0] or bool(
+            re.fullmatch(r"[a-z0-9-]*[a-z-][a-z0-9-]*|(?:[a-z0-9-]+\.)+(?:local|ts\.net)", host))
+
+    def _body(self, optional=False):
+        lengths = self.headers.get_all("Content-Length") or []
+        if self.headers.get("Transfer-Encoding") is not None or len(lengths) > 1 or not (lengths or optional):
+            raise Refused(400, "Send the body with one Content-Length.")
+        size = lengths[0].strip() if lengths else "0"
+        if not re.fullmatch(r"[0-9]{1,18}", size):
+            raise Refused(400, "Content-Length is not valid.")
+        if int(size) > MAX_BODY:
+            raise Refused(413, "The request is too large.")
+        data = self.rfile.read(int(size))
+        if len(data) < int(size):
+            raise Refused(400, "The request ended early.")
+        self._read_all = True
+        return data
+
+    def _json(self):
+        data = self._body()
+        try:
+            value = json.loads(data.decode("utf-8"), parse_constant=_no_constant, object_pairs_hook=_no_repeats)
+        except (ValueError, RecursionError):
+            raise Refused(400, "The body is not valid JSON.") from None
+        if not isinstance(value, dict):
+            raise Refused(400, "The body must be a JSON object.")
+        return value
+
+    def _device(self):
+        kind, _, token = (self.headers.get("Authorization") or "").partition(" ")
+        device = self.server.pairing.device_of(token) if kind == "Bearer" and token else None
+        if device is None:
+            raise Refused(401, "A valid token is required.", {"WWW-Authenticate": "Bearer"})
+        return device
+
+    def _pair(self):
+        body = self._json()
+        code, device = body.get("code"), body.get("device")
+        if set(body) - {"code", "device"}:
+            raise Refused(400, "Unknown field in the request.")
+        if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
+            raise Refused(400, "The code must be 6 digits.")
+        if not isinstance(device, str) or not 1 <= len(device) <= 64:
+            raise Refused(400, "The device name must be 1 to 64 characters.")
+        return {"token": self.server.pairing.pair(code, device)}
+
+    def _unpair(self, device):
+        self._body(optional=True)
+        try:
+            self.server.pairing.forget(device)
+        except OSError:
+            raise Refused(503, "The desktop could not save that.") from None
+        return {"unpaired": True}
+
+    def _answer(self):
+        if self.server.closed or not self._from_an_app():
+            raise Refused(403, "This is not allowed from here.")
+        path = self.path.split("?", 1)[0]
+        route = path[len(BASE):] if path.startswith(BASE) else ""
+        methods = {"hello": "GET", "pair": "POST", "state": "GET", "transport": "POST", "track": "POST", "unpair": "POST"}
+        if route not in methods:
+            raise Refused(404, "No such route.")
+        device = None if route in ("hello", "pair") else self._device()   # before a byte of the body is read
+        if self.command != methods[route]:
+            raise Refused(405, "Method not allowed.", {"Allow": methods[route]})
+        if methods[route] == "GET":
+            self._read_all = not (self.headers.get("Content-Length") or self.headers.get("Transfer-Encoding"))
+        desktop = self.server.desktop
+        return {"hello": desktop.hello, "pair": self._pair, "state": desktop.state, "unpair": lambda: self._unpair(device),
+                "transport": lambda: desktop.transport(self._json()), "track": lambda: desktop.track(self._json())}[route]()
+
+    def _dispatch(self):
+        try:
+            answer = 200, self._answer(), None
+        except Refused as r:
+            answer = r.status, {"error": r.message}, r.headers
+        except OSError:
+            raise
+        except Exception:
+            traceback.print_exc()
+            answer = 500, {"error": "Something went wrong on the desktop."}, None
+        self._send(*answer)
+        if not self._read_all:
+            self._linger()
+
+    def _linger(self):
+        """Closing on unread bytes can reset the connection before the refusal is read: take a little of what is left."""
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(0.2)
+            for _ in range(16):
+                if not self.connection.recv(65536):
+                    break
+        except OSError:
+            pass
+
+    do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _dispatch
+
+
+# ---------------------------------------------------------------- the switch
+class StudioLink:
+    """Turns the second server on and off, and follows this computer's addresses while it is on."""
+
+    def __init__(self, port, watchdog, path=None, engine=None, addresses=own_addresses):
+        name = "studio-link.json" if int(port) == AC.DEFAULT_PORT else f"studio-link-{int(port)}.json"
+        self.port, self.addresses, self._watchdog = port, addresses, watchdog
+        self.pairing = Pairing(path or AC._home_dir() / name)
+        self.desktop = Desktop(engine)
+        self._lock = threading.RLock()
+        self._servers, self._problem = {}, ""
+        self._stop = None                                           # the watcher's Event while it is on
+
+    @property
+    def running(self):
+        with self._lock:
+            return self._stop is not None
+
+    def start(self):
+        with self._lock:
+            if self._stop is None:
+                self._stop = threading.Event()
+                self._listen()
+                threading.Thread(target=self._watch, args=(self._stop,), name="studio-link-watch", daemon=True).start()
+
+    def stop(self):
+        with self._lock:
+            if self._stop is not None:
+                self._stop.set()
+                self._stop = None
+            servers, self._servers, self._problem = list(self._servers.values()), {}, ""
+            self.pairing.drop_code()
+            self.desktop.loudness.stop()
+            self.desktop = Desktop(self.desktop._given)
+        for s in servers:
+            s.close()
+
+    def _watch(self, stop):
+        while not stop.wait(WATCH_SECONDS):
+            with self._lock:
+                if stop is not self._stop:
+                    return
+                self._listen()
+
+    def _listen(self):
+        """Listen on every address this computer has now, and on none it no longer has."""
+        now = list(self.addresses())
+        for gone in set(self._servers) - set(now):
+            self._servers.pop(gone).close()
+        self._problem = "" if now else "This computer is not on a local network or Tailscale right now."
+        for address in now:
+            if address not in self._servers:
+                try:
+                    self._servers[address] = LinkServer((address, self.port), self.pairing, self.desktop, self._watchdog)
+                except OSError as e:
+                    self._problem = f"Could not listen on {address}:{self.port} ({e.strerror or e})."
+
+    def set_on(self, on):
+        """The saved switch. OSError when it cannot be saved: then nothing changes."""
+        self.pairing.set_on(on)
+        self.start() if on else self.stop()
+
+    def status(self):
+        with self._lock:
+            code = self.pairing.code()
+            return {"on": self.running, "addresses": [f"{a}:{s.server_port}" for a, s in self._servers.items()],
+                    "problem": self._problem, "code": code[0] if code else None,
+                    "code_seconds": math.ceil(code[1]) if code else 0, "devices": self.pairing.devices()}
+
+
+_LINKS, _LINKS_LOCK = {}, threading.Lock()
+
+
+def link(port, watchdog):
+    """The app's one StudioLink for the port it runs on."""
+    with _LINKS_LOCK:
+        if port not in _LINKS:
+            _LINKS[port] = StudioLink(port, watchdog)
+        return _LINKS[port]
+
+
+def handle_post(studio, path, body):
+    """The page's buttons, on the app's own this-computer-only server -> (status, answer), or None when not one of them."""
+    try:
+        if path == "/api/studio-link":
+            if set(body) != {"on"} or not isinstance(body["on"], bool):
+                return 400, {"error": "say whether Studio Link should be on: true or false"}
+            studio.set_on(body["on"])
+        elif path == "/api/studio-link/code":
+            if not studio.running:
+                return 409, {"error": "turn Studio Link on first"}
+            studio.pairing.new_code()
+        elif path == "/api/studio-link/forget":
+            if not isinstance(body.get("id"), str):
+                return 400, {"error": "say which device to forget"}
+            if not studio.pairing.forget(body["id"]):
+                return 404, {"error": "that device is not paired"}
+        else:
+            return None
+    except OSError as e:
+        return 500, {"error": f"could not save that ({e.strerror or e}); nothing was changed"}
+    return 200, studio.status()
+
+
+PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>HypnoMix: Studio Link</title>
+<style>
+:root{color-scheme:light dark;--bg:#0f1217;--card:#161a22;--ink:#f2f5fa;--soft:#9ca7b8;--line:#374357;--go:#f5a623;--on-go:#140d02;--bad:#ff9a8a}
+@media (prefers-color-scheme:light){:root{--bg:#f7f4ee;--card:#fff;--ink:#1a1816;--soft:#4a433c;--line:#c6bcad;--go:#2563eb;--on-go:#fff;--bad:#b53524}}
+body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;max-width:560px;margin:8vh auto;padding:0 20px;
+color:var(--ink);background:var(--bg)}
+main{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px}
+h1{font-size:1.35rem;margin:0 0 6px}h2{font-size:1rem;margin:24px 0 6px}p{margin:0 0 12px;color:var(--soft)}a{color:var(--go)}
+button{padding:10px 16px;border:1px solid var(--line);border-radius:7px;background:none;color:var(--ink);font:inherit;cursor:pointer;flex:none}
+button.go{background:var(--go);border-color:var(--go);color:var(--on-go);font-weight:650}
+button:focus-visible,a:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+#code{font:600 2.2rem/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.18em;color:var(--ink);margin:0}
+ul{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;
+border-top:1px solid var(--line);overflow-wrap:anywhere}#error{color:var(--bad)}[hidden]{display:none!important}
+</style></head><body><main>
+<h1>Studio Link</h1>
+<p>Use the HypnoMix app on your phone or tablet to play, stop and mix the session that is open here.</p>
+<p>On ordinary Wi-Fi this connection is not encrypted, so someone on the same network could read it and control the session too.
+Use it on a network you trust, or with Tailscale, which encrypts it.</p>
+<p id="state" role="status"></p><p id="error" role="alert"></p>
+<button id="switch" class="go" type="button" hidden></button>
+<section id="more" hidden>
+<h2>Address</h2><p id="addresses"></p>
+<h2>Pair a device</h2><p id="code" role="status" hidden></p><p id="left"></p>
+<button id="newcode" type="button">Show a pairing code</button></section>
+<section id="paired" hidden><h2>Paired devices</h2><ul id="devices"></ul></section>
+<p style="margin-top:24px"><a href="/">Back to HypnoMix</a></p>
+</main><script>
+const TOKEN = '__TOKEN__', $ = (id) => document.getElementById(id);
+let on = false, shown = '';
+function text(id, s) { if ($(id).textContent !== s) $(id).textContent = s; }
+function show(s) {
+  on = s.on;
+  text('state', on ? 'Studio Link is on.' : 'Studio Link is off. Only this computer can reach HypnoMix.');
+  text('switch', on ? 'Turn off' : 'Turn on');
+  $('switch').hidden = false; $('switch').classList.toggle('go', !on);
+  $('more').hidden = !on;
+  text('addresses', [s.addresses.join('  or  '), s.problem].filter(Boolean).join(' '));
+  $('code').hidden = !s.code; text('code', s.code || '');
+  text('left', s.code ? 'Type this in the app. It works once, for ' + Math.ceil(s.code_seconds / 60) + ' more min.' : 'A code pairs one device and is only needed once.');
+  text('newcode', s.code ? 'Show a new code' : 'Show a pairing code');
+  $('paired').hidden = !s.devices.length;
+  const key = JSON.stringify(s.devices);
+  if (key === shown) return;
+  shown = key;
+  $('devices').replaceChildren(...s.devices.map((d) => {
+    const li = document.createElement('li'), name = document.createElement('span'), b = document.createElement('button');
+    name.textContent = d.name + ', paired ' + new Date(d.paired * 1000).toLocaleDateString();
+    b.type = 'button'; b.textContent = 'Forget'; b.setAttribute('aria-label', 'Forget ' + d.name);
+    b.addEventListener('click', () => call('/api/studio-link/forget', { id: d.id }));
+    li.append(name, b); return li;
+  }));
+}
+async function call(url, body) {
+  try {
+    const r = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': TOKEN }, body: JSON.stringify(body) }
+      : { cache: 'no-store', headers: { 'X-Hypnomix': TOKEN } });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    if (body) text('error', '');
+    show(j);
+  } catch (e) { text('error', e instanceof TypeError ? 'HypnoMix is not answering. Is it still open?' : 'That did not work: ' + e.message); }
+}
+$('switch').addEventListener('click', () => call('/api/studio-link', { on: !on }));
+$('newcode').addEventListener('click', () => call('/api/studio-link/code', {}));
+call('/api/studio-link');
+setInterval(() => { if (!document.hidden) call('/api/studio-link'); }, 2000);
+</script></body></html>"""

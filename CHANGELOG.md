@@ -3,6 +3,14 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Studio Link (off by default):** let the HypnoMix app on your phone or tablet play, stop and mix the session that is
+  open on this computer. Turn it on in Preferences → Studio Link (or for one run with `hypnomix app --studio-link`), show a
+  pairing code there and type it in the app. The app itself still listens on this computer only: Studio Link is a second,
+  separate server with six routes of its own, on your private network addresses only, and every device needs its own token.
+
 ## [2.2.0] - 2026-12-21
 
 ### Added
