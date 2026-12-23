@@ -922,6 +922,43 @@ eval(src);
         self.assertIn("POST /api/daw/hypnojam/config", data["fetchPaths"])
         self.assertIn("POST /api/daw/hypnojam/setup", data["fetchPaths"])
 
+    def test_ggml_cuda_backend_discovery_and_gguf_weights(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            ggml_bin = td_path / "hypnomix-mrt3d-ggml"
+            ggml_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+            ggml_bin.chmod(0o755)
+            gguf_dir = td_path / "models" / "mrt3"
+            gguf_dir.mkdir(parents=True)
+            (gguf_dir / "magenta-realtime-3-base-Q4_K_M.gguf").write_bytes(b"GGUF")
+
+            # Windows/Linux NVIDIA CUDA >= 8GB enables ggml backend + GGUF weights
+            with mock.patch.dict(os.environ, {
+                "HYPNOMIX_HOME": str(td_path),
+                "HYPNOMIX_MRT3D_BIN": str(ggml_bin),
+                "HYPNOMIX_MRT3_WEIGHTS": "",
+                "HYPNOMIX_MRT3D_URL": "http://127.0.0.1:19991",
+            }, clear=False), mock.patch.object(DHJ, "is_apple_silicon", return_value=False), \
+                 mock.patch.object(DHJ, "has_cuda_gpu", return_value=True), \
+                 mock.patch.object(Path, "home", return_value=td_path):
+                code, st = DHJ.handle_get("/api/daw/hypnojam/status")
+                self.assertEqual(code, 200)
+                self.assertEqual(st["backend"], "ggml")
+                self.assertTrue(st["available"])
+                self.assertEqual(st["weights_dir"], str(gguf_dir))
+
+            # Without Apple Silicon or CUDA GPU, stays cleanly unavailable
+            with mock.patch.dict(os.environ, {
+                "HYPNOMIX_HOME": str(td_path),
+                "HYPNOMIX_MRT3D_BIN": str(ggml_bin),
+                "HYPNOMIX_MRT3D_URL": "http://127.0.0.1:19991",
+            }, clear=False), mock.patch.object(DHJ, "is_apple_silicon", return_value=False), \
+                 mock.patch.object(DHJ, "has_cuda_gpu", return_value=False):
+                code, st = DHJ.handle_get("/api/daw/hypnojam/status")
+                self.assertEqual(code, 200)
+                self.assertEqual(st["backend"], "unsupported")
+                self.assertFalse(st["available"])
+
     def test_owned_files_pass_repo_rules(self):
         from tests.test_repo_rules import home_paths_in, names_in, old_names_left, reader_text
 

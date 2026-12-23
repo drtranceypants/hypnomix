@@ -102,6 +102,44 @@ def is_apple_silicon() -> bool:
     return sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64")
 
 
+def has_cuda_gpu(min_vram_mb: int = 7500) -> bool:
+    """True on Windows/Linux machines with an NVIDIA CUDA GPU meeting the 8 GB VRAM real-time threshold."""
+    if sys.platform == "darwin":
+        return False
+    nvsmi = shutil.which("nvidia-smi")
+    if not nvsmi:
+        return False
+    try:
+        r = subprocess.run(
+            [nvsmi, "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=3, stdin=subprocess.DEVNULL, **tools.no_window_kwargs(),
+        )
+        if r.returncode != 0:
+            return False
+        for line in (r.stdout or "").splitlines():
+            try:
+                if float(line.strip()) >= float(min_vram_mb):
+                    return True
+            except ValueError:
+                continue
+    except Exception:
+        return False
+    return False
+
+
+def preferred_backend() -> str:
+    """Select the local HypnoJam inference backend: 'mlx' (Apple Silicon), 'ggml' (CUDA/mrt.cpp), or 'unsupported'."""
+    override = os.environ.get("HYPNOMIX_MRT3_BACKEND", "").strip().lower()
+    if override in ("mlx", "ggml"):
+        return override
+    if is_apple_silicon():
+        return "mlx"
+    if has_cuda_gpu():
+        return "ggml"
+    return "unsupported"
+
+
 def daemon_port() -> int:
     """Configured loopback port for hypnomix-mrt3d (default 17393)."""
     raw = os.environ.get("HYPNOMIX_MRT3D_PORT", "").strip()
@@ -157,35 +195,43 @@ def _hypnomix_home() -> Path:
 
 
 def find_daemon_binary() -> str | None:
-    """Locate the `hypnomix-mrt3d` binary across env override, app bundle, PATH, and App Support."""
+    """Locate the `hypnomix-mrt3d` or `hypnomix-mrt3d-ggml` binary across env override, app bundle, PATH, and App Support."""
     candidates: list[Path] = []
 
     env_bin = os.environ.get("HYPNOMIX_MRT3D_BIN", "").strip()
     if env_bin:
         candidates.append(_env_path(env_bin))
 
+    is_win = sys.platform == "win32"
+    bin_names = (
+        ("hypnomix-mrt3d-ggml.exe", "hypnomix-mrt3d.exe")
+        if is_win else
+        ("hypnomix-mrt3d", "hypnomix-mrt3d-ggml")
+    )
+
     try:
         exe_parent = Path(sys.executable).resolve().parent
-        candidates.append(exe_parent / "hypnomix-mrt3d")
-        candidates.append(exe_parent / "bin" / "hypnomix-mrt3d")
-        candidates.append(exe_parent.parent / "Resources" / "bin" / "hypnomix-mrt3d")
+        for bn in bin_names:
+            candidates.append(exe_parent / bn)
+            candidates.append(exe_parent / "bin" / bn)
+            candidates.append(exe_parent.parent / "Resources" / "bin" / bn)
     except OSError:
         pass
 
     try:
-        repo_bin = Path(__file__).resolve().parents[2] / "bin" / "hypnomix-mrt3d"
-        candidates.append(repo_bin)
+        for bn in bin_names:
+            candidates.append(Path(__file__).resolve().parents[2] / "bin" / bn)
     except (IndexError, OSError):
         pass
 
-    which_bin = shutil.which("hypnomix-mrt3d")
-    if which_bin:
-        candidates.append(Path(which_bin))
+    for bn in bin_names:
+        which_bin = shutil.which(bn)
+        if which_bin:
+            candidates.append(Path(which_bin))
 
-    candidates.append(
-        Path.home() / "Library" / "Application Support" / "HypnoMix" / "bin" / "hypnomix-mrt3d"
-    )
-    candidates.append(_hypnomix_home() / "bin" / "hypnomix-mrt3d")
+    for bn in bin_names:
+        candidates.append(Path.home() / "Library" / "Application Support" / "HypnoMix" / "bin" / bn)
+        candidates.append(_hypnomix_home() / "bin" / bn)
 
     for cand in candidates:
         try:
@@ -197,7 +243,7 @@ def find_daemon_binary() -> str | None:
 
 
 def _weights_dir_valid(path: Path) -> bool:
-    """True when `path` is a directory containing Magenta RealTime 3 model files."""
+    """True when `path` is a directory containing Magenta RealTime 3 model files (MLX or GGUF)."""
     try:
         if not path.is_dir():
             return False
@@ -209,7 +255,7 @@ def _weights_dir_valid(path: Path) -> bool:
         if models_sub.is_dir() and any(models_sub.iterdir()):
             return True
         for child in path.iterdir():
-            if child.is_file() and child.suffix.lower() in (".mlxfn", ".tflite", ".safetensors", ".bin"):
+            if child.is_file() and child.suffix.lower() in (".mlxfn", ".gguf", ".tflite", ".safetensors", ".bin"):
                 return True
     except OSError:
         return False
@@ -217,12 +263,13 @@ def _weights_dir_valid(path: Path) -> bool:
 
 
 def find_weights_dir() -> str | None:
-    """Locate the Magenta RealTime 3 weights directory."""
+    """Locate the Magenta RealTime 3 weights directory (MLX or GGUF)."""
     candidates: list[Path] = []
     env_weights = os.environ.get("HYPNOMIX_MRT3_WEIGHTS", "").strip()
     if env_weights:
         candidates.append(_env_path(env_weights))
     candidates.append(Path.home() / "Documents" / "Magenta" / "magenta-rt-v3")
+    candidates.append(_hypnomix_home() / "models" / "mrt3")
 
     for cand in candidates:
         if _weights_dir_valid(cand):
@@ -234,18 +281,30 @@ def _unavailable_details(
     apple_silicon: bool,
     binary: str | None,
     weights_dir: str | None,
+    backend: str | None = None,
 ) -> tuple[str, str]:
-    if not apple_silicon:
+    eff_backend = backend if backend is not None else ("mlx" if apple_silicon else "unsupported")
+    if eff_backend == "unsupported":
         return (
-            "HypnoJam real-time accompaniment requires an Apple Silicon Mac (M1/M2/M3/M4) for local MLX inference.",
+            "HypnoJam real-time accompaniment requires an Apple Silicon Mac (M1/M2/M3/M4) or a Windows/Linux PC with an NVIDIA CUDA GPU (8 GB+ VRAM).",
             "Explore the HypnoJam workflow in Demo mode on this computer, or use Groove Drummer and Studio instruments.",
         )
     if not binary:
+        if eff_backend == "ggml":
+            return (
+                "HypnoJam GGML sidecar binary (hypnomix-mrt3d-ggml) was not found.",
+                "Install hypnomix-mrt3d-ggml and libmrt-runtime into ~/.hypnomix/bin/ or set HYPNOMIX_MRT3D_BIN.",
+            )
         return (
             "HypnoJam sidecar binary (hypnomix-mrt3d) was not found.",
             "Install hypnomix-mrt3d into ~/Library/Application Support/HypnoMix/bin/hypnomix-mrt3d or set HYPNOMIX_MRT3D_BIN.",
         )
     if not weights_dir:
+        if eff_backend == "ggml":
+            return (
+                "Magenta RealTime 3 GGUF weights were not found.",
+                "Place Magenta RealTime 3 GGUF files in ~/.hypnomix/models/mrt3/ or set HYPNOMIX_MRT3_WEIGHTS.",
+            )
         return (
             "Magenta RealTime 3 weights were not found.",
             "Place Magenta RealTime 3 weights in ~/Documents/Magenta/magenta-rt-v3/ or set HYPNOMIX_MRT3_WEIGHTS.",
@@ -529,6 +588,8 @@ def _safe_float_or_none(val: Any) -> float | None:
 def get_status() -> dict[str, Any]:
     """Return structured HypnoJam daemon availability, state, config, and telemetry."""
     apple_silicon = is_apple_silicon()
+    backend = preferred_backend()
+    platform_ok = apple_silicon or (backend == "ggml")
     binary = find_daemon_binary()
     weights_dir = find_weights_dir()
     base_url = daemon_base_url()
@@ -541,11 +602,11 @@ def get_status() -> dict[str, Any]:
 
     remote = _probe_daemon(timeout=0.8)
     running = remote is not None
-    available = bool(running or (apple_silicon and binary and weights_dir))
+    available = bool(running or (platform_ok and binary and weights_dir))
     reason = ""
     setup_hint = ""
     if not available:
-        reason, setup_hint = _unavailable_details(apple_silicon, binary, weights_dir)
+        reason, setup_hint = _unavailable_details(apple_silicon, binary, weights_dir, backend=backend)
 
     busy_ms: float | None = None
     frame_ms: float | None = None
@@ -617,6 +678,7 @@ def get_status() -> dict[str, Any]:
         "starting": starting,
         "managed": bool(managed),
         "state": state,
+        "backend": backend,
         "apple_silicon": apple_silicon,
         "binary": binary,
         "weights_dir": weights_dir,
@@ -719,9 +781,11 @@ def ensure_started(
 
     # 2. Check platform + binary + weights before attempting spawn
     apple_silicon = is_apple_silicon()
+    backend = preferred_backend()
+    platform_ok = apple_silicon or (backend == "ggml")
     binary = find_daemon_binary()
     weights_dir = find_weights_dir()
-    if not (apple_silicon and binary and weights_dir):
+    if not (platform_ok and binary and weights_dir):
         return get_status()
 
     base_url = daemon_base_url()
