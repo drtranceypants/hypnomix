@@ -35,7 +35,56 @@ class Extras(unittest.TestCase):
 
     def test_status_lists_every_extra(self):
         ids = {e["id"] for e in X.status()["extras"]}
-        self.assertEqual(ids, {"stems_native", "reference", "plugins", "ml", "ace_flash", "assistant", "critique"})
+        self.assertEqual(ids, {"stems_native", "hypnojam_ggml", "reference", "plugins", "ml", "ace_flash", "assistant", "critique"})
+
+    def test_hypnojam_ggml_is_hardware_gated_and_installs_on_cuda(self):
+        from hypnomix.app import daw_hypnojam as DHJ
+        with mock.patch.object(DHJ, "has_cuda_gpu", return_value=False):
+            row = next(r for r in X.status()["extras"] if r["id"] == "hypnojam_ggml")
+            self.assertFalse(row["supported"])
+            self.assertIn("NVIDIA CUDA", row["unsupported_reason"])
+            with self.assertRaises(ValueError):
+                X.install("hypnojam_ggml")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            zbuf = io.BytesIO()
+            with zipfile.ZipFile(zbuf, "w") as zf:
+                zf.writestr("darius/mrt-runtime.dll", b"MZ-FAKE-DLL")
+            zip_bytes = zbuf.getvalue()
+            zip_sha = hashlib.sha256(zip_bytes).hexdigest()
+
+            class _FakeResp:
+                def __init__(self, data: bytes):
+                    self._bio = io.BytesIO(data)
+                    self.headers = {"Content-Length": str(len(data))}
+                def read(self, n=-1): return self._bio.read(n)
+                def __enter__(self): return self
+                def __exit__(self, *args): return False
+
+            def fake_urlopen(req, timeout=120):
+                url = req.full_url if hasattr(req, "full_url") else str(req)
+                return _FakeResp(zip_bytes if url.endswith(".zip") else b"GGUF-MRT3")
+
+            fake_assets = {("windows", "x86_64"): (("https://example.test/mrt-cuda.zip", zip_sha),)}
+            with mock.patch.dict("os.environ", {"HYPNOMIX_HOME": str(td_p)}, clear=False), \
+                    mock.patch.object(DHJ, "has_cuda_gpu", return_value=True), \
+                    mock.patch.object(X, "_platform_key", return_value=("windows", "x86_64")), \
+                    mock.patch.object(X, "MRT_CPP_RUNTIME_ASSETS", fake_assets), \
+                    mock.patch.object(X.urllib.request, "urlopen", side_effect=fake_urlopen):
+                X._jobs.pop("hypnojam_ggml", None)
+                X.install("hypnojam_ggml")
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    row = next(r for r in X.status()["extras"] if r["id"] == "hypnojam_ggml")
+                    if not row["running"]:
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(row["ok"], row["log"])
+                self.assertTrue(row["installed"])
+                self.assertTrue((td_p / "bin" / "mrt-runtime.dll").is_file())
+                for fname, _ in X.MRT_CPP_MODELS:
+                    self.assertTrue((td_p / "models" / "mrt3" / fname).is_file())
 
     def test_stems_native_install_verifies_sha256_and_installs_binary_and_models(self):
         with tempfile.TemporaryDirectory() as td:

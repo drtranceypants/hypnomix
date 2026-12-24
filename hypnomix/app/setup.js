@@ -515,6 +515,7 @@ function extras() {
     <b>${_esc(e.title)}</b> <span class="small">· ${_esc(e.size)} · ${_esc(e.license)}</span>
     <p style="margin:4px 0">${_esc(e.what)}${e.commands.length ? ` <span class="small">Commands: ${e.commands.map(c => `<code>${_esc(c)}</code>`).join(', ')}</span>` : ''}</p>
     ${e.installed ? '<div class="msg ok" style="margin:4px 0">Installed.</div>'
+      : e.supported === false ? `<div class="msg" style="margin:4px 0;opacity:0.75">${_esc(e.unsupported_reason || 'Not supported on this computer.')}</div>`
       : `<button class="act" data-extra="${_esc(e.id)}" ${e.running || (!e.no_pip && !X.pip) ? 'disabled' : ''}>${e.running ? 'Installing…' : e.ok === false ? 'Try again' : 'Install'}</button>`}
     ${e.log && (e.running || e.ok === false) ? `<pre style="max-height:160px;overflow:auto">${_esc(String(e.log).split('\n').slice(-14).join('\n'))}</pre>` : ''}
     ${e.ok === false && !e.running ? '<div class="msg bad" style="margin:4px 0">It did not install: the last lines are above. Nothing in the app changed.</div>' : ''}</div>`).join('')}

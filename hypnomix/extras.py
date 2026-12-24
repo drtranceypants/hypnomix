@@ -45,6 +45,30 @@ STEMS_CPP_MODELS = (
     ("mel_band_roformer_kim-0.2B-v1.0-F16.gguf", "https://huggingface.co/thepatch/mel-band-roformer-kim-GGUF/resolve/main/mel_band_roformer_kim-0.2B-v1.0-F16.gguf"),
 )
 
+MRT_CPP_VERSION = "v0.4.0"
+MRT_CPP_RUNTIME_ASSETS = {
+    ("windows", "x86_64"): (
+        (
+            f"https://github.com/betweentwomidnights/mrt.cpp/releases/download/{MRT_CPP_VERSION}/darius-{MRT_CPP_VERSION}-windows-x64-core.zip",
+            "27b77fc2bbb97818e274f8a97029710299aaa07448726c3d91938b5659224e5e",
+        ),
+        (
+            f"https://github.com/betweentwomidnights/mrt.cpp/releases/download/{MRT_CPP_VERSION}/darius-{MRT_CPP_VERSION}-windows-x64-cuda.zip",
+            "66b25574066f101183d194db8171bff6862366b6172902a154b952d1e3bd8dd0",
+        ),
+    ),
+    ("linux", "x86_64"): (
+        (
+            f"https://github.com/betweentwomidnights/mrt.cpp/releases/download/{MRT_CPP_VERSION}/darius-{MRT_CPP_VERSION}-linux-x64-core.zip",
+            "7cb8b32f91b04800dc1f7412246a0fac459a753d13c0261bf237ff707b3c5e88",
+        ),
+    ),
+}
+MRT_CPP_MODELS = (
+    ("magenta-realtime-3-base-Q4_K_M.gguf", "https://huggingface.co/thepatch/Magenta-RealTime-3-GGUF/resolve/main/magenta-realtime-3-base-Q4_K_M.gguf"),
+    ("spectrostream-mrt3-F32.gguf", "https://huggingface.co/thepatch/Magenta-RealTime-3-GGUF/resolve/main/spectrostream-mrt3-F32.gguf"),
+)
+
 EXTRAS = {
     "stems_native": dict(
         title="Fast stem separation (native, zero Python)",
@@ -54,6 +78,16 @@ EXTRAS = {
         commands=["separate"],
         what="Native GPU/CPU stem separation (4-stem, 6-stem, Vocals/Instrumental) — 3x faster and 6x lighter on RAM than PyTorch.",
         no_pip=True,
+    ),
+    "hypnojam_ggml": dict(
+        title="HypnoJam Live Accompaniment (NVIDIA CUDA)",
+        modules=[],
+        license="MIT (mrt.cpp) + CC-BY-4.0 (Google DeepMind MRT3 weights)",
+        size="about 2.1 GB (CUDA runtime + quantized MRT3 GGUF models)",
+        commands=[],
+        what="Real-time Magenta RealTime 3 live accompaniment on Windows/Linux PCs with an NVIDIA CUDA GPU (8 GB+ VRAM).",
+        no_pip=True,
+        requires_cuda=True,
     ),
     "reference": dict(title="Reference matching", modules=["matchering"], license="GPL-3.0 (matchering)",
                       size="about 150 MB", commands=["reference"],
@@ -145,6 +179,19 @@ def requirements(name):
     return out
 
 
+def _extra_support(name):
+    """Return (supported, reason) for hardware-gated extras so unsupported machines never install silent plugins."""
+    if EXTRAS[name].get("requires_cuda"):
+        try:
+            from hypnomix.app import daw_hypnojam as DHJ
+            if DHJ.has_cuda_gpu() and _platform_key() in MRT_CPP_RUNTIME_ASSETS:
+                return True, ""
+        except Exception:
+            pass
+        return False, "Needs a Windows or Linux PC with an NVIDIA CUDA GPU (8 GB+ VRAM)"
+    return True, ""
+
+
 def installed(name):
     if name == "stems_native":
         try:
@@ -153,6 +200,16 @@ def installed(name):
                 ears_separate.find_native_binary() is not None
                 and all(ears_separate.find_native_model(m) is not None for m in ("4stem", "6stem", "vocals"))
             )
+        except Exception:
+            return False
+    if name == "hypnojam_ggml":
+        try:
+            from hypnomix.ears import separate as ears_separate
+            mdir = ears_separate._hypnomix_home() / "models" / "mrt3"
+            bdir = ears_separate._hypnomix_home() / "bin"
+            has_rt = any(bdir.glob("*mrt-runtime*")) if bdir.is_dir() else False
+            has_models = all((mdir / fname).is_file() for fname, _ in MRT_CPP_MODELS)
+            return has_rt and has_models
         except Exception:
             return False
     return all(util.find_spec(m) is not None for m in EXTRAS[name]["modules"])
@@ -226,8 +283,10 @@ def status():
     for k, e in EXTRAS.items():
         with _lock:
             j = dict(_jobs.get(k, {}))
+        supported, unsup_reason = _extra_support(k)
         rows.append(dict(id=k, **{x: e[x] for x in ("title", "license", "size", "commands", "what")},
-                         included=bool(e.get("included")), no_pip=bool(e.get("no_pip")), installed=installed(k),
+                         included=bool(e.get("included")), no_pip=bool(e.get("no_pip")),
+                         supported=supported, unsupported_reason=unsup_reason, installed=installed(k),
                          running=bool(j.get("running")), ok=j.get("ok"), log=j.get("log", "")[-6000:]))
     return dict(extras=rows, bundled=bundled(), pip=can_install(), where=_tilde(base_dir() if bundled() else sys.prefix))   # home-relative: a screenshot of Setup does not show the account name
 
@@ -416,9 +475,73 @@ def _run_stems_native(name):
         job.update(running=False, ok=ok, ended=time.time())
 
 
+def _extract_runtime_libs(zip_path, bin_dir, job):
+    bin_dir = Path(bin_dir)
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    lib_exts = (".dylib", ".dll", ".so")
+    extracted = []
+    with zipfile.ZipFile(str(zip_path), "r") as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            parts = Path(info.filename).parts
+            if any(p in ("..", "") or p.startswith("/") or ":" in p for p in parts):
+                raise ValueError(f"unsafe path in archive: {info.filename}")
+            base = Path(info.filename).name
+            if any(base.endswith(ext) or f"{ext}." in base for ext in lib_exts):
+                target = bin_dir / base
+                with zf.open(info, "r") as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                extracted.append(base)
+    _log(job, f"  installed {len(extracted)} runtime libraries -> {bin_dir}\n")
+
+
+def _run_hypnojam_ggml(name):
+    job = _jobs[name]
+    ok = True
+    try:
+        from hypnomix.ears import separate as ears_separate
+        bin_dir = ears_separate._hypnomix_home() / "bin"
+        models_dir = ears_separate._hypnomix_home() / "models" / "mrt3"
+        models_dir.mkdir(parents=True, exist_ok=True)
+
+        pkey = _platform_key()
+        assets = MRT_CPP_RUNTIME_ASSETS.get(pkey)
+        if not assets:
+            raise RuntimeError(f"no prebuilt mrt.cpp CUDA runtime for {pkey[0]}/{pkey[1]}")
+
+        with tempfile.TemporaryDirectory(prefix="hypnomix-mrt3-dl-") as td:
+            for url, sha in assets:
+                _log(job, f"Downloading {Path(url).name}...\n")
+                zpath = _download_file(url, Path(td) / Path(url).name, job, expected_sha256=sha)
+                _extract_runtime_libs(zpath, bin_dir, job)
+
+        for fname, url in MRT_CPP_MODELS:
+            dest = models_dir / fname
+            if dest.is_file() and dest.stat().st_size > 0:
+                _log(job, f"Model already present: {fname}\n")
+                continue
+            _log(job, f"Downloading {fname}...\n")
+            _download_file(url, dest, job)
+
+        ok = installed(name)
+        if ok:
+            _log(job, "HypnoJam NVIDIA CUDA runtime and MRT3 GGUF models are ready.\n")
+        else:
+            _log(job, "Download finished, but the runtime or one of the MRT3 models could not be verified.\n")
+    except Exception as e:
+        ok = False
+        _log(job, f"\n{e}\n")
+    with _lock:
+        job.update(running=False, ok=ok, ended=time.time())
+
+
 def install(name):
     if name not in EXTRAS or EXTRAS[name].get("included"):
         raise ValueError(f"no extra to install called '{name}'")
+    supported, unsup_reason = _extra_support(name)
+    if not supported:
+        raise ValueError(unsup_reason or f"'{name}' is not supported on this computer")
     is_native = bool(EXTRAS[name].get("no_pip"))
     if not is_native:
         if not can_install() and not bundled():
@@ -437,6 +560,10 @@ def install(name):
     if is_native and name == "stems_native":
         _log(_jobs[name], f"Installing native stem separation (stems.cpp {STEMS_CPP_VERSION})...\n")
         threading.Thread(target=_run_stems_native, args=(name,), daemon=True).start()
+        return status()
+    if is_native and name == "hypnojam_ggml":
+        _log(_jobs[name], f"Installing HypnoJam NVIDIA CUDA runtime (mrt.cpp {MRT_CPP_VERSION})...\n")
+        threading.Thread(target=_run_hypnojam_ggml, args=(name,), daemon=True).start()
         return status()
     try:
         cmds, env = commands(name)
