@@ -11,7 +11,7 @@ A source install (a venv or any other Python) gets them installed into that same
 
 Importing HypnoMix adds the extras folder to sys.path when it exists (hypnomix/__init__.py), so the app, its
 `hypnomix` command and the agents all see them."""
-import hashlib, os, platform, re, shutil, site, subprocess, sys, sysconfig, tempfile, threading, time, urllib.request, zipfile
+import hashlib, os, platform, re, shutil, site, subprocess, sys, sysconfig, tarfile, tempfile, threading, time, urllib.request, zipfile
 from importlib import metadata, util
 from pathlib import Path
 
@@ -69,6 +69,51 @@ MRT_CPP_MODELS = (
     ("spectrostream-mrt3-F32.gguf", "https://huggingface.co/thepatch/Magenta-RealTime-3-GGUF/resolve/main/spectrostream-mrt3-F32.gguf"),
 )
 
+ACEMUSIC_CPP_VERSION = "v0.1.11"
+ACEMUSIC_CPP_BIN_ASSETS = {
+    ("darwin", "arm64"): (
+        (
+            f"https://github.com/betweentwomidnights/acemusic.cpp/releases/download/{ACEMUSIC_CPP_VERSION}/acemusic-macos-arm64.tar.gz",
+            "f5b0059da08c9c9f15a696e50774c6c431b76a3058f058996a59d088a215849b",
+        ),
+    ),
+    ("windows", "x86_64"): (
+        (
+            f"https://github.com/betweentwomidnights/acemusic.cpp/releases/download/{ACEMUSIC_CPP_VERSION}/acemusic-windows-x64.zip",
+            "e97c1cf7da29c5087c180160db8cbaa985d44d1ede095d91bffc1d3bb43e26ae",
+        ),
+    ),
+    ("linux", "x86_64"): (
+        (
+            f"https://github.com/betweentwomidnights/acemusic.cpp/releases/download/{ACEMUSIC_CPP_VERSION}/acemusic-linux-x64.tar.gz",
+            "af334b2069f4d885d162ba00ad3ce4e6aa5f1f645df3c2dfee7d84452980016c",
+        ),
+    ),
+    ("linux", "arm64"): (
+        (
+            f"https://github.com/betweentwomidnights/acemusic.cpp/releases/download/{ACEMUSIC_CPP_VERSION}/acemusic-linux-arm64.tar.gz",
+            "fd7ecb8960e1ef495d8a59503e5aa71b8e2ffbed202b31cf8c4653124ca5c59d",
+        ),
+    ),
+}
+ACEMUSIC_WIN_CUDA_OVERLAY = (
+    f"https://github.com/betweentwomidnights/acemusic.cpp/releases/download/{ACEMUSIC_CPP_VERSION}/acemusic-{ACEMUSIC_CPP_VERSION}-windows-x64-cuda.zip",
+    "643f219dda35629a3bc89234bced7a1af30e192d49c9443f6eda374ac3900ab5",
+)
+ACEMUSIC_MODEL_REVISION = "65bc2dedd29d98cb30d7158778360ad40d2d3f55"
+ACEMUSIC_MODEL_BASE_URL = f"https://huggingface.co/thepatch/ACE-Music-V1-Flash-GGUF/resolve/{ACEMUSIC_MODEL_REVISION}"
+ACEMUSIC_MANIFEST_SHA256 = "e4b839b71cd8f5b78bfc80f80f0e3bf682be0b9809c52ded3c5de2c96c4c1678"
+ACEMUSIC_MODEL_FILES = (
+    "LICENSE",
+    "LICENSE-APACHE-2.0.txt",
+    "NOTICE",
+    "lm-int8.gguf",
+    "lm-int8/tokenizer.json",
+    "dit.gguf",
+    "dit/tokenizer/tokenizer.json",
+    "decoder.gguf",
+)
+
 EXTRAS = {
     "stems_native": dict(
         title="Fast stem separation (native, zero Python)",
@@ -99,11 +144,12 @@ EXTRAS = {
                license="MIT (audio-separator, basic-pitch); brings PyTorch (BSD) and ONNX Runtime (MIT)",
                size="about 1 GB, plus a 320 MB model fetched the first time stem separation runs", commands=["separate", "midi"],
                what="Splits a finished song into stems (vocals, drums, bass, other), and turns a recorded part into MIDI notes."),
-    "ace_flash": dict(title="ACE Music V1 Flash (Optional Generative AI)", modules=["huggingface_hub", "transformers", "torch"],
-                      license="Apache-2.0 (ACE-Music / ACE-Step); brings PyTorch (BSD) and Transformers (Apache-2.0)",
-                      size="about 2 GB runtime, plus ACE-Music-V1-Flash weights fetched on first run",
+    "ace_flash": dict(title="ACE Music V1 Flash (Native Generative AI)", modules=[],
+                      license="MIT (acemusic.cpp) + ACE Music Community License (user-downloaded weights)",
+                      size="about 8.3 GB (native binary + verified GGUF models; zero Python)",
                       commands=[],
-                      what="Optional local open-weight music generator (ACE-Music/ACE-Music-V1-Flash) for ultra-fast full-song & stem generation inside HypnoDAW — 100% local, zero cloud."),
+                      what="Optional 100% local open-weight music generator (acemusic.cpp / ACE-Music-V1-Flash) for full-song & stem generation inside HypnoDAW — zero Python, zero cloud.",
+                      no_pip=True),
     # Anthropic's library needs Python 3.10 or newer (pyproject.toml): on 3.9 the extra is the OpenAI-compatible providers
     "assistant": dict(title="The Assistant tab", modules=["anthropic", "openai"] if sys.version_info >= (3, 10) else ["openai"],
                       license="MIT", size="included",
@@ -121,8 +167,6 @@ SPLIT = {
     "ml": [["audio-separator>=0.30", "audioread", "onnxruntime", "librosa>=0.8.0", "mir-eval>=0.6", "pretty-midi>=0.2.9",
             "resampy>=0.2.2,<0.4.3", "setuptools<81", "scikit-learn", "scipy>=1.4.1", "typing-extensions"],
            ["--no-deps", "basic-pitch>=0.4"]],
-    "ace_flash": [["huggingface_hub>=0.25", "safetensors", "soundfile", "scipy>=1.4.1", "torch", "torchaudio",
-                   "transformers>=4.46", "accelerate"]],
 }
 
 _jobs = {}                      # extra -> dict(running, ok, log, started, ended)
@@ -210,6 +254,12 @@ def installed(name):
             has_rt = any(bdir.glob("*mrt-runtime*")) if bdir.is_dir() else False
             has_models = all((mdir / fname).is_file() for fname, _ in MRT_CPP_MODELS)
             return has_rt and has_models
+        except Exception:
+            return False
+    if name == "ace_flash":
+        try:
+            from hypnomix.app import daw_ai_audio as DAA
+            return DAA.find_acemusic_binary() is not None and DAA.find_acemusic_models_dir() is not None
         except Exception:
             return False
     return all(util.find_spec(m) is not None for m in EXTRAS[name]["modules"])
@@ -536,6 +586,108 @@ def _run_hypnojam_ggml(name):
         job.update(running=False, ok=ok, ended=time.time())
 
 
+def _extract_acemusic_archive(archive_path, dest_dir, job):
+    archive_path = Path(archive_path)
+    dest_dir = Path(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    extracted = []
+    if archive_path.name.endswith(".zip"):
+        with zipfile.ZipFile(str(archive_path), "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                parts = Path(info.filename).parts
+                if any(p in ("..", "") or p.startswith("/") or ":" in p for p in parts):
+                    raise ValueError(f"unsafe path in archive: {info.filename}")
+                base = Path(info.filename).name
+                target = dest_dir / base
+                with zf.open(info, "r") as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                if os.name != "nt" and base.startswith("acemusic"):
+                    target.chmod(0o755)
+                extracted.append(base)
+    elif archive_path.name.endswith(".tar.gz") or archive_path.name.endswith(".tgz"):
+        with tarfile.open(str(archive_path), "r:gz") as tf:
+            for member in tf.getmembers():
+                if not member.isfile():
+                    continue
+                parts = Path(member.name).parts
+                if any(p in ("..", "") or p.startswith("/") or ":" in p for p in parts):
+                    raise ValueError(f"unsafe path in archive: {member.name}")
+                base = Path(member.name).name
+                target = dest_dir / base
+                src = tf.extractfile(member)
+                if src is None:
+                    continue
+                with src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                if os.name != "nt" and (member.mode & 0o111 or base.startswith("acemusic")):
+                    target.chmod(0o755)
+                extracted.append(base)
+    else:
+        raise ValueError(f"unsupported archive format: {archive_path.name}")
+    _log(job, f"  installed {len(extracted)} files -> {dest_dir}\n")
+
+
+def _run_ace_flash(name):
+    job = _jobs[name]
+    ok = True
+    try:
+        from hypnomix.ears import separate as ears_separate
+        from hypnomix.app import daw_hypnojam as DHJ
+        bin_dir = ears_separate._hypnomix_home() / "bin" / "acemusic"
+        models_root = ears_separate._hypnomix_home() / "models" / "ace-music-v1-flash" / "models"
+        models_root.mkdir(parents=True, exist_ok=True)
+
+        pkey = _platform_key()
+        assets = list(ACEMUSIC_CPP_BIN_ASSETS.get(pkey) or ())
+        if not assets:
+            raise RuntimeError(f"no prebuilt acemusic.cpp binary for {pkey[0]}/{pkey[1]}")
+        if pkey == ("windows", "x86_64") and DHJ.has_cuda_gpu():
+            assets.append(ACEMUSIC_WIN_CUDA_OVERLAY)
+
+        with tempfile.TemporaryDirectory(prefix="hypnomix-acemusic-dl-") as td:
+            for url, sha in assets:
+                _log(job, f"Downloading {Path(url).name}...\n")
+                apath = _download_file(url, Path(td) / Path(url).name, job, expected_sha256=sha)
+                _extract_acemusic_archive(apath, bin_dir, job)
+
+            _log(job, "Downloading and verifying ACE Music V1 Flash checksum manifest...\n")
+            manifest_path = _download_file(
+                f"{ACEMUSIC_MODEL_BASE_URL}/SHA256SUMS",
+                Path(td) / "SHA256SUMS",
+                job,
+                expected_sha256=ACEMUSIC_MANIFEST_SHA256,
+            )
+            checksums = {}
+            for line in manifest_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                parts = line.strip().split()
+                if len(parts) >= 2:
+                    checksums[parts[1].lstrip("*")] = parts[0].lower()
+
+            for rel in ACEMUSIC_MODEL_FILES:
+                expected_sha = checksums.get(rel)
+                if not expected_sha:
+                    raise ValueError(f"missing checksum for {rel} in SHA256SUMS manifest")
+                dest = models_root / rel
+                if dest.is_file() and dest.stat().st_size > 0:
+                    _log(job, f"Model file already present: {rel}\n")
+                    continue
+                _log(job, f"Downloading {rel}...\n")
+                _download_file(f"{ACEMUSIC_MODEL_BASE_URL}/{rel}", dest, job, expected_sha256=expected_sha, timeout=300)
+
+        ok = installed(name)
+        if ok:
+            _log(job, "ACE Music V1 Flash (acemusic.cpp) is ready.\n")
+        else:
+            _log(job, "Download finished, but acemusic-generate or model files could not be verified.\n")
+    except Exception as e:
+        ok = False
+        _log(job, f"\n{e}\n")
+    with _lock:
+        job.update(running=False, ok=ok, ended=time.time())
+
+
 def install(name):
     if name not in EXTRAS or EXTRAS[name].get("included"):
         raise ValueError(f"no extra to install called '{name}'")
@@ -564,6 +716,10 @@ def install(name):
     if is_native and name == "hypnojam_ggml":
         _log(_jobs[name], f"Installing HypnoJam NVIDIA CUDA runtime (mrt.cpp {MRT_CPP_VERSION})...\n")
         threading.Thread(target=_run_hypnojam_ggml, args=(name,), daemon=True).start()
+        return status()
+    if is_native and name == "ace_flash":
+        _log(_jobs[name], f"Installing ACE Music V1 Flash (acemusic.cpp {ACEMUSIC_CPP_VERSION})...\n")
+        threading.Thread(target=_run_ace_flash, args=(name,), daemon=True).start()
         return status()
     try:
         cmds, env = commands(name)

@@ -1,5 +1,5 @@
 """The optional extras (hypnomix/extras.py) and the skills the desktop-AI setup copies (hypnomix/app/setup.py)."""
-import hashlib, io, tempfile, time, unittest, zipfile
+import hashlib, io, tarfile, tempfile, time, unittest, wave, zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -85,6 +85,95 @@ class Extras(unittest.TestCase):
                 self.assertTrue((td_p / "bin" / "mrt-runtime.dll").is_file())
                 for fname, _ in X.MRT_CPP_MODELS:
                     self.assertTrue((td_p / "models" / "mrt3" / fname).is_file())
+
+    def test_ace_flash_native_install_verifies_manifest_and_renders_via_daw_ai_audio(self):
+        from hypnomix.app import daw_ai_audio as DAA
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            # Build a fake acemusic-generate script packaged inside a .tar.gz
+            fake_script = (
+                "#!/usr/bin/env python3\n"
+                "import sys, wave\n"
+                "from pathlib import Path\n"
+                "args = sys.argv[1:]\n"
+                "out_dir = Path(args[args.index('--out') + 1])\n"
+                "out_dir.mkdir(parents=True, exist_ok=True)\n"
+                "with wave.open(str(out_dir / 'output.wav'), 'wb') as wf:\n"
+                "    wf.setnchannels(2); wf.setsampwidth(2); wf.setframerate(48000)\n"
+                "    wf.writeframes(b'\\x00\\x10' * 4800)\n"
+            ).encode("utf-8")
+
+            tbuf = io.BytesIO()
+            with tarfile.open(fileobj=tbuf, mode="w:gz") as tf:
+                ti = tarfile.TarInfo("acemusic/bin/acemusic-generate")
+                ti.size = len(fake_script)
+                ti.mode = 0o755
+                tf.addfile(ti, io.BytesIO(fake_script))
+            tar_bytes = tbuf.getvalue()
+            tar_sha = hashlib.sha256(tar_bytes).hexdigest()
+
+            payloads = {rel: f"DATA:{rel}".encode("utf-8") for rel in X.ACEMUSIC_MODEL_FILES}
+            manifest_lines = [f"{hashlib.sha256(b).hexdigest()}  {rel}" for rel, b in payloads.items()]
+            manifest_bytes = ("\r\n".join(manifest_lines) + "\r\n").encode("utf-8")
+            manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+
+            class _FakeResp:
+                def __init__(self, data: bytes):
+                    self._bio = io.BytesIO(data)
+                    self.headers = {"Content-Length": str(len(data))}
+                def read(self, n=-1): return self._bio.read(n)
+                def __enter__(self): return self
+                def __exit__(self, *args): return False
+
+            def fake_urlopen(req, timeout=120):
+                url = req.full_url if hasattr(req, "full_url") else str(req)
+                if url.endswith(".tar.gz"):
+                    return _FakeResp(tar_bytes)
+                if url.endswith("/SHA256SUMS"):
+                    return _FakeResp(manifest_bytes)
+                for rel, data in payloads.items():
+                    if url.endswith("/" + rel):
+                        return _FakeResp(data)
+                raise AssertionError(f"unexpected URL: {url}")
+
+            fake_assets = {("darwin", "arm64"): (("https://example.test/acemusic.tar.gz", tar_sha),)}
+            env = {
+                "HYPNOMIX_HOME": str(td_p),
+                "HYPNOMIX_ACEMUSIC_BIN": "",
+                "HYPNOMIX_ACEMUSIC_MODELS_DIR": "",
+            }
+            with mock.patch.dict("os.environ", env, clear=False), \
+                    mock.patch.object(X, "_platform_key", return_value=("darwin", "arm64")), \
+                    mock.patch.object(X, "ACEMUSIC_CPP_BIN_ASSETS", fake_assets), \
+                    mock.patch.object(X, "ACEMUSIC_MANIFEST_SHA256", manifest_sha), \
+                    mock.patch.object(X, "can_install", return_value=False), \
+                    mock.patch.object(X.urllib.request, "urlopen", side_effect=fake_urlopen):
+                self.assertFalse(X.installed("ace_flash"))
+                X._jobs.pop("ace_flash", None)
+                X.install("ace_flash")
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    row = next(r for r in X.status()["extras"] if r["id"] == "ace_flash")
+                    if not row["running"]:
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(row["ok"], row["log"])
+                self.assertTrue(row["installed"])
+
+                st = DAA.get_local_ai_audio_status()
+                ace_row = next(m for m in st["models"] if m["id"] == "ace_music_v1_flash")
+                self.assertTrue(ace_row["installed"])
+                self.assertEqual(ace_row["backend"], "acemusic.cpp")
+
+                res = DAA.render_local_ai_audio_stem(
+                    {"genre": "dubstep", "target_bpm": 140, "bars": 4},
+                    model_id="ace_music_v1_flash",
+                    out_dir=str(td_p / "out_stem"),
+                )
+                self.assertTrue(res["ok"], res)
+                self.assertEqual(res["render_engine"], "local_ai:ace_music_v1_flash")
+                self.assertTrue(Path(res["stems"][0]["path"]).is_file())
 
     def test_stems_native_install_verifies_sha256_and_installs_binary_and_models(self):
         with tempfile.TemporaryDirectory() as td:

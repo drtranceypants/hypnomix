@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime
 import math
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -44,13 +45,13 @@ LOCAL_AI_MODELS: list[dict[str, Any]] = [
     {
         "id": "ace_music_v1_flash",
         "name": "ACE Music V1 Flash",
-        "license": "Apache-2.0 (ACE-Music)",
-        "pkg": "transformers",
+        "license": "MIT (acemusic.cpp) / ACE Music Community License (weights)",
+        "pkg": "acemusic.cpp",
         "model_dirs": ["ace-music-v1-flash", "ace-flash"],
-        "hf_repo": "ACE-Music/ACE-Music-V1-Flash",
-        "vram_gb": 6,
-        "role": "Ultra-fast local open-weight full-song & stem generative AI (modified Qwen looped transformer + DiT)",
-        "install_cmd": "Setup → Extras → ACE Music V1 Flash (or pip install huggingface_hub torch torchaudio transformers accelerate)",
+        "hf_repo": "thepatch/ACE-Music-V1-Flash-GGUF",
+        "vram_gb": 8,
+        "role": "Native zero-Python local open-weight full-song & stem generative AI (acemusic.cpp GGML)",
+        "install_cmd": "Setup -> Extras -> ACE Music V1 Flash (Native Generative AI)",
     },
     {
         "id": "ace_step_1_5",
@@ -106,6 +107,47 @@ def _python_has_module(py_exe: str, mod: str) -> bool:
         return False
 
 
+def _hypnomix_home() -> Path:
+    raw = os.environ.get("HYPNOMIX_HOME", "").strip()
+    return Path(raw).expanduser() if raw else (Path.home() / ".hypnomix")
+
+
+def find_acemusic_binary() -> Path | None:
+    """Locate the native `acemusic-generate` (acemusic.cpp) driver binary."""
+    env_bin = os.environ.get("HYPNOMIX_ACEMUSIC_BIN", "").strip()
+    if env_bin:
+        p = Path(env_bin).expanduser()
+        return p if p.is_file() else None
+    names = ("acemusic-generate.exe", "acemusic-generate") if sys.platform == "win32" else ("acemusic-generate",)
+    home = _hypnomix_home()
+    for d in (home / "bin" / "acemusic", home / "bin"):
+        for n in names:
+            cand = d / n
+            if cand.is_file():
+                return cand
+    found = shutil.which("acemusic-generate")
+    return Path(found) if found else None
+
+
+def find_acemusic_models_dir() -> Path | None:
+    """Locate the directory containing `lm-int8.gguf`, `dit.gguf`, and `decoder.gguf`."""
+    required = ("lm-int8.gguf", "dit.gguf", "decoder.gguf")
+    candidates: list[Path] = []
+    env_dir = os.environ.get("HYPNOMIX_ACEMUSIC_MODELS_DIR", "").strip()
+    if env_dir:
+        p = Path(env_dir).expanduser()
+        candidates.extend((p, p / "models"))
+    base = _hypnomix_home() / "models" / "ace-music-v1-flash"
+    candidates.extend((base / "models", base))
+    for d in candidates:
+        try:
+            if d.is_dir() and all((d / f).is_file() for f in required):
+                return d
+        except OSError:
+            continue
+    return None
+
+
 def get_local_ai_audio_status() -> dict[str, Any]:
     """Inspect installed local AI audio packages & model weights on this machine."""
     models_out: list[dict[str, Any]] = []
@@ -121,6 +163,26 @@ def get_local_ai_audio_status() -> dict[str, Any]:
         return probed[key]
 
     for spec in LOCAL_AI_MODELS:
+        if spec["id"] == "ace_music_v1_flash":
+            native_bin = find_acemusic_binary()
+            native_models = find_acemusic_models_dir()
+            ready = bool(native_bin and native_models)
+            if ready:
+                any_ready = True
+            models_out.append({
+                "id": spec["id"],
+                "name": spec["name"],
+                "license": spec["license"],
+                "role": spec["role"],
+                "vram_gb": spec["vram_gb"],
+                "installed": ready,
+                "backend": "acemusic.cpp" if ready else "none",
+                "binary": str(native_bin) if native_bin else None,
+                "python": None,
+                "weights_dir": str(native_models) if native_models else None,
+                "install_cmd": spec["install_cmd"],
+            })
+            continue
         found_py = None
         for py in dict.fromkeys(_ML_PYTHONS):
             if _has(py, spec["pkg"]):
@@ -253,9 +315,9 @@ def render_local_ai_audio_stem(
             "models": status["models"],
         }
 
-    # Execute local MusicGen-Melody via HuggingFace transformers if selected
-    py_exe = str(chosen["python"])
-    if chosen["id"] != "musicgen_melody":
+    # Execute native acemusic.cpp or local MusicGen-Melody if selected
+    py_exe = str(chosen.get("python") or "")
+    if chosen["id"] not in ("musicgen_melody", "ace_music_v1_flash"):
         # Nothing is generated for this model yet, so no output folder is made.
         return {
             "ok": False,
@@ -297,7 +359,61 @@ def render_local_ai_audio_stem(
     bars = max(4, min(32, int(_first_number(remix.get("bars"), bp.get("bars"), default=16))))
     dur_sec = min(30.0, float(bars * 4) * 60.0 / bpm)
 
-    if chosen["id"] == "musicgen_melody":
+    if chosen["id"] == "ace_music_v1_flash":
+        ace_bin = str(chosen.get("binary") or "")
+        ace_models = Path(str(chosen.get("weights_dir") or ""))
+        run_cwd = ace_models.parent if ace_models.name == "models" else ace_models
+        ace_out = stem_dir / "acemusic_run"
+        ace_out.mkdir(parents=True, exist_ok=True)
+        run_timeout = 600
+        try:
+            subprocess.run(
+                [ace_bin, prompt, "--seconds", str(max(4, int(round(dur_sec)))), "--out", str(ace_out)],
+                cwd=str(run_cwd),
+                check=True,
+                timeout=run_timeout,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                stdin=subprocess.DEVNULL,
+                **tools.no_window_kwargs(),
+            )
+        except subprocess.TimeoutExpired:
+            _remove_if_empty(stem_dir)
+            return {
+                "ok": False,
+                "experimental": True,
+                "model": chosen["id"],
+                "prompt": prompt,
+                "error": f"ACE Music V1 Flash run took longer than {run_timeout // 60} minutes and was stopped.",
+            }
+        except subprocess.CalledProcessError as e:
+            _remove_if_empty(stem_dir)
+            detail = _stderr_tail(e.stderr) or f"exit code {e.returncode}"
+            return {
+                "ok": False,
+                "experimental": True,
+                "model": chosen["id"],
+                "prompt": prompt,
+                "error": f"ACE Music V1 Flash failed: {detail}",
+            }
+        except Exception as e:
+            _remove_if_empty(stem_dir)
+            return {
+                "ok": False,
+                "experimental": True,
+                "model": chosen["id"],
+                "prompt": prompt,
+                "error": f"ACE Music V1 Flash failed: {e}",
+            }
+        cand_wav = ace_out / "output.wav"
+        if not cand_wav.is_file():
+            wavs = sorted(ace_out.glob("*.wav"))
+            cand_wav = wavs[0] if wavs else cand_wav
+        if cand_wav.is_file():
+            shutil.copy2(cand_wav, raw_wav)
+    elif chosen["id"] == "musicgen_melody":
         code = (
             "import torch, torchaudio, soundfile as sf, numpy as np\n"
             "from transformers import AutoProcessor, MusicgenMelodyForConditionalGeneration\n"

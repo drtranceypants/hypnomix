@@ -63,6 +63,13 @@ when present in `~/.hypnomix/bin/` and `~/.hypnomix/models/stems/` (zero Python 
 - **Mel-Band RoFormer** (`mel_band_roformer_kim`) by KimberleyJSN — **MIT licence**.
 - Neither `stems.cpp` source nor model weights are checked into this repository; HypnoMix stays **MIT** and invokes `stems-split` as a separate CLI process when installed.
 
+## acemusic.cpp (optional native local music generator CLI, MIT)
+`hypnomix/extras.py` (`ace_flash`) and `hypnomix/app/daw_ai_audio.py` support installing and invoking
+[acemusic.cpp](https://github.com/betweentwomidnights/acemusic.cpp) (`acemusic-generate`) for zero-Python local
+**ACE Music V1 Flash** generation:
+- **acemusic.cpp** by Kev (`betweentwomidnights` / The Patch), built on GGML — **MIT licence**.
+- **ACE Music V1 Flash** weights by ACE-Music (`ACE-Music/ACE-Music-V1-Flash`) — **ACE Music Community License Agreement** (downloaded separately by the user on demand with its `LICENSE` and `NOTICE`; never bundled in HypnoMix).
+
 ## Dependencies
 numpy, scipy (BSD) · soundfile (BSD) · sounddevice (MIT) · pyloudnorm (MIT) · librosa (ISC) ·
 matplotlib (PSF-based) · python-osc (Unlicense) · noisereduce (MIT).
