@@ -405,7 +405,7 @@ class Desk:
             try:
                 status, out = self._write(method, parts, query, body, kind)
             except Refused as r:
-                if r.status != 429:
+                if "Retry-After" not in r.headers:                  # "try again later" is not the last word on this key
                     self._keep(kept, r.status, {"error": r.message})
                 raise
             self._keep(kept, status, out)
@@ -607,9 +607,9 @@ class Desk:
         orders = self._load("jobs", [])
         waiting = sum(j["status"] == "pending" for j in orders)
         if waiting + sum(j["status"] == "claimed" for j in orders) >= MAX_OPEN:
-            raise Refused(429, f"{MAX_OPEN} orders are open already. Wait until one is done.", {"Retry-After": "600"})
+            raise Refused(409, f"{MAX_OPEN} orders are open already. Wait until one is done.", {"Retry-After": "600"})
         if waiting + self._started(orders) >= MAX_STARTED:
-            raise Refused(429, f"{MAX_STARTED} orders in 24 hours is the limit. Try again later.", {"Retry-After": "600"})
+            raise Refused(409, f"{MAX_STARTED} orders in 24 hours is the limit. Try again later.", {"Retry-After": "600"})
         order = {"id": f"{datetime.datetime.now(datetime.timezone.utc):%Y%m%d%H%M%S}-{secrets.token_hex(4)}", "kind": kind, "status": "pending",
                  "slug": song["slug"], "song": song["title"], "letter": remix["letter"], "remixName": remix["name"], "version": version["version"],
                  "note": note, "comments": notes, "createdAt": stamp()}

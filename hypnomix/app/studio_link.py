@@ -768,7 +768,7 @@ class Handler(BaseHTTPRequestHandler):
         """Everything below remix/: (status, answer) or a file. Which song, note or order is remix_desk.py's business."""
         device, desk = self._device(), self.server.desk
         if not desk.on:
-            raise Refused(404, "Remixes are switched off on the computer.")
+            raise Refused(503, "Remixes are switched off on the computer.", {"Retry-After": "60"})          # the phone keeps a note and sends it later
         if route == "api/app/v1/auth/logout" and self.command == "POST":
             return 200, self._unpair(device)
         body, kind = {}, ""
