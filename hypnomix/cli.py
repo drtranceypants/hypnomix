@@ -148,6 +148,7 @@ GROUPS = [
     ]),
     ("App: no terminal, no AI needed", [
         ("app", "hypnomix.app.server", "the first pass in a window: choose a song, hear each fix, approve, apply (this computer only)"),
+        ("remix-desk", "hypnomix.app.remix_desk", "notes, stars and orders for remixes that came from a paired phone (Studio Link), and how an AI agent reports on an order and adds its new version to the song's list"),
         ("device", "hypnomix.app.device", "make the Max for Live device: review from inside Live, and jump Live to each finding"),
         ("chatdevice", "hypnomix.app.m4l_chat_device", "make the HypnoMix AI Chat device: floating AI assistant chat window inside Live"),
         ("arrangerdevice", "hypnomix.app.m4l_arranger_device", "make the HypnoMix AI Arranger device: AI part generation and loop redo inside Live"),

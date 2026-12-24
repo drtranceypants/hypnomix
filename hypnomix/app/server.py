@@ -3260,9 +3260,11 @@ def make_handler(port):
                     httpd = self.server
                     threading.Thread(target=httpd.shutdown, daemon=True).start()
                     return self.send(200, {"ok": True})
-                if u.path in ("/api/studio-link", "/api/studio-link/code", "/api/studio-link/forget"):   # the Studio Link page's buttons
+                if u.path == "/api/studio-link" or u.path.startswith("/api/studio-link/"):   # the Studio Link page's buttons
                     from hypnomix.app import studio_link as SL
-                    return self.send(*SL.handle_post(SL.link(port, _READ_WATCHDOG), u.path, body))
+                    r = SL.handle_post(SL.link(port, _READ_WATCHDOG), u.path, body)
+                    if r:
+                        return self.send(*r)
                 if u.path.startswith("/api/wiki/"):        # the Wiki tab: edit, publish, live copy on or off
                     from hypnomix.app import wiki as WK
                     r = WK.handle_post(u.path, body)

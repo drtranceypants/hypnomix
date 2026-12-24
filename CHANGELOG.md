@@ -10,6 +10,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   open on this computer. Turn it on in Preferences → Studio Link (or for one run with `hypnomix app --studio-link`), show a
   pairing code there and type it in the app. The app itself still listens on this computer only: Studio Link is a second,
   separate server with six routes of its own, on your private network addresses only, and every device needs its own token.
+- **Remix Desk (off by default):** with Studio Link on, a paired phone can play the remixes in your renders folder, leave notes
+  at a second, stars and recordings, and order a fix or a new remix. A second switch lets an order start an AI agent (T3 Code)
+  in a project folder you choose on this computer. The agent reports with the new `hypnomix remix-desk` command, and its
+  version waits for your approval. No sound file is changed or deleted. See docs/APP.md.
 
 ## [2.2.0] - 2026-12-21
 

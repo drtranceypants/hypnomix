@@ -10,6 +10,8 @@ routes and nothing else, so no other part of the app can be reached from another
     POST /api/link/v1/transport   play, stop or return to the start
     POST /api/link/v1/track       one track's gain, pan, mute or solo
     POST /api/link/v1/unpair      forget the device that asks
+    ...  /api/link/v1/remix/...   songs, notes and orders for remixes: only while the owner has switched them on, which is a
+                                  switch of its own. What is there, and what an order may start, is in remix_desk.py
 
 How others are kept out:
 
@@ -23,8 +25,10 @@ How others are kept out:
   browsers  a request with Origin or Sec-Fetch-Site is refused (the apps send neither), and so is a Host that is not a
             local name, so a web page cannot use a visitor's browser to get in. A body must say it is application/json,
             which a page cannot do without asking first
-  limits    4 KB a request, 32 connections, 10 s for a whole request to arrive
-  answers   no route reads or writes a file, runs a command or returns a path; the engine's own messages stay here
+  limits    4 KB a request, 32 connections, 10 s for a whole request to arrive. Below remix/: 64 KB, and for a recording 5 MB in
+            2 minutes, both only with a token
+  answers   no route returns a path, and the engine's own messages stay here. Outside remix/ none reads or writes a file or
+            runs a command
 
 What stays open: the connection is plain HTTP. Tailscale encrypts it. On ordinary Wi-Fi someone on the same network could
 read a token and use the same routes, which the page says next to the switch.
@@ -46,8 +50,11 @@ import threading
 import time
 import traceback
 from http.server import BaseHTTPRequestHandler
+from urllib.parse import parse_qsl
 
 from hypnomix.app import access as AC
+from hypnomix.app import remix_desk as RD
+from hypnomix.app.remix_desk import Refused
 from hypnomix.core.serve import LocalServer
 
 BASE = "/api/link/v1/"
@@ -57,6 +64,7 @@ MAX_CONNECTIONS = 32
 MAX_DEVICES = 32
 IDLE_SECONDS = 20
 READ_SECONDS = 10
+RECORDING_SECONDS = 120            # for a recording to arrive, from a phone on a slow connection
 CODE_SECONDS = 300.0
 WRONG_WINDOW = 60.0
 WRONG_MAX = 5                    # from one address in WRONG_WINDOW
@@ -68,14 +76,6 @@ SILENT_DB = -120.0
 ENGINE_SILENT_DB = -193.0         # the bottom of the engine's fader
 NETWORKS = [ipaddress.ip_network(n) for n in
             ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10")]
-
-
-class Refused(Exception):
-    """An answer that is not 200: the status and one plain sentence."""
-
-    def __init__(self, status, message, headers=None):
-        super().__init__(message)
-        self.status, self.message, self.headers = status, message, headers or {}
 
 
 class Busy(Exception):
@@ -569,8 +569,8 @@ class LinkServer(LocalServer):
     """Listens on one address and answers the link's routes only. close() ends open connections too."""
     daemon_threads = True
 
-    def __init__(self, address, pairing, desktop, watchdog):
-        self.pairing, self.desktop, self.watchdog = pairing, desktop, watchdog
+    def __init__(self, address, pairing, desktop, desk, watchdog):
+        self.pairing, self.desktop, self.desk, self.watchdog = pairing, desktop, desk, watchdog
         self._room = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self._live, self._live_lock, self._closed = set(), threading.Lock(), False
         super().__init__(address, Handler)
@@ -625,18 +625,17 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def handle_one_request(self):
-        clock = None
-        self._read_all = False
+        self._clock, self._read_all = None, False
         try:
             if not self.rfile.peek(1):
                 self.close_connection = True
                 return
-            clock = self.server.watchdog.arm(READ_SECONDS, self._give_up)
+            self._clock = self.server.watchdog.arm(READ_SECONDS, self._give_up)
             super().handle_one_request()
         except (OSError, ValueError):
             self.close_connection = True
         finally:
-            self.server.watchdog.disarm(clock)
+            self.server.watchdog.disarm(self._clock)
 
     def _give_up(self):
         if not self._read_all:                                      # the clock is for the request, not for the answer
@@ -666,6 +665,43 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
+    def _send_file(self, sound):
+        """A sound, or the part of it that was asked for."""
+        with open(sound.path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            status, first, last = 200, 0, size - 1
+            asked = re.fullmatch(r"bytes=([0-9]{0,18})-([0-9]{0,18})", (self.headers.get("Range") or "").strip())
+            if asked and any(asked.groups()):                       # anything else is answered with the whole file, as the standard says
+                start, end = asked.groups()
+                if start:
+                    first, last = int(start), min(int(end or last), last)
+                else:
+                    first = max(0, size - int(end))
+                status = 206
+                if start and end and int(end) < first:
+                    status, first, last = 200, 0, size - 1
+                elif first >= size:
+                    raise Refused(416, "The file is shorter than that.", {"Content-Range": f"bytes */{size}"})
+            left = last - first + 1
+            self.send_response(status)
+            for k, v in {"Content-Type": sound.kind, "Content-Length": str(left), "Accept-Ranges": "bytes", "Cache-Control": "no-store",
+                         "X-Content-Type-Options": "nosniff"}.items():
+                self.send_header(k, v)
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+            if not self._read_all:
+                self.close_connection = True
+                self.send_header("Connection", "close")
+            self.end_headers()
+            f.seek(first)
+            while self.command != "HEAD" and left:
+                block = f.read(min(left, 1 << 18))
+                if not block:                                       # it became shorter meanwhile: the length promised cannot be kept
+                    self.close_connection = True
+                    break
+                self.wfile.write(block)
+                left -= len(block)
+
     def _from_an_app(self):
         """Not a browser, and asking for this computer by an address or a local name."""
         if self.headers.get("Origin") is not None or self.headers.get("Sec-Fetch-Site") is not None:
@@ -674,17 +710,17 @@ class Handler(BaseHTTPRequestHandler):
         return host == self.server.server_address[0] or bool(
             re.fullmatch(r"[a-z0-9-]*[a-z-][a-z0-9-]*|(?:[a-z0-9-]+\.)+(?:local|ts\.net)", host))
 
-    def _body(self, optional=False):
+    def _body(self, optional=False, limit=MAX_BODY, sound=False):
         lengths = self.headers.get_all("Content-Length") or []
         if self.headers.get("Transfer-Encoding") is not None or len(lengths) > 1 or not (lengths or optional):
             raise Refused(400, "Send the body with one Content-Length.")
         size = lengths[0].strip() if lengths else "0"
         if not re.fullmatch(r"[0-9]{1,18}", size):
             raise Refused(400, "Content-Length is not valid.")
-        if int(size) > MAX_BODY:
+        if int(size) > limit:
             raise Refused(413, "The request is too large.")
         kinds = self.headers.get_all("Content-Type") or []
-        if int(size) and (len(kinds) != 1 or self.headers.get_content_type() != "application/json"):
+        if int(size) and not sound and (len(kinds) != 1 or self.headers.get_content_type() != "application/json"):
             raise Refused(415, "Send the body as application/json.")
         data = self.rfile.read(int(size))
         if len(data) < int(size):
@@ -692,8 +728,8 @@ class Handler(BaseHTTPRequestHandler):
         self._read_all = True
         return data
 
-    def _json(self):
-        data = self._body()
+    def _json(self, limit=MAX_BODY):
+        data = self._body(limit=limit)
         try:
             value = json.loads(data.decode("utf-8"), parse_constant=_no_constant, object_pairs_hook=_no_repeats)
         except (ValueError, RecursionError):
@@ -728,11 +764,46 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(503, "The desktop could not save that.") from None
         return {"unpaired": True}
 
+    def _remix(self, route):
+        """Everything below remix/: (status, answer) or a file. Which song, note or order is remix_desk.py's business."""
+        device, desk = self._device(), self.server.desk
+        if not desk.on:
+            raise Refused(404, "Remixes are switched off on the computer.")
+        if route == "api/app/v1/auth/logout" and self.command == "POST":
+            return 200, self._unpair(device)
+        body, kind = {}, ""
+        if self.command in ("GET", "HEAD"):
+            self._read_all = not (self.headers.get("Content-Length") or self.headers.get("Transfer-Encoding"))
+        elif self.command == "DELETE":
+            self._body(optional=True)
+        elif self.command != "POST":
+            raise Refused(405, "Method not allowed.", {"Allow": "GET, HEAD, POST, DELETE"})
+        elif route.startswith("api/owner/voice/"):
+            kind = self.headers.get_content_type()
+            if kind not in RD.RECORDINGS:
+                raise Refused(415, "Send the recording as mp4, webm, mpeg, ogg or wav.")
+            self.server.watchdog.disarm(self._clock)
+            self._clock = self.server.watchdog.arm(RECORDING_SECONDS, self._give_up)
+            body = self._body(limit=RD.MAX_RECORDING, sound=True)
+        else:
+            body = self._json(limit=RD.MAX_JSON)
+        key = self.headers.get("Idempotency-Key") or ""
+        if len(key) > 200:
+            raise Refused(400, "The Idempotency-Key is too long.")
+        query = dict(parse_qsl(self.path.partition("?")[2]))
+        return desk.answer(self.command, route, query, body, kind, key, self.server.desktop.hello()["name"])
+
+    def _hello(self):
+        hello = self.server.desktop.hello()
+        return dict(hello, features=["remixes"]) if self.server.desk.on else hello
+
     def _answer(self):
         if self.server.closed or not self._from_an_app():
             raise Refused(403, "This is not allowed from here.")
         path = self.path.split("?", 1)[0]
         route = path[len(BASE):] if path.startswith(BASE) else ""
+        if route.startswith("remix/"):
+            return self._remix(route[len("remix/"):])
         methods = {"hello": "GET", "pair": "POST", "state": "GET", "transport": "POST", "track": "POST", "unpair": "POST"}
         if route not in methods:
             raise Refused(404, "No such route.")
@@ -742,12 +813,15 @@ class Handler(BaseHTTPRequestHandler):
         if methods[route] == "GET":
             self._read_all = not (self.headers.get("Content-Length") or self.headers.get("Transfer-Encoding"))
         desktop = self.server.desktop
-        return {"hello": desktop.hello, "pair": self._pair, "state": desktop.state, "unpair": lambda: self._unpair(device),
+        return {"hello": self._hello, "pair": self._pair, "state": desktop.state, "unpair": lambda: self._unpair(device),
                 "transport": lambda: desktop.transport(self._json()), "track": lambda: desktop.track(self._json())}[route]()
 
     def _dispatch(self):
         try:
-            answer = 200, self._answer(), None
+            result = self._answer()
+            if isinstance(result, RD.Sound):
+                return self._send_file(result)
+            answer = (*result, None) if isinstance(result, tuple) else (200, result, None)
         except Refused as r:
             answer = r.status, {"error": r.message}, r.headers
         except OSError:
@@ -781,7 +855,7 @@ class StudioLink:
         name = "studio-link.json" if int(port) == AC.DEFAULT_PORT else f"studio-link-{int(port)}.json"
         self.port, self.addresses, self._watchdog = port, addresses, watchdog
         self.pairing = Pairing(path or AC._home_dir() / name)
-        self.desktop = Desktop(engine)
+        self.desktop, self.desk = Desktop(engine), RD.Desk()
         self._lock = threading.RLock()
         self._servers, self._problem = {}, ""
         self._stop = None                                           # the watcher's Event while it is on
@@ -796,6 +870,7 @@ class StudioLink:
             if self._stop is None:
                 self._stop = threading.Event()
                 self._listen()
+                self.desk.start()
                 threading.Thread(target=self._watch, args=(self._stop,), name="studio-link-watch", daemon=True).start()
 
     def stop(self):
@@ -807,6 +882,7 @@ class StudioLink:
             self.pairing.drop_code()
             self.desktop.loudness.stop()
             self.desktop = Desktop(self.desktop._given)
+        self.desk.stop()
         for s in servers:
             s.close()
 
@@ -826,7 +902,7 @@ class StudioLink:
         for address in now:
             if address not in self._servers:
                 try:
-                    self._servers[address] = LinkServer((address, self.port), self.pairing, self.desktop, self._watchdog)
+                    self._servers[address] = LinkServer((address, self.port), self.pairing, self.desktop, self.desk, self._watchdog)
                 except OSError as e:
                     self._problem = f"Could not listen on {address}:{self.port} ({e.strerror or e})."
 
@@ -840,7 +916,7 @@ class StudioLink:
             code = self.pairing.code()
             return {"on": self.running, "addresses": [f"{a}:{s.server_port}" for a, s in self._servers.items()],
                     "problem": self._problem, "code": code[0] if code else None,
-                    "code_seconds": math.ceil(code[1]) if code else 0, "devices": self.pairing.devices()}
+                    "code_seconds": math.ceil(code[1]) if code else 0, "devices": self.pairing.devices(), "remixes": self.desk.status()}
 
 
 _LINKS, _LINKS_LOCK = {}, threading.Lock()
@@ -870,6 +946,32 @@ def handle_post(studio, path, body):
                 return 400, {"error": "say which device to forget"}
             if not studio.pairing.forget(body["id"]):
                 return 404, {"error": "that device is not paired"}
+        elif path == "/api/studio-link/remixes":
+            if set(body) != {"on"} or not isinstance(body["on"], bool):
+                return 400, {"error": "say whether remixes should be on: true or false"}
+            studio.desk.set(on=body["on"])
+        elif path in ("/api/studio-link/folder", "/api/studio-link/choose"):
+            folder = body.get("folder")
+            if path.endswith("/choose"):                            # opens a window and waits for the person
+                from hypnomix.app import picker
+                try:
+                    folder = picker.open_folder("Choose the project folder the agent works in", studio.desk.switches()["folder"] or None)
+                except picker.PickUnavailable as e:
+                    return 500, {"error": str(e)}
+                if not folder:                                      # cancelled
+                    return 200, studio.status()
+            if not isinstance(folder, str) or not os.path.isabs(folder) or not os.path.isdir(folder):
+                return 400, {"error": "that folder is not there"}
+            studio.desk.set(folder=os.path.realpath(folder))
+        elif path == "/api/studio-link/agent":
+            on, program = body.get("on"), body.get("program", "t3")
+            if set(body) - {"on", "program"} or not isinstance(on, bool) or program not in RD.PROGRAMS:
+                return 400, {"error": "say whether an agent may be started, and with which program"}
+            if on and not RD.find_program(program):
+                return 409, {"error": f"{RD.PROGRAMS[program]} was not found on this computer"}
+            if on and not os.path.isdir(studio.desk.switches()["folder"]):
+                return 409, {"error": "choose the project folder first"}
+            studio.desk.set(agent=on, program=program)
         else:
             return None
     except OSError as e:
@@ -887,15 +989,18 @@ color:var(--ink);background:var(--bg)}
 main{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px}
 h1{font-size:1.35rem;margin:0 0 6px}h2{font-size:1rem;margin:24px 0 6px}p{margin:0 0 12px;color:var(--soft)}a{color:var(--go)}
 button{padding:10px 16px;border:1px solid var(--line);border-radius:7px;background:none;color:var(--ink);font:inherit;cursor:pointer;flex:none}
-button.go{background:var(--go);border-color:var(--go);color:var(--on-go);font-weight:650}
+button:disabled{opacity:.5;cursor:default}button.go{background:var(--go);border-color:var(--go);color:var(--on-go);font-weight:650}
 button:focus-visible,a:focus-visible{outline:2px solid var(--go);outline-offset:2px}
 #code{font:600 2.2rem/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.18em;color:var(--ink);margin:0}
 ul{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;
 border-top:1px solid var(--line);overflow-wrap:anywhere}#error{color:var(--bad)}[hidden]{display:none!important}
+input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:9px 10px;min-width:0}
+input{flex:1}.row{display:flex;align-items:center;gap:8px;margin:4px 0 12px}label{display:inline-block;margin:0 6px 4px 0}
+input:focus-visible,select:focus-visible{outline:2px solid var(--go);outline-offset:2px}
 </style></head><body><main>
 <h1>Studio Link</h1>
 <p>Use the HypnoMix app on your phone or tablet to play, stop and mix the session that is open here.</p>
-<p>On ordinary Wi-Fi this connection is not encrypted, so someone on the same network could read it and control the session too.
+<p>On ordinary Wi-Fi this connection is not encrypted, so someone on the same network could read it and use it too.
 Use it on a network you trust, or with Tailscale, which encrypts it.</p>
 <p id="state" role="status"></p><p id="error" role="alert"></p>
 <button id="switch" class="go" type="button" hidden></button>
@@ -904,10 +1009,28 @@ Use it on a network you trust, or with Tailscale, which encrypts it.</p>
 <h2>Pair a device</h2><p id="code" role="status" hidden></p><p id="left"></p>
 <button id="newcode" type="button">Show a pairing code</button></section>
 <section id="paired" hidden><h2>Paired devices</h2><ul id="devices"></ul></section>
+<section id="desk" hidden>
+<h2>Remixes on paired devices</h2>
+<p>Paired devices can hear the songs in your renders folder, one folder per song, and send notes, stars and orders for new versions.
+They cannot change or delete a sound file.</p>
+<p id="remixstate" role="status"></p><button id="remixes" type="button"></button>
+<p style="margin-top:12px">Away from home: install Tailscale on this computer and on the phone, sign in to the same account on both, and use the
+address above that starts with 100.</p>
+<div id="agentpart" hidden>
+<h2>Start an AI agent for orders</h2>
+<p>An order from a paired device starts an agent here without asking again. It works in the project folder you choose, with the rights
+you gave the program. It can usually read and change files and run programs on this computer as you, and it may use up paid credit. It
+reads what was written on the phone. So pair only your own devices, and forget one that is lost.</p>
+<p>One order runs at a time, with at most 3 open and 20 started in 24 hours. Off, orders wait here.</p>
+<div class="row"><label for="program">Program</label><select id="program"></select></div>
+<p id="noprogram">T3 Code was not found on this computer. Install it, open it once, and come back.</p>
+<label for="folder">Project folder (a project in that program)</label>
+<div class="row"><input id="folder" type="text" spellcheck="false" autocomplete="off"><button id="choose" type="button">Choose</button></div>
+<p id="agentstate" role="status"></p><button id="agent" type="button"></button></div></section>
 <p style="margin-top:24px"><a href="/">Back to HypnoMix</a></p>
 </main><script>
 const TOKEN = '__TOKEN__', $ = (id) => document.getElementById(id);
-let on = false, shown = '';
+let on = false, shown = '', desk = {}, offered = '';
 function text(id, s) { if ($(id).textContent !== s) $(id).textContent = s; }
 function show(s) {
   on = s.on;
@@ -920,6 +1043,7 @@ function show(s) {
   text('left', s.code ? 'Type this in the app. It works once, for ' + Math.ceil(s.code_seconds / 60) + ' more min.' : 'A code pairs one device and is only needed once.');
   text('newcode', s.code ? 'Show a new code' : 'Show a pairing code');
   $('paired').hidden = !s.devices.length;
+  showDesk(s.remixes);
   const key = JSON.stringify(s.devices);
   if (key === shown) return;
   shown = key;
@@ -930,6 +1054,23 @@ function show(s) {
     b.addEventListener('click', () => call('/api/studio-link/forget', { id: d.id }));
     li.append(name, b); return li;
   }));
+}
+function showDesk(d) {
+  desk = d;
+  $('desk').hidden = !on; $('agentpart').hidden = !d.on;
+  text('remixstate', d.on ? 'Remixes are on.' : 'Remixes are off.');
+  text('remixes', d.on ? 'Turn remixes off' : 'Turn remixes on');
+  const list = JSON.stringify(d.programs);
+  if (list !== offered) {
+    offered = list;
+    $('program').replaceChildren(...d.programs.map((p) => new Option(p.name, p.id)));
+  }
+  $('program').hidden = !d.programs.length; $('noprogram').hidden = !!d.programs.length;
+  if (document.activeElement !== $('folder')) $('folder').value = d.folder;
+  const open = d.open + (d.open === 1 ? ' order is' : ' orders are') + ' open.';
+  text('agentstate', (d.agent ? 'Orders start an agent. ' : 'Orders wait until you turn this on. ') + open + (d.trouble ? ' The last start failed: ' + d.trouble : ''));
+  text('agent', d.agent ? 'Stop starting agents' : 'Start agents for orders');
+  $('agent').disabled = !d.agent && !(d.programs.length && d.folder);
 }
 async function call(url, body) {
   try {
@@ -943,6 +1084,10 @@ async function call(url, body) {
 }
 $('switch').addEventListener('click', () => call('/api/studio-link', { on: !on }));
 $('newcode').addEventListener('click', () => call('/api/studio-link/code', {}));
+$('remixes').addEventListener('click', () => call('/api/studio-link/remixes', { on: !desk.on }));
+$('agent').addEventListener('click', () => call('/api/studio-link/agent', { on: !desk.agent, program: $('program').value || 't3' }));
+$('choose').addEventListener('click', () => call('/api/studio-link/choose', {}));
+$('folder').addEventListener('change', () => call('/api/studio-link/folder', { folder: $('folder').value }));
 call('/api/studio-link');
 setInterval(() => { if (!document.hidden) call('/api/studio-link'); }, 2000);
 </script></body></html>"""
