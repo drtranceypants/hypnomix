@@ -36,10 +36,11 @@ class NotarizeTests(WithFakeTools):
     LOG = """echo '{"issues": [{"message": "The signature does not include a secure timestamp."}]}'"""
 
     def notary(self, status, submitted='{"id": "abc", "message": "Successfully uploaded file"}', staple="true"):
+        info = """echo '{"id": "abc", "status": "%s"}'""" % status if status else "exit 69"
         self.tool("xcrun", f"""case "$1 $2" in
   "notarytool submit") echo '{submitted}'; [ -n '{submitted}' ] || exit 69 ;;
   "notarytool wait") [ '{status}' = Accepted ] ;;
-  "notarytool info") {status and f"""echo '{{"id": "abc", "status": "{status}"}}'""" or "exit 69"} ;;
+  "notarytool info") {info} ;;
   "notarytool log") {self.LOG} ;;
   "stapler staple") {staple} ;;
 esac""")
