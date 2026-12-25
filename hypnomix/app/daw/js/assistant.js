@@ -1163,6 +1163,7 @@
     const sameTab = shownTab === tab;
     toLatest = false; shownTab = tab;
     body.innerHTML = '';
+    if (!sameTab) body.scrollTop = 0;                       /* another tab begins at its top, not where the last one stood */
     if (tab === 'chat' && R.on) { renderReal(); settleScroll(was, follow); return; }
     if (tab === 'history') {
       if (HX.renderHistory) HX.renderHistory(body);
