@@ -2147,6 +2147,21 @@
   function renderNow(el) {
     ensureReviewPolishStyles();
     if (HX.hideScannerTip) HX.hideScannerTip();
+    root = el;
+    if (HX.guidedReview && HX.guidedReview.shouldRenderGuided()) {
+      HX.guidedReview.renderInto(el, {
+        dir: R.data && R.data.dir ? R.data.dir : '',
+        songName: (R.data && R.data.song) || (S.session && S.session.name) || 'Current song',
+        findingsCount: list().length,
+        redraw: draw,
+        playAB: (fid, side) => {
+          const f = list().find((x) => x && x.id === fid);
+          if (f) playAB(f, side);
+        },
+        stopAB: () => stopAB(),
+      });
+      return;
+    }
     const prevListScroll = (el.querySelector && el.querySelector('.rv-list')) ? el.querySelector('.rv-list').scrollTop : 0;
     const prevDetailScroll = (el.querySelector && el.querySelector('.rv-detail')) ? el.querySelector('.rv-detail').scrollTop : 0;
     const prevRootScroll = el.scrollTop || 0;
@@ -2258,7 +2273,12 @@
         h('button.btn.primary.rv-apply-all#rvApplyAll', { type: 'button', disabled: !applyAllCount || !!R.busy, onclick: () => applyAll(), title: applyWhy || null, 'aria-describedby': applyWhy ? 'rvApplyWhy' : null, 'data-info': applyWhy || ('Apply All (' + applyAllCount + ') — one click: apply approved fixes live, save session & create snapshot') }, 'Apply All (' + applyAllCount + ')'),
         (R.data && R.data.scan_mode === 'quick') ? h('button.btn.ai.rv-master-scan-btn', { type: 'button', disabled: !!R.busy, onclick: () => scan(false, 'quick_mix'), 'data-info': 'Jump straight to mixing & mastering fixes (LUFS, true peak, EQ, compression) without re-running slow repair checks' }, '🎚 Quick Mix & Master') : null,
         h('button.btn.rv-scan-btn', { type: 'button', disabled: !!R.busy, onclick: () => scan(), 'data-info': 'Choose Quick Mix & Master (fast mix/master fixes), Initial / Quick Scan (no mix bounce), or Full Mastering Scan' }, R.data ? 'Rescan' : 'Scan'),
+        HX.guidedReview ? HX.guidedReview.buildAdvancedToggleBtn() : null,
         h('div.rv-more-wrap', null, moreBtn, moreMenu))));
+    if (HX.guidedReview) {
+      const tryBanner = HX.guidedReview.buildTryNoteBanner();
+      if (tryBanner) el.append(tryBanner);
+    }
     if (applyWhy && !R.busy) el.append(h('div.rv-apply-why#rvApplyWhy', { role: 'note', title: applyWhy }, applyWhy));
     if (HX.buildListenerBar) el.append(HX.buildListenerBar(() => render(el)));
     if (R.lastIterative && R.lastIterative.ok) {
@@ -4129,6 +4149,23 @@
     if (HX.ensureReviewPolishStyles) HX.ensureReviewPolishStyles();
     hideScannerTip();
     if (real()) return RR.render(root);
+    if (HX.guidedReview && HX.guidedReview.shouldRenderGuided()) {
+      HX.guidedReview.renderInto(root, {
+        dir: '',
+        songName: (S.session && S.session.name) || 'Current song',
+        findingsCount: S.findings.length,
+        redraw: render,
+        playAB: (fid, side) => {
+          const f = S.findings.find((x) => x && x.id === fid);
+          if (f) {
+            f.ab = side;
+            HX.emit('review', { what: 'ab', side });
+          }
+        },
+        stopAB: () => { if (S.findings[cur]) leave(S.findings[cur]); },
+      });
+      return;
+    }
     const prevListScroll = (root.querySelector && root.querySelector('.rv-list')) ? root.querySelector('.rv-list').scrollTop : 0;
     const prevDetailScroll = (root.querySelector && root.querySelector('.rv-detail')) ? root.querySelector('.rv-detail').scrollTop : 0;
     const prevRootScroll = root.scrollTop || 0;
@@ -4229,10 +4266,13 @@
         S.findings.length ? h('button.btn.rv-reject-all#rvRejectAll', { type: 'button', disabled: !rejectableOpen.length, onclick: () => mockDecideBatch(rejectableOpen.map((f) => ({ f })), 'skipped', undefined, false), 'data-info': 'Reject / skip remaining open findings' }, 'Reject') : null,
         h('button.btn.primary.rv-apply-all#rvApplyAll', { type: 'button', disabled: !mockApplyAllCount, onclick: () => applyMockAll(), 'data-info': 'Apply All (' + mockApplyAllCount + ') — one click: apply approved fixes live & save snapshot' }, 'Apply All (' + mockApplyAllCount + ')'),
         h('button.btn.rv-scan-btn', { type: 'button', onclick: () => HX.runScan(), 'data-info': connectOn ? ('Scan session with ' + activeNames) : 'Run the built-in token-less DSP scan' }, S.scanned ? 'Rescan' : 'Scan'),
+        HX.guidedReview ? HX.guidedReview.buildAdvancedToggleBtn() : null,
         h('div.rv-more-wrap', null, moreBtn, moreMenu)));
 
     const listenerBar = buildListenerBar(() => render());
+    const tryBanner = HX.guidedReview ? HX.guidedReview.buildTryNoteBanner() : null;
     root.append(bar, listenerBar);
+    if (tryBanner) root.append(tryBanner);
 
     if (!S.findings.length) {
       const box = h('div.rv-empty.hx-empty');
@@ -4679,6 +4719,14 @@
   });
   HX.on('session', () => { cur = 0; confirm = null; openGroups = {}; groupPct = {}; itemPct = {}; mockItemOverrides = {}; mockLiveApplied = {}; mockSnapSaved = false; mockReviewDirty = true; if (real()) RR.refresh(true); else { RR.reset(); if (S.ui.view === 'review') render(); } });
   HX.on('theme', () => { mockReviewDirty = true; if (S.ui.view === 'review') render(); });
+  HX.on('review-layout', () => {
+    mockReviewDirty = true;
+    if (S.ui.view === 'review') {
+      root = root || HX.$('#viewReview');
+      if (real()) RR.render(root);
+      else render();
+    }
+  });
   function submitGoogleListener(modelId, tieScan) {
     const songName = (S.session && S.session.name) || 'Current Track';
     const models = HX.LISTENER_MODELS || [];

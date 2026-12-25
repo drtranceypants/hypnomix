@@ -36,7 +36,7 @@ MAX_WORDS = 500
 LOCK_SECONDS = 5.0
 
 SOURCES = ("person", "assistant", "agent")
-KINDS = ("note", "rating", "choice", "accept", "reject", "undo", "own_change")
+KINDS = ("note", "rating", "choice", "ab_choice", "accept", "reject", "undo", "own_change", "user_edit")
 DIRECTIONS = ("less", "more")
 SETTINGS = {"remember": True, "cloud": True, "auto": True, "guide": True}
 

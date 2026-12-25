@@ -69,7 +69,15 @@ items ("is this deliberate?") to the person first: what they confirm is not a pr
 If they would rather listen and click than talk it through: `hypnomix review "<SCAN_DIR>" --serve` and give them
 the address. Their clicks are saved to `decisions.json`; stay available to explain items, then go to step 4.
 
-## 3. Review, one item at a time
+## 3. Review, one item at a time (Guided Review / Quick Listen first)
+
+Start with Quick Listen (`hypnomix review quick "<SCAN_DIR>" --json`, or `review_quick` over MCP) so the person gets
+an immediate ranked list (local scan + Listener merged and verified, ordered by Taste Memory without hiding anything)
+while a deeper snapshot scan can run in the background (`hypnomix review start "<SCAN_DIR>" --background --json`,
+checked with `review status <job>` and `review findings --since <ts>`). Present the top 3 fixes one at a time with
+their level-matched A/B clip paths (`hypnomix review ab <id> "<SCAN_DIR>" --json`), and log every decision with
+`hypnomix review apply|skip|undo <id> "<SCAN_DIR>"` so Taste Memory records the signal. Never auto-apply without
+explicit approval.
 
 Do not read `REVIEW.md` from top to bottom on a long scan: it costs the person's money and your attention. Read
 `hypnomix fix "<SCAN_DIR>" --list --undecided --top 15` first (page on with `--offset 15`; narrow with `--severity`,

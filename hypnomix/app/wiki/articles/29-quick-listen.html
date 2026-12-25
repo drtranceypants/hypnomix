@@ -1,0 +1,50 @@
+<!--
+title: Guided Review and Quick Listen
+sub: Review opens as one full-window chat · Quick Listen + background deep scan · level-matched A/B cards one by one
+group: How-to
+teaser: Review opens as a guided chat by default, with an Advanced layout toggle whenever you want the full table and plots. Quick Listen runs a fast scan right away while a deep scan runs in the background from a snapshot, and each top fix arrives as a level-matched A/B card you approve, skip, adjust or undo one at a time.
+-->
+<div class="prose paper">
+  <p class="lead">Open <b>Review</b> and you start in one full-window guided chat. Press <b>Quick Listen</b> to get an immediate read on your song and walk through the top three fixes one by one with level-matched A/B cards, while a deeper scan runs quietly in the background. New in 2.3.0.</p>
+</div>
+
+<h3 class="sub-h">Guided Review by default, Advanced layout one click away</h3>
+<div class="prose paper">
+  <ul>
+    <li><b>New users start in Guided Review:</b> one full-window chat with your song name, scan status, Listener badge and an <b>Advanced layout</b> button in the top bar.</li>
+    <li><b>Existing users keep their layout:</b> if you already used the table-and-evidence Review screen, you stay there and see a one-time <b>Try guided Review</b> banner you can switch with or dismiss.</li>
+    <li><b>Shared findings and decisions:</b> both layouts read and write the same scan folder and <code>decisions.json</code>, so switching back and forth never loses an approval, skip, amount or note.</li>
+    <li><b>Float to peek underneath:</b> floating the chat window in Review reveals the Advanced layout underneath automatically.</li>
+  </ul>
+</div>
+
+<h3 class="sub-h">Quick Listen and background deep scan from a snapshot</h3>
+<div class="prose paper">
+  <p><b>Quick Listen</b> runs the fast local scan right away (no waiting on a full bounce or slow repair passes). If you set up a cloud Listener (Google Gemini or OpenRouter), it listens to a short 30–60 second excerpt of the loudest section too; if no Listener is set up, Review says so honestly in one line and stays 100% local, with a <b>Set up a listener</b> option.</p>
+  <p>At the same time, a <b>deep scan</b> starts in the background from an immutable <b>snapshot</b> (bounce/stems copy plus a set hash) so it never drives your DAW while you chat or mix. A live progress chip (<em>Deep scan 40%…</em>) lets you <b>Pause</b> or <b>Cancel</b> any time, and the scan pauses automatically while recording or while another DAW lock is held.</p>
+  <p><b>No stale proposals:</b> before proposing a deep-scan finding, HypnoMix checks whether you edited that track or time range since the snapshot. If you changed it, it re-measures locally and updates or drops the finding — it never suggests a fix for audio that no longer exists. If you made big edits, use <b>Run a deeper scan</b> to refresh on demand.</p>
+</div>
+
+<h3 class="sub-h">One ranked list and step-by-step A/B cards</h3>
+<div class="prose paper">
+  <ul>
+    <li><b>Merged and verified:</b> local measurements and Listener notes are deduplicated into one list. Findings where both agree rank highest. An ear-only Listener note that cannot be confirmed by measurement stays in the list marked <em>heard, not measured</em> and ranks lower.</li>
+    <li><b>Ordered by Taste Memory, never hidden:</b> kinds of fixes you usually skip move lower in the list, while nothing is ever hidden from you.</li>
+    <li><b>Human tempo drift:</b> if your song drifts naturally without a click, Review offers a grid that follows your playing instead of stretching your audio.</li>
+    <li><b>One fix at a time:</b> the top three fixes arrive as level-matched <b>A/B cards</b> (<b>Approve · Skip · Change it · Undo</b>). Nothing changes without your click. After the top three, choose <b>Next 5 fixes</b>, <b>Show everything</b> (a clickable list), or <b>I'm done</b>.</li>
+  </ul>
+  <p>Every <b>Approve</b>, <b>Skip</b>, <b>Change it</b> amount or note, <b>Undo</b> and <b>A/B pick</b> writes an event to <a data-wiki="taste-memory" href="#">Taste Memory</a> on your computer. On your first few sessions, each card includes a one-line explanation of what the fix does and asks at most one short taste question.</p>
+</div>
+
+<h3 class="sub-h">Command line and AI agents (CLI &amp; MCP)</h3>
+<div class="prose paper">
+  <p>External AI agents (Claude Code, Codex, Gemini CLI, Antigravity, Cursor) follow the same ranked flow:</p>
+  <ul>
+    <li><code>hypnomix review quick [DIR] --json</code> — fast ranked list (local scan + Listener, Taste Memory order).</li>
+    <li><code>hypnomix review start [DIR] --background --json</code> — start the snapshot deep scan in the background and return a job id.</li>
+    <li><code>hypnomix review status &lt;job&gt; --json</code> — check background deep-scan progress.</li>
+    <li><code>hypnomix review findings [DIR] --since &lt;ts&gt; --json</code> — fetch new findings with snapshot staleness flags.</li>
+    <li><code>hypnomix review apply|skip|undo &lt;id&gt; [DIR]</code>, <code>hypnomix review ab &lt;id&gt; [DIR]</code>, and <code>hypnomix review deeper quick_mix|repair|mastering [DIR]</code>.</li>
+  </ul>
+  <p>Over <code>hypnomix mcp</code>, three strictly read-only tools expose the same view without touching any song: <code>review_quick</code>, <code>review_status</code> and <code>review_findings</code>.</p>
+</div>

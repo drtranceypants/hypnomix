@@ -689,7 +689,174 @@ def serve(sd, port):
         print("\nstopped")
 
 
+_GUIDED_SUBCOMMANDS = frozenset({"quick", "start", "status", "findings", "apply", "skip", "undo", "ab", "deeper"})
+
+
+def _guided_cli(argv: list[str]) -> int:
+    """Guided Review CLI surface:
+      hypnomix review quick [DIR] [--json]
+      hypnomix review start [DIR] [--background] [--json]
+      hypnomix review status <job> [--json]
+      hypnomix review findings [DIR] [--since TS] [--json]
+      hypnomix review apply <id> [DIR] [--amount N] [--note TEXT] [--json]
+      hypnomix review skip <id> [DIR] [--note TEXT] [--json]
+      hypnomix review undo <id> [DIR] [--json]
+      hypnomix review ab <id> [DIR] [--json]
+      hypnomix review deeper <mode> [DIR] [--json]
+    """
+    from hypnomix.app import guided_review as GR
+    sub = argv[0]
+    rest = argv[1:]
+    ap = argparse.ArgumentParser(prog=f"hypnomix review {sub}")
+    ap.add_argument("--json", dest="as_json", action="store_true", help="print machine-readable JSON")
+    ap.add_argument("--dir", dest="scan_dir", default="", help="scan folder path")
+
+    if sub == "quick":
+        ap.add_argument("target", nargs="?", default="", help="scan folder path")
+        ap.add_argument("--goals", default="", help="optional song goals")
+        a = ap.parse_args(rest)
+        sd = GR._resolve_scan_dir(a.scan_dir or a.target or None)
+        if not sd:
+            sys.exit("no scan folder found: pass a scan directory or run `hypnomix scan` first")
+        sess = GR.quick_listen(sd, goals=a.goals)
+        out = {
+            "dir": str(sd), "project": sess["project"], "overall_read": sess["overall_read"],
+            "listener": sess["listener"], "count": len(sess["findings"]),
+            "top3": sess["findings"][:3], "findings": sess["findings"],
+        }
+        if a.as_json:
+            print(json.dumps(out, ensure_ascii=False, indent=1))
+        else:
+            print(sess["overall_read"])
+            for i, f in enumerate(sess["findings"][:10], 1):
+                badge = f" [{f['badge']}]" if f.get("badge") else ""
+                print(f"  {i}. [{f['severity']}] {f['id']}: {f['title']} ({f['where']}){badge}")
+        return 0
+
+    if sub == "start":
+        ap.add_argument("target", nargs="?", default="", help="scan folder path")
+        ap.add_argument("--background", action="store_true", help="start background deep scan and return job id")
+        ap.add_argument("--goals", default="", help="optional song goals")
+        a = ap.parse_args(rest)
+        sd = GR._resolve_scan_dir(a.scan_dir or a.target or None)
+        if not sd:
+            sys.exit("no scan folder found: pass a scan directory or run `hypnomix scan` first")
+        sess = GR.quick_listen(sd, goals=a.goals)
+        info = GR.start_deep_scan(sd, snapshot=sess.get("snapshot"), post_to_chat=False)
+        if not a.background:
+            with GR._LOCK:
+                jobj = (GR._JOBS_BY_ID.get(info["job_id"]) or {}).get("job")
+            if jobj is not None:
+                jobj.ended.wait(timeout=120.0)
+            st = GR.job_status(info["job_id"]) or info
+            out = {"job": info["job_id"], "status": st, "dir": str(sd)}
+        else:
+            out = {"job": info["job_id"], "state": info["state"], "dir": str(sd), "mode": info["mode"]}
+        if a.as_json:
+            print(json.dumps(out, ensure_ascii=False, indent=1))
+        else:
+            print(f"job {out['job']} ({out.get('state') or (out.get('status') or {}).get('state', 'run')}) — {sd}")
+        return 0
+
+    if sub == "status":
+        ap.add_argument("job", help="background scan job id")
+        a = ap.parse_args(rest)
+        st = GR.job_status(a.job)
+        if st is None:
+            sys.exit(f"no guided review job with id {a.job!r}")
+        if a.as_json:
+            print(json.dumps(st, ensure_ascii=False, indent=1))
+        else:
+            pct = f" {int(round(st['pct']))}%" if st.get("pct") is not None else ""
+            print(f"{st['id']}: {st['state']}{pct}" + (f" · {st['note']}" if st.get("note") else ""))
+        return 0
+
+    if sub == "findings":
+        ap.add_argument("target", nargs="?", default="", help="scan folder path")
+        ap.add_argument("--since", type=float, default=None, help="only findings added at or after this unix timestamp")
+        a = ap.parse_args(rest)
+        sd = GR._resolve_scan_dir(a.scan_dir or a.target or None)
+        if not sd:
+            sys.exit("no scan folder found: pass a scan directory or run `hypnomix scan` first")
+        out = GR.findings_since(sd, since=a.since)
+        if a.as_json:
+            print(json.dumps(out, ensure_ascii=False, indent=1))
+        else:
+            print(f"{out['count']} finding(s) in {out['dir']}" + (" (snapshot stale)" if out["snapshot_stale"] else ""))
+            for f in out["findings"]:
+                st_flag = " [stale]" if f.get("stale") else ""
+                print(f"  {f['id']} [{f['state']}] ({f['source']}): {f['title']}{st_flag}")
+        return 0
+
+    if sub in ("apply", "skip", "undo"):
+        ap.add_argument("finding_id", help="finding id")
+        ap.add_argument("target", nargs="?", default="", help="scan folder path")
+        ap.add_argument("--amount", type=int, default=None, help="optional amount 5..100")
+        ap.add_argument("--note", default="", help="optional note / user words")
+        a = ap.parse_args(rest)
+        sd = GR._resolve_scan_dir(a.scan_dir or a.target or None)
+        if not sd:
+            sys.exit("no scan folder found: pass a scan directory or run `hypnomix scan` first")
+        try:
+            res = GR.record_decision(sd, a.finding_id, sub, amount=a.amount, note=a.note, words=a.note, source="cli")
+        except ValueError as e:
+            sys.exit(str(e))
+        if a.as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=1))
+        else:
+            print(f"{res['id']}: {res['result']}")
+        return 0
+
+    if sub == "ab":
+        ap.add_argument("finding_id", help="finding id")
+        ap.add_argument("target", nargs="?", default="", help="scan folder path")
+        a = ap.parse_args(rest)
+        sd = GR._resolve_scan_dir(a.scan_dir or a.target or None)
+        if not sd:
+            sys.exit("no scan folder found: pass a scan directory or run `hypnomix scan` first")
+        try:
+            out = GR.ab_info(sd, a.finding_id)
+        except ValueError as e:
+            sys.exit(str(e))
+        if a.as_json:
+            print(json.dumps(out, ensure_ascii=False, indent=1))
+        else:
+            print(f"{out['id']}: {out['title']}")
+            print(f"  A: {out['a_path'] or '(no clip yet)'}")
+            print(f"  B: {out['b_path'] or '(no clip yet)'}")
+            print(f"  level match: {out['matched_db']} dB")
+        return 0
+
+    if sub == "deeper":
+        ap.add_argument("mode", choices=GR.DEEPER_MODES, help="deeper scan mode (quick_mix, repair, mastering)")
+        ap.add_argument("target", nargs="?", default="", help="scan folder path")
+        ap.add_argument("--background", action="store_true", help="return immediately with job id")
+        a = ap.parse_args(rest)
+        sd = GR._resolve_scan_dir(a.scan_dir or a.target or None)
+        if not sd:
+            sys.exit("no scan folder found: pass a scan directory or run `hypnomix scan` first")
+        info = GR.start_deep_scan(sd, mode=a.mode, post_to_chat=False)
+        if not a.background:
+            with GR._LOCK:
+                jobj = (GR._JOBS_BY_ID.get(info["job_id"]) or {}).get("job")
+            if jobj is not None:
+                jobj.ended.wait(timeout=120.0)
+        st = GR.job_status(info["job_id"]) or info
+        out = {"job": info["job_id"], "mode": a.mode, "dir": str(sd), "status": st}
+        if a.as_json:
+            print(json.dumps(out, ensure_ascii=False, indent=1))
+        else:
+            print(f"deeper scan ({a.mode}): {st.get('line') or st.get('state')}")
+        return 0
+    return 2
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] in _GUIDED_SUBCOMMANDS:
+        rc = _guided_cli(sys.argv[1:])
+        if rc:
+            sys.exit(rc)
+        return
     ap = argparse.ArgumentParser(prog="hypnomix review", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("scan_dir")

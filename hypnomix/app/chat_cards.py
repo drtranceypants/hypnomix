@@ -343,6 +343,9 @@ def _answered(card, action, value):
     if reply == "video_extract":
         from hypnomix.app import chat_attachments as CA
         return CA.on_video_choice(card, action, value)
+    if reply == "guided_review":
+        from hypnomix.app import guided_review as GR
+        return GR.on_choice_card_action(card, action, value)
     if reply != "chat":
         raise ValueError("Nothing in the app is waiting for this answer.")
     said = answer_of(card, action, value)
@@ -374,9 +377,23 @@ def _file_press(card, action, value):
     return CA.on_file_card_action(card, action, value)
 
 
+def _ab_press(card, action, value):
+    if (card.get("data") or {}).get("guided_review"):
+        from hypnomix.app import guided_review as GR
+        return GR.on_ab_card_action(card, action, value)
+    raise ValueError("The part of the app that made this card is not running any more.")
+
+
+def _fixlist_press(card, action, value):
+    if (card.get("data") or {}).get("guided_review"):
+        from hypnomix.app import guided_review as GR
+        return GR.on_fixlist_card_action(card, action, value)
+    raise ValueError("The part of the app that made this card is not running any more.")
+
+
 register("choices", _answered, _choices)
-register("ab", None, _ab)
-register("fixlist", None, _fixlist)
+register("ab", _ab_press, _ab)
+register("fixlist", _fixlist_press, _fixlist)
 register("job", _job_press, _job)
 register("file", _file_press, _file)
 register("slices", None, _slices)
