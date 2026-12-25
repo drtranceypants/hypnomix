@@ -71,6 +71,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `AI agent` inside your songs folder after the first start, and are brought up to date with the app. A file you changed is kept.
 - **More dubstep:** six new Dubstep Mode styles and four new bass effects in DJ Mode, where growl, drive and pump move
   together, and twelve new HypnoBass sounds in a "Coupled-Mod Dubstep Lab" pack, with four automation clips and four DJ chains.
+- **Ten dubstep styles in Remix Mode and the Assistant:** choose from five **Bass only, keep my drums** styles (default) or opt into
+  five **Whole new drop** styles with tempo-synced rhythmic automation, a 4-bar stacked riser, and a 1.5-beat pause before the drop —
+  played strictly by HypnoBass and HypnoDAW's built-in drums, and discoverable via the new `dubstep_styles` MCP tool.
 
 ### Fixed
 - **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took

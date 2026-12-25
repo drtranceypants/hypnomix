@@ -149,6 +149,22 @@ PRESETS: dict[str, dict[str, Any]] = {
         "chop": 0.24, "chop_div": "1/16", "dub_delay": 0.12, "cavern": 0.08,
         "sub_weight": 0.72, "mix": 0.92, "auto_last_upbeat": 1.0, "auto_rest": 0.12,
     },
+    "yoi_growl": {
+        **DEFAULT_PARAMS,
+        "wobble": 0.74, "wobble_div": "1/8", "wobble_res": 0.68, "wobble_shape": "saw_down",
+        "formant": 0.72, "vowel": 0.52, "grit": 0.58, "grit_mode": "wavefold",
+        "comb": 0.28, "comb_hz": 148.0, "disperser": 0.48, "ott": 0.62,
+        "pump": 0.46, "dub_delay": 0.16, "cavern": 0.10, "sub_weight": 0.58, "mix": 0.88,
+        "auto_last_upbeat": 0.96, "auto_rest": 0.18,
+    },
+    "melodic_anthem": {
+        **DEFAULT_PARAMS,
+        "wobble": 0.52, "wobble_div": "1/4", "wobble_res": 0.48, "wobble_shape": "sine",
+        "formant": 0.36, "vowel": 0.58, "grit": 0.34, "grit_mode": "tube",
+        "comb": 0.10, "disperser": 0.32, "ott": 0.46, "pump": 0.54,
+        "dub_delay": 0.26, "delay_div": "3/16", "cavern": 0.28, "width": 0.55,
+        "sub_weight": 0.56, "apply_to": "no_vocals", "mix": 0.80, "auto_last_upbeat": 0.82,
+    },
 }
 
 

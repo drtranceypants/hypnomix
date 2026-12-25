@@ -892,3 +892,161 @@
   gap: 5px;
   padding-top: 4px;
 }
+
+/* D3-f · Dubstep Synth Styles (HypnoBass & Built-In Drums) */
+.rmx-dub-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg0);
+  min-width: 0;
+}
+
+.rmx-dub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.rmx-dub-pill {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.rmx-dub-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rmx-dub-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--line2, var(--line));
+  background: var(--bg2);
+  color: var(--tx1);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.rmx-dub-tab:hover {
+  border-color: var(--acc);
+  color: var(--tx0);
+}
+
+.rmx-dub-tab.on,
+.rmx-dub-tab[aria-pressed="true"] {
+  background: var(--hx-acc-fill, var(--acc));
+  border-color: var(--acc);
+  color: var(--acc-ink, var(--bg0));
+}
+
+.rmx-dub-tab:focus-visible,
+.rmx-dub-btn:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 1px;
+}
+
+.rmx-dub-summary {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.rmx-dub-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 7px;
+  min-width: 0;
+}
+
+.rmx-dub-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 3px;
+  padding: 9px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--tx1);
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.rmx-dub-btn:hover {
+  border-color: var(--acc);
+  color: var(--tx0);
+}
+
+.rmx-dub-btn.on,
+.rmx-dub-btn[aria-pressed="true"] {
+  background: var(--acc-bg);
+  border-color: var(--acc);
+  color: var(--tx0);
+}
+
+.rmx-dub-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tx0);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.3;
+  max-width: 100%;
+}
+
+.rmx-dub-btn.on .rmx-tech-dot {
+  background: var(--acc);
+}
+
+.rmx-dub-src {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--hx-acc-tx, var(--acc));
+  line-height: 1.35;
+}
+
+.rmx-dub-desc {
+  font-size: 11px;
+  color: var(--tx2);
+  line-height: 1.35;
+}
+
+@media (max-width: 640px) {
+  .rmx-dub-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rmx-dub-tab,
+  .rmx-dub-btn {
+    transition: none;
+  }
+}
