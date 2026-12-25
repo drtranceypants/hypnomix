@@ -121,7 +121,7 @@ typedef struct {
 } hx_mrt3_shm_t;
 
 static inline void hx_mrt3_shm_init_defaults(hx_mrt3_shm_t *s) {
-  memset(s, 0, sizeof(*s));
+  memset((void *)s, 0, sizeof(*s));
   s->magic = HX_MRT3_MAGIC;
   s->version = HX_MRT3_VERSION;
   HX_STORE_RLX(s->daemon_state, HX_MRT3_STATE_LOADING);

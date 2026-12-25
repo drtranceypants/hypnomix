@@ -27,13 +27,27 @@ def test_cow_clone_or_copy_and_dedup(tmp_path: Path):
 
     res = cow.dedup_audio_tree(tmp_path, apply=True, min_bytes=100_000, active_s=3600)
     assert res["ok"] is True
-    assert res["duplicate_groups"] == 1
-    assert res["duplicate_files"] == 1
+    # Windows cannot share the bytes of two files: nothing is scanned there, and the answer has the same keys.
+    found = 1 if cow.cow_supported() else 0
+    assert res["duplicate_groups"] == found
+    assert res["duplicate_files"] == found
     if sys.platform == "darwin":
         assert res["cloned_files"] == 1
         assert res["errors"] == 0
     assert b.read_bytes() == blob
     assert abs(b.stat().st_mtime - old) < 1.0
+
+
+def test_dedup_answers_with_the_same_keys_where_files_cannot_be_shared(tmp_path: Path, monkeypatch):
+    for n in ("a.wav", "b.wav"):
+        (tmp_path / n).write_bytes(b"RIFF" + b"x" * 200_000)
+    full = cow.dedup_audio_tree(tmp_path, active_s=0)
+    missing = cow.dedup_audio_tree(tmp_path / "gone", active_s=0)
+    monkeypatch.setattr(cow, "cow_supported", lambda: False)
+    unsupported = cow.dedup_audio_tree(tmp_path, apply=True, active_s=0)
+    assert set(unsupported) == set(missing) == set(full)
+    assert unsupported["supported"] is False
+    assert unsupported["duplicate_groups"] == unsupported["cloned_files"] == 0
 
 
 def test_daw_copy_or_link_file_uses_cow_without_burning_budget(tmp_path: Path):
