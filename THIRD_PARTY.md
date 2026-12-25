@@ -157,4 +157,14 @@ programs' terms apply to them.
 
 
 ### Optional Local Generative AI Models (User-Installed via Setup → Extras / Store)
-- **ACE Music V1 Flash & ACE-Step 1.5** (`ACE-Music/ACE-Music-V1-Flash`, `https://github.com/ACE-Music/ACE-Step-1.5`) — Apache-2.0, by ACE-Music. Optional local open-weight generative music model; never bundled in HypnoDAW installers and only downloaded when explicitly installed by the user.
+- **ACE-Step 1.5, native** (AI Arranger). Its program, `ace-server`, comes with the installers; its models are downloaded only when
+  the person asks. All licence texts: `hypnomix/app/notices/ace-step-native.txt` (shown before the download, copied beside the
+  program and the models).
+  - **ACE-Step 1.5**, the model: MIT, by ACE-Step (<https://github.com/ace-step/ACE-Step-1.5>). The GGUF files are a conversion
+    published at <https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF>, revision `666ac70204440867d8c01ba4b119cc79c95b370a`.
+  - **acestep.cpp** (<https://github.com/ServeurpersoCom/acestep.cpp>, commit `dea01b490beb0a58dfd6d4b8d37bfb8392236176`, with the
+    patch in `packaging/acestep/`) and **GGML** in it: MIT. The small libraries inside it are listed in the notices file.
+  - **Qwen3-Embedding-0.6B**, the text encoder: Apache 2.0, by Alibaba Cloud.
+- **ACE-Step 1.5, Python version** (`https://github.com/ace-step/ACE-Step-1.5`) — MIT, by ACE-Step. Installed from its makers only when
+  the person asks.
+- **ACE Music V1 Flash** (`ACE-Music/ACE-Music-V1-Flash`) — Apache-2.0, by ACE-Music. Optional local open-weight generative music model; never bundled in HypnoDAW installers and only downloaded when explicitly installed by the user.

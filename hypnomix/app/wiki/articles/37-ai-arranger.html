@@ -1,17 +1,17 @@
 <!--
 title: AI Arranger
-sub: Add a part or redo a section with a free music model on your Mac, or with Google Lyria 4 · HypnoDAW
+sub: Make a part, remix a clip or redo a section with a free music model on your computer, or with Google Lyria 4 · HypnoDAW
 group: DAW: HypnoMix Studio
-teaser: The AI Arranger listens to the tracks you choose and writes one new part for them, such as a bass line, drums or strings, in the song's tempo and key. It can also rewrite a section of one track. Every result lands on a new track, so your own recordings are never changed.
+teaser: The AI Arranger listens to the tracks you choose and writes one new part for them, such as a bass line, drums or strings. It can also make a part from your own words, play a clip again in another style, or rewrite a section of one track. Every result lands on a new track, so your own recordings are never changed.
 -->
 <div class="prose paper">
-<p>The <b>AI Arranger</b> listens to the tracks you choose and writes one new part for them, in the song's tempo and key. It can also rewrite a section of one track.</p>
+<p>The <b>AI Arranger</b> listens to the tracks you choose and writes one new part for them. It can also make a part from your own words, play a clip again in another style, and rewrite a section of one track.</p>
 <p>It never changes your audio. Each result is a new file on a new track, and you decide what stays.</p>
 
 <h3>Two engines</h3>
 <p>At the top of the panel, under <b>Engine</b>, pick which music model does the work:</p>
 <ul>
-<li><b>On this Mac (free)</b> uses <b>ACE-Step 1.5</b>, a free, open-source music model that runs on your computer. Nothing is sent over the internet.</li>
+<li><b>On this computer (free)</b> uses <b>ACE-Step 1.5</b>, a free, open-source music model that runs on your Mac or Windows computer. After the download it works without the internet, and your music is not sent anywhere.</li>
 <li><b>Google Lyria 4 (your key)</b> uses Google's newest music model on Google's servers. You need your own Gemini API key with billing turned on, and Google charges your account about $0.10 per request. There is no free tier. Get a key at aistudio.google.com/apikey and paste it into the panel. It is saved only on this computer.</li>
 </ul>
 <p>Before you press <b>Generate</b> with Lyria 4, the button shows what the run will cost. Adding a part takes two requests per variant (one to add the part, one to separate it onto its own track). Redoing a section takes one request per variant, so 3 variants cost about $0.30. The finished run shows what it actually cost.</p>
@@ -19,10 +19,12 @@ teaser: The AI Arranger listens to the tracks you choose and writes one new part
 <h3>Set up the free engine once</h3>
 <ol>
 <li>Open the <b>Tools</b> menu and choose <b>AI Arranger</b>, right under AI Stem Separation.</li>
-<li>Under <b>Install the AI model</b>, press <b>Install</b>. The model needs about 20 GB of free disk space. The panel shows how much you have and will not start the install if there is not enough.</li>
-<li>The install downloads all of the model's files, about 15 GB, so it takes a while: around half an hour on a fast connection. You can keep working while it runs.</li>
-<li>The first time you generate, the model takes a minute or two to load. Later runs start faster.</li>
+<li>Under <b>Download the music model</b>, choose a size: <b>Full quality</b> (6.2 GB) or <b>Smaller files</b> (4.0 GB). The panel shows your free disk space and the licences first. Then press <b>Download</b>.</li>
+<li>You can keep working while it downloads. Press <b>Stop</b> whenever you like: the next download continues from there. Every file is checked before it is used.</li>
 </ol>
+<p>Your computer needs 8 GB of memory or more. With less than 12 GB, only the smaller files are offered and a part can be up to 2 minutes long. With less than 20 GB the limit is 5 minutes, and with more it is 10 minutes.</p>
+<p>To delete the model again, press <b>Remove</b> at the bottom of the panel. Your parts and songs stay.</p>
+<p><b>The Python version.</b> Earlier versions of HypnoDAW installed the same model with its makers' own Python programs (about 15 GB). If you have that, <b>Add a part</b> and <b>Redo a section</b> keep working with it. <b>Make a part</b> and <b>Remix</b> need the new download.</p>
 
 <h3>Add a part</h3>
 <ol>
@@ -33,6 +35,25 @@ teaser: The AI Arranger listens to the tracks you choose and writes one new part
 <li>Choose 2, 3 or 4 variants, and press <b>Generate</b>.</li>
 </ol>
 <p>If a loop range is set, the part covers the loop range. Otherwise it covers the whole song, up to 10 minutes (5 minutes with Lyria 4).</p>
+
+<h3>Make a part</h3>
+<ol>
+<li>Choose <b>Make a part</b> and pick an instrument. For singing, use <b>Add a part</b>.</li>
+<li>Describe the part in your own words, for example "warm upright bass, simple, behind the beat".</li>
+<li>Choose how long it is: 2, 4, 8 or 16 bars, or the loop range. It starts at the loop range, or at the bar nearest to the playhead. The panel shows where.</li>
+<li>Under <b>It plays along with</b>, tick the tracks it should fit. For a short part the model hears some of the song around it too.</li>
+<li>Choose 1 to 4 variants, and press <b>Generate</b>.</li>
+</ol>
+
+<h3>Remix a clip</h3>
+<ol>
+<li>Select an audio clip, then choose <b>Remix</b>. In Remix mode, the same tool opens with <b>Remix a clip…</b>. To remix several tracks as one sound, choose <b>Ticked tracks</b>.</li>
+<li>Describe the new style, for example "slow dub reggae, deep bass, tape echo".</li>
+<li>Choose how close it stays to the original: <b>Closest</b>, <b>Close</b>, <b>Free</b> or <b>Freest</b>.</li>
+<li>If somebody sings in the clip, type the words under <b>Lyrics</b>. Without them the model makes an instrumental.</li>
+<li>Choose 1 to 4 variants, and press <b>Generate</b>.</li>
+</ol>
+<p>The remix is one finished sound, not separate tracks. It is as long as the original and starts at the same place, on a new track.</p>
 
 <h3>Redo a section</h3>
 <p>Choose <b>Redo a section</b>, pick the track under <b>Track to redo</b>, set a loop range around the part you want rewritten, describe what you want, and press <b>Generate</b>. The model hears a few seconds on each side of the range, so the new take joins smoothly. The original track stays as it is.</p>
@@ -48,7 +69,7 @@ teaser: The AI Arranger listens to the tracks you choose and writes one new part
 <p>The model sometimes returns hiss instead of an instrument, or a copy of what it heard. The Arranger checks every variant for both. The free engine quietly tries again, up to two times. Lyria 4 does not retry on its own, because every try costs money. Either way, the panel tells you if a variant was dropped. Drums, percussion and FX are not checked for hiss, because noisy sounds are normal there.</p>
 
 <h3>One model at a time</h3>
-<p>Music models use a lot of memory, so only one runs at a time. (Lyria 4 runs on Google's servers and uses no memory on your Mac, but its runs wait in the same queue.) While it runs, the top bar shows a chip with the memory it uses and an <b>Unload</b> button. It also unloads on its own after 10 minutes with nothing to do. Your runs wait in a queue that survives closing the page or restarting the app. Each run belongs to the song it was made for: its variants only ever land in that song.</p>
+<p>Music models use a lot of memory, so only one runs at a time. (Lyria 4 runs on Google's servers and uses no memory on your computer, but its runs wait in the same queue.) While it runs, the top bar shows a chip with the memory it uses and an <b>Unload</b> button. It also unloads on its own after 10 minutes with nothing to do, and when you quit the app. Your runs wait in a queue that survives closing the page or restarting the app. Each run belongs to the song it was made for: its variants only ever land in that song.</p>
 
 <h3>Good to know</h3>
 <ul>
@@ -58,5 +79,5 @@ teaser: The AI Arranger listens to the tracks you choose and writes one new part
 <li>ACE-Step 1.5's code and model are MIT-licensed. You are responsible for what you publish, and the model's makers warn that a result can resemble existing music by chance.</li>
 <li>The AI Arranger is in HypnoDAW only. REAPER mode does not offer it.</li>
 </ul>
-<p>Credits: ACE-Step 1.5 by ACE Studio and StepFun. Lyria 4 by Google DeepMind. The idea of variants on their own lanes, and the hiss and copy checks, come from Remiqora by Nikolay Cherkashin (MIT).</p>
+<p>Credits: ACE-Step 1.5 by ACE Studio and StepFun. The program that runs it on your computer is acestep.cpp, built on GGML (both MIT); it reads your description with Qwen3-Embedding by Alibaba Cloud (Apache 2.0). Lyria 4 by Google DeepMind. The idea of variants on their own lanes, and the hiss and copy checks, come from Remiqora by Nikolay Cherkashin (MIT).</p>
 </div>
