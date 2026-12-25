@@ -9325,7 +9325,17 @@ def save_upload(rfile, length, name):
         except RuntimeError as e:
             shutil.rmtree(sub, ignore_errors=True)
             raise ValueError(str(e)) from e
-    return {"path": str(f), "name": name, "bytes": length}
+    meta = {"path": str(f), "name": name, "bytes": length}
+    try:
+        import soundfile as _sf
+        _info = _sf.info(str(f))
+        if _info.samplerate:
+            meta["sample_rate"] = int(_info.samplerate)
+            meta["duration_s"] = round(float(_info.frames) / float(_info.samplerate), 4)
+            meta["channels"] = int(_info.channels)
+    except Exception:
+        pass
+    return meta
 
 
 class _Repeated(ValueError):

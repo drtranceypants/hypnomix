@@ -1018,8 +1018,10 @@
       /* the tempo before any live preview: a refused or skipped edit goes back to it */
       const before = previewBase !== null ? previewBase : S.session.tempo;
       previewBase = null;
+      const fromEmptyDrop = !!(opts && opts.fromEmptyDrop);
       if (!HX.mcp.connected) {
         applyLocalBpm(bpm);
+        if (!fromEmptyDrop && S.session) S.session._userSetTempo = true;
         await reloadTempoGrid();
         if (HX.sync && HX.sync.state && HX.sync.state.linkEnabled && HX.sync.canLinkTempo()) {
           HX.sync.setLinkTempo(bpm).catch(() => {});
@@ -1067,6 +1069,7 @@
           });
           applyLocalBpm(bpm);
         }
+        if (!fromEmptyDrop && S.session) S.session._userSetTempo = true;
         if (HX.sync && HX.sync.state && HX.sync.state.linkEnabled && HX.sync.canLinkTempo()) {
           HX.sync.setLinkTempo(bpm).catch(() => {});
         }
@@ -1080,17 +1083,19 @@
       }
     },
 
-    async setMeter(raw, barOverride) {
+    async setMeter(raw, barOverride, opts) {
       const m = parseMeter(raw);
       if (!m) {
         HX.toast('Time signature must be like 4/4 (1–99 beats, note value 1, 2, 4, 8 or 16)', 3600);
         return false;
       }
       const [num, den] = m;
+      const fromEmptyDrop = !!(opts && opts.fromEmptyDrop);
       /* the transport's field sets bar 1 normally, or the playhead bar while Arrangement Record is active */
       const bar = barOverride != null ? barOverride : (T.rec ? playheadWholeBarBeat().bar : 1);
       if (!HX.mcp.connected) {
         applyLocalMeter(num, den);
+        if (!fromEmptyDrop && S.session) S.session._userSetMeter = true;
         await reloadTempoGrid();
         HX.log('mock', 'tempo_set_meter ' + JSON.stringify({ bar, divisions_per_bar: num, note_value: den }));
         return true;
@@ -1104,6 +1109,7 @@
       try {
         await HX.mcp.call('tempo_set_meter', { bar, divisions_per_bar: num, note_value: den });
         if (bar === 1) applyLocalMeter(num, den);
+        if (!fromEmptyDrop && S.session) S.session._userSetMeter = true;
         await reloadTempoGrid();
         if (bar > 1) HX.toast('Time signature set to ' + num + ' / ' + den + ' at bar ' + bar, 3000);
         return true;

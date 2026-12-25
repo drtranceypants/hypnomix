@@ -7,7 +7,65 @@
   'use strict';
   const HX = (window.HX = window.HX || {});
   const registry = Object.create(null);
+  const DRAG_TYPE = 'application/x-hypnomix-chat-card';
   let activeAudio = null;
+
+  function cardDragPayload(card) {
+    if (!card || typeof card !== 'object') return null;
+    const type = String(card.card || '');
+    if (type !== 'file' && type !== 'ab' && type !== 'slices') return null;
+    const data = card.data || {};
+    const sideB = data.b && typeof data.b === 'object' ? data.b : null;
+    const sideA = data.a && typeof data.a === 'object' ? data.a : null;
+    const path = data.path || data.file || (sideB && sideB.path) || (sideA && sideA.path) || '';
+    const url = data.url || (sideB && sideB.url) || (sideA && sideA.url) || '';
+    if (!path && !url) return null;
+    const secNum = Number(data.seconds != null ? data.seconds : (data.range && data.range.to > data.range.from ? data.range.to - data.range.from : 0));
+    const bpmNum = Number(data.bpm || 0);
+    return {
+      cardId: card.id || '',
+      cardType: type,
+      name: String(data.name || card.title || 'Chat audio'),
+      path: String(path || ''),
+      url: String(url || ''),
+      seconds: Number.isFinite(secNum) && secNum > 0 ? secNum : null,
+      bpm: Number.isFinite(bpmNum) && bpmNum > 0 ? bpmNum : null,
+    };
+  }
+
+  function bindCardDrag(el, card) {
+    const payload = cardDragPayload(card);
+    if (!payload || !el || !el.setAttribute || !el.addEventListener) return;
+    el.setAttribute('draggable', 'true');
+    el.setAttribute('data-drag-audio', '1');
+    if (el.classList && el.classList.add) el.classList.add('hx-card-draggable');
+    if (!el.getAttribute('title')) el.setAttribute('title', 'Drag onto Arrange or Session lanes to import');
+    el.addEventListener('dragstart', (e) => {
+      HX._dragChatCard = payload;
+      if (!e || !e.dataTransfer) return;
+      e.dataTransfer.effectAllowed = 'copy';
+      try {
+        e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(payload));
+        e.dataTransfer.setData('text/plain', payload.name);
+      } catch (_) {}
+    });
+    el.addEventListener('dragend', () => {
+      if (HX._dragChatCard === payload) HX._dragChatCard = null;
+    });
+  }
+
+  function readDragPayload(dt) {
+    if (dt && typeof dt.getData === 'function') {
+      try {
+        const raw = dt.getData(DRAG_TYPE);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && (parsed.path || parsed.url)) return parsed;
+        }
+      } catch (_) {}
+    }
+    return HX._dragChatCard || null;
+  }
 
   function h(sel, attrs, ...kids) {
     if (typeof HX.h === 'function') return HX.h(sel, attrs, ...kids);
@@ -84,6 +142,10 @@
     btns.forEach((b) => { b.disabled = true; });
     Promise.resolve()
       .then(() => ctx.act(actionId, value, card))
+      .then((res) => {
+        if (typeof HX.emit === 'function') HX.emit('chat-card-action', { card, actionId, value, res });
+        return res;
+      })
       .catch(() => {})
       .finally(() => {
         if (el && el.dataset) delete el.dataset.sending;
@@ -612,6 +674,7 @@
   function render(card, ctx) {
     const entry = card && registry[card.card];
     const el = entry ? entry.render(card, ctx || {}) : renderUnknown(card || {}, ctx || {});
+    if (el) bindCardDrag(el, card);
     if (el && el.addEventListener && card && Array.isArray(card.actions) && card.actions.some((a) => a.key)) {
       el.addEventListener('keydown', (e) => {
         if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
@@ -650,6 +713,9 @@
   register('slices', { render: renderSlices });
 
   HX.chatCards = {
+    DRAG_TYPE,
+    readDragPayload,
+    cardDragPayload,
     register,
     render,
     update,

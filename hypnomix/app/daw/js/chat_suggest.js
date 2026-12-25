@@ -155,6 +155,13 @@
       run: () => toolRegistry.slice_to_sampler && toolRegistry.slice_to_sampler({ track: trk, clip }),
     });
     items.push({
+      id: 'arr_tempo_map',
+      label: 'Map the tempo of this song (played without a click)',
+      why: 'Follow human tempo drift, rubato and meter changes without stretching your audio',
+      tool: 'map_human_tempo',
+      run: () => toolRegistry.map_human_tempo && toolRegistry.map_human_tempo({ track: trk, clip }),
+    });
+    items.push({
       id: 'arr_tidy_tracks',
       label: 'Tidy and group tracks',
       why: 'Ask the Assistant to organize tracks cleanly without overwriting takes',

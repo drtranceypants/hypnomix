@@ -2759,6 +2759,18 @@ def make_handler(port):
                                 r.append(None)
                             r[3] = dict(r[3] or {}, **{"Set-Cookie": AC.session_cookie_header(AC.new_session())})
                         return self.send(*r)
+                if u.path.startswith("/api/daw/tempo-map/"):    # v2.3.0 tempo map & live follow (page token)
+                    if not AC.is_authorized(self.headers, TOKEN):
+                        return self.send(403, {"error": "open the app's own page to do this"})
+                    from hypnomix.app import daw_tempo_map as DTM
+                    if u.path == "/api/daw/tempo-map/audio":
+                        pv = DTM.preview_audio_file(q.get("f") if isinstance(q, dict) else None)
+                        if pv is None:
+                            return self.send(404, {"error": "that click preview is gone: press Check with click again"})
+                        return self.send(200, pv.read_bytes(), "audio/wav", {"Accept-Ranges": "bytes"})
+                    r = DTM.handle("GET", u.path, dict(q) if isinstance(q, dict) else {})
+                    if r:
+                        return self.send(*r)
                 if u.path.startswith(("/api/daw/tune-align/", "/api/daw/chord-track/", "/api/daw/lyrics/")):   # v1.7.0+ tools (page token)
                     if not AC.is_authorized(self.headers, TOKEN):
                         return self.send(403, {"error": "open the app's own page to do this"})
@@ -3340,6 +3352,11 @@ def make_handler(port):
                 if u.path.startswith("/api/setup/"):       # the guided setup: save a key and test it, Live, the command
                     from hypnomix.app import setup as SU
                     r = SU.handle_post(u.path, body)
+                    if r:
+                        return self.send(*r)
+                if u.path.startswith("/api/daw/tempo-map/"):    # v2.3.0 tempo map & live follow (token checked above)
+                    from hypnomix.app import daw_tempo_map as DTM
+                    r = DTM.handle("POST", u.path, body)
                     if r:
                         return self.send(*r)
                 r = _v170_route("POST", u.path, body)        # Tune & Align, Chord Track (token checked above)

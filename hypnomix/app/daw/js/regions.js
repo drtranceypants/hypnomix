@@ -2413,14 +2413,37 @@
   async function dropImportTracks(ops) {
     let gone = 0;
     for (const o of ops) {
-      if (o.param !== 'regionImport' || !o.after || o.after.mode !== 'new_tracks') continue;
+      if (o.param !== 'regionImport' || !o.after) continue;
       for (const id of o.after.trackIds || []) {
         const t = HX.track(id);
-        if (!t || !t.real || t.clips.length) continue;
-        try { await HX.mcp.call('track_remove', { track_id: id, confirm: true }); gone++; } catch (e) { HX.log('err', 'track_remove · ' + e.message); }
+        if (!t || (t.clips && t.clips.length)) continue;
+        if (HX.mcp && HX.mcp.connected && t.real !== false) {
+          try { await HX.mcp.call('track_remove', { track_id: id, confirm: true }); gone++; } catch (e) { HX.log('err', 'track_remove · ' + e.message); }
+        } else if (S.session && Array.isArray(S.session.tracks)) {
+          const idx = S.session.tracks.findIndex((x) => x && x.id === id);
+          if (idx >= 0) { S.session.tracks.splice(idx, 1); gone++; }
+        }
       }
     }
-    if (gone) await reloadKeepingHistory();
+    if (gone) {
+      if (HX.mcp && HX.mcp.connected) await reloadKeepingHistory();
+      else {
+        if (HX.arrange) { if (HX.arrange.invalidateRows) HX.arrange.invalidateRows(); HX.arrange.dirty = true; }
+        if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+        HX.emit('session');
+      }
+    }
+  }
+  async function restoreImportTempo(ops, dir) {
+    for (const o of ops) {
+      if (o.param !== 'regionImport' || !o.after || !o.after.tempoApplied) continue;
+      if (dir === 'undo' && o.after.tempoApplied.before) {
+        await restoreTempoSnapshot(o.after.tempoApplied.before);
+      } else if (dir === 'redo' && o.after.tempoApplied.after) {
+        const af = o.after.tempoApplied.after;
+        await applyEngineTempoPoints(af.engine_points, af.engine_meters, af.bpm, { fromEmptyDrop: true });
+      }
+    }
   }
   /* undo / redo of the engine ops of one history entry, one engine step at a time; each step's name is checked
      against the op, and when it does not match (someone else changed the session since) it is put back */
@@ -2487,7 +2510,13 @@
     /* no engine tool reads envelope points back: the view puts the undone (or redone) line back itself */
     if (!bad) for (const o of seq) if (o.param === 'regionEnvelope') HX.setLocal(o, dir === 'undo' ? o.before : o.after);
     if (!bad) for (const o of seq) if (H[o.param].done) await H[o.param].done(o, dir === 'undo' ? o.before : o.after);   // a refused step changed nothing: the caches keep what they had
-    if (eops.some((o) => o.param === 'regionImport')) { await reloadKeepingHistory(); if (!bad && dir === 'undo') await dropImportTracks(eops); }
+    if (eops.some((o) => o.param === 'regionImport')) {
+      await reloadKeepingHistory();
+      if (!bad) {
+        if (dir === 'undo') await dropImportTracks(eops);
+        await restoreImportTempo(eops, dir);
+      }
+    }
     else await HX.refreshRegions(opTracks(eops), { fromUndo: true });
     if (bad) { HX.toast('Not ' + (dir === 'undo' ? 'undone' : 'redone') + ': ' + bad, 4200); HX.log('err', tool + ' · ' + bad); return false; }
     return true;
@@ -2603,22 +2632,346 @@
   HX.isMidiFile = (p) => /\.(mid|midi|smf)$/i.test(String(p));
   HX.midiRefusal = (p) => 'MIDI files can’t be imported here yet (audio only): ' + String(p).split(/[\\/]/).pop();
   HX.cleanEngineError = (m) => String(m).replace(/\s*\(-?\d+\)\s*$/, '');
+
+  /* Empty-project tempo mapping check (strict Update 6 rule):
+     ONLY true when there are zero audio/MIDI clips AND no user-typed tempo/meter change (empty tracks still count as empty). */
+  HX.isProjectEmptyForTempoDrop = function () {
+    const sess = S && S.session;
+    if (!sess) return false;
+    if (sess._userSetTempo || sess._userSetMeter) return false;
+    const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
+    for (let i = 0; i < tracks.length; i++) {
+      const tr = tracks[i];
+      if (!tr || tr.isMaster || tr.isReturn) continue;
+      if (Array.isArray(tr.clips) && tr.clips.length > 0) return false;
+    }
+    if (HX.grid && HX.grid.map && Array.isArray(HX.grid.map.tempos) && HX.grid.map.tempos.length > 1) return false;
+    return true;
+  };
+
+  function captureTempoSnapshot() {
+    const sess = S && S.session ? S.session : {};
+    return {
+      tempo: typeof sess.tempo === 'number' && isFinite(sess.tempo) && sess.tempo > 0 ? sess.tempo : 120,
+      meter: Array.isArray(sess.meter) && sess.meter.length >= 2 ? [Number(sess.meter[0]) || 4, Number(sess.meter[1]) || 4] : [4, 4],
+      map: HX.grid && HX.grid.map ? JSON.parse(JSON.stringify(HX.grid.map)) : null,
+      userSetTempo: !!sess._userSetTempo,
+      userSetMeter: !!sess._userSetMeter,
+    };
+  }
+
+  function hasEngineTool(name) {
+    if (!HX.mcp) return false;
+    if (typeof HX.mcp.has === 'function') return !!HX.mcp.has(name);
+    return Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes(name);
+  }
+
+  async function applyEngineTempoPoints(enginePoints, engineMeters, fallbackBpm, opts) {
+    const pts = Array.isArray(enginePoints) && enginePoints.length
+      ? enginePoints
+      : [{ bar: 1, beat: 1, bpm: Math.round((Number(fallbackBpm) || 120) * 100) / 100 }];
+    const meters = Array.isArray(engineMeters) && engineMeters.length
+      ? engineMeters
+      : [{ bar: 1, divisions_per_bar: 4, note_value: 4 }];
+    if (HX.mcp && HX.mcp.connected) {
+      if (hasEngineTool('tempo_set_points')) {
+        await HX.mcp.call('tempo_set_points', { mode: 'replace-all', points: pts });
+      }
+      if (hasEngineTool('tempo_set_meter')) {
+        for (let i = 0; i < meters.length; i++) {
+          const m = meters[i];
+          await HX.mcp.call('tempo_set_meter', {
+            bar: m.bar || 1,
+            divisions_per_bar: m.divisions_per_bar || m.divisionsPerBar || 4,
+            note_value: m.note_value || m.noteValue || 4,
+          });
+        }
+      }
+    }
+    const firstBpm = Number(pts[0].bpm) || Number(fallbackBpm) || 120;
+    if (S && S.session) {
+      S.session.tempo = Math.round(firstBpm * 100) / 100;
+      const m0 = meters[0];
+      S.session.meter = [
+        Number(m0.divisions_per_bar || m0.divisionsPerBar || 4),
+        Number(m0.note_value || m0.noteValue || 4),
+      ];
+    }
+    if (HX.tempo && typeof HX.tempo.applyLocalBpm === 'function') HX.tempo.applyLocalBpm(S.session.tempo);
+    const gridMap = {
+      tempos: pts.map((p) => ({
+        time: typeof p.time === 'number' ? p.time : 0,
+        bbt: { bar: p.bar || 1, beat: p.beat || 1 },
+        bpm: p.bpm,
+        bpmEnd: typeof p.bpm_end === 'number' ? p.bpm_end : p.bpm,
+        ramped: !!(p.ramped || (typeof p.bpm_end === 'number' && Math.abs(p.bpm_end - p.bpm) > 1e-4)),
+      })),
+      meters: meters.map((m) => ({
+        bar: m.bar || 1,
+        divisionsPerBar: m.divisions_per_bar || m.divisionsPerBar || 4,
+        noteValue: m.note_value || m.noteValue || 4,
+      })),
+    };
+    if (HX.grid && typeof HX.grid.set === 'function') HX.grid.set(gridMap);
+    if (HX.auto && HX.auto.tempo) {
+      HX.auto.tempo.points = gridMap.tempos.map((p) => ({
+        time: p.time,
+        bar: p.bbt.bar,
+        beat: p.bbt.beat,
+        bpm: p.bpm,
+        bpmEnd: p.bpmEnd,
+        ramped: p.ramped,
+      }));
+      HX.auto.tempo.loaded = true;
+      if (HX.auto.refreshHeaders) HX.auto.refreshHeaders();
+    }
+    if (HX.arrange) HX.arrange.dirty = true;
+    HX.emit('tempo', { fromEmptyDrop: !!(opts && opts.fromEmptyDrop) });
+  }
+  HX.applyTempoMapToSession = applyEngineTempoPoints;
+
+  async function restoreTempoSnapshot(snap) {
+    if (!snap) return;
+    const pts = (snap.map && Array.isArray(snap.map.tempos) && snap.map.tempos.length)
+      ? snap.map.tempos.map((p) => ({
+          bar: (p.bbt && p.bbt.bar) || p.bar || 1,
+          beat: (p.bbt && p.bbt.beat) || p.beat || 1,
+          bpm: p.bpm,
+          ...(p.ramped && typeof p.bpmEnd === 'number' ? { bpm_end: p.bpmEnd, ramped: true } : {}),
+        }))
+      : [{ bar: 1, beat: 1, bpm: snap.tempo || 120 }];
+    const meters = (snap.map && Array.isArray(snap.map.meters) && snap.map.meters.length)
+      ? snap.map.meters.map((m) => ({
+          bar: m.bar || 1,
+          divisions_per_bar: m.divisionsPerBar || m.divisions_per_bar || 4,
+          note_value: m.noteValue || m.note_value || 4,
+        }))
+      : [{ bar: 1, divisions_per_bar: (snap.meter && snap.meter[0]) || 4, note_value: (snap.meter && snap.meter[1]) || 4 }];
+    await applyEngineTempoPoints(pts, meters, snap.tempo, { fromEmptyDrop: true });
+    if (S && S.session) {
+      S.session._userSetTempo = !!snap.userSetTempo;
+      S.session._userSetMeter = !!snap.userSetMeter;
+    }
+    if (HX.tempoMapLane && typeof HX.tempoMapLane.clearMap === 'function') HX.tempoMapLane.clearMap();
+  }
+  HX.restoreTempoSnapshot = restoreTempoSnapshot;
+
+  async function reorderTracksBelow(freshIds, belowTrackId) {
+    if (!belowTrackId || !Array.isArray(freshIds) || !freshIds.length) return false;
+    const tracks = S && S.session && Array.isArray(S.session.tracks) ? S.session.tracks : [];
+    const freshSet = new Set(freshIds);
+    const others = tracks.filter((tr) => tr && !freshSet.has(tr.id));
+    const added = freshIds.map((id) => tracks.find((tr) => tr && tr.id === id)).filter(Boolean);
+    const targetIdx = others.findIndex((tr) => tr.id === belowTrackId);
+    if (targetIdx < 0 || !added.length) return false;
+    const nextTracks = others.slice(0, targetIdx + 1).concat(added, others.slice(targetIdx + 1));
+    const nextIds = nextTracks.map((tr) => tr.id);
+    if (HX.mcp && HX.mcp.connected && hasEngineTool('track_reorder')) {
+      try { await HX.mcp.call('track_reorder', { order: nextIds }); } catch (e) { HX.log('err', 'track_reorder · ' + e.message); }
+    }
+    S.session.tracks = nextTracks;
+    if (HX.arrange) {
+      if (HX.arrange.invalidateRows) HX.arrange.invalidateRows();
+      HX.arrange.dirty = true;
+    }
+    if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+    HX.emit('session');
+    return true;
+  }
+
+  function sortPathsByName(paths) {
+    return (paths || []).slice().sort((a, b) => baseName(a).localeCompare(baseName(b), undefined, { numeric: true, sensitivity: 'base' }));
+  }
+
+  function formatSrNote(fileSr, sessSr) {
+    if (!fileSr || !sessSr || Math.abs(fileSr - sessSr) < 10) return '';
+    const fmt = (hz) => (hz / 1000).toFixed(hz % 1000 === 0 ? 0 : 1) + ' kHz';
+    return 'converted ' + fmt(fileSr) + ' → ' + fmt(sessSr);
+  }
+
+  /* Explicit opt-in "Match song tempo" on a single audio clip (never automatic on drop). */
+  HX.matchClipToSongTempo = async function (t, c, knownBpm) {
+    if (!c || c.kind !== 'audio') return false;
+    let clipBpm = Number(knownBpm || c.detectedBpm || c.clipBpm || 0);
+    if (!(clipBpm > 0) && HX.api && typeof HX.api.post === 'function') {
+      const p = c.sourcePath || c.path || c.source;
+      if (p) {
+        try {
+          const pr = await HX.api.post('/api/daw/tempo-map/probe', { path: p, session_dir: S.session && S.session.dir });
+          if (pr && pr.bpm > 0) {
+            clipBpm = Number(pr.bpm);
+            c.detectedBpm = clipBpm;
+          }
+        } catch (_) {}
+      }
+    }
+    if (!(clipBpm > 0)) {
+      HX.toast('Could not detect a steady tempo in ' + (c.name || 'this clip'), 3600);
+      return false;
+    }
+    if (HX.warpctl && typeof HX.warpctl.setSegBpm === 'function') {
+      await HX.warpctl.setSegBpm(t, c, clipBpm);
+      const songBpm = (S && S.session && S.session.tempo) || 120;
+      HX.toast('Matched ' + (c.name || 'clip') + ' (~' + Math.round(clipBpm) + ' BPM) to song tempo (' + Math.round(songBpm) + ' BPM)', 4200);
+      return true;
+    }
+    HX.toast('Live tempo matching needs a live-warp engine', 3400);
+    return false;
+  };
+
+  async function postImportTempoCheck(paths, opts, ctx) {
+    if (!HX.api || typeof HX.api.post !== 'function' || !paths || !paths.length) return null;
+    const sessDir = S && S.session ? S.session.dir : null;
+    const sessSr = (S && S.session && S.session.sampleRate) || 48000;
+    const metaByPath = new Map();
+    if (Array.isArray(opts.fileMeta)) {
+      opts.fileMeta.forEach((m) => { if (m && m.path) metaByPath.set(m.path, m); });
+    }
+    if (ctx.wasEmptyForTempo) {
+      try {
+        const ff = await HX.api.post('/api/daw/tempo-map/first-file', { paths, session_dir: sessDir });
+        if (!ff || !(ff.bpm > 0)) return null;
+        /* Ensure imported clips are NEVER warped or stretched — grid follows the audio! */
+        (ctx.newAudioClips || []).forEach((c) => { c.warped = false; c.followTempo = false; });
+        await applyEngineTempoPoints(ff.engine_points, ff.engine_meters, ff.bpm, { fromEmptyDrop: true });
+        if (ctx.op && ctx.op.after) {
+          ctx.op.after.tempoApplied = { before: ctx.beforeTempoState, after: ff };
+        }
+        if (HX.tempoMapLane && typeof HX.tempoMapLane.loadFromResult === 'function' && ff.map) {
+          HX.tempoMapLane.loadFromResult(ff.map, { silent: true });
+        }
+        const chosenName = ff.chosen_name || baseName(ff.chosen_path || paths[0]);
+        const namePart = paths.length > 1 ? (chosenName + ' (of ' + paths.length + ' files)') : chosenName;
+        const srNote = formatSrNote(ff.sample_rate || (metaByPath.get(paths[0]) && metaByPath.get(paths[0]).sample_rate), sessSr);
+        const undoAction = {
+          label: 'Undo',
+          onClick: () => { restoreTempoSnapshot(ctx.beforeTempoState); HX.toast('Restored previous tempo', 2600); },
+        };
+        if (ff.steady) {
+          const msg = 'Tempo set from ' + namePart + ': ' + Number(ff.bpm).toFixed(2).replace(/\.00$/, '') + ' BPM (fixed grid)' + (srNote ? ' · ' + srNote : '');
+          HX.toast(msg, 9000, { actions: [undoAction] });
+        } else {
+          const fixedBpm = Math.round(Number(ff.bpm) * 100) / 100;
+          const keepFixedAction = {
+            label: 'Keep a fixed tempo',
+            onClick: async () => {
+              const meters = ff.engine_meters || [{ bar: 1, divisions_per_bar: 4, note_value: 4 }];
+              await applyEngineTempoPoints([{ bar: 1, beat: 1, bpm: fixedBpm }], meters, fixedBpm, { fromEmptyDrop: true });
+              HX.toast('Tempo kept fixed at ' + fixedBpm + ' BPM', 3200);
+            },
+          };
+          const msg = 'Tempo set from ' + namePart + ': ~' + Math.round(ff.bpm) + ' BPM (follows the playing)' + (srNote ? ' · ' + srNote : '');
+          HX.toast(msg, 10000, { actions: [undoAction, keepFixedAction] });
+        }
+        return { kind: 'empty_set_mapped', result: ff, toastShown: true };
+      } catch (e) {
+        HX.log && HX.log('info', 'first-file tempo map skipped: ' + e.message);
+        return null;
+      }
+    }
+
+    /* Existing-grid rule (strict): NEVER change session tempo and NEVER auto-warp. Offer "Match song tempo" opt-in only. */
+    try {
+      const firstPath = paths[0];
+      const pr = await HX.api.post('/api/daw/tempo-map/probe', { path: firstPath, session_dir: sessDir, detect_bpm: true });
+      const songBpm = (S && S.session && Number(S.session.tempo)) || 120;
+      const fileSr = (pr && pr.sample_rate) || (metaByPath.get(firstPath) && metaByPath.get(firstPath).sample_rate) || 0;
+      const srNote = formatSrNote(fileSr, sessSr);
+      const firstClipEntry = ctx.newAudioClips && ctx.newAudioClips[0] ? HX.findClip(ctx.newAudioClips[0].id) : null;
+      if (pr && pr.bpm > 0) {
+        (ctx.newAudioClips || []).forEach((c) => { c.detectedBpm = pr.bpm; });
+        const diff = Math.abs(pr.bpm - songBpm);
+        if (diff >= 3 && diff / Math.max(songBpm, 1) > 0.04) {
+          const msg = 'This file is ~' + Math.round(pr.bpm) + ' BPM; the song is ' + Math.round(songBpm) + (srNote ? ' · ' + srNote : '');
+          const actions = [];
+          if (firstClipEntry) {
+            actions.push({
+              label: 'Match song tempo',
+              onClick: () => HX.matchClipToSongTempo(firstClipEntry.track, firstClipEntry.clip, pr.bpm),
+            });
+          }
+          HX.toast(msg, 8000, { actions });
+          return { kind: 'existing_grid_mismatch', probe: pr, toastShown: true };
+        }
+      }
+      if (srNote) {
+        HX.toast('Imported ' + baseName(firstPath) + ' · ' + srNote, 4500);
+        return { kind: 'existing_grid_sr', probe: pr, toastShown: true };
+      }
+    } catch (_) {}
+    return null;
+  }
+
   HX.importAudio = async function (paths, opts) {
     opts = opts || {};
     if (HX.editBlocked()) throw new Error(HX.editBlocked());
     if (!HX.mcp.connected) throw new Error('importing needs the engine (connect first)');
-    const t = opts.trackId && HX.track(opts.trackId);
-    const args = { paths, position_samples: b2s(opts.beat || 0) };
-    if (t && t.real && t.kind === 'audio') { args.mode = 'to_track'; args.track_id = t.id; }
-    else args.mode = 'new_tracks';
-    const before = new Set(HX.allTracks().map((t) => t.id));
+    const t = (!opts.forceNewTracks && opts.trackId) ? HX.track(opts.trackId) : null;
+    const toTrack = !!(t && t.real && t.kind === 'audio' && !opts.forceNewTracks);
+    const mode = toTrack ? 'to_track' : 'new_tracks';
+    const orderedPaths = (toTrack && paths.length > 1 && opts.endToEnd !== false)
+      ? sortPathsByName(paths)
+      : (paths || []).slice();
+
+    const wasEmptyForTempo = !opts.skipAutoTempo && HX.isProjectEmptyForTempoDrop();
+    const beforeTempoState = captureTempoSnapshot();
+    const before = new Set(HX.allTracks().map((tr) => tr.id));
     const beforeClipIds = new Set(HX.allTracks().flatMap((trk) => (trk.clips || []).map((c) => c.id)));
-    /* the engine copies the files before it answers: minutes, not seconds (counted, so two imports at once
-       put the usual timeout back only when both are done) */
+    const sr = (S && S.session && S.session.sampleRate) || 48000;
+    const metaByPath = new Map();
+    if (Array.isArray(opts.fileMeta)) {
+      opts.fileMeta.forEach((m) => { if (m && m.path) metaByPath.set(m.path, m); });
+    }
+
     const M = HX.mcp;
-    M._importing = (M._importing || 0) + 1;                 /* the engine answers nothing else meanwhile: mcp.js sends no other call */
+    M._importing = (M._importing || 0) + 1;
     let r;
-    try { r = await M.call('session_import_audio', args, { timeoutMs: 600000 }); } finally { M._importing--; }
+    const engineSteps = [];
+    try {
+      if (toTrack && orderedPaths.length > 1 && opts.endToEnd !== false) {
+        /* Place several files end to end from the drop point, in name order (never stacked at the same beat). */
+        let curSamples = b2s(opts.beat || 0);
+        const importedAll = [];
+        const failedAll = [];
+        for (let i = 0; i < orderedPaths.length; i++) {
+          const p = orderedPaths[i];
+          const prevIds = new Set((HX.track(t.id) && HX.track(t.id).clips || []).map((c) => c.id));
+          const stepRes = await M.call('session_import_audio', {
+            paths: [p],
+            position_samples: Math.max(0, Math.round(curSamples)),
+            mode: 'to_track',
+            track_id: t.id,
+          }, { timeoutMs: 600000 });
+          const imp = (stepRes && stepRes.imported) || [];
+          const fld = (stepRes && stepRes.failed) || [];
+          importedAll.push(...imp);
+          failedAll.push(...fld);
+          if (imp.length) {
+            engineSteps.push('insert file');
+            let lenSamples = Number(imp[0].lengthSamples || imp[0].durationSamples || imp[0].length_samples || 0);
+            if (!(lenSamples > 0)) {
+              const fm = metaByPath.get(p);
+              if (fm && fm.duration_s > 0) lenSamples = Math.round(fm.duration_s * sr);
+            }
+            if (!(lenSamples > 0)) {
+              await reloadKeepingHistory();
+              const trkNow = HX.track(t.id);
+              const addedClip = trkNow && (trkNow.clips || []).find((c) => !prevIds.has(c.id));
+              if (addedClip) lenSamples = addedClip.lenS || b2s(addedClip.len || 0);
+            }
+            if (!(lenSamples > 0)) lenSamples = b2s(4);
+            curSamples += Math.max(1, Math.round(lenSamples));
+          }
+        }
+        r = { imported: importedAll, failed: failedAll };
+      } else {
+        const args = { paths: orderedPaths, position_samples: b2s(opts.beat || 0), mode };
+        if (toTrack) args.track_id = t.id;
+        r = await M.call('session_import_audio', args, { timeoutMs: 600000 });
+        if (r && r.imported && r.imported.length) engineSteps.push('insert file');
+      }
+    } finally { M._importing--; }
+
     const ok = (r && r.imported) || [];
     if (ok.length) {
       await reloadKeepingHistory();
@@ -2632,15 +2985,46 @@
       }
       for (const c of newAudioClips) {
         if (hasPathSep(c.sourcePath || c.path)) continue;
-        const match = (paths || []).find((p) => baseName(p) === c.source || baseName(p).replace(/\.[^.]+$/, '') === c.name)
-          || ((paths && paths.length === 1 && newAudioClips.length === 1) ? paths[0] : '');
+        const match = orderedPaths.find((p) => baseName(p) === c.source || baseName(p).replace(/\.[^.]+$/, '') === c.name)
+          || ((orderedPaths.length === 1 && newAudioClips.length === 1) ? orderedPaths[0] : '');
         if (match) mergeSourcePath(c, match);
       }
-      const fresh = HX.allTracks().filter((t) => !before.has(t.id)).map((t) => t.id);
-      const op = { trackId: t ? t.id : (fresh[0] || ''), param: 'regionImport', key: paths.join('\n'), before: null, after: { paths, trackIds: fresh, mode: args.mode } };
-      S.history.push({ label: 'Import ' + paths.map((p) => p.split(/[\\/]/).pop()).join(', '), ops: [op], source: 'you', t: Date.now() });
+      const fresh = HX.allTracks().filter((tr) => !before.has(tr.id)).map((tr) => tr.id);
+      if (fresh.length && opts.insertBelowTrackId) {
+        await reorderTracksBelow(fresh, opts.insertBelowTrackId);
+      }
+      const op = {
+        trackId: toTrack ? t.id : (fresh[0] || ''),
+        param: 'regionImport',
+        key: orderedPaths.join('\n'),
+        before: null,
+        after: {
+          paths: orderedPaths,
+          trackIds: fresh,
+          mode,
+          insertBelowTrackId: opts.insertBelowTrackId || null,
+          coveredClipName: opts.coveringClipName || null,
+        },
+        engineSteps: engineSteps.length > 1 ? engineSteps : undefined,
+      };
+      S.history.push({ label: 'Import ' + orderedPaths.map((p) => p.split(/[\\/]/).pop()).join(', '), ops: [op], source: 'you', t: Date.now() });
       S.future = [];
       HX.emit('history');
+
+      const tempoInfo = await postImportTempoCheck(orderedPaths, opts, {
+        wasEmptyForTempo,
+        beforeTempoState,
+        newAudioClips,
+        op,
+      });
+      if (tempoInfo && tempoInfo.toastShown) r._tempoToastShown = true;
+      if (opts.coveringClipName && !r._tempoToastShown) {
+        HX.toast('Layered on ' + (t ? t.name : 'track') + ' (kept ' + opts.coveringClipName + ' underneath)', 5000, {
+          action: { label: 'Undo', onClick: () => HX.undo && HX.undo() },
+        });
+        r._tempoToastShown = true;
+      }
+
       if (!(opts && opts.deferFadeoutWarn)) {
         let minS = Infinity, maxE = -Infinity;
         for (const trk of HX.allTracks()) {
@@ -2668,7 +3052,7 @@
     return r;
   };
 
-  /* Audio clip context-menu extensions (Audio → MIDI + Stem Separation).
+  /* Audio clip context-menu extensions (Match song tempo + Audio → MIDI + Stem Separation).
      Deduplicates by label when HX.sliceMidi.menuItems also includes HX.stemSeparate.menuItems. */
   HX.audioClipMenuItems = function (t, c) {
     if (!c || c.kind !== 'audio') return [];
@@ -2689,6 +3073,12 @@
         out.push(item);
       }
     };
+    appendItems([
+      {
+        label: 'Match song tempo' + (c.detectedBpm ? ' (~' + Math.round(c.detectedBpm) + ' BPM)' : ''),
+        run: () => HX.matchClipToSongTempo && HX.matchClipToSongTempo(t, c),
+      },
+    ]);
     if (HX.sliceMidi && typeof HX.sliceMidi.menuItems === 'function') {
       appendItems(HX.sliceMidi.menuItems(t, c));
     }

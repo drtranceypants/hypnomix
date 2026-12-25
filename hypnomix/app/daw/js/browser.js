@@ -716,9 +716,15 @@
       HX.toast('Adding ' + it.name + '…', 60000);
       const p = await HX.api.post('/api/daw/sounds/place', { id: it.id, bpm: S.session.tempo, rate: S.session.sampleRate });
       const t = where && where.trackId && HX.track(where.trackId);
-      const r = await HX.importAudio([p.path], where || { beat: HX.pos() });
+      const importOpts = Object.assign({}, where || { beat: HX.pos() });
+      if (it && (it.seconds || it.dur || it.duration)) {
+        importOpts.fileMeta = [{ path: p.path, name: p.name || it.name, duration_s: Number(it.seconds || it.dur || it.duration) || 0, sample_rate: Number(it.sampleRate || it.sr || 0) || 0 }];
+      }
+      const r = await HX.importAudio([p.path], importOpts);
       const ok = r && r.imported && r.imported.length, bad = (r && r.failed) || [];
-      HX.toast(ok ? 'Added ' + p.name + (t && t.kind === 'audio' ? ' to ' + t.name : ' on a new track') + (p.note ? ' · ' + p.note : '') : 'Not added' + (bad.length ? ': ' + (bad[0].error || bad[0].reason || JSON.stringify(bad[0])) : ''), p.note ? 6000 : 3600);
+      if (!r || !r._tempoToastShown) {
+        HX.toast(ok ? 'Added ' + p.name + (t && t.kind === 'audio' && !importOpts.forceNewTracks ? ' to ' + t.name : ' on a new track') + (p.note ? ' · ' + p.note : '') : 'Not added' + (bad.length ? ': ' + (bad[0].error || bad[0].reason || JSON.stringify(bad[0])) : ''), p.note ? 6000 : 3600);
+      }
       if (ok) SN.load(true);
       return r;
     } catch (e) { HX.toast('Not added: ' + e.message, 4200); HX.log('err', 'sound · ' + e.message); return null; } finally { placing = false; }
@@ -2948,9 +2954,21 @@
       }, playBtn || ico, ...colDots, h('span.br-name', null, it.name), w ? h('span.what', null, w) : null, sub ? h('small', null, sub) : null, simBtn, switchBtn);
       if (snd) {
         row.addEventListener('dragstart', (e) => {
+          const sec = Number(it.seconds || it.dur || it.duration || 0);
+          const bpm = Number(it.bpm || 0);
+          const payload = {
+            id: it.id,
+            name: it.name,
+            seconds: Number.isFinite(sec) && sec > 0 ? sec : null,
+            bpm: Number.isFinite(bpm) && bpm > 0 ? bpm : null,
+          };
+          HX._dragBrowserAudio = payload;
           if (!e.dataTransfer) return;
           e.dataTransfer.effectAllowed = 'copy';
-          e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ id: it.id, name: it.name }));
+          e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(payload));
+        });
+        row.addEventListener('dragend', () => {
+          if (HX._dragBrowserAudio && HX._dragBrowserAudio.id === it.id) HX._dragBrowserAudio = null;
         });
       } else if (it.plugin && !bad) {
         row.addEventListener('dragstart', (e) => {

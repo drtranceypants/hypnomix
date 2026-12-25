@@ -163,15 +163,20 @@
     const t = HX.$('#toast');
     if (!t) return;
     const o = (opts && typeof opts === 'object') ? opts : null;
-    const act = o && o.action && o.action.label ? o.action : null;
+    const acts = [];
+    if (o && Array.isArray(o.actions)) {
+      o.actions.forEach((a) => { if (a && a.label) acts.push(a); });
+    } else if (o && o.action && o.action.label) {
+      acts.push(o.action);
+    }
     if (t.classList && t.classList.toggle) {
       t.classList.toggle('subtle', !!(o && o.subtle));
-      t.classList.toggle('has-action', !!act);
+      t.classList.toggle('has-action', acts.length > 0);
     }
-    if (act) {
+    if (acts.length) {
       t.textContent = '';
       const span = HX.h('span.toast-msg', null, String(msg));
-      const btn = HX.h('button.toast-act', {
+      const btns = acts.map((act) => HX.h('button.toast-act', {
         type: 'button',
         onclick: (e) => {
           if (e && e.stopPropagation) e.stopPropagation();
@@ -179,14 +184,14 @@
           t.hidden = true;
           if (typeof act.onClick === 'function') act.onClick();
         },
-      }, String(act.label));
-      t.append(span, btn);
+      }, String(act.label)));
+      t.append(span, ...btns);
     } else {
       t.textContent = msg;
     }
     t.hidden = false;
     clearTimeout(HX.toast._t);
-    HX.toast._t = setTimeout(() => { t.hidden = true; }, ms || (act ? 4000 : 1800));
+    HX.toast._t = setTimeout(() => { t.hidden = true; }, ms || (acts.length ? 4800 : 1800));
   };
 
   /* ── dialogs ──
