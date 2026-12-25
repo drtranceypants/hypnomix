@@ -47,7 +47,7 @@ What stays open:
     read your session cookie. Open only your own pages on 127.0.0.1.
 
 Routes that do NOT require the token (and why they are safe):
-  - GET /, GET /daw, GET /daw/: the app's entry pages (show the unlock screen
+  - GET /, GET /daw, GET /daw/, GET /studio-link: the app's entry pages (show the unlock screen
     without TOKEN when `access.ask_code` is on; issue the session cookie when
     `access.ask_code` is off).
   - Static scripts and read-only bundled assets: /favicon.ico, /review.js, /chat.js,
@@ -98,7 +98,7 @@ _ASK_CODE_CACHE = {"path": None, "mtime_ns": None, "size": None, "enabled": Fals
 GET_PUBLIC_ROUTES = frozenset({
     "/", "/daw", "/daw/", "/m4l-chat", "/m4l-chat/", "/m4l-arranger", "/m4l-arranger/", "/m4l-remixer", "/m4l-remixer/", "/favicon.ico",
     "/review.js", "/chat.js", "/wiki.js", "/store.js", "/report.js",
-    "/diskcare.js", "/update.js", "/setup.js", "/voice.js", "/teacher.js", "/create.js",
+    "/diskcare.js", "/update.js", "/setup.js", "/voice.js", "/teacher.js", "/create.js", "/studio-link",
 })
 GET_PUBLIC_PREFIXES = ("/daw/", "/wiki/assets/")
 GET_DEVICE_ROUTES = frozenset({
@@ -384,6 +384,7 @@ def unlock_page(next_path="/", nonce="", port=None):
             "/m4l-arranger/",
             "/m4l-remixer",
             "/m4l-remixer/",
+            "/studio-link",
         )
         else "/"
     )

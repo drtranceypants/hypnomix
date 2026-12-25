@@ -169,12 +169,13 @@ _DEC_LOCKS = {}             # folder -> (RLock, [depth]): a thread that holds th
 
 
 @contextlib.contextmanager
-def decisions_lock(sd):
+def decisions_lock(sd, name="decisions.json.lock"):
     """One writer of a scan folder's decisions.json at a time: the app's threads, `hypnomix fix --decide` in another
     program, an agent beside the review page. Every read-then-write of that file (and the whole-file writes of a
     re-scan or a restore) happens inside it. It can be taken again by the thread that holds it (the app's record
     functions call each other). If the folder cannot hold the lock file, the threads of this program are still kept
-    in line and the write itself says what is wrong with the folder."""
+    in line and the write itself says what is wrong with the folder. `name`: the lock file of a folder that holds
+    something else (remix_desk.py)."""
     folder = Path(sd)
     key = str(folder.resolve())             # one lock for every spelling of the folder (a link, a relative path)
     with _DEC_GUARD:
@@ -189,7 +190,7 @@ def decisions_lock(sd):
             return
         fh = None
         try:
-            fh = open(folder / "decisions.json.lock", "a+", encoding="utf-8")
+            fh = open(folder / name, "a+", encoding="utf-8")
             try:
                 import fcntl
                 fcntl.flock(fh, fcntl.LOCK_EX)

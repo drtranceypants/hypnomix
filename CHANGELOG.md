@@ -3,7 +3,7 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [2.3.0] - 2026-12-24
+## [2.3.0] - 2026-12-25
 
 ### Added
 - **The Human-First AI Studio:** you play and decide, and the AI backs you up. New parts, split stems and bandmates' takes
@@ -31,6 +31,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   lands on its own new track. Recording on the phone needs a Remote Bandmates link; Studio Wi-Fi links are for listening
   and notes.
 - **Disk care finds identical audio in your projects** and lets the copies share the same disk space, where your disk can.
+- **Studio Link (off by default):** let the HypnoMix app on your phone or tablet play, stop and mix the session that is
+  open on this computer. Turn it on in Preferences → Studio Link (or for one run with `hypnomix app --studio-link`), show a
+  pairing code there and type it in the app. The app itself still listens on this computer only: Studio Link is a second,
+  separate server with six routes of its own, on your private network addresses only, and every device needs its own token.
+- **Remix Desk (off by default):** with Studio Link on, a paired phone can play the remixes in your renders folder, leave notes
+  at a second, stars and recordings, and order a fix or a new remix. A second switch lets an order start an AI agent (T3 Code)
+  in a project folder you choose on this computer. The agent reports with the new `hypnomix remix-desk` command, and its
+  version waits for your approval. No sound file is changed or deleted. See docs/APP.md.
 
 ## [2.2.0] - 2026-12-21
 
