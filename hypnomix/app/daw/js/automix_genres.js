@@ -105,11 +105,19 @@
   /* The word and loudness on each card, at the usual 80 %. A card without them still works. */
   function loadHints() {
     st.genres.forEach((g) => {
-      HX.api.get(GENRE_URL + '?genre_id=' + encodeURIComponent(g.id)).then((p) => {
-        const lufs = Number(p && p.settings && p.settings.target_lufs);
-        if (!Number.isFinite(lufs)) return;
+      const hasLufs = g.target_lufs !== null && g.target_lufs !== undefined && g.target_lufs !== '';
+      const lufs = hasLufs ? Number(g.target_lufs) : NaN;
+      if (Number.isFinite(lufs)) {
         st.hints[g.id] = openness(lufs) + ' · about ' + num(lufs, 0) + ' LUFS';
-        const el = ui && ui.cards.querySelector('[data-hint="' + g.id + '"]');
+        const el = ui && ui.cards && ui.cards.querySelector('[data-hint="' + g.id + '"]');
+        if (el) el.textContent = st.hints[g.id];
+        return;
+      }
+      HX.api.get(GENRE_URL + '?genre_id=' + encodeURIComponent(g.id)).then((p) => {
+        const fetched = p && p.settings && p.settings.target_lufs != null ? Number(p.settings.target_lufs) : NaN;
+        if (!Number.isFinite(fetched)) return;
+        st.hints[g.id] = openness(fetched) + ' · about ' + num(fetched, 0) + ' LUFS';
+        const el = ui && ui.cards && ui.cards.querySelector('[data-hint="' + g.id + '"]');
         if (el) el.textContent = st.hints[g.id];
       }).catch(() => {});
     });

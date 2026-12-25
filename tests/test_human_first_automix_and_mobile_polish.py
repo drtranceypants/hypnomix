@@ -9,6 +9,7 @@ import json
 import os
 import random
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -140,6 +141,82 @@ class GenrePresets(OwnHome):
         again = MC.resolve_automix_preset("jazz-trio")
         assert again["stages"][0]["set"][0][1] == 1 and again["mix"]["vocals_db"] == 0.5
         assert MC.list_automix_genres()[0]["label"] == "Indie Folk"
+
+    def test_genre_list_includes_exact_target_lufs_and_ui_avoids_n_plus_1(self) -> None:
+        menu = MC.list_automix_genres()
+        assert len(menu) == 20
+        for g in menu:
+            assert isinstance(g["target_lufs"], (int, float))
+            status, detail = MC.handle_get("/api/master/chain/genre", {"genre_id": g["id"]})
+            assert status == 200
+            assert g["target_lufs"] == detail["settings"]["target_lufs"], g["id"]
+
+        js_path = REPO / "hypnomix" / "app" / "daw" / "js" / "automix_genres.js"
+        js_text = js_path.read_text(encoding="utf-8")
+        assert "g.target_lufs" in js_text
+        if shutil.which("node"):
+            script = r"""
+const fs = require('fs');
+const genres = JSON.parse(process.argv[2]);
+const gets = [], posts = [];
+class El {
+  constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.dataset = {}; this.hidden = false; this.options = []; this.textContent = ''; this.value = ''; }
+  setAttribute(k, v) { this.attrs[k] = String(v); if (k.startsWith('data-')) this.dataset[k.slice(5)] = String(v); }
+  getAttribute(k) { return this.attrs[k] || null; }
+  append(...kids) { for (const k of kids) if (k && typeof k === 'object') this.children.push(k); }
+  replaceChildren(...kids) { this.children = []; this.append(...kids); }
+  querySelector() { return null; }
+  querySelectorAll() { return []; }
+  focus() {}
+  contains() { return false; }
+  classList = { toggle() {}, add() {}, remove() {} };
+}
+const document = {
+  body: new El('body'), activeElement: null,
+  createElement: (t) => new El(t),
+  createElementNS: (_, t) => new El(t),
+  addEventListener() {}, removeEventListener() {},
+};
+globalThis.document = document;
+globalThis.window = globalThis;
+globalThis.localStorage = { getItem: () => null, setItem() {} };
+globalThis.HX = {
+  S: {},
+  h: (spec, attrs, ...kids) => {
+    const tag = String(spec).split(/[.#]/)[0] || 'div';
+    const el = new El(tag);
+    if (attrs) Object.keys(attrs).forEach((k) => { if (k === 'hidden') el.hidden = !!attrs[k]; else if (typeof attrs[k] !== 'function') el.setAttribute(k, attrs[k]); });
+    el.append(...kids);
+    return el;
+  },
+  api: {
+    get: (url) => {
+      gets.push(url);
+      if (url === '/api/master/chain/genres') return Promise.resolve({ genres, human_dynamics: 0.8 });
+      return Promise.resolve({ settings: { target_lufs: -14.0 } });
+    },
+    post: (url, body) => {
+      posts.push(url);
+      return Promise.resolve({
+        id: body.genre_id, label: 'Indie Folk', human_dynamics: 0.8, learned: [], mix: {},
+        settings: { compression_ratio: 1.4, threshold_db: -10, max_squeeze_db: 1.0, limiter_ceiling_db: -1.4, limiter_drive_db: 1.0, transient_preservation: 0.88, attack_ms: 25, target_lufs: -15.6, low_cut_hz: 28, low_shelf_db: 0, low_mid_db: 0, presence_db: 0, high_shelf_db: 0, warmth_drive_db: 0.5, warmth_wet_pct: 20, width_pct: 100, bass_mono_hz: 100 },
+      });
+    },
+  },
+};
+(0, eval)(fs.readFileSync(process.argv[1], 'utf8'));
+HX.automixGenres.open();
+setTimeout(() => {
+  console.log(JSON.stringify({ gets, posts }));
+}, 40);
+"""
+            run = subprocess.run(
+                ["node", "-e", script, str(js_path), json.dumps(menu)],
+                capture_output=True, text=True, encoding="utf-8", timeout=30, check=True,
+            )
+            out = json.loads(run.stdout)
+            assert out["gets"] == ["/api/master/chain/genres"], f"expected 0 per-genre GETs, got {out['gets']}"
+            assert out["posts"] == ["/api/master/chain/genre"], out["posts"]
 
 
 # ---------------------------------------------------------------- what the artist's feedback does

@@ -560,6 +560,7 @@
     dial.addEventListener('keydown', (e) => {
       if (!(e.key in KEY_STEPS) || e.metaKey || e.ctrlKey || e.altKey) return;
       e.preventDefault();
+      e.stopPropagation();
       nudge(KEY_STEPS[e.key]);
     });
 

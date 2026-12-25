@@ -954,9 +954,16 @@ class El {
   setPointerCapture() { assert(this.isConnected); captured.el = this; }
   click() { this.fire('click'); }
   fire(type, props = {}) {
-    const e = Object.assign({ type, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }, props);
-    for (let n = this; n; n = n.parentNode) (n.listeners[type] || []).slice().forEach((f) => f(e));
-    if (this !== document) (document.listeners[type] || []).slice().forEach((f) => f(e));
+    const e = Object.assign({
+      type, target: this, defaultPrevented: false, propagationStopped: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.propagationStopped = true; },
+    }, props);
+    for (let n = this; n; n = n.parentNode) {
+      (n.listeners[type] || []).slice().forEach((f) => f(e));
+      if (e.propagationStopped) return e;
+    }
+    if (this !== document && !e.propagationStopped) (document.listeners[type] || []).slice().forEach((f) => f(e));
     return e;
   }
 }
@@ -1058,14 +1065,21 @@ const TESTS = {
     panel.open();
     const dial = dialOf('Human Touch');
     const feel = cls('hx-amp-feel-meter');
+    const docKeys = [];
+    document.addEventListener('keydown', (e) => docKeys.push(e.key));
     dial.focus();
     const start = panel.getState().params.sag;
     for (let i = 1; i <= 5; i++) {
-      assert(document.activeElement.fire('keydown', { key: 'ArrowUp' }).defaultPrevented);
+      const ev = document.activeElement.fire('keydown', { key: 'ArrowUp' });
+      assert(ev.defaultPrevented);
+      assert(ev.propagationStopped, 'ArrowUp on a focused dial must stopPropagation');
       assert.strictEqual(document.activeElement, dial, 'focus left the dial after ArrowUp ' + i);
       assert(Math.abs(panel.getState().params.sag - (start + 0.04 * i)) < 1e-6);
     }
-    for (let i = 0; i < 12; i++) document.activeElement.fire('keydown', { key: 'ArrowDown' });
+    for (let i = 0; i < 12; i++) {
+      const ev = document.activeElement.fire('keydown', { key: 'ArrowDown' });
+      assert(ev.propagationStopped, 'ArrowDown on a focused dial must stopPropagation');
+    }
     assert.strictEqual(document.activeElement, dial);
     assert.strictEqual(dialOf('Human Touch'), dial);
     assert.strictEqual(dial.getAttribute('aria-valuenow'), '34');
@@ -1076,6 +1090,7 @@ const TESTS = {
     document.activeElement.fire('keydown', { key: 'End' });
     assert.strictEqual(panel.getState().params.sag, 1);
     assert.strictEqual(document.activeElement, dial);
+    assert.deepStrictEqual(docKeys, [], 'knob arrow, page, Home, and End keys must never bubble to document');
   },
   async cab_mix() {
     panel.open();
@@ -1359,6 +1374,15 @@ class Panel(FixtureCase):
     @unittest.skipIf(NODE is None, "needs Node")
     def test_js_syntax(self):
         subprocess.run([NODE, "--check", str(DAW_DIR / "js" / "amp_modeler.js")], check=True, timeout=_timeouts.scaled(60))
+
+    def test_knob_keydown_calls_stop_propagation(self):
+        js_text = (DAW_DIR / "js" / "amp_modeler.js").read_text(encoding="utf-8")
+        m = re.search(r"dial\.addEventListener\('keydown',\s*\(e\)\s*=>\s*\{(.*?)\}\);", js_text, flags=re.S)
+        assert m is not None
+        body = m.group(1)
+        assert "e.preventDefault();" in body
+        assert "e.stopPropagation();" in body
+        assert body.index("e.preventDefault();") < body.index("e.stopPropagation();")
 
     @unittest.skipIf(NODE is None, "needs Node")
     @cases(
