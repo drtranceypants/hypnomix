@@ -36,6 +36,7 @@ MUTATING_ACTIONS: frozenset[str] = frozenset({
     "review_undo_live",
     "plugin_add_hypno_chain",
     "custom_device_build",
+    "custom_device_wtscript",
     "remix_version_create",
     "remix_version_switch",
     "remix_layout_mode",
@@ -734,5 +735,14 @@ def execute(
             )
         except DCD.BuildFailed as e:          # nothing was kept on the engine: say so plainly, never "built"
             return dict({"ok": False, "built": False, "error": str(e)}, **e.report)
+
+    if act == "custom_device_wtscript":       # writes one new file, so it runs only after the person said yes
+        from hypnomix.app import surge_wtscript as SWT
+        try:
+            made = SWT.save_surge_wtscript(p.get("prompt"), name=p.get("name"), style=p.get("style"),
+                                           frames=p.get("frames"), hq=p.get("hq") is True)
+        except SWT.SurgeNotReady as e:
+            return {"ok": False, "error": str(e), "surge": e.status}
+        return {k: v for k, v in made.items() if k not in ("lua", "wtscript_xml")}
 
     raise ValueError(f"unhandled action: {act}")

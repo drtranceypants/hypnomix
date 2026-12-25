@@ -34,6 +34,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Voice Convert (early feature):** hear your vocal in another voice, on your own computer, with your timing, vibrato and
   breaths leading. It always makes a new file, and connects to an optional free local voice engine you install yourself via
   the terminal.
+- **Wavetables for Surge XT:** the Custom Instrument builder and the Assistant write a wavetable script in one of eight
+  styles into Surge XT's own wavetable folder, when you click Save. It needs the free Surge XT 1.4.0 or newer.
 - **Next-step suggestions in the Assistant:** up to three buttons picked from what is in your song, such as "Add bass to
   my groove" or "Save Time Travel milestone". Each opens a tool; none changes a take by itself.
 - **Share & Mobile Collab:** make a link and QR code, and bandmates on the same Wi-Fi hear the song in the browser on an
