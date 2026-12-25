@@ -162,7 +162,7 @@ class Connect(Folder):
     def test_the_test_button_asks_the_real_server(self):
         with mock.patch.dict(os.environ, {"PYTHONPATH": str(ROOT)}):
             code, got = SU.handle_post("/api/setup/agent/test", {"command": "/bin/false"})
-        self.assertEqual((code, got["ok"], got["tools"]), (200, True, 10), got)
+        self.assertEqual((code, got["ok"], got["tools"]), (200, True, 11), got)
         self.assertIn("Nothing learned yet", got["text"])
 
     def test_a_server_that_does_not_answer_is_said_plainly(self):
