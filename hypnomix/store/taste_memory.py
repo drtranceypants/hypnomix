@@ -232,7 +232,11 @@ def _roll(home: Path | None = None) -> None:
     evs = events(home)
     if len(evs) <= MAX_EVENTS:
         return
-    cut = len(evs) - MAX_EVENTS * 3 // 4
+    # what other programs and the Assistant wrote goes first: they can never push the person's own events out
+    theirs = [e["id"] for e in evs if e["source"] != "person"]
+    drop = set(theirs[:-(MAX_EVENTS // 4)])
+    evs = [e for e in evs if e["id"] not in drop]
+    cut = max(0, len(evs) - MAX_EVENTS * 3 // 4)
     st = _load_state(home)
     for (subject, project), sigs in _signals(evs[:cut], st["rolled"]).items():
         n = {d: sum(s["n"] for s in sigs if s["direction"] == d) for d in DIRECTIONS}
