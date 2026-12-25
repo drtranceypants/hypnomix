@@ -653,6 +653,8 @@ def _stripped(root, automation=False, tempo=False, timing=False, backups=False, 
         for tm in r.iter("TempoMap"):
             for ts in tm.findall("Tempos"):
                 tm.remove(ts)
+            for ms in tm.findall("Meters"):
+                tm.remove(ms)
     for rg in r.iter("Region"):
         for a in CHANGEABLE_REGION_ATTRS:
             rg.attrib.pop(a, None)

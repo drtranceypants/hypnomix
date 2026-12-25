@@ -105,25 +105,28 @@ nudged.
 ## No click? Map it: tempomap and loops
 
 ```bash
-hypnomix tempomap "Drums take.wav" --click "check.wav"                   # listen: does the click sit right?
-hypnomix tempomap "Song.als" --track Drums --conform --preview "conformed.wav"
-hypnomix tempomap "Song.als" --track Drums --conform --apply "Song (grid).als"
-hypnomix tempomap "Song.als" --track Drums --follow --apply "Song (follow).als"
+hypnomix tempomap "Song.wav" --click "check.wav" --unsure-click "unsure.wav"   # listen first
+hypnomix tempomap "Song.als" --follow --apply "Song (follow).als"              # whole Live set (or --track / --guide)
+hypnomix tempomap "Song.als" --track Drums --conform --preview "conformed.wav" --apply "Song (grid).als"
+hypnomix tempomap "Song/Song.ardour" --follow --engine                         # HypnoMix Studio: tempo + meter changes
+hypnomix tempomap "Song.rpp" --follow --apply "Song (follow).rpp"              # REAPER: tempo ramps + meter markers
+hypnomix tempomap "Song.wav" --live --feel tight --json "live.json"            # causal live-follow test
 hypnomix loops "Song.als" --track Drums --apply "Song (loops).als"
-hypnomix tempomap "Song/Song.ardour" --track Drums --follow --engine               # HypnoMix Studio: into the open session
 ```
 
-1. **Check the map by ear first.** The click file plays the beats it found over the take. If fewer than half the
-   beats sit on a real hit, it says the map is guesswork and refuses to write a set. Correct it with `--bpm`,
-   `--half`, `--double` or `--downbeat SECONDS`. Which beat is "one" is your call.
-2. **Then choose.** `--conform` puts warp markers on the take's bar lines, so it sits on Live's steady grid and
-   the feel inside each bar stays exactly as played. `--follow` leaves the take alone and writes tempo
-   automation, so everything you overdub breathes with the drummer.
-   In **HypnoMix Studio** `--follow` writes the map as tempo points, one a bar, with a bar or more of steady lead-in so
-   the take's first bar line falls on a bar line (`--engine` into the open session, one undo step; or
-   `--apply NAME.ardour`, a new snapshot). Audio keeps its time there, so the take stays exactly as played; `--conform`
-   needs audio that follows the tempo, which HypnoMix Studio does not have yet.
-3. **loops** offers the steadiest, best-joining 1, 2, 4 and 8 bar loops, grouped by groove, in empty Session slots.
+1. **Check the map by ear first.** `--click` plays the detected beats over the song (high ping on bar lines, silent in
+   free time), and `--unsure-click` writes a short clip of only the low-confidence spots. If a section is half/double
+   time or a bar line sits on the wrong beat, correct it with `--bpm`, `--half`, `--double`, `--downbeat SECONDS`,
+   `--meter N/D`, or `--fixes JSON` (re-solves in well under a second; pins never move).
+2. **Whole songs, meters, and free time.** Works on a single mix, a single take, or a multitrack Live, Studio, or
+   REAPER project (weighting tracks by rhythm automatically, or led by `--guide TRACK`). Detects meter changes
+   (4/4, 3/4, 6/8, 5/4, 7/8, 2/4 odd bars, pickups), holds tempo across free-time passages and silences without
+   inventing beats, and writes a single exact tempo (to 0.01 BPM) for songs already on a fixed grid.
+3. **Then choose.** `--follow` (the default when applying) leaves your playing untouched and makes the DAW grid follow
+   it in Live `.als`, HypnoMix Studio `.ardour` / `--engine`, or REAPER `.rpp` (including meter changes and gradual
+   ramps). `--conform` warps or stretches one take onto a steady grid (`--track NAME`).
+4. **loops** offers the steadiest, best-joining 1, 2, 4 and 8 bar loops (never crossing a free-time passage), grouped
+   by groove, in empty Session or Studio cue slots.
 
 ## Let it breathe: breathe
 
