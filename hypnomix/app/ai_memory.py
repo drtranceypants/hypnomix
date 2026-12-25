@@ -383,14 +383,10 @@ def _sync_starts(home: Path | None) -> None:
 
 
 def sync_lessons(home: Path | None = None) -> None:
-    """New lessons become proposals that wait for the person's OK (or are used at once, when they chose that); a proposal
-    whose lesson no longer holds goes away."""
+    """Lessons in use move the starting amounts. With "Use what you learn without asking me" off, new ones become proposals that
+    wait for the person's OK, and a proposal whose lesson no longer holds goes away."""
     with _mem_lock(home):
         waiting = TM.waiting(home)
-        if TM.settings(home)["auto"]:
-            for x in waiting:
-                TM.approve(x["key"], home)
-            waiting = []
         _sync_starts(home)
         mem = load_memory(home)
         old, before = mem["proposals"], json.dumps(mem["proposals"])
@@ -662,7 +658,7 @@ def taste_view(home: Path | None = None) -> dict:
     keep = ("id", "t", "source", "where", "project", "kind", "subject", "about", "value", "words")
     return {
         "lessons": [dict({k: x[k] for k in ("key", "subject", "direction", "state", "count", "less", "more", "project", "last",
-                                            "approved", "used")},
+                                            "approved", "undone", "used")},
                          text=TM.lesson_text(x), evidence=[{k: e[k] for k in keep} for e in x["evidence"][-20:]])
                     for x in TM.lessons(home)],
         "events": [{k: e[k] for k in keep} for e in evs[-60:]][::-1], "event_count": len(evs),
@@ -694,6 +690,13 @@ def tab_post(act: str, body: dict, home: Path | None = None) -> dict | None:
     if act == "export":
         return {"ok": True, "name": "HypnoMix - Memory and Tastes.md", "text": export_text(home)}
     return None
+
+
+def goes_along(home: Path | None = None) -> bool:
+    """There is something of the person's in memory_prompt_block: a note, a lesson in use or a saved taste."""
+    h = Path(home) if home is not None else _home_dir()
+    mem = load_memory(h)
+    return bool(mem["global"] or mem["projects"] or TM.used(home=h) or _summarize_taste_files(h))
 
 
 def edit_note(note_id: str, text: str, home: Path | None = None) -> dict:
@@ -842,7 +845,8 @@ def memory_prompt_block(project_name: str = "", home: Path | None = None) -> str
 
     learned = [f"- {TM.lesson_text(x)} ({TM.times(x['count'])})" for x in reversed(TM.used(proj, home))]
     if learned:
-        title = "Lessons this producer approved (starting points only; still ask about taste):"
+        title = ("Learned from what this producer said and did (starting points only: what they ask for now wins, and you still "
+                 "ask about taste. When you start from one, say so in one short line; they can undo it in Memory & Tastes):")
         fits = _fit(learned, min(500, MAX_MEMORY_PROMPT_CHARS - len("\n".join(parts + head + tail)) - len(title) - 2))
         tail.extend([title] + fits if fits else [])
 

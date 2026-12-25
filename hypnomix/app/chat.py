@@ -2388,6 +2388,25 @@ def notes_closed():
 NOTES_CLOSED = "The person keeps their notes on this computer: they are not shared with a cloud AI (Memory & Tastes). Ask about taste instead."
 
 
+def _say_notes_go_along(provider, model):
+    """Once per conversation and service: the person's notes go with their messages, and where the switch is."""
+    try:
+        from hypnomix.app import ai_memory as AM
+        from hypnomix.store import taste_memory as TM
+        if (local_address(active()[3]) or not TM.settings()["cloud"] or not AM.goes_along()
+                or any(it.get("notes_to") == provider for it in CHAT["items"])):
+            return
+        if provider == "cli":
+            from hypnomix.app import cli_provider as CP
+            name = CP.CLIS[model]["name"]
+        else:
+            name = "your AI service" if provider == "custom" else PROVIDERS[provider]["label"].split(" (")[0]
+        say("note", f"Your saved notes and tastes go along with your messages to {name}. You can switch that off in "
+                    "Memory & Tastes: \"Use my notes with cloud AI\".", notes_to=provider)
+    except Exception:                              # a memory that can't be read is not sent either
+        pass
+
+
 def _memory_dynamic_note():
     try:
         from hypnomix.app import ai_memory as AM
@@ -3661,6 +3680,7 @@ def send(text, view=None):
             model_text = delta_block + text
         model_text = with_session_map(model_text, session_map, model, p)
         CHAT["history"].append({"role": "user", "content": model_text})
+        _say_notes_go_along(p, model)
         say("user", text)
         begin_message()
     _save()                                     # what the person said is kept at once, not only when the turn ends

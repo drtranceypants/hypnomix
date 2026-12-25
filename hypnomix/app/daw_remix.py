@@ -1690,7 +1690,7 @@ def judge_remix_mix(
             for i in range(0, n, block):
                 fh.write(np.asarray(make(i, min(n, i + block)), dtype=np.float64).astype("float32"))
 
-    taste = taste_fader_db or {}                 # an approved lesson moves the start; the judge then does its work from there
+    taste = taste_fader_db or {}                 # a lesson in use moves the start; the judge then does its work from there
     start = [float(remix_stem_start_fader_db(st.get("role"), balance)) + taste.get(str(st.get("role")), 0.0) for st in active]
     fader = list(start)
     tracks = [{"index": i, "id": str(st.get("role") or f"stem{i}"),
@@ -6202,14 +6202,14 @@ def _note_in_chord_tones(note: dict[str, Any], pc: int, half_tones: list[set[int
 
 
 def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The remix plan, started where the person's approved lessons say (Taste Memory). Without one it is the plan as it is:
+    """The remix plan, started where the lessons in use say (Taste Memory). Without one it is the plan as it is:
     nothing added, nothing changed."""
     plan = _build_remix_plan(body)
     if plan.get("daw_target") == "ableton":       # notes and automation only: there is no fader to start anywhere
         return plan
     try:
         from hypnomix.store import taste_memory as TM
-        if not TM.state_path().exists():          # never said yes to anything
+        if not (TM.events_path().exists() or TM.state_path().exists()):          # nothing learned yet
             return plan
         from hypnomix.app import chat as CH, taste_signals as SIG
         project = (body or {}).get("project_name")
@@ -6218,7 +6218,7 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         return plan
     if faders:
         here = {t.get("role") for t in plan.get("tracks") or []}
-        plan["taste"] = {"fader_db": faders, "why": why, "notes": [w["text"] for w in why if here & set(w["roles"])]}
+        plan["taste"] = {"fader_db": faders, "why": why, "notes": [{"key": w["key"], "text": w["text"]} for w in why if here & set(w["roles"])]}
     return plan
 
 

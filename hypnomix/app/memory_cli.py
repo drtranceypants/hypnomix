@@ -77,7 +77,7 @@ def digest(project: str = "") -> str:
 def lessons(project: str = "") -> list[dict]:
     _open()
     return [{"key": x["key"], "text": TM.lesson_text(x), "state": x["state"], "count": x["count"], "used": x["used"],
-             "project": x["project"], "last": x["last"]}
+             "undone": x["undone"], "project": x["project"], "last": x["last"]}
             for x in TM.lessons() if not project or x["project"] in ("", project)]
 
 
@@ -97,8 +97,17 @@ def add(text: str, category: str = "taste", project: str = "", reason: str = "")
 
 def forget(rid: str) -> int:
     """One note, event or suggestion of another program, by its exact id. A question of the app itself (a lesson) is the
-    person's to answer, so its id is not taken."""
-    rid = str(rid or "").strip()
+    person's to answer, so its id is not taken. What is taken out here never puts a lesson to use: with the signals against it
+    gone, one could look true that the person never showed."""
+    before = {x["key"] for x in TM.lessons() if x["used"]}
+    n = _forget(str(rid or "").strip())
+    for x in TM.lessons() if n else []:
+        if x["used"] and x["key"] not in before:
+            AM.decide_lesson(x["key"], False)
+    return n
+
+
+def _forget(rid: str) -> int:
     if rid.startswith("ev_"):
         return AM.forget_events([rid])
     if rid.startswith("prop_"):

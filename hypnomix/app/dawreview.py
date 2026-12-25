@@ -893,6 +893,8 @@ def findings(srv, d):
             f["handling_text"] += " · measured on a clipped file"
     fl = d / "fix-log.md"                          # only runs after this scan count (a rescan starts afresh)
     log = fl.read_text(encoding="utf-8") if fl.exists() and fl.stat().st_mtime >= (d / "findings.json").stat().st_mtime else ""
+    from hypnomix.store import taste_memory as TM
+    p["taste_notes"] = TM.start_notes(p["findings"])       # a lesson in use moved where these start: said, with its undo
     p.update(tempo=tempo, bpb=bpb, mix=meta.get("mix", ""), scanned=meta.get("when"), applied=applied_ids(log),
              clip_warning=clip_warn or meta.get("silent_warning") or "",   # the page's one warning line shows either
              silent_warning=meta.get("silent_warning") or "",

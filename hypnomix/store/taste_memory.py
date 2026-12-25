@@ -13,7 +13,9 @@ and neither is used, until the two newest agree again. Everything with the same 
 remix) is one signal, however many events it left. When every signal is about one project, the lesson is only for that
 project.
 
-A lesson is used only after the person's yes (approve), and all it may do is move a starting value.
+A lesson is used right away while "Use what you learn without asking me" is on (it is, until the person switches it off);
+else only after their yes (approve). Their no (dismiss) holds against everything known at that moment: only two new signals
+bring the lesson back, never the old ones. All a lesson may do is move a starting value.
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ LOCK_SECONDS = 5.0
 SOURCES = ("person", "assistant", "agent")
 KINDS = ("note", "rating", "choice", "accept", "reject", "undo", "own_change")
 DIRECTIONS = ("less", "more")
-SETTINGS = {"remember": True, "cloud": True, "auto": False}
+SETTINGS = {"remember": True, "cloud": True, "auto": True}
 
 _SECRET_RE = re.compile(
     r"(?:sk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{16,})"
@@ -148,6 +150,10 @@ def set_setting(name: str, on: object, home: Path | None = None) -> dict:
         raise ValueError("a switch is true or false")
     with lock(home):
         st = _load_state(home)
+        if st.get("damaged"):                     # what the person had undone can't be read either: nothing old comes back
+            for x in lessons(home):
+                if x["state"] == "lesson":
+                    st["dismissed"][_way(x["key"])] = _counts(events(home), {}, x["subject"], x["direction"])
         st["settings"][name] = on
         _save_state(st, home)
     return st["settings"]
@@ -246,6 +252,30 @@ def _roll(home: Path | None = None) -> None:
 
 
 # ---------------------------------------------------------------- lessons
+def _way(key: str) -> str:
+    """"bass|less" of "bass|less|Song A": a no is about the sound, so the same old signals can't return for another project."""
+    return "|".join(key.split("|")[:2])
+
+
+def _counts(evs: list[dict], rolled: dict, subject: str, direction: str) -> dict:
+    """{project: signals that way}: what the evidence for one lesson amounts to now."""
+    out = {}
+    for (s, project), sigs in _signals(evs, rolled).items():
+        n = sum(x["n"] for x in sigs if x["direction"] == direction)
+        if s == subject and n:
+            out[project] = n
+    return out
+
+
+def _undone(st: dict, key: str, now: dict, project: str) -> bool:
+    """The person said no to this one, and fewer than two signals are new since. now: _counts of the lesson."""
+    no = st["dismissed"].get(_way(key))
+    if not isinstance(no, dict):
+        return False
+    fresh = sum(max(0, n - (no[p] if isinstance(no.get(p), int) else 0)) for p, n in now.items() if not project or p == project)
+    return fresh < 2
+
+
 def _signals(evs: list[dict], rolled: dict | None = None) -> dict:
     """{(subject, project): [signal, oldest first]} of the person's events that say which way."""
     out: dict = {}
@@ -302,7 +332,7 @@ def lesson_key(subject: str, direction: str, project: str = "") -> str:
 
 def lessons(home: Path | None = None) -> list[dict]:
     """Everything the events say, newest first: subject, direction, state (guess, lesson, mixed), count, evidence, and whether
-    the person said yes to it (approved) and the app uses it (used)."""
+    the person said yes to it (approved) or undid it (undone), and whether the app uses it (used)."""
     evs = events(home)
     st = _load_state(home)
     by_subject: dict = {}
@@ -315,9 +345,14 @@ def lessons(home: Path | None = None) -> list[dict]:
         ids = [i for s in sigs for i in s["ids"]]
         key = lesson_key(subject, res["direction"] or "mixed", project)
         approved = key in st["approved"]
+        here: dict = {}
+        for sg in sigs:
+            if sg["direction"] == res["direction"]:
+                here[sg["project"]] = here.get(sg["project"], 0) + sg["n"]
+        undone = not approved and _undone(st, key, here, project)
         out.append(dict(res, key=key, subject=subject, project=project, last=max((s["t"] for s in sigs), default=""),
                         ids=ids, evidence=[ev_by_id[i] for i in ids if i in ev_by_id], approved=approved,
-                        used=approved and res["state"] == "lesson"))
+                        undone=undone, used=res["state"] == "lesson" and (approved or (st["settings"]["auto"] and not undone))))
 
     for subject, pools in by_subject.items():
         every = sorted((s for sigs in pools.values() for s in sigs), key=lambda s: (s["i"], s["t"]))
@@ -343,34 +378,29 @@ def approve(key: str, home: Path | None = None) -> bool:
             return False
         st = _load_state(home)
         st["approved"][key] = _now()
-        st["dismissed"].pop(key, None)
+        st["dismissed"].pop(_way(key), None)
         _save_state(st, home)
     return True
 
 
 def dismiss(key: str, home: Path | None = None) -> None:
-    """The person's no: it is asked again only after two more signals the same way."""
+    """The person's no, or their undo of a lesson in use: it comes back only after two more signals the same way."""
     with lock(home):
         st = _load_state(home)
-        found = next((x for x in lessons(home) if x["key"] == key), None)
-        st["approved"].pop(key, None)
-        st["dismissed"][key] = found["count"] if found else 0
+        subject, _, rest = key.partition("|")
+        way = _way(key)
+        st["approved"] = {k: v for k, v in st["approved"].items() if _way(k) != way}
+        st["dismissed"][way] = _counts(events(home), st["rolled"], subject, rest.partition("|")[0])
         _save_state(st, home)
 
 
 def waiting(home: Path | None = None) -> list[dict]:
-    """Lessons the person has not answered yet."""
-    no = _load_state(home)["dismissed"]
-
-    def asked(x):
-        n = no.get(x["key"])
-        return isinstance(n, int) and x["count"] < n + 2
-
-    return [x for x in lessons(home) if x["state"] == "lesson" and not x["approved"] and not asked(x)]
+    """Lessons the person has not answered yet, and that the app does not use."""
+    return [x for x in lessons(home) if x["state"] == "lesson" and not x["used"] and not x["undone"]]
 
 
 def used(project: str = "", home: Path | None = None) -> list[dict]:
-    """The lessons the app may start from in this project: approved, still true, the project's own before the general one."""
+    """The lessons the app may start from in this project: in use, still true, the project's own before the general one."""
     try:
         got = [x for x in lessons(home) if x["used"] and x["project"] in ("", project)]
     except OSError:
@@ -391,11 +421,10 @@ def forget(ids: list[str] | tuple[str, ...] = (), *, key: str = "", ref: str = "
                 s, _, p = k.partition("|")
                 if s == subject and (not project or p == project):
                     del st["rolled"][k]
-            for table in ("approved", "dismissed"):
-                for k in list(st[table]):
-                    s, _, r = k.partition("|")
-                    if s == subject and r.partition("|")[2] == project:
-                        del st[table][k]
+            for k in list(st["approved"]):
+                s, _, r = k.partition("|")
+                if s == subject and r.partition("|")[2] == project:
+                    del st["approved"][k]
             hit = lambda e: e["subject"] == subject and e["value"] in DIRECTIONS and (not project or e["project"] == project)  # noqa: E731
         else:
             hit = lambda e: False  # noqa: E731
@@ -408,9 +437,17 @@ def forget(ids: list[str] | tuple[str, ...] = (), *, key: str = "", ref: str = "
         if len(keep) != len(evs):                 # a yes to a lesson whose evidence is gone goes with it
             left = {x["key"] for x in lessons(home) if x["state"] == "lesson"}
             st = _load_state(home)
-            if any(k not in left for k in st["approved"]):
-                st["approved"] = {k: v for k, v in st["approved"].items() if k in left}
-                _save_state(st, home)
+            st["approved"] = {k: v for k, v in st["approved"].items() if k in left}
+        if key or len(keep) != len(evs):          # a no counts what is still there, so new signals are seen as new
+            for way, no in list(st["dismissed"].items()):
+                subject, _, direction = way.partition("|")
+                n = _counts(keep, st["rolled"], subject, direction)
+                no = {p: min(v, n[p]) for p, v in no.items() if p in n and isinstance(v, int)} if isinstance(no, dict) else {}
+                if no:
+                    st["dismissed"][way] = no
+                else:
+                    del st["dismissed"][way]
+            _save_state(st, home)
         return len(evs) - len(keep)
 
 
@@ -504,13 +541,28 @@ def lesson_text(x: dict) -> str:
     return f"{verb[0 if x['direction'] == 'less' else 1].capitalize()} {x['subject']}{where}"
 
 
+def start_notes(findings: list[dict], home: Path | None = None) -> list[dict]:
+    """[{key, text}]: the lessons that moved where these timing and tuning findings start, in one line each. findings: with the
+    default_amount they were given; a song's own answers or a slider the person set since leave nothing to say."""
+    tool = {"timing": "timing", "tuning": "tune"}
+    mine = {x["key"]: x for x in used(home=home)}
+    out = []
+    for key, e in starts(home).items():
+        x = mine.get(key)
+        if x and isinstance(e, dict) and any(f.get("tool") == tool.get(x["subject"]) and f.get("default_amount") == e.get("set") for f in findings):
+            out.append({"key": key, "text": f"{x['subject'].capitalize()} fixes start at {e['set']}%, because you chose "
+                                            f"{x['direction']} {times(x['count'])}."})
+    return out
+
+
 def digest(project: str = "", home: Path | None = None) -> str:
     """The lessons as a few plain lines, for a person or an agent. Counts and subjects only, never someone's words."""
     lines = []
     for x in lessons(home):
         if x["project"] and project and x["project"] != project:
             continue
-        note = ("used as a starting point" if x["used"] else "waits for your OK in Memory & Tastes" if x["state"] == "lesson"
+        note = ("used as a starting point" if x["used"] else "undone by the person, not used" if x["undone"] and x["state"] == "lesson"
+                else "waits for your OK in Memory & Tastes" if x["state"] == "lesson"
                 else "one signal so far, only a guess" if x["state"] == "guess" else "signals disagree, not used")
         lines.append(f"- {lesson_text(x)} ({note}; {times(x['count'])}, last {x['last'][:10] or 'long ago'})")
     return "\n".join(lines) or "Nothing learned yet."

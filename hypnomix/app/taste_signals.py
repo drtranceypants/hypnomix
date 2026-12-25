@@ -160,10 +160,10 @@ def rate(body, project=""):
     return {"ok": bool(got), "off": not got and not TM.settings()["remember"]}
 
 
-# ---------------------------------------------------------------- what an approved lesson may move
+# ---------------------------------------------------------------- what a lesson in use may move
 def remix_start(project=""):
-    """({role: dB to add to the fader a remix track starts at}, [{"roles", "text": why, in plain words}]). Empty without
-    approved lessons."""
+    """({role: dB to add to the fader a remix track starts at}, [{"key", "roles", "text": why, in plain words}]). Empty
+    without a lesson in use."""
     faders, why = {}, []
     for x in TM.used(project):
         roles = REMIX_ROLES.get(x["subject"])
@@ -171,7 +171,8 @@ def remix_start(project=""):
             continue
         step = -REMIX_STEP_DB if x["direction"] == "less" else REMIX_STEP_DB
         faders.update({r: step for r in roles})
-        name = "Vocal chops" if x["subject"] == "vocals" else x["subject"].capitalize()
-        why.append({"roles": list(roles), "text": f"{name} kept {'low' if step < 0 else 'up'}: you asked for that {TM.times(x['count'])}."})
+        name = "vocal chops" if x["subject"] == "vocals" else x["subject"]
+        why.append({"key": x["key"], "roles": list(roles),
+                    "text": f"Started with {x['direction']} {name}, because you asked for that {TM.times(x['count'])}."})
     return faders, why
 

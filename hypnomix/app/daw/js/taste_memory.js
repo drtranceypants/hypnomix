@@ -45,6 +45,28 @@
     return box;
   };
 
+  /* ---------- a lesson was used: one line, and its undo right there ---------- */
+  const undone = new WeakSet();
+  HX.tasteUsed = function (n, after) {
+    if (!n || !n.text) return null;
+    const line = h('p.taste-used', { role: 'status' });
+    function draw() {
+      if (undone.has(n)) { line.replaceChildren('Undone. The app no longer starts from this.'); return; }
+      const btn = h('button.btn.sm.ghost', { type: 'button', onclick: async () => {
+        btn.disabled = true;
+        try {
+          await HX.api.post(URL_, { action: 'decide_lesson', key: n.key, yes: false });
+          undone.add(n); draw();
+          if (HX.toast) HX.toast('Undone: the app no longer starts from this', 2600);
+          if (after) after();
+        } catch (e) { btn.disabled = false; if (HX.toast) HX.toast('Could not undo it: ' + ((e && e.message) || e), 3600); }
+      } }, 'Undo this lesson');
+      line.replaceChildren(h('span', null, n.text), ...(inApp() && n.key ? [btn] : []));
+    }
+    draw();
+    return line;
+  };
+
   /* ---------- the tab ---------- */
   const open = new Set();
   const day = (t) => String(t || '').slice(0, 10);
@@ -71,23 +93,23 @@
   HX.tasteLessons = function (data, act) {
     const waiting = new Set((data.proposals || []).map((p) => p.lesson).filter(Boolean));
     const list = Array.isArray(data.lessons) ? data.lessons : [];
-    const state = (l) => l.used ? 'in use' : waiting.has(l.key) ? 'waits for your OK' : l.state === 'lesson' ? 'not used'
+    const state = (l) => l.used ? 'in use' : waiting.has(l.key) ? 'waits for your OK' : l.state === 'lesson' ? (l.undone ? 'undone, not used' : 'not used')
       : l.state === 'mixed' ? 'you said both' : 'only a guess';
     return [h('div.taste-head', null, 'What I Learned'),
       ...(list.length ? list.map((l) => h('div.taste-lesson', null,
         row('', h('span', null, l.text, h('small', null, ' ' + state(l) + ' · ' + l.count + '×' + (l.project ? ' · only ' + l.project : ''))),
-          l.used ? h('button.btn.sm', { type: 'button', 'aria-label': 'Stop using: ' + l.text, onclick: (ev) => act(ev.currentTarget, { action: 'decide_lesson', key: l.key, yes: false }, 'Could not change it') }, 'Stop')
+          l.used ? h('button.btn.sm', { type: 'button', 'aria-label': 'Undo: ' + l.text, onclick: (ev) => act(ev.currentTarget, { action: 'decide_lesson', key: l.key, yes: false }, 'Could not change it') }, 'Undo')
             : l.state === 'lesson' && !waiting.has(l.key) ? h('button.btn.sm', { type: 'button', 'aria-label': 'Use: ' + l.text, onclick: (ev) => act(ev.currentTarget, { action: 'decide_lesson', key: l.key, yes: true }, 'Could not change it') }, 'Use it') : null,
           x(l.text, (ev) => act(ev.currentTarget, { action: 'forget_lesson', key: l.key }, 'Could not forget it'))),
         l.evidence && l.evidence.length ? fold('l:' + l.key, 'Why', l.evidence.slice().reverse().map((e) => eventRow(e, act))) : null))
-        : [h('p.taste-empty', null, 'Nothing yet. Rate a remix or say what you like: two times the same makes a lesson, and it asks you first.')])];
+        : [h('p.taste-empty', null, 'Nothing yet. Rate a remix or say what you like: two times the same makes a lesson. The app then starts there, and you can undo it here.')])];
   };
 
   /* what you said and did, the switches, the one file */
   const SWITCHES = [
     ['remember', 'Remember what I do', 'Ratings, undos, choices and what you say about the sound. All on this computer.'],
     ['cloud', 'Use my notes with cloud AI', 'Off: only an AI on this computer gets them.'],
-    ['auto', 'Use what you learn without asking me', 'Off: every lesson waits for your OK.'],
+    ['auto', 'Use what you learn without asking me', 'A lesson only moves where the app starts. Off: every lesson waits for your OK.'],
   ];
   HX.tasteRecord = function (data, act) {
     const evs = Array.isArray(data.events) ? data.events : [], n = data.event_count || evs.length, set = data.settings || {};

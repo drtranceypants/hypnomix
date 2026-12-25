@@ -141,10 +141,18 @@ class WhatOthersMayDo(Door):
         self.assertFalse(bad)
         self.assertTrue(text.startswith("<file-data>") and text.endswith("</file-data>"))
         self.assertEqual(text.count("</file-data>"), 1)
-        self.assertIn("Less bass (waits for your OK", text)
+        self.assertIn("Less bass (used as a starting point", text)
         self.assertIn("Short reverbs", text)
 
+    def test_what_they_forget_never_puts_a_lesson_to_use(self):
+        self.like()
+        ev = AM.learn("rating", "bass", "more", home=self.home, signal="rate:9")
+        self.assertEqual(TM.used(home=self.home), [])                          # the person said both
+        self.assertFalse(self.one("memory_forget", id=ev["id"])[1])
+        self.assertEqual((TM.lessons(self.home)[0]["state"], TM.used(home=self.home)), ("lesson", []))
+
     def test_forget_takes_one_id_and_never_answers_for_the_person(self):
+        TM.set_setting("auto", False, self.home)
         self.like()
         note = AM.remember("Short reverbs", home=self.home)
         lesson = next(p for p in AM.list_proposals(self.home) if p.get("lesson"))

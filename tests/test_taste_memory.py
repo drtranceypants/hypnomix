@@ -97,14 +97,13 @@ class TestLessons(Home):
 
     def test_contradiction_is_mixed_and_newer_evidence_turns_it(self):
         self.say(), self.say()
-        self.assertTrue(TM.approve(self.one()["key"]))
         self.assertEqual(len(TM.used()), 1)
         self.say(value="more")
         x = self.one()
         self.assertEqual((x["state"], x["less"], x["more"], TM.used()), ("mixed", 2, 1, []))
         before = TM.events_path().read_bytes()
         self.say(value="more")
-        self.assertEqual((self.one()["state"], self.one()["direction"], self.one()["approved"]), ("lesson", "more", False))
+        self.assertEqual((self.one()["state"], self.one()["direction"], self.one()["used"]), ("lesson", "more", True))
         self.assertTrue(TM.events_path().read_bytes().startswith(before), "nothing in the log is rewritten")
 
     def test_only_the_person_teaches(self):
@@ -117,18 +116,87 @@ class TestLessons(Home):
         self.say(project="A"), self.say(project="A")
         x = self.one()
         self.assertEqual(x["project"], "A")
-        TM.approve(x["key"])
         self.assertEqual((len(TM.used("A")), TM.used("B"), TM.used("")), (1, [], []))
         self.say(project="B")
         self.assertEqual((self.one()["project"], self.one()["count"]), ("", 3))
 
-    def test_no_means_no_until_two_more(self):
+    def test_one_signal_or_two_that_disagree_are_never_used(self):
+        self.assertTrue(TM.settings()["auto"])
+        self.say()
+        self.assertEqual(TM.used(), [])
+        self.say(value="more")
+        self.assertEqual((self.one()["state"], TM.used()), ("mixed", []))
+
+    def test_an_undone_lesson_comes_back_only_through_new_signals(self):
+        self.say(signal="a"), self.say(signal="b"), self.say(signal="c")
+        self.assertEqual(len(TM.used()), 1)
+        TM.dismiss(self.one()["key"])
+        self.assertEqual((TM.used(), TM.waiting(), self.one()["undone"]), ([], [], True))
+        TM.set_setting("auto", False), TM.set_setting("auto", True)            # the switch does not bring it back
+        self.say(signal="a"), self.say(signal="b")                             # nor the same chats and clicks again
+        self.assertEqual(TM.used(), [])
+        self.say(signal="d")
+        self.assertEqual((TM.used(), TM.waiting()), ([], []))
+        self.say(signal="e")
+        self.assertEqual((len(TM.used()), self.one()["undone"]), (1, False))
+        TM.dismiss(self.one()["key"])                                          # and a second undo holds the same way
+        self.say(signal="f")
+        self.assertEqual(TM.used(), [])
+
+    def test_old_evidence_does_not_return_as_another_projects_lesson(self):
+        self.say(project="A"), self.say(project="A")
+        TM.dismiss(self.one()["key"])
+        self.say(project="B")                                                  # now it would be a lesson for every project
+        self.assertEqual((self.one()["project"], self.one()["state"], TM.used("A"), TM.used("B")), ("", "lesson", [], []))
+        self.say(project="B")
+        self.assertEqual(len(TM.used()), 1)
+
+    def test_an_undone_lesson_for_all_does_not_return_inside_one_project(self):
+        self.say(project="A"), self.say(project="A"), self.say(project="B")
+        TM.dismiss(self.one()["key"])
+        self.say(value="more", project="B")                                    # mixed everywhere, still "less" in A
+        self.assertEqual((TM.used("A"), TM.used("B"), TM.waiting()), ([], [], []))
+
+    def test_an_undo_outlives_the_log_being_shortened(self):
+        with mock.patch.object(TM, "MAX_EVENTS", 40):
+            for _ in range(3):
+                self.say()
+            TM.dismiss(self.one()["key"])
+            for i in range(80):
+                self.say("reverb", "more" if i % 2 else "less")
+            self.assertFalse(any(e["subject"] == "bass" for e in TM.events()))
+            self.assertEqual([x for x in TM.used() if x["subject"] == "bass"], [])
+            self.say()
+            self.assertEqual([x for x in TM.used() if x["subject"] == "bass"], [])
+            self.say()
+            self.assertEqual(len([x for x in TM.used() if x["subject"] == "bass"]), 1)
+
+    def test_forgetting_some_of_it_does_not_change_what_counts_as_new(self):
+        ids = [self.say()["id"] for _ in range(4)]
+        TM.dismiss(self.one()["key"])
+        TM.forget(ids[:2])
+        self.assertEqual(TM.used(), [])
+        self.say()
+        self.assertEqual(TM.used(), [])
+        self.say()
+        self.assertEqual(len(TM.used()), 1)
+
+    def test_when_the_undo_cannot_be_read_nothing_old_comes_back(self):
         self.say(), self.say()
         TM.dismiss(self.one()["key"])
-        self.say()
-        self.assertEqual(TM.waiting(), [])
-        self.say()
-        self.assertEqual(len(TM.waiting()), 1)
+        TM.state_path().write_text("{cut", encoding="utf-8")
+        self.assertEqual(TM.used(), [])
+        TM.set_setting("remember", True), TM.set_setting("auto", True)
+        self.assertEqual(TM.used(), [])
+        self.say(), self.say()
+        self.assertEqual(len(TM.used()), 1)
+
+    def test_a_yes_after_an_undo_uses_it_again(self):
+        self.say(), self.say()
+        key = self.one()["key"]
+        TM.dismiss(key)
+        self.assertTrue(TM.approve(key))
+        self.assertEqual(len(TM.used()), 1)
 
     def test_forgetting_the_evidence_takes_the_lesson_and_the_yes(self):
         a, _ = self.say(), self.say()
@@ -148,6 +216,12 @@ class TestLessons(Home):
 
 
 class TestProposals(Home):
+    """With "Use what you learn without asking me" off, a lesson waits for a yes."""
+
+    def setUp(self):
+        super().setUp()
+        TM.set_setting("auto", False)
+
     def test_two_signals_ask_and_the_yes_is_kept(self):
         AM.learn("rating", "bass", "less")
         self.assertEqual(AM.list_proposals(), [])
@@ -170,9 +244,32 @@ class TestProposals(Home):
         self.assertNotIn("too loud please", self.files())
 
     def test_use_without_asking(self):
-        TM.set_setting("auto", True)
         AM.learn("rating", "bass", "less"), AM.learn("rating", "bass", "less")
-        self.assertEqual((AM.list_proposals(), len(TM.used())), ([], 1))
+        AM.learn("rating", "drums", "less"), AM.learn("rating", "drums", "less")
+        AM.approve_learning(next(p["id"] for p in AM.list_proposals() if "drums" in p["lesson"]))
+        AM.tab_post("setting", {"name": "auto", "on": True})
+        self.assertEqual((AM.list_proposals(), len(TM.used())), ([], 2))
+        AM.tab_post("setting", {"name": "auto", "on": False})              # off again: only what got a yes stays in use
+        self.assertEqual(([x["subject"] for x in TM.used()], len(AM.list_proposals())), (["drums"], 1))
+
+    def test_a_lesson_in_use_moves_the_start_and_the_undo_puts_it_back(self):
+        from hypnomix.workflow import oversight as O, prefs as P
+        TM.set_setting("auto", True)
+        f = {"id": "timing-1", "tool": "timing", "applies": "auto"}
+        at = lambda: P.get(P.load(self.home / "preferences.json"), "taste.timing_amount")  # noqa: E731
+        AM.learn("undo", "timing", "less")
+        self.assertEqual((at(), TM.start_notes([dict(f, default_amount=100)])), (None, []))
+        AM.learn("undo", "timing", "less")
+        self.assertEqual(at(), 75)
+        self.assertEqual(O.default_amount(f, P.load(self.home / "preferences.json")), 75)
+        (n,) = TM.start_notes([dict(f, default_amount=75)])
+        self.assertEqual(n["text"], "Timing fixes start at 75%, because you chose less twice.")
+        self.assertEqual(TM.start_notes([dict(f, default_amount=40)]), [], "this song's own answer won: nothing to say")
+        self.assertEqual(TM.start_notes([dict(f, tool="tune", default_amount=75)]), [])
+        AM.tab_post("decide_lesson", {"key": n["key"], "yes": False})
+        self.assertEqual((at(), TM.start_notes([dict(f, default_amount=75)])), (None, []))
+        AM.learn("undo", "timing", "less")
+        self.assertIsNone(at())
 
     def test_notes_of_the_person_count_and_the_assistants_do_not(self):
         AM.remember("bass too loud", source="assistant"), AM.remember("the bass is too loud", source="assistant")

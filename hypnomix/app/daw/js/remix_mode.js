@@ -1350,7 +1350,7 @@
       vocal_chops: -5.0,
       strings_swells: -8.5,
     };
-    Object.entries((remix && remix.taste && remix.taste.fader_db) || {}).forEach(([role, db]) => {   /* lessons the person approved */
+    Object.entries((remix && remix.taste && remix.taste.fader_db) || {}).forEach(([role, db]) => {   /* lessons in use */
       if (roleFaderDb[role] !== undefined && Number.isFinite(db)) roleFaderDb[role] += db;
     });
     /* the render's Release Gate judge settles each stem's fader (bounded critic moves, at most 3 dB from these) */
@@ -1870,7 +1870,7 @@
             h('span.rmx-sec-name', null, sec.name || sec.role),
             h('span.rmx-sec-bars', null, (sec.bars || 4) + ' bars'));
         })),
-      ...((state.lastRemix && state.lastRemix.taste && state.lastRemix.taste.notes) || []).map((t) => h('p.rmx-card-sub.rmx-taste', null, t)));
+      ...((state.lastRemix && state.lastRemix.taste && state.lastRemix.taste.notes) || []).map((n) => HX.tasteUsed && HX.tasteUsed(n)));
   }
 
   async function loadRemixVersionsAndClipboard() {

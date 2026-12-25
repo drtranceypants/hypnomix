@@ -159,6 +159,7 @@ class TestStarts(Signals):
         return P.get(P.load(self.home / "preferences.json"), "taste.timing_amount")
 
     def test_a_timing_lesson_moves_the_saved_amount_after_a_yes_and_back_when_forgotten(self):
+        TM.set_setting("auto", False)
         self.two()
         self.assertIsNone(self.prefs())
         prop, = AM.list_proposals()
@@ -173,7 +174,7 @@ class TestStarts(Signals):
     def test_an_amount_the_person_set_since_stays(self):
         from hypnomix.workflow import prefs as P
         self.two()
-        AM.approve_learning(AM.list_proposals()[0]["id"])
+        self.assertEqual(self.prefs(), 75)                        # in use at once
         p = P.load(self.home / "preferences.json")
         P.put(p, "taste.timing_amount", 40)
         P.save(p, self.home / "preferences.json")
@@ -216,6 +217,7 @@ class TestTab(Signals):
         self.assertEqual(self.post(action="setting", name="other", on=False)[0], 400)
         self.assertEqual(self.post(action="setting", name="auto", on="yes")[0], 400)
         self.post(action="setting", name="remember", on=True)
+        self.post(action="setting", name="auto", on=False)
         self.lesson()
         self.assertEqual(len(AM.list_proposals()), 1)
         got = self.post(action="setting", name="auto", on=True)[1]["memory"]
@@ -236,6 +238,7 @@ class TestTab(Signals):
             self.assertIn("warm low end", CH.dynamic_system_prompt())
 
     def test_the_assistant_cannot_say_yes_for_the_person(self):
+        TM.set_setting("auto", False)
         self.lesson()
         AM.propose_learning("Always use loud drums", source="agent")
         for p in AM.list_proposals():
