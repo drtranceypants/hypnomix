@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests import _isolate, _timeouts
+from tests import _cc, _isolate, _timeouts
 from tests.test_cross_platform_ci_guardrails import parse_workflows
 from tests.test_repo_rules import home_paths_in, names_in
 
@@ -409,7 +409,7 @@ class GateWithAPretendLibrary(GateCase):
         self.assertEqual(self.gate.app_python(win), win / "python/python.exe")
 
 
-@unittest.skipUnless(sys.platform == "darwin" and shutil.which("cc"), "SKIPPED: not a Mac with a C compiler, so this test was NOT run")
+@unittest.skipUnless(sys.platform == "darwin" and _cc.compiler(), "SKIPPED: not a Mac with a C compiler, so this test was NOT run")
 class GateWithTheRealLibrary(GateCase):
     """The real library, the real amp module, the Mac tools."""
 
@@ -419,7 +419,7 @@ class GateWithTheRealLibrary(GateCase):
         cls.built = {}
         for name, archs in (("universal", ("arm64", "x86_64")), ("thin", ("arm64",))):
             out = cls.venv / f"{name}.dylib"
-            subprocess.run(["cc", "-O2", "-std=c11", "-shared", "-mmacosx-version-min=12.0", *[a for x in archs for a in ("-arch", x)],
+            subprocess.run([_cc.compiler(), "-O2", "-std=c11", "-shared", "-mmacosx-version-min=12.0", *[a for x in archs for a in ("-arch", x)],
                             str(AMP / "src" / "hx_hypnoamp_core.c"), "-o", str(out), "-lm"], check=True, capture_output=True,
                            timeout=_timeouts.scaled(120))
             cls.built[name] = out

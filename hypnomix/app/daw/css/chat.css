@@ -1195,10 +1195,12 @@
 }
 
 /* ── Guided Review Full-Window Shell & Advanced Layout Toggle (2.3.0) ── */
-.app.review-guided-full:not(.as-floating) .as-bottom-row,
+.app.review-guided-full:not(.as-floating) .bottom-row,
 .app.review-guided-full:not(.as-floating) #assistant {
   display: none !important;
 }
+/* The Welcome card would sit on this chat's Send button: it waits in the other views (Setup is in the top bar too). */
+.app.review-guided-full:not(.as-floating) ~ #su-banner { display: none !important; }
 .gr-shell {
   display: flex;
   flex-direction: column;

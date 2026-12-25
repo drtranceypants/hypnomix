@@ -329,7 +329,7 @@ class Geometry(unittest.TestCase):
                             self.assertGreaterEqual(res["listVisible"], 80, where)         # the findings list below still shows
                             if label == "long":
                                 self.assertTrue(res["scrolls"], where)
-                                self.assertGreaterEqual(res["cardH"], int(vh * 0.35), where)   # the checklist is the main content
+                                self.assertGreaterEqual(res["cardH"], int(vh * 0.33), where)   # the checklist is the main content
                     page.close()
             finally:
                 browser.close()

@@ -478,7 +478,7 @@ class NewOrReturningTests(Base):
 
 class CardTests(Base):
     def test_ab_addresses_survive_any_folder_name(self):
-        sd = _make_scan_dir(self.work_dir, "Me & You #2 100%", findings=NINE, ab_manifest={"f3": {"a": "a & b.wav", "b": "b#.wav", "matched_db": 1.2}})
+        sd = _make_scan_dir(self.work_dir, "Salt & Sand #2 100%", findings=NINE, ab_manifest={"f3": {"a": "a & b.wav", "b": "b#.wav", "matched_db": 1.2}})
         (sd / "ab").mkdir()
         for n in ("a & b.wav", "b#.wav"):
             (sd / "ab" / n).write_bytes(b"RIFF" + n.encode())
@@ -564,7 +564,7 @@ class RealScanTests(Base):
         return path
 
     def test_quick_listen_measures_and_the_detached_scan_is_followed_from_another_program(self):
-        mix = self.tone(self.work_dir / "Me & You #2.wav", 1.3)
+        mix = self.tone(self.work_dir / "Salt & Sand #2.wav", 1.3)
         sd = self.scanned(mix, "--only", "recordings")
         first = json.loads(self.cli("start", str(sd), "--background", "--json"))
         self.assertNotIn(first["job"], GR._JOBS_BY_ID, "it is a program of its own")

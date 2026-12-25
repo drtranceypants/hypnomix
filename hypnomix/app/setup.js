@@ -267,7 +267,7 @@ function showDawBanner(startHidden) {
     b.setAttribute('role', 'region');
     b.setAttribute('aria-label', 'HypnoMix guided setup');
     b.innerHTML = `<div class="su-b-head"><b>Welcome to HypnoMix</b><button type="button" class="su-b-x" data-su="skip" aria-label="Dismiss setup prompt">×</button></div>
-      <p>Two-minute guided setup for your DAW, AI assistant &amp; extras — or start using Studio right away.</p>
+      <p>Two-minute guided setup for your DAW, AI assistant &amp; extras — or start using HypnoDAW right away.</p>
       <div class="su-b-acts"><button type="button" class="su-b-go" data-su="open">Start setup</button><button type="button" class="su-b-skip" data-su="skip">Skip setup</button></div>`;
     document.body.appendChild(b);
   }

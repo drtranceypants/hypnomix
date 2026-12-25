@@ -159,6 +159,21 @@ class WelcomeCardLeavesTheAssistantFree(unittest.TestCase):
             finally:
                 ctx.close()
 
+    def test_guided_review_has_its_chat_to_itself(self):
+        ctx, page = self._open(1280, 800)
+        shown = "() => document.getElementById('su-banner').getClientRects().length > 0"
+        try:
+            self.assertTrue(page.evaluate(shown))
+            page.evaluate("() => { HX.guidedReview.setLayout('guided', { localOnly: true }); HX.setView('review'); }")
+            page.wait_for_selector("#guidedReviewShell", timeout=10000)
+            self.assertFalse(page.evaluate(shown), "the Welcome card covers the guided chat's Send button")
+            page.evaluate("() => HX.setView('arrange')")
+            self.assertTrue(page.evaluate(shown), "the Welcome card is still there afterwards")
+            page.wait_for_timeout(400)
+            self._check(page, "back in Arrange")
+        finally:
+            ctx.close()
+
     def test_card_keeps_its_corner_when_the_assistant_is_elsewhere(self):
         ctx, page = self._open(1440, 900, layout="advanced")
         try:

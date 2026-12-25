@@ -9,7 +9,7 @@ Verifies in real Google Chrome (`channel="chrome"`, headless):
 6. Existing user (legacy localStorage) stays in Advanced layout with one-time dismissible 'Try guided Review' banner.
 7. Visual QA screenshots & DOM geometry checks at 1440px, 960px, and 200% zoom: 0 horizontal overflow, 0 clipped buttons.
 8. With a real scan folder: the chip shows the job's own percentage, Pause turns into Resume and back, Cancel and the end of the
-   scan clear it; A/B clips play from a folder named "Me & You #2"; "I prefer B" reaches Taste Memory and playing does not.
+   scan clear it; A/B clips play from a folder named "Salt & Sand #2"; "I prefer B" reaches Taste Memory and playing does not.
 9. The layout is known before the first paint and does not change afterwards.
 10. A drag left over from a chat card never takes a file dropped on a clip slot.
 
@@ -150,6 +150,21 @@ class GuidedReviewBrowserQA(unittest.TestCase):
             page.wait_for_timeout(150)
             self.assertTrue(first_card.locator('button[data-card-action="undo"]').is_visible())
 
+            # The dock under it stays closed, whatever asks for the Assistant: opening it left an empty strip along the bottom
+            strip = """() => { const e = document.querySelector('.bottom-row'), s = document.getElementById('guidedReviewShell').getBoundingClientRect(),
+              f = document.querySelector('footer.status').getBoundingClientRect();
+              return { row: e ? e.getBoundingClientRect().height : 0, gap: Math.round(f.top - s.bottom) }; }"""
+            closed = page.evaluate(strip)
+            self.assertEqual(closed["row"], 0)
+            self.assertLessEqual(closed["gap"], 2, closed)
+            for asks in ("HX.toggleDock()", "HX.focusAssistant()", "HX.assistantAsk('what changed?')", "HX.layoutMode.set('advanced')",
+                         "HX.layoutMode.set('simple')", "document.getElementById('togAssistant').click()"):
+                page.evaluate("() => { document.activeElement && document.activeElement.blur(); " + asks + "; }")
+                page.wait_for_timeout(120)
+                self.assertEqual(page.evaluate(strip), closed, f"after {asks}")
+                if "focus" in asks or "togAssistant" in asks:
+                    self.assertTrue(page.evaluate("() => !!document.activeElement.closest('#grChatHost')"), f"{asks} goes to the chat in Review")
+
             # 4. Check geometry & capture 1440px Guided Review screenshot
             self._assert_no_overflow_or_clipping(page, "guided-1440")
             if shots_dir:
@@ -216,7 +231,7 @@ class GuidedReviewBrowserQA(unittest.TestCase):
             ctx.close()
 
     # ------------------------------------------------ with a real scan folder
-    def _scan(self, name="Me & You #2"):
+    def _scan(self, name="Salt & Sand #2"):
         sd = self.work_dir / "scan" / name
         (sd / "ab").mkdir(parents=True)
         rows = [{"id": "f1", "tool": "clicks", "track": "Lead Vox", "at_s": 5.0, "severity": "high", "problem": "Click at 0:05", "fix": "Repair it"},
@@ -232,7 +247,7 @@ class GuidedReviewBrowserQA(unittest.TestCase):
         """Review as it is with this scan open (no engine runs here, so the page itself would show the demo song)."""
         page.evaluate("""(dir) => {
           const real = HX.guidedReview.renderInto;
-          HX.guidedReview.renderInto = (el, ctx) => real(el, Object.assign({}, ctx, { dir, songName: 'Me & You #2' }));
+          HX.guidedReview.renderInto = (el, ctx) => real(el, Object.assign({}, ctx, { dir, songName: 'Salt & Sand #2' }));
           HX.guidedReview._state.layout = 'guided';
           HX.setView('review');
         }""", str(sd))
@@ -263,7 +278,8 @@ class GuidedReviewBrowserQA(unittest.TestCase):
                 at[0] = 63
                 self._chip(page, "Deep scan 63%")
                 hold = page.locator("#grDeepPause")
-                for _ in range(2):
+                self.assertEqual(hold.is_visible(), os.name != "nt")          # Windows has no signal that stops a process
+                for _ in range(2 if os.name != "nt" else 0):
                     self.assertEqual(hold.inner_text(), "Pause")
                     hold.click()
                     self._chip(page, r"\(paused\)[\s\S]*Resume")
@@ -304,7 +320,7 @@ class GuidedReviewBrowserQA(unittest.TestCase):
             self.assertFalse(card.locator('[data-ab-pick="b"]').is_visible())
             with page.expect_response(lambda r: "/audio?" in r.url) as got:
                 card.locator('[data-ab-side="b"]').click()
-            self.assertIn("Me%20%26%20You%20%232", got.value.url)
+            self.assertIn("Salt%20%26%20Sand%20%232", got.value.url)
             self.assertIn("b%231.wav", got.value.url)
             self.assertIn(got.value.status, (200, 206))
             page.wait_for_timeout(300)

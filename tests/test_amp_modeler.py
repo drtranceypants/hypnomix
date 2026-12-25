@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 
 from hypnomix.app import daw_amp_modeler as amp
-from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
+from tests import _cc, _timeouts  # how long a Node.js script may run here (longer on CI)
 from tests._fixtures import FixtureCase, cases, new_folder
 
 DAW_DIR = Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw"
@@ -336,7 +336,7 @@ def _build_native_engine():
     """The real C engine, built once from the plug-in's source."""
     if os.name == "nt":
         raise unittest.SkipTest("native C build test runs via CMake/MSVC on Windows")
-    cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+    cc = _cc.compiler()
     source = AMP_SOURCE / "src" / "hx_hypnoamp_core.c"
     if not cc or not source.is_file():
         raise unittest.SkipTest("needs a C compiler and the HypnoAmp source (set HYPNOAMP_SOURCE)")

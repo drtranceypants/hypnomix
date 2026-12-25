@@ -82,7 +82,7 @@ class Home(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def files(self) -> list[str]:
-        return sorted(str(p.relative_to(self.home)) for p in self.home.rglob("*.wtscript"))
+        return sorted(p.relative_to(self.home).as_posix() for p in self.home.rglob("*.wtscript"))
 
 
 class FormatTests(unittest.TestCase):

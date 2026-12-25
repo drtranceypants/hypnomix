@@ -198,7 +198,9 @@
       { name: 'Vaporizer2', cat: 'Synths · Hybrid & Wavetable', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · VST3/AU/CLAP/LV2', vendor: 'VAST Dynamics', license: 'GPL-3.0', storeId: 'vaporizer2', foss: true },
       { name: 'Resonarium', cat: 'Synths · Physical & Modular', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · VST3/AU', vendor: 'Resonarium project', license: 'GPL-3.0', storeId: 'resonarium', foss: true },
       { name: 'Cardinal', cat: 'Synths · Physical & Modular', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · VST3/AU/CLAP/LV2', vendor: 'DISTRHO', license: 'GPL-3.0', storeId: 'cardinal', foss: true },
+      { name: 'OpenHorn', cat: 'Synths · Physical & Modular', type: 'Free / Open Source', sub: 'FOSS · Apache-2.0 · Wind & Brass', vendor: 'OpenHorn project', license: 'Apache-2.0', storeId: 'openhorn', foss: true },
       { name: 'Unracked', cat: 'Synths · Physical & Modular', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · CLAP/VST3 Eurorack', vendor: 'Little Fish Audio', license: 'GPL-3.0', storeId: 'unracked', foss: true },
+      { name: 'Vorago', cat: 'Synths · Hybrid & Wavetable', type: 'Free / Open Source', sub: 'FOSS · MIT · Drones & Textures', vendor: 'Krate Audio', license: 'MIT', storeId: 'vorago', foss: true },
       { name: 'TAL-NoiseMaker', cat: 'Synths · Virtual Analog', type: 'Freeware', sub: 'Freeware · VST3/AU/CLAP', vendor: 'TAL Software', license: 'freeware', storeId: 'tal-noisemaker', foss: false },
       { name: 'TyrellN6', cat: 'Synths · Virtual Analog', type: 'Freeware', sub: 'Freeware · VST3/AU/CLAP', vendor: 'u-he', license: 'freeware', storeId: 'tyrell-n6', foss: false },
       { name: 'Podolski', cat: 'Synths · Virtual Analog', type: 'Freeware', sub: 'Freeware · VST3/AU/CLAP', vendor: 'u-he', license: 'freeware', storeId: 'podolski', foss: false },
@@ -344,7 +346,7 @@
 
       /* Amp Sims & Cab IRs */
       { name: 'AIDA-X', cat: 'Amp Sims & Cab IRs', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Neural Amp', vendor: 'AIDA DSP', license: 'GPL-3.0', storeId: 'aida-x', foss: true },
-      { name: 'Neural Amp Modeler (NAM)', cat: 'Amp Sims & Cab IRs', type: 'Free / Open Source', sub: 'FOSS · MIT · Neural Amp Sim', vendor: 'Steven Atkinson', license: 'MIT', foss: true },
+      { name: 'Neural Amp Modeler (NAM)', cat: 'Amp Sims & Cab IRs', type: 'Free / Open Source', sub: 'FOSS · MIT · Neural Amp Sim', vendor: 'Steven Atkinson', license: 'MIT', storeId: 'neural-amp-modeler', foss: true },
       { name: 'Guitarix Tube Amp', cat: 'Amp Sims & Cab IRs', type: 'Free / Open Source', sub: 'FOSS · GPL-2.0 · Guitar & Cab', vendor: 'Guitarix Team', license: 'GPL-2.0', foss: true },
 
       /* Stereo, Spatial & Multi-FX */
@@ -449,7 +451,7 @@
       { name: 'Calf Flanger', cat: 'Calf Studio Gear', type: 'Free / Open Source', sub: 'FOSS · LV2 · LGPL-2.1', vendor: 'Calf Studio Gear', license: 'LGPL-2.1', foss: true },
 
       /* Guitarix & Neural Amp Sims */
-      { name: 'Neural Amp Modeler (NAM)', cat: 'Amp Sims · FOSS', type: 'Free / Open Source', sub: 'FOSS · VST3/AU · MIT', vendor: 'Steven Atkinson', license: 'MIT', foss: true },
+      { name: 'Neural Amp Modeler (NAM)', cat: 'Amp Sims · FOSS', type: 'Free / Open Source', sub: 'FOSS · VST3/AU · MIT', vendor: 'Steven Atkinson', license: 'MIT', storeId: 'neural-amp-modeler', foss: true },
       { name: 'AIDA-X Neural Amp', cat: 'Amp Sims · FOSS', type: 'Free / Open Source', sub: 'FOSS · VST3/CLAP/LV2 · GPL-3.0', vendor: 'AIDA DSP', license: 'GPL-3.0', storeId: 'aida-x', foss: true },
       { name: 'Guitarix Amp Simulator', cat: 'Amp Sims · FOSS', type: 'Free / Open Source', sub: 'FOSS · LV2 · GPL-2.0', vendor: 'Guitarix Team', license: 'GPL-2.0', foss: true },
       { name: 'Guitarix Cabinet Convolver', cat: 'Amp Sims · FOSS', type: 'Free / Open Source', sub: 'FOSS · LV2 · GPL-2.0', vendor: 'Guitarix Team', license: 'GPL-2.0', foss: true },

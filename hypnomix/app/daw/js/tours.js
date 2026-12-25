@@ -468,8 +468,8 @@
       const g = 12, h = el.getBoundingClientRect().height, leftEdge = (browserR && browserR.right < chatR.left ? browserR.right : 0) + g;
       const spot = (left, width) => { el.style.left = Math.round(left) + 'px'; el.style.right = 'auto'; el.style.width = Math.round(width) + 'px'; };
       const roomL = chatR.left - g - leftEdge, roomR = vw - g - chatR.right - g;
-      if (roomL >= 220) { const w = Math.min(312, roomL); spot(chatR.left - g - w, w); }
-      else if (roomR >= 220) spot(chatR.right + g, Math.min(312, roomR));
+      if (roomL >= 200) { const w = Math.min(312, roomL); spot(chatR.left - g - w, w); }
+      else if (roomR >= 200) spot(chatR.right + g, Math.min(312, roomR));
       else if (chatR.top - g - topFloor >= h) el.style.bottom = Math.ceil(vh - chatR.top + g) + 'px';
       else {
         const line = visRect('#grChatHost .hx-chat-tray') || visRect('#grChatHost .hx-chat-composer') || visRect('#assistant .as-input');

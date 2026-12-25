@@ -106,7 +106,7 @@ class FirstPartyStore(unittest.TestCase):
         fp = C.first_party()
         self.assertEqual([it["id"] for it in fp], list(SUITE))
         self.assertEqual(C.validate(self.data), [])
-        self.assertEqual(len(self.data["items"]), 105)                       # the downloadable list is unchanged
+        self.assertEqual(len(self.data["items"]), 108)                       # the downloadable list is unchanged
         self.assertFalse({it["id"] for it in fp} & {it["id"] for it in self.data["items"]})
         names = {it["name"] for it in fp}
         self.assertTrue({"HypnoBoard", "HypnoHarmony", "The Hypnotizer"} <= names)

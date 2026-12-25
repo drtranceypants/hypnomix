@@ -508,6 +508,9 @@ KNOWN = {
     "unracked": [("unracked", "modular synth")],
     "intersect": [("intersect", "sample slicer")],
     "neuralnote": [("neuralnote", "audio-to-MIDI transcription")],
+    "neural-amp-modeler": [("neuralampmodeler", "amp captures"), ("neural amp modeler", "amp captures")],
+    "openhorn": [("openhorn", "wind instrument synth")],
+    "vorago": [("vorago", "drone synth")],
 }
 
 # A plug-in's own category, in the words its format uses (LV2 class local names, the VST3 sub-categories, the AU

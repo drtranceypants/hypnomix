@@ -28,10 +28,13 @@ import threading
 import unittest
 from pathlib import Path
 
+from tests import _timeouts  # how long a program may take here (longer on CI)
+
 ROOT = Path(__file__).resolve().parents[1]
 DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
 EMULATORS = ("default", "ableton", "logic", "pt", "gb", "fl", "reaper")
 LAYOUTS = EMULATORS[1:]
+CLICK_MS = _timeouts.scaled(3) * 1000   # a click waits this long for its button; a slow test Mac was over 3 s once
 ALL_VIEWS = ("arrange", "session", "mixer", "review", "dj", "looper", "remix")
 GB_VIEWS = ("arrange", "review", "dj", "looper", "remix")   # GB-style has no Session or Mixer view
 # The view switches each layout's own control bar already has: the HypnoDAW app bar above it must not repeat them
@@ -814,7 +817,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                                     start = "review" if view == "arrange" else "arrange"
                                     page.evaluate("(v) => HX.setView(v)", start)
                                     page.wait_for_timeout(40)
-                                    page.click(sel, timeout=3000)
+                                    page.click(sel, timeout=CLICK_MS)
                                     page.wait_for_timeout(60)
                                     got = page.evaluate("() => HX.S.ui.view")
                                     self.assertEqual(got, view, f"{label}: {sel} must switch to {view}")
@@ -822,10 +825,10 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                                 # Create / View / Options open from the app bar's More folder, on screen
                                 if vw == 1024:
                                     for wrap_id, btn_id, pop_id in (("createMenuWrap", "btnCreateMenu", "createPop"), ("viewMenuWrap", "btnViewMenu", "viewPop"), ("optionsMenuWrap", "btnOptionsMenu", "optionsPop")):
-                                        page.click("#appNav .hx-more-btn", timeout=3000)
+                                        page.click("#appNav .hx-more-btn", timeout=CLICK_MS)
                                         page.wait_for_timeout(60)
                                         self.assertTrue(page.evaluate("(id) => !!document.getElementById(id).closest('#appNav .hx-more-pop')", wrap_id), f"{label}: {wrap_id} must be in More")
-                                        page.click(f"#{btn_id}", timeout=3000)
+                                        page.click(f"#{btn_id}", timeout=CLICK_MS)
                                         page.wait_for_timeout(80)
                                         pop = page.evaluate("""(id) => { const p = document.getElementById(id); const r = p.getBoundingClientRect();
                                             return { open: !p.hidden && r.width > 20 && r.height > 20, onScreen: r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 0 && r.bottom <= innerHeight + 1 }; }""", pop_id)
@@ -964,7 +967,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
         """Open the Zoom popover the way a user would; return the selector of the button it opens next to (None when
         this layout / mode has no Zoom button on screen). HypnoDAW Native folds Zoom into its top bar's More menu."""
         if emu != "default":
-            page.click("#emuBtnZoom", timeout=3000)
+            page.click("#emuBtnZoom", timeout=CLICK_MS)
             return "#emuBtnZoom"
         where = page.evaluate("""() => { const b = document.getElementById('btnZoom');
             if (b.getClientRects().length && b.getBoundingClientRect().width > 0) return 'bar';
@@ -972,12 +975,12 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
             if (more && more.getClientRects().length) { document.querySelectorAll('[data-test-more]').forEach(x => x.removeAttribute('data-test-more')); more.setAttribute('data-test-more', '1'); return 'more'; }
             return ''; }""")
         if where == "bar":
-            page.click("#btnZoom", timeout=3000)
+            page.click("#btnZoom", timeout=CLICK_MS)
             return "#btnZoom"
         if where == "more":
-            page.click("[data-test-more]", timeout=3000)
+            page.click("[data-test-more]", timeout=CLICK_MS)
             page.wait_for_timeout(60)
-            page.click("#btnZoom", timeout=3000)
+            page.click("#btnZoom", timeout=CLICK_MS)
             return "[data-test-more]"
         return None
 
@@ -1003,7 +1006,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                             theme_btn = "#btnTheme" if emu == "default" else "#emuBtnTheme"
                             bg_before = page.evaluate("() => getComputedStyle(document.documentElement).getPropertyValue('--bg1').trim()")
 
-                            page.click(theme_btn, timeout=3000)
+                            page.click(theme_btn, timeout=CLICK_MS)
                             page.wait_for_timeout(120)
                             res = page.evaluate(self._POP_JS, ["themePopover", theme_btn])
                             self.assertTrue(res["open"] and res["onScreen"], f"{label}: theme popover must open fully on screen: {res}")
@@ -1019,11 +1022,11 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                                     self.assertIn(needle, note["text"], f"{label}: note text {note['text']!r}")
                                 self.assertEqual(res["locked"], [emu, emu], f"{label}: Theme list and Accent swatches must be marked as layout-locked")
                                 # UI Density really does apply inside a layout
-                                page.click("#themePopover [data-density-pick='compact']", timeout=3000)
+                                page.click("#themePopover [data-density-pick='compact']", timeout=CLICK_MS)
                                 page.wait_for_timeout(60)
                                 dens = page.evaluate("() => [document.documentElement.dataset.density || '', getComputedStyle(document.documentElement).getPropertyValue('--s4').trim()]")
                                 self.assertEqual(dens, ["compact", "9px"], f"{label}: density must apply inside the layout")
-                                page.click("#themePopover [data-density-pick='default']", timeout=3000)
+                                page.click("#themePopover [data-density-pick='default']", timeout=CLICK_MS)
                                 page.wait_for_timeout(40)
                                 self.assertEqual(page.evaluate("() => getComputedStyle(document.documentElement).getPropertyValue('--bg1').trim()"), bg_before, label)
                             page.keyboard.press("Escape")
@@ -1033,9 +1036,9 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
 
                             # a click on an app bar menu button (which stops its click from bubbling) still closes it,
                             # and only one menu is ever open
-                            page.click(theme_btn, timeout=3000)
+                            page.click(theme_btn, timeout=CLICK_MS)
                             page.wait_for_timeout(80)
-                            page.click("#btnHelpMenu", timeout=3000)
+                            page.click("#btnHelpMenu", timeout=CLICK_MS)
                             page.wait_for_timeout(80)
                             both = page.evaluate("() => [document.getElementById('themePopover').hidden, document.getElementById('helpPop') ? document.getElementById('helpPop').hidden : null]")
                             self.assertTrue(both[0], f"{label}: theme popover must close when another menu opens: {both}")
@@ -1056,12 +1059,12 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                             self.assertEqual(page.evaluate("() => document.querySelectorAll('.hx-more-pop:not([hidden])').length"), 0, f"{label}: a More folder stayed open")
                             self._open_zoom(page, emu)
                             page.wait_for_timeout(80)
-                            page.click("#btnEmulatorMenu", timeout=3000)
+                            page.click("#btnEmulatorMenu", timeout=CLICK_MS)
                             page.wait_for_timeout(80)
                             zl = page.evaluate("() => [document.getElementById('zoomPopover').hidden, document.getElementById('emulatorPop').hidden]")
                             self.assertEqual(zl, [True, False], f"{label}: opening Layout must close Zoom (one menu at a time)")
                             # opening Theme while the Layout menu is open closes the Layout menu
-                            page.click(theme_btn, timeout=3000)
+                            page.click(theme_btn, timeout=CLICK_MS)
                             page.wait_for_timeout(80)
                             tl = page.evaluate("() => [document.getElementById('themePopover').hidden, document.getElementById('emulatorPop').hidden]")
                             self.assertEqual(tl, [False, True], f"{label}: opening Theme must close the Layout menu")
@@ -1071,7 +1074,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                         # shrinking the window keeps an open popover on screen
                         page.evaluate("() => HX.emulator.set('ableton', { silent: true })")
                         page.wait_for_timeout(100)
-                        page.click("#emuBtnTheme", timeout=3000)
+                        page.click("#emuBtnTheme", timeout=CLICK_MS)
                         page.wait_for_timeout(80)
                         page.set_viewport_size({"width": 1024, "height": 640})
                         self._wait_popover_on_screen(page, "themePopover", "#emuBtnTheme")
@@ -1103,16 +1106,16 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                         page.evaluate("(e) => { HX.themes.setTheme('dark'); HX.themes.setScheme('amber'); HX.emulator.set(e, { silent: true }); document.querySelectorAll('.toast').forEach(x => x.remove()); }", emu)
                         page.wait_for_timeout(100)
                         layout_css = page.evaluate(css_js)
-                        page.click("#emuBtnTheme", timeout=3000)
+                        page.click("#emuBtnTheme", timeout=CLICK_MS)
                         page.wait_for_timeout(80)
-                        page.click("#themePopover [data-theme-pick='light']", timeout=3000)
-                        page.click("#themePopover [data-scheme-pick='violet']", timeout=3000)
+                        page.click("#themePopover [data-theme-pick='light']", timeout=CLICK_MS)
+                        page.click("#themePopover [data-scheme-pick='violet']", timeout=CLICK_MS)
                         page.wait_for_timeout(60)
                         after = page.evaluate(css_js)
                         self.assertEqual(after[:2], layout_css[:2], f"{label}: the layout keeps its own colors and accent")
                         self.assertEqual(after[2:], ["light", "violet"], f"{label}: the picks are still saved")
                         # the note's own button switches to HypnoDAW Native and the picks show at once
-                        page.click("#themePopover [data-theme-use-native]", timeout=3000)
+                        page.click("#themePopover [data-theme-use-native]", timeout=CLICK_MS)
                         page.wait_for_timeout(200)
                         native = page.evaluate(css_js)
                         self.assertEqual(page.evaluate("() => HX.emulator.get()"), "default", label)
@@ -1203,7 +1206,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                                 self.assertEqual(page.evaluate("() => [document.documentElement.dataset.emulator, document.documentElement.dataset.layoutMode]"), [emu, mode], label)
                             btn = "#btnTheme" if emu == "default" else "#emuBtnTheme"
                             page.evaluate("() => document.querySelectorAll('.toast').forEach(x => x.remove())")
-                            page.click(btn, timeout=3000)
+                            page.click(btn, timeout=CLICK_MS)
                             self.assertIsNotNone(self._open_zoom(page, emu), f"{engine}|{emu}: no Zoom button")
                             page.keyboard.press("Escape")
                         page.wait_for_timeout(250)
@@ -1256,15 +1259,15 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                         # every app bar control works after the reload
                         for view in ("mixer", "review", "dj", "looper", "remix"):
                             page.evaluate("(v) => HX.setView(v === 'review' ? 'arrange' : 'review')", view)
-                            page.click(f'#emuViewTabs button[data-view="{view}"]', timeout=3000)
+                            page.click(f'#emuViewTabs button[data-view="{view}"]', timeout=CLICK_MS)
                             page.wait_for_timeout(60)
                             self.assertEqual(page.evaluate("() => HX.S.ui.view"), view, f"{label}: {view} tab after reload")
                         page.evaluate("() => HX.setView('arrange')")
-                        page.click("#emuBtnTheme", timeout=3000)
+                        page.click("#emuBtnTheme", timeout=CLICK_MS)
                         page.wait_for_timeout(60)
                         self.assertFalse(page.evaluate("() => document.getElementById('themePopover').hidden"), f"{label}: Theme after reload")
                         page.keyboard.press("Escape")
-                        page.click("#emuBtnZoom", timeout=3000)
+                        page.click("#emuBtnZoom", timeout=CLICK_MS)
                         page.wait_for_timeout(60)
                         self.assertFalse(page.evaluate("() => document.getElementById('zoomPopover').hidden"), f"{label}: Zoom after reload")
                         page.keyboard.press("Escape")

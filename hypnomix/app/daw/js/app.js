@@ -138,6 +138,10 @@
   /* ── section show/hide toggles (Ableton-style) ── */
   let djSavedPanels = null;
   HX.syncPanelToggles = function () {
+    /* Every change of the panels ends here. Guided Review has its own chat: whatever opened the dock (a layout, a preset,
+       the demo song), it stays closed there, or it is an empty strip along the bottom. */
+    const guidedChat = app.classList.contains('review-guided-full') && !app.classList.contains('as-floating');
+    if (guidedChat) app.classList.add('dock-min');
     const set = (id, shown) => {
       const b = HX.$('#' + id);
       if (!b) return;
@@ -158,7 +162,7 @@
     set('togDevices', !app.classList.contains('bottom-min') && S.ui.view !== 'review');
     const dockOpen = !app.classList.contains('dock-min') && !app.classList.contains('as-clip-hide') && !app.classList.contains('as-view-hide');
     const asTab = (HX.getAssistantTab && HX.getAssistantTab()) || 'chat';
-    set('togAssistant', dockOpen && asTab === 'chat');
+    set('togAssistant', guidedChat || (dockOpen && asTab === 'chat'));
     set('togHistory', dockOpen && asTab === 'history');
     set('togLog', dockOpen && asTab === 'log');
     set('togControls', !!(HX.controlsOpen && HX.controlsOpen()));
@@ -301,6 +305,7 @@
   { const td = HX.$('#togDevices'); if (td) td.onclick = () => HX.toggleBottom && HX.toggleBottom(); }
   const toggleAssistantTab = (mode) => {
     app.classList.remove('ai-float');
+    if (HX.focusGuidedChat && HX.focusGuidedChat()) return;
     if (app.classList.contains('as-clip-hide') || app.classList.contains('as-view-hide')) {
       if (HX.showAssistantInClip) HX.showAssistantInClip();
       if (app.classList.contains('dock-min') && HX.toggleDock) HX.toggleDock();
@@ -657,6 +662,7 @@
       const saved = reviewSavedDock;
       reviewSavedDock = null;
       if (HX.toggleAssistantBottomDock) HX.toggleAssistantBottomDock(saved.wasBot, true);
+      app.classList.remove('review-guided-full');   /* moving the dock told Review, which is still the view here, to close it again */
       app.classList.toggle('dock-min', saved.wasDockMin);
       app.classList.toggle('browser-min', saved.wasBrowserMin);
     }

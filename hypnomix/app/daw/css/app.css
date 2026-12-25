@@ -4151,7 +4151,7 @@ button { cursor: default; }
 .rv-bar .stat b { font-family: var(--mono); color: var(--tx0); font-weight: 600; margin-right: 3px; }
 .rv-bar .stat .a b { color: var(--ok); } .rv-bar .stat .s b { color: var(--tx3); } .rv-bar .stat .c b { color: var(--ai); }
 .rv-bar .right { margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; flex-shrink: 0; max-width: 100%; }
-.rv-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(340px, 44%) minmax(0, 1fr); gap: 1px; background: var(--line); }
+.rv-split { flex: 1; min-height: 84px; display: grid; grid-template-columns: minmax(340px, 44%) minmax(0, 1fr); gap: 1px; background: var(--line); }
 .rv-list { background: var(--bg1); overflow-y: auto; }
 .rv-row { display: grid; grid-template-columns: 22px 8px minmax(0,1fr) 92px 48px 70px; gap: var(--s3); align-items: center; min-height: 34px; padding: var(--s2) var(--s4); border-bottom: 1px solid var(--line); color: var(--tx1); }
 .rv-row:hover { background: var(--bg2); }
