@@ -122,7 +122,7 @@ GENRE_SPECS = [
   ]),
   (2,  "Trench Riddim",      142, [
     ("Square Four",        "square-four",   "comb-minus",   "riddim-diode",   {"lfo1.shape":3,"lfo1.div":2,"lfo1.to_amp":0.68}),
-    ("Hollow Bounce",      "hollow-comb",   "comb-plus",    "riddim-diode",   {"lfo1.shape":3,"lfo1.div":4,"lfo1.to_amp":0.72}),
+    ("Comb Bounce",      "hollow-comb",   "comb-plus",    "riddim-diode",   {"lfo1.shape":3,"lfo1.div":4,"lfo1.to_amp":0.72}),
     ("Low Sine Stack",     "sub-pure",      "ladder-sub",   "clean-sub",      {"osc1.wt":14,"osc1.pos":0.30}),
     ("Yoink Stomp",        "square-four",   "comb-plus",    "riddim-diode",   {"env3.pitch_amt":-7,"env3.pitch_dec":0.06,"lfo1.div":2}),
     ("Tin Flange",         "hollow-comb",   "comb-minus",   "growl-ott",      {"flt.cutoff":420,"flt.res":0.88}),
