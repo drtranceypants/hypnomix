@@ -18,6 +18,9 @@ Use this workflow when flipping a song into a remix, radio edit, or genre variat
 - Save a Remix Version Snapshot before making structural changes so the original mix is always one click away.
 - Build new beats, basslines, pads, and FX on dedicated tracks rather than overwriting original stems or vocal takes.
 - Never overwrite existing exports; bounce every new version to a new filename.
+- Number the versions so anyone can follow: a whole number for a new take (2), .1 and .2 for fixes of it (2.1). Never use a number
+  again, even when its version was deleted.
+- When the project is there, take its own tracks after their effects. Stems separated from a finished mix are the way out when it isn't.
 - Copy and split the song's own clips instead of bouncing tracks together, so every harmony, guitar and drum track can still be
   soloed, muted and mixed afterwards. Render audio only for sounds that clip edits can't make.
 - Add new bass, drums, pads and synths as MIDI with an instrument on the track, not as audio loops, so notes and sounds stay editable.
@@ -56,6 +59,7 @@ Use this workflow when flipping a song into a remix, radio edit, or genre variat
 - Confirm the export range covers both the intro start and the full outro reverb/delay tail.
 - Run the Release Gate / Review scan on the finished bounce and report measured numbers plainly.
 - Listen for clicks at every cut and wrong bass notes, and check that every version plays to its end, not only the first.
+- Check the vocal in every render: its level against the music, and that nothing distorts it.
 - Bounce through the engine that plays the session, and compare a short part with the original at the same loudness.
 - Good numbers are needed, but they are not enough: the person hears it next to the original and decides.
 
