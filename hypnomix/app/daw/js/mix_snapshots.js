@@ -45,6 +45,7 @@
     ttBranchDraft: '',
     ttNameDraft: '',      /* the milestone name being typed: the drawer is drawn anew and must not lose it */
     ttPractice: false,
+    ttNotice: '',         /* why the practice timeline is showing, when an unsaved song is open */
   };
 
   let drawerEl = null;
@@ -454,6 +455,7 @@
       state.ttSnapshots = (res && res.ok && Array.isArray(res.snapshots)) ? res.snapshots : [];
       state.ttActiveId = (res && res.active_id) || null;
       state.ttPractice = !!(res && res.demo);
+      state.ttNotice = (res && res.notice) || '';
       return state.ttSnapshots;
     } finally {
       state.ttLoading = false;
@@ -497,7 +499,7 @@
       if (HX.toast) HX.toast((res.demo ? 'Practice Preview milestone: ' : 'Saved Time Travel milestone: ') + summary, 2600);
       await refreshTimeTravel();
     } else if (HX.toast) {
-      HX.toast('Milestone not saved: ' + ((res && res.error) || 'the app gave no answer'), 5000);
+      HX.toast(res && res.unsaved ? res.error : 'Milestone not saved: ' + ((res && res.error) || 'the app gave no answer'), 5000);
     }
     return res;
   }
@@ -719,13 +721,13 @@
 
     return [
       state.ttPractice
-        ? h('div.hx-tt-empty', { role: 'note' }, 'Save or open a project to track live Time Travel milestones')
+        ? h('div.hx-tt-empty', { role: 'note' }, state.ttNotice || 'Save or open a project to track live Time Travel milestones')
         : null,
       toolbar,
       h('div.hx-tt-list', { role: 'list', 'aria-label': 'Time Travel Snapshots' }, items),
       h('div.hx-ms-foot', null,
         h('span', null, state.ttPractice
-          ? 'Practice Preview milestones are kept in this browser only, to try the timeline. They do not change the demo song.'
+          ? 'Practice Preview milestones are kept in this browser only, to try the timeline. They do not change ' + (state.ttNotice ? 'your song.' : 'the demo song.')
           : 'Human-first safety: Restoring always saves an automatic backup of your current mix first.')),
     ].filter(Boolean);
   }

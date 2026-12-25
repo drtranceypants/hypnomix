@@ -3,6 +3,35 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [2.3.0] - 2026-12-24
+
+### Added
+- **The Human-First AI Studio:** you play and decide, and the AI backs you up. New parts, split stems and bandmates' takes
+  arrive on new tracks or as new files, so your recordings are never written over. **Human Feel Profile** (Tools menu) sets
+  how closely new parts follow your timing, and buttons such as Too Busy, Too Robotic and Keep My Timing shape the next ones.
+- **New parts for just the bars you select:** ask for drums, bass, guitar, keys and more, up to three takes, each on its
+  own new track.
+- **Deep Stem Splits:** split drums into kick, snare, toms, hi-hat, crash and ride, split a vocal into lead and backing,
+  or take the room sound off a vocal. Your original stays in the song, muted, and one Undo puts everything back. The
+  splitting models are an optional extra (Setup → Extras).
+- **Time Travel:** save a milestone before you try something bold, then restore it or turn it into a second version of the
+  song. Restoring always saves a backup of your current mix first. If the song isn't saved yet, Time Travel asks you to
+  save it, and gives you a practice list to try in the meantime.
+- **Amp & Tone Studio:** find a guitar or bass sound with ready-made rigs and seven familiar knobs, load a `.nam` amp
+  capture or your own cabinet file (IR), and let Tone Match suggest a start from a clip you love. A badge says whether you
+  hear the capture itself or a close stand-in. Audition Tone plays a preview and changes nothing in your song.
+- **Auto-Mix & Master Genres:** 20 gentle starting points, from Indie Folk to Orchestral Score. **Preserve Human Dynamics**
+  starts at 80%, and a picture shows what the preset would do before you click Add to Main.
+- **Voice Convert (early feature):** hear your vocal in another voice, on your own computer, with your timing, vibrato and
+  breaths leading. It always makes a new file, and needs a free voice engine that you install yourself.
+- **Next-step suggestions in the Assistant:** up to three buttons picked from what is in your song, such as "Add bass to
+  my groove" or "Save Time Travel milestone". Each opens a tool; none changes a take by itself.
+- **Share & Mobile Collab:** send a link or QR code, and bandmates open the song in the browser on an iPhone or Android
+  phone, with no app store and no account. They can mute parts to practise, pin notes to a moment, and record a take that
+  lands on its own new track. Recording on the phone needs a Remote Bandmates link; Studio Wi-Fi links are for listening
+  and notes.
+- **Disk care finds identical audio in your projects** and lets the copies share the same disk space, where your disk can.
+
 ## [2.2.0] - 2026-12-21
 
 ### Added

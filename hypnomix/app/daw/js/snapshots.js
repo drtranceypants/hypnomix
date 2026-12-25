@@ -216,6 +216,20 @@
     return !!ttSessionDir() || !!(S && S.session && !HX.userMock);
   }
 
+  /* A song that was never saved has no folder to keep a history in: the app answers `session_unsaved`. That is a next step
+     for the person, not a fault, and no parameter name of the API may reach the screen. */
+  const TT_UNSAVED_VIEW = 'Save your song first to track live Time Travel milestones — Practice Preview snapshots are available below.';
+  const TT_UNSAVED_SAVE = 'Save your song first to capture a live Time Travel milestone.';
+
+  function isUnsavedAnswer(body, error) {
+    return !!(body && body.code === 'session_unsaved') || (!ttSessionDir() && /session_dir/.test(String(error || '')));
+  }
+
+  /* The practice timeline's own snapshots stay in this browser, also while an unsaved song is open in the app */
+  function isPracticeId(id) {
+    return String(id || '').indexOf('tt_demo_') === 0;
+  }
+
   /* Ask the app. Resolves to its answer, or to { ok: false, error } when it refused or could not be reached:
      never throws, and never stands in a made-up answer. */
   async function ttCall(what, ask) {
@@ -229,6 +243,7 @@
       body = (e && e.body) || null;
       error = (e && e.message) || String(e);
     }
+    if (isUnsavedAnswer(body, error)) return { ok: false, code: 'session_unsaved', unsaved: true, error: TT_UNSAVED_SAVE };
     if (typeof HX.log === 'function') HX.log('err', 'timetravel ' + what + ' · ' + error);
     return Object.assign({}, body, { ok: false, error: error });
   }
@@ -243,12 +258,16 @@
   }
 
   async function ttList() {
+    let unsaved = false;
     if (usesApp()) {
       const res = await ttCall('list', () => HX.api.get('/api/daw/timetravel/list?session_dir=' + encodeURIComponent(ttSessionDir())));
-      if (!res.ok) return Object.assign(res, { snapshots: [], count: 0, active_id: null });
-      if (!Array.isArray(res.snapshots)) res.snapshots = [];
-      HX.emit('timetravel', res);
-      return res;
+      unsaved = !!res.unsaved;
+      if (!res.ok && !unsaved) return Object.assign(res, { snapshots: [], count: 0, active_id: null });
+      if (!unsaved) {
+        if (!Array.isArray(res.snapshots)) res.snapshots = [];
+        HX.emit('timetravel', res);
+        return res;
+      }
     }
     const demo = loadDemoTimeline();
     const out = {
@@ -258,6 +277,7 @@
       count: demo.snapshots.length,
       demo: true,
     };
+    if (unsaved) Object.assign(out, { unsaved: true, notice: TT_UNSAVED_VIEW });
     HX.emit('timetravel', out);
     return out;
   }
@@ -302,8 +322,35 @@
     return out;
   }
 
+  function practiceRestore(snapshotId) {
+    const demo = loadDemoTimeline();
+    const target = demo.snapshots.find((s) => s.id === snapshotId);
+    if (!target) return { ok: false, error: 'Snapshot not found' };
+    const nowSec = Date.now() / 1000;
+    const backup = {
+      id: 'tt_demo_bak_' + Date.now(),
+      timestamp: nowSec,
+      timestamp_12h: ttFmt12h(nowSec * 1000),
+      trigger: 'pre_restore_backup',
+      summary: "Auto-backup before restoring '" + target.summary + "'",
+      human_edits_count: 0,
+      parent_id: demo.active_id,
+      preview_relpath: null,
+      is_branch: false,
+      branch_name: null,
+    };
+    demo.snapshots.push(backup);
+    demo.active_id = target.id;
+    saveDemoTimeline(demo);
+    const out = { ok: true, restored: target, backup_snapshot: backup, active_id: target.id, demo: true };
+    HX.emit('timetravel', out);
+    HX.toast('Practice Preview: the timeline is back at "' + target.summary + '". The song itself does not change.', 3600);
+    return out;
+  }
+
   async function ttRestore(snapshotId) {
     if (!snapshotId) return { ok: false, error: 'snapshot_id is required' };
+    if (isPracticeId(snapshotId)) return practiceRestore(snapshotId);
     if (usesApp()) {
       const wasConnected = !!HX.mcp.connected;
       if (wasConnected) HX.reopening = true;   /* the engine goes away and comes back on purpose: no "engine stopped" screen */
@@ -333,49 +380,10 @@
       else HX.toast('Restored snapshot (current mix auto-backed up first)', 3200);
       return res;
     }
-    const demo = loadDemoTimeline();
-    const target = demo.snapshots.find((s) => s.id === snapshotId);
-    if (!target) return { ok: false, error: 'Snapshot not found' };
-    const nowSec = Date.now() / 1000;
-    const backup = {
-      id: 'tt_demo_bak_' + Date.now(),
-      timestamp: nowSec,
-      timestamp_12h: ttFmt12h(nowSec * 1000),
-      trigger: 'pre_restore_backup',
-      summary: "Auto-backup before restoring '" + target.summary + "'",
-      human_edits_count: 0,
-      parent_id: demo.active_id,
-      preview_relpath: null,
-      is_branch: false,
-      branch_name: null,
-    };
-    demo.snapshots.push(backup);
-    demo.active_id = target.id;
-    saveDemoTimeline(demo);
-    const out = { ok: true, restored: target, backup_snapshot: backup, active_id: target.id, demo: true };
-    HX.emit('timetravel', out);
-    HX.toast('Practice Preview: the timeline is back at "' + target.summary + '". The song itself does not change.', 3600);
-    return out;
+    return practiceRestore(snapshotId);
   }
 
-  async function ttBranch(snapshotId, newName) {
-    const cleanName = String(newName || '').trim();
-    if (!snapshotId || !cleanName) return { ok: false, error: 'snapshot_id and new_name are required' };
-    if (usesApp()) {
-      const res = await ttCall('branch', () => HX.api.post('/api/daw/timetravel/branch', {
-        session_dir: ttSessionDir(),
-        snapshot_id: String(snapshotId),
-        new_name: cleanName,
-      }));
-      if (!res.ok) {
-        HX.toast('Could not make the new version: ' + res.error, 6000);
-        return res;
-      }
-      if (typeof HX.refreshSnapshots === 'function') await HX.refreshSnapshots().catch(() => {});
-      HX.emit('timetravel', res);
-      HX.toast('Created branch version "' + (res.branch_name || cleanName) + '"', 3200);
-      return res;
-    }
+  function practiceBranch(snapshotId, cleanName) {
     const demo = loadDemoTimeline();
     const target = demo.snapshots.find((s) => s.id === snapshotId);
     if (!target) return { ok: false, error: 'Snapshot not found' };
@@ -400,8 +408,30 @@
     return out;
   }
 
+  async function ttBranch(snapshotId, newName) {
+    const cleanName = String(newName || '').trim();
+    if (!snapshotId || !cleanName) return { ok: false, error: 'snapshot_id and new_name are required' };
+    if (isPracticeId(snapshotId)) return practiceBranch(snapshotId, cleanName);
+    if (usesApp()) {
+      const res = await ttCall('branch', () => HX.api.post('/api/daw/timetravel/branch', {
+        session_dir: ttSessionDir(),
+        snapshot_id: String(snapshotId),
+        new_name: cleanName,
+      }));
+      if (!res.ok) {
+        HX.toast('Could not make the new version: ' + res.error, 6000);
+        return res;
+      }
+      if (typeof HX.refreshSnapshots === 'function') await HX.refreshSnapshots().catch(() => {});
+      HX.emit('timetravel', res);
+      HX.toast('Created branch version "' + (res.branch_name || cleanName) + '"', 3200);
+      return res;
+    }
+    return practiceBranch(snapshotId, cleanName);
+  }
+
   function ttPreviewUrl(snap) {
-    if (!snap || !snap.preview_relpath || !usesApp()) return '';
+    if (!snap || !snap.preview_relpath || !usesApp() || isPracticeId(snap.id)) return '';
     return '/api/daw/timetravel/preview?session_dir=' + encodeURIComponent(ttSessionDir())
       + '&snapshot_id=' + encodeURIComponent(String(snap.id));
   }

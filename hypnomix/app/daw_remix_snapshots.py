@@ -731,6 +731,17 @@ def _cow_copy(src: Path, dst: Path) -> str:
         return "copied"
 
 
+# A song that was never saved has no folder, so it has no history yet. The page shows these words as they are: plain
+# language, no parameter names. A program calling the API can go by the 400 and `code`.
+_TT_UNSAVED = "Save your song first to track live Time Travel milestones."
+_TT_UNSAVED_SNAPSHOT = "Save your song first to capture a live Time Travel milestone."
+
+
+def _tt_unsaved(error: str = _TT_UNSAVED) -> tuple[int, dict[str, Any]]:
+    """The answer to a request with no ``session_dir`` while no saved session is open."""
+    return 400, {"ok": False, "code": "session_unsaved", "error": error}
+
+
 def _resolve_timetravel_folder(session_dir: str | Path) -> tuple[Path, Path | None]:
     """Resolve a session directory (or .ardour file path) safely to (folder, active_ardour).
 
@@ -739,15 +750,15 @@ def _resolve_timetravel_folder(session_dir: str | Path) -> tuple[Path, Path | No
     """
     raw = str(session_dir or "").strip()
     if not raw:
-        raise ValueError("session_dir is required")
+        raise ValueError(_TT_UNSAVED)
     if _has_traversal_segment(raw):
-        raise ValueError("invalid session_dir: directory traversal ('..') is not allowed")
+        raise ValueError("The song's folder path can't contain '..'. Open the song again from its folder.")
     try:
         p = Path(raw).expanduser()
     except RuntimeError as exc:                     # "~name" for a user this computer does not have
-        raise ValueError(f"invalid session_dir: {exc}") from None
+        raise ValueError(f"The song's folder can't be found: {exc}") from None
     if not p.is_absolute():
-        raise ValueError("invalid session_dir: the full path of the session folder is needed")
+        raise ValueError("The full path of the song's folder is needed.")
     if p.is_file():
         folder = p.parent.resolve()
         active_ardour = p.resolve() if p.suffix.lower() == ".ardour" else None
@@ -1314,7 +1325,7 @@ def handle_timetravel_get(
 
     sdir = _resolve_session_from_request(_tt_query_param(path, query, "session_dir"), engine=engine)
     if not sdir:
-        return 400, {"ok": False, "error": "session_dir is required (or open and save a session first)"}
+        return _tt_unsaved()
 
     try:
         if clean == "/api/daw/timetravel/list":
@@ -1356,7 +1367,7 @@ def handle_timetravel_post(
     payload = body or {}
     sdir = _resolve_session_from_request(payload.get("session_dir"), engine=engine)
     if not sdir:
-        return 400, {"ok": False, "error": "session_dir is required (or open and save a session first)"}
+        return _tt_unsaved(_TT_UNSAVED_SNAPSHOT if clean == "/api/daw/timetravel/snapshot" else _TT_UNSAVED)
 
     try:
         if clean == "/api/daw/timetravel/snapshot":

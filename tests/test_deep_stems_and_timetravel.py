@@ -739,6 +739,21 @@ class TestTimeTravelSafety(unittest.TestCase):
         self.assertEqual([p.name for p in self.sess.iterdir()], ["Song.ardour"])
 
     # -- previews
+    def test_an_unsaved_song_is_refused_in_plain_words(self):
+        answers = {"list": self._get("list"), "preview": self._get("preview", snapshot_id="tt_1"),
+                   "snapshot": DRS.handle_timetravel_post("/api/daw/timetravel/snapshot", {}),
+                   "restore": DRS.handle_timetravel_post("/api/daw/timetravel/restore", {"snapshot_id": "tt_1"}),
+                   "branch": DRS.handle_timetravel_post("/api/daw/timetravel/branch", {"snapshot_id": "tt_1", "new_name": "A"})}
+        for what, (code, res) in answers.items():
+            with self.subTest(what):
+                self.assertEqual((code, res["ok"], res["code"]), (400, False, "session_unsaved"))
+                self.assertTrue(res["error"].startswith("Save your song first"), res["error"])
+        self.assertEqual(answers["snapshot"][1]["error"], "Save your song first to capture a live Time Travel milestone.")
+        for bad in ("relative/song", f"{self.sess}/../elsewhere"):
+            code, res = self._get("list", session_dir=bad)
+            self.assertEqual(code, 400)
+            self.assertNotIn("session_dir", res["error"])
+
     def test_only_audio_is_taken_as_a_preview(self):
         secret = self.root / "secret.txt"
         secret.write_text("private", encoding="utf-8")
@@ -1171,6 +1186,51 @@ __BODY__
             self.assertEqual(run["list"]["snapshots"], [])
         self.assertEqual((out["noFolder"]["ok"], out["noFolder"]["error"]), (False, "open a session first"))
         self.assertEqual((out["stored"], out["emitted"]), (0, 0))
+
+    def test_an_unsaved_song_gets_a_next_step_and_never_a_parameter_name(self):
+        """The app's own answers for a song with no folder, shown in the drawer: friendly words, no `session_dir`."""
+        replies = {
+            "list": DRS.handle_timetravel_get("/api/daw/timetravel/list", {"session_dir": ""})[1],
+            **{what: DRS.handle_timetravel_post(f"/api/daw/timetravel/{what}", {"session_dir": ""})[1]
+               for what in ("snapshot", "restore", "branch")},
+        }
+        old = {what: {"ok": False, "error": "session_dir is required (or open and save a session first)"} for what in replies}
+        for name, answers in (("this app", replies), ("raw words from the API", old)):
+            for thrown in (False, True):         # HX.api throws on a 400 and puts the answer on the error's `body`
+                with self.subTest(name, thrown=thrown):
+                    out = self._live_page(r"""
+  const answers = __ANSWERS__, thrown = __THROWN__;
+  reply = (method, url) => {
+    const a = answers[url.split('?')[0].split('/').pop()];
+    return thrown ? Object.assign(new Error(a.error), { status: 400, body: a }) : a;
+  };
+  HX.S.session = { name: 'Untitled', tracks: [], snapshots: [] };
+  const D = HX.timeTravelDrawer;
+  await D.open();
+  out.opened = drawerText();
+  D.state.ttNameDraft = 'Chorus';
+  const refused = await D.captureNow('Chorus');
+  await D.captureNow('');
+  out.refused = [refused.ok, D.state.ttNameDraft];
+  out.toasts = toasts.slice();
+  const id = D.state.ttSnapshots[0].id;
+  posted.length = 0;
+  out.practice = [(await HX.timeTravel.restore(id)).ok, (await HX.timeTravel.branch(id, 'Alt')).ok, posted.length];
+  await HX.timeTravel.restore('tt_1');
+  await HX.timeTravel.branch('tt_1', 'Alt');
+  out.auto = await HX.timeTravel.autoSnapshot('stem_separate', 'Split');
+  await D.refresh();
+  out.all = drawerText() + ' ' + toasts.join(' ') + ' ' + JSON.stringify(out.auto);
+""".replace("__ANSWERS__", json.dumps(answers)).replace("__THROWN__", json.dumps(thrown)))
+                    self.assertIn("Save your song first to track live Time Travel milestones — "
+                                  "Practice Preview snapshots are available below.", out["opened"])
+                    self.assertIn("Initial Human Take", out["opened"])       # there is a snapshot below, as it says
+                    self.assertNotIn("Could not read your version history", out["opened"])
+                    self.assertNotIn("the demo song", out["opened"])
+                    self.assertEqual(out["toasts"], ["Save your song first to capture a live Time Travel milestone."] * 2)
+                    self.assertEqual(out["refused"], [False, "Chorus"])      # nothing saved; the typed name stays
+                    self.assertEqual(out["practice"], [True, True, 0])       # practice snapshots never go to the app
+                    self.assertNotIn("session_dir", out["opened"] + out["all"])
 
     def test_the_drawer_shows_failures_and_keeps_the_typed_name(self):
         out = self._live_page(r"""

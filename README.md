@@ -26,6 +26,19 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
+## What's new in v2.3.0
+
+`v2.3.0` is the Human-First AI Studio: you play and decide, and the AI backs you up without recording over you (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **Human Feel and new parts for a few bars:** select some bars and ask for drums, bass, guitar or keys that follow your timing. Each take goes on its own new track.
+- **Deep Stem Splits:** drums into kick, snare, toms and cymbals, a vocal into lead and backing, or a vocal without its room sound. Your original stays, muted.
+- **Time Travel:** save a milestone, then restore it or turn it into a second version. Your current mix is always backed up first.
+- **Amp & Tone Studio:** ready-made rigs, `.nam` amp captures, your own cabinet files, and Tone Match from a clip you love.
+- **20 Auto-Mix & Master Genres:** gentle starting points that keep your loud and quiet moments, shown before anything changes.
+- **Voice Convert (early feature):** your performance in another voice, on your own computer, with a free voice engine you install yourself.
+- **Share & Mobile Collab:** bandmates open a link on an iPhone or Android phone to practise, leave notes and record a part. No app store, no account.
+- **Next-step suggestions:** the Assistant offers up to three things worth doing now, read from your song.
+
 ## What's new in v2.2.0
 
 `v2.2.0` adds custom AI instruments and effects to HypnoDAW, makes Remix mode follow your song more closely, and fixes many bugs (see [CHANGELOG.md](CHANGELOG.md)):
