@@ -17,6 +17,30 @@ def no_window_kwargs():
     return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if sys.platform == "win32" else {}
 
 
+def stop_process(proc):
+    """End a program now, with everything it started, and wait until it is gone.
+
+    On Windows `terminate` ends that one process only. When the program was started through a wrapper (a .cmd file, the
+    python.exe of a venv), the one behind it would run on and keep its files open, so they could not be deleted:
+    taskkill /T ends both. It goes first, because it finds the children through the parent.
+    """
+    if proc.poll() is None and sys.platform == "win32":
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=5, **no_window_kwargs())
+            proc.wait(timeout=2.0)
+        except (OSError, subprocess.SubprocessError):
+            pass                        # no taskkill, or it did not end: the ordinary way below
+    for stop in (proc.terminate, proc.kill):
+        if proc.poll() is not None:
+            return
+        try:
+            stop()
+            proc.wait(timeout=2.0)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
 class MissingToolError(RuntimeError):
     """A program HypnoMix needs is not installed: the message says how to get it on this computer."""
 

@@ -800,8 +800,8 @@ for name in stems:
                 steps.clear()
                 with mock.patch.object(ears_separate.sys, "platform", "win32"), \
                         mock.patch.object(ears_separate.subprocess, "run", taskkill):
-                    ears_separate._stop_process(proc)
-                    ears_separate._stop_process(proc)          # it has ended: nothing more is done
+                    ears_separate.tools.stop_process(proc)
+                    ears_separate.tools.stop_process(proc)          # it has ended: nothing more is done
                 self.assertEqual(steps, want)
 
 

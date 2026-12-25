@@ -9,6 +9,7 @@ import http.client
 import io
 import json
 import os
+import shutil
 import socket
 import stat
 import subprocess
@@ -24,7 +25,9 @@ from unittest import mock
 from hypnomix.app import access as AC
 from hypnomix.app import server as S
 from hypnomix.app import studio_link as SL
+from hypnomix.core.tools import stop_process
 from tests import test_daw_meters as TDM
+from tests._fixtures import new_folder
 
 ENGINE = os.environ.get("HYPNOMIX_LIVE_ENGINE", "")
 MAP = {"tempos": [{"time": 0.0, "sample": 0, "bbt": {"bar": 1, "beat": 1, "ticks": 0}, "quarters": 0.0, "bpm": 120.0, "bpmEnd": 120.0,
@@ -150,36 +153,36 @@ class Base(unittest.TestCase):
 class OffByDefault(unittest.TestCase):
     def test_the_app_listens_on_loopback_only_until_it_is_switched_on(self):
         """The real app, started as people start it: every server it starts is on 127.0.0.1, and Studio Link says off."""
-        with tempfile.TemporaryDirectory() as td:
-            with socket.socket() as s:
-                s.bind(("127.0.0.1", 0))
-                port = s.getsockname()[1]
-            env = dict(os.environ, HOME=td, USERPROFILE=td, HYPNOMIX_HOME=f"{td}/hx", HYPNOMIX_APP_HOME=f"{td}/songs", HYPNOMIX_DAW="0")
-            code = ("import sys, socketserver\n"
-                    "real = socketserver.TCPServer.server_bind\n"
-                    "def bind(self):\n    real(self); print('BOUND', self.server_address[0], file=sys.stderr, flush=True)\n"
-                    "socketserver.TCPServer.server_bind = bind\n"
-                    "from hypnomix.app import server\n"
-                    f"sys.argv = ['app', '--no-open', '--port', '{port}']\nserver.main()\n")
-            log = Path(td) / "log"
-            with open(log, "wb") as f:
-                p = subprocess.Popen([sys.executable, "-c", code], cwd=Path(S.__file__).parents[2], env=env, stdout=f, stderr=f)
-            try:
-                token = Path(td) / "hx" / f"app-token-{port}"
-                end = time.time() + 60
-                while not (token.exists() and b"HypnoMix app:" in log.read_bytes()) and time.time() < end and p.poll() is None:
-                    time.sleep(0.1)
-                c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
-                c.request("GET", "/api/studio-link", headers={"X-Hypnomix": token.read_text(encoding="utf-8").strip()})
-                st = json.loads(c.getresponse().read())
-                c.close()
-                self.assertEqual((st["on"], st["addresses"], st["code"], st["devices"]), (False, [], None, []))
-            finally:
-                p.terminate()
-                p.wait(30)
-            text = log.read_text(encoding="utf-8")
-            self.assertEqual({x.split()[1] for x in text.splitlines() if x.startswith("BOUND")}, {"127.0.0.1"}, text)      # and the probes' UDP
-            self.assertNotIn("Studio Link", text)
+        td = str(new_folder())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        env = dict(os.environ, HOME=td, USERPROFILE=td, HYPNOMIX_HOME=f"{td}/hx", HYPNOMIX_APP_HOME=f"{td}/songs", HYPNOMIX_DAW="0")
+        code = ("import sys, socketserver\n"
+                "real = socketserver.TCPServer.server_bind\n"
+                "def bind(self):\n    real(self); print('BOUND', self.server_address[0], file=sys.stderr, flush=True)\n"
+                "socketserver.TCPServer.server_bind = bind\n"
+                "from hypnomix.app import server\n"
+                f"sys.argv = ['app', '--no-open', '--port', '{port}']\nserver.main()\n")
+        log = Path(td) / "log"
+        with open(log, "wb") as f:
+            p = subprocess.Popen([sys.executable, "-c", code], cwd=Path(S.__file__).parents[2], env=env, stdout=f, stderr=f)
+        try:
+            token = Path(td) / "hx" / f"app-token-{port}"
+            end = time.time() + 60
+            while not (token.exists() and b"HypnoMix app:" in log.read_bytes()) and time.time() < end and p.poll() is None:
+                time.sleep(0.1)
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            c.request("GET", "/api/studio-link", headers={"X-Hypnomix": token.read_text(encoding="utf-8").strip()})
+            st = json.loads(c.getresponse().read())
+            c.close()
+            self.assertEqual((st["on"], st["addresses"], st["code"], st["devices"]), (False, [], None, []))
+        finally:
+            stop_process(p)         # on Windows the python of a venv is a wrapper: what is behind it holds the log
+        text = log.read_text(encoding="utf-8")
+        self.assertEqual({x.split()[1] for x in text.splitlines() if x.startswith("BOUND")}, {"127.0.0.1"}, text)      # and the probes' UDP
+        self.assertNotIn("Studio Link", text)
 
     def test_the_flag_takes_only_a_private_address(self):
         for bad in ("0.0.0.0", "8.8.8.8", "127.0.0.1", "::", "example.com", ""):

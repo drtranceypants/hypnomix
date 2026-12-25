@@ -34,6 +34,8 @@ if mode == "fail":
     print("the server at /secret/place is not running", file=sys.stderr)
     sys.exit(1)
 if mode == "hang":
+    time.sleep(4)
+    (here / "late").write_text("")
     time.sleep(30)
 print(json.dumps({"threadId": "thread-7"}))
 '''
@@ -566,6 +568,8 @@ class TheOrders(Base):
             self.desk.start_next()
         order, = self.desk._load("jobs", [])
         self.assertEqual((order["status"], order["lost"], len(self.calls())), ("failed", True, 1))
+        time.sleep(3)
+        self.assertFalse((self.t3 / "late").exists(), "the program ran on, and could still have started an agent")     # on Windows it is behind a .cmd
         self.desk.start_next()
         self.assertEqual(len(self.calls()), 1)
         self.assertEqual(self.cli("progress", order["id"], "Here I am")[0], 0)

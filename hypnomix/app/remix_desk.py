@@ -49,7 +49,7 @@ from urllib.parse import unquote
 from hypnomix.app import access as AC
 from hypnomix.core import atomic as AT
 from hypnomix.core import paths
-from hypnomix.core.tools import no_window_kwargs
+from hypnomix.core.tools import no_window_kwargs, stop_process
 
 SOUNDS = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff", ".flac": "audio/flac"}
 RECORDINGS = {"audio/mp4": ".m4a", "audio/webm": ".webm", "audio/mpeg": ".mp3", "audio/ogg": ".ogg", "audio/wav": ".wav"}
@@ -745,14 +745,18 @@ class Desk:
         with tempfile.TemporaryFile("w+b") as ask, tempfile.TemporaryFile("w+b") as out, tempfile.TemporaryFile("w+b") as err:
             ask.write(prompt.encode("utf-8", "replace"))
             ask.seek(0)
-            done = subprocess.run([program, "thread", "start", folder, "-", "--title", title, "--json"], stdin=ask, stdout=out, stderr=err,
-                                  cwd=folder, timeout=START_SECONDS, **no_window_kwargs())
+            p = subprocess.Popen([program, "thread", "start", folder, "-", "--title", title, "--json"], stdin=ask, stdout=out, stderr=err,
+                                 cwd=folder, **no_window_kwargs())
+            try:
+                p.wait(START_SECONDS)
+            finally:
+                stop_process(p)         # does nothing when it has ended. After the time is up, nothing of it may still start an agent
             said = []
             for f in (out, err):
                 f.seek(0)
                 said.append(f.read(65536).decode("utf-8", "replace").strip())
-        if done.returncode:
-            raise RuntimeError((said[1] or said[0]).splitlines()[-1] if any(said) else f"it ended with code {done.returncode}")
+        if p.returncode:
+            raise RuntimeError((said[1] or said[0]).splitlines()[-1] if any(said) else f"it ended with code {p.returncode}")
         try:
             answer = json.loads(said[0])
             return str(answer.get("id") or answer.get("threadId") or "")[:200]
