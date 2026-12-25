@@ -25,5 +25,7 @@
 .taste-note { color: var(--tx2); font-size: var(--fs-2xs); }
 .taste-note:empty { display: none; }
 .taste-used { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 0; font-size: var(--fs-xs); color: var(--tx1); line-height: 1.45; }
+.rmx-card .taste-used, .rmx-card .taste-used .btn { font-size: var(--fs-2xs); }
+.taste-used .btn { height: auto; min-height: 24px; white-space: normal; }
 .taste-used > span { min-width: 0; overflow-wrap: anywhere; }
 .taste-go { display: block; max-width: 100%; height: auto; margin: 4px auto 0; white-space: normal; }

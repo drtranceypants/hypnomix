@@ -52,7 +52,7 @@
     const line = h('p.taste-used', { role: 'status' });
     function draw() {
       if (undone.has(n)) { line.replaceChildren('Undone. The app no longer starts from this.'); return; }
-      const btn = h('button.btn.sm.ghost', { type: 'button', onclick: async () => {
+      const btn = h('button.btn.sm', { type: 'button', onclick: async () => {
         btn.disabled = true;
         try {
           await HX.api.post(URL_, { action: 'decide_lesson', key: n.key, yes: false });

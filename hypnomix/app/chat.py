@@ -3680,8 +3680,8 @@ def send(text, view=None):
             model_text = delta_block + text
         model_text = with_session_map(model_text, session_map, model, p)
         CHAT["history"].append({"role": "user", "content": model_text})
-        _say_notes_go_along(p, model)
         say("user", text)
+        _say_notes_go_along(p, model)           # right under their message: the last thing on screen while they wait
         begin_message()
     _save()                                     # what the person said is kept at once, not only when the turn ends
 

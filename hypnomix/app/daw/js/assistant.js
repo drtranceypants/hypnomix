@@ -2823,7 +2823,7 @@
       else if (it.kind === 'assistant') body.append(h('div.msg.ai', { html: md(it.text) }));
       else if (it.kind === 'tool') body.append(h('div.tool-line', null, '↳ ' + it.text));
       else if (it.kind === 'ask') body.append(realCard(it));
-      else body.append(h('div.msg.sys', null, it.text, it.notes_to ? h('button.btn.sm.ghost.taste-go', { type: 'button', onclick: () => setTab('memory') }, 'Memory & Tastes') : null));
+      else body.append(h('div.msg.sys', null, it.text, it.notes_to ? h('button.btn.sm.taste-go', { type: 'button', onclick: () => setTab('memory') }, 'Memory & Tastes') : null));
     });
     const ledger = buildTurnLedger();
     if (ledger) body.append(ledger);
