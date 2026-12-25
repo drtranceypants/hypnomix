@@ -269,6 +269,9 @@ class WiringTests(Home):
             here = plan("glassy FM bell keys")
             self.assertEqual((here["surge_wtscript"]["style"], here["surge_wtscript"]["name"]), ("glassy_bell", W.clean_name(here["name"])))
             self.assertEqual(len(here["surge_wtscript"]["styles"]), 8)
+            # the window sends the picked sound too: the person's own words decide, and it only fills in when they say nothing
+            styled = lambda prompt: plan(prompt, archetype_id="dubstep_growl")["surge_wtscript"]["style"]
+            self.assertEqual((styled("dark drone"), styled("something nice")), ("ambient_drone", "dubstep_growl"))
             self.assertIsNone(plan("glassy FM bell keys", quality_priority="fast")["surge_wtscript"])
             self.assertIsNone(plan("dubstep growl", kind="fx_rack")["surge_wtscript"])
         self.assertEqual(self.files(), [])

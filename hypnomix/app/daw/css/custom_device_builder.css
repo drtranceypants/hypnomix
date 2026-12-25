@@ -422,6 +422,7 @@
   color: var(--acc-ink, #140d02);
 }
 .cdb-btn.primary:hover:not(:disabled) {
+  background: var(--acc, #f5a623);
   filter: brightness(1.07);
 }
 .cdb-btn.ai {

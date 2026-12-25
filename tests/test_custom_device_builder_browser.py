@@ -11,6 +11,8 @@ Runs across Chromium AND WebKit (via HX_UI_ENGINES, default chromium,webkit on m
   5. Store decline -> Fast (Built-in Only) -> no controller auto-map anywhere; a failed (422) build and an
      offline save are shown as failures, only a complete build says "Built"; an effect with no picked
      track asks for one and sends nothing; zero pageerrors.
+  6. The wavetable script for Surge XT: plain words and the Store when it is missing; otherwise a style by keyboard,
+     the script, and a file per Save, never over another one.
 
 Skips cleanly when Playwright is missing locally; fails in the CI browser job (HX_BROWSER_JOB=1).
 """
@@ -419,6 +421,98 @@ class CustomDeviceBuilderBrowserTests(unittest.TestCase):
                     page.click("#cdbBtnClose")
                     self.assertEqual(page.locator("#customDeviceBuilderModal").count(), 0)
                     self.assertEqual(page_errors, [], f"[{eng_name}] pageerrors: {page_errors}")
+                finally:
+                    ctx.close()
+
+    def _plant_surge(self) -> None:
+        """A stand-in for an installed Surge XT 1.4.0 in the server's own home."""
+        from tests.test_surge_wtscript import plant_surge
+        if sys.platform == "darwin":
+            plant_surge(self.srv.home)
+        else:
+            (self.srv.home / ".vst3/Surge XT.vst3").mkdir(parents=True, exist_ok=True)
+            data = Path(os.environ.get("XDG_DATA_HOME") or self.srv.home / ".local/share") / "Surge XT/wavetables"
+            data.mkdir(parents=True, exist_ok=True)
+            (data / "one.wtscript").write_text("", encoding="utf-8")
+
+    @unittest.skipIf(sys.platform.startswith("win"), "the version of a stand-in plug-in cannot be read on Windows")
+    def test_wavetable_script_for_surge_xt(self) -> None:
+        shot_dir = os.environ.get("CDB_SHOT_DIR")
+        self._plant_surge()
+        ready = "() => { const s = document.getElementById('cdbStatusText'); return s && s.textContent && !s.textContent.includes('Designing'); }"
+        opened = "() => HX.customDeviceBuilder.open({ kind: 'instrument_rack', prompt: 'glassy bell wavetable' })"
+
+        def files():
+            return sorted(p.name for p in self.srv.home.rglob("*.wtscript") if p.parent.name == "HypnoDAW")
+
+        for eng_name, browser in self.browsers:
+            with self.subTest(engine=eng_name):
+                ctx, page, page_errors, _ = self._open_demo_daw(browser, {"width": 1440, "height": 900})
+                try:
+                    # Missing: plain words and the way to get it, nothing to save
+                    def missing(route):
+                        reply = route.fetch()
+                        plan = reply.json()
+                        plan["surge_wtscript"].update(store_install_supported=True, surge={
+                            "state": "missing", "usable": False, "version": "", "store_id": "surge-xt", "min_version": "1.4.0",
+                            "note": "Wavetable scripts need the free synth Surge XT 1.4.0 or newer, and it is not installed here."})
+                        route.fulfill(response=reply, json=plan)
+                    page.route("**/api/daw/custom-device/plan", missing)
+                    page.evaluate(opened)
+                    page.wait_for_function(ready, timeout=10000)
+                    self.assertIn("not installed here", page.inner_text("#cdbWtscriptCard"))
+                    self.assertEqual(page.inner_text("#cdbBtnWtStore"), "Get Surge XT")
+                    self.assertEqual(page.locator("#cdbBtnWtSave").count(), 0)
+                    self.assertEqual(page.evaluate(GEOM_MODAL_JS)["clipped"], [])
+                    if shot_dir:
+                        Path(shot_dir).mkdir(parents=True, exist_ok=True)
+                        page.locator("#cdbWtscriptCard").scroll_into_view_if_needed()
+                        page.screenshot(path=str(Path(shot_dir) / f"wt_{eng_name}_missing.png"))
+                    page.click("#cdbBtnClose")
+                    page.unroute("**/api/daw/custom-device/plan")
+
+                    # Installed: the plan writes nothing; another style by keyboard keeps the focus
+                    before = files()
+                    page.evaluate(opened)
+                    page.wait_for_function(ready, timeout=10000)
+                    self.assertEqual(page.input_value("#cdbWtStyle"), "glassy_bell")
+                    page.focus("#cdbWtStyle")
+                    with page.expect_response("**/api/daw/custom-device/wtscript"):
+                        page.select_option("#cdbWtStyle", "reese_morph")
+                    page.wait_for_function("() => { const s = document.getElementById('cdbWtStyle'); return s && !s.disabled && s.value === 'reese_morph' && document.activeElement === s; }", timeout=10000)
+                    page.keyboard.press("Tab")           # after a mouse click Enter belongs to the transport, until Tab is used
+                    page.focus("#cdbBtnWtPreview")       # WebKit's Tab passes over buttons unless macOS is set to reach them
+                    page.keyboard.press("Enter")
+                    self.assertEqual(page.get_attribute("#cdbBtnWtPreview", "aria-expanded"), "true")
+                    self.assertEqual(page.evaluate("() => document.activeElement.id"), "cdbBtnWtPreview")
+                    self.assertIn("function generate(wt)", page.inner_text("#cdbWtLuaPreview"))
+                    self.assertEqual(files(), before)
+
+                    # Each Save is a new file
+                    for n in (1, 2):
+                        with page.expect_response("**/api/daw/custom-device/wtscript") as got:
+                            page.click("#cdbBtnWtSave")
+                        self.assertEqual(got.value.status, 200)
+                        page.wait_for_function("() => { const n = document.getElementById('cdbWtNote'); return n && !n.hidden && n.classList.contains('ok'); }", timeout=10000)
+                        self.assertEqual(len(files()), len(before) + n)
+
+                    bad = []
+                    for theme in THEMES:
+                        page.evaluate("(t) => { document.documentElement.dataset.theme = t; if (HX.emit) HX.emit('theme'); }", theme)
+                        for vw, vh in ((1440, 900), (1280, 800)):
+                            page.set_viewport_size({"width": vw, "height": vh})
+                            page.wait_for_timeout(40)
+                            bad += [f"{theme}: {b}" for b in page.evaluate(CONTRAST_MODAL_JS)["bad"]]
+                            geom = page.evaluate(GEOM_MODAL_JS)
+                            self.assertTrue(geom["withinViewport"], geom)
+                            self.assertEqual((geom["clipped"], geom["blocked"]), ([], []), f"[{eng_name}/{theme}/{vw}]")
+                            wide = page.evaluate("() => Array.from(document.querySelectorAll('#cdbWtscriptCard, #cdbWtscriptCard p, .cdb-body')).filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.id || e.className)")
+                            self.assertEqual(wide, [], f"[{eng_name}/{theme}/{vw}] wider than its box")
+                            if shot_dir and theme in ("dark", "light"):
+                                page.locator("#cdbWtscriptCard").scroll_into_view_if_needed()
+                                page.screenshot(path=str(Path(shot_dir) / f"wt_{eng_name}_{theme}_{vw}.png"))
+                    self.assertEqual(bad, [])
+                    self.assertEqual(page_errors, [])
                 finally:
                     ctx.close()
 

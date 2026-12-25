@@ -701,7 +701,8 @@ def _surge_script(prompt: str, name: str, arch: dict[str, Any], store_rec: dict[
     offered = any(o.get("id") == SWT.STORE_ID for o in store_rec.get("recommended") or [])
     if status["state"] == "missing" and not (asked or offered):
         return None
-    made = SWT.generate_surge_wtscript(f"{str(prompt or '')[:SWT.MAX_PROMPT]} {arch['name']}", name=name)
+    style = SWT.select_wtscript_style(str(prompt or "")[:SWT.MAX_PROMPT], otherwise=arch["name"])["id"]
+    made = SWT.generate_surge_wtscript(prompt, name=name, style=style)
     made.pop("wtscript_xml")
     return dict(made, surge=status, styles=SWT.list_wtscript_styles(),
                 store_install_supported=bool(store_rec.get("store_install_supported", False)))

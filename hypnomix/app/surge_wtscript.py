@@ -217,16 +217,21 @@ def list_wtscript_styles() -> list[dict[str, str]]:
     return [{"id": s["id"], "name": s["name"], "description": s["description"]} for s in WTSCRIPT_STYLES.values()]
 
 
-def select_wtscript_style(prompt: str, style: str | None = None) -> dict[str, Any]:
-    """The style that is asked for by id, else the one most words of the description point to."""
+def select_wtscript_style(prompt: str, style: str | None = None, otherwise: str = "") -> dict[str, Any]:
+    """The style that is asked for by id, else the one most words of the description point to.
+
+    `otherwise` is a second text, asked only when the description points to no style."""
     if style:
         if style not in WTSCRIPT_STYLES:
             raise ValueError(f"There is no wavetable style {str(style)[:40]!r}. The styles are: {', '.join(WTSCRIPT_STYLES)}.")
         return WTSCRIPT_STYLES[style]
-    low = str(prompt or "").lower()
-    score = {sid: sum(1 + (" " in w) for w in s["words"] if _has(low, w)) for sid, s in WTSCRIPT_STYLES.items()}
-    best = max(score, key=lambda sid: score[sid])
-    return WTSCRIPT_STYLES[best if score[best] else DEFAULT_STYLE]
+    for text in (prompt, otherwise):
+        low = str(text or "").lower()
+        score = {sid: sum(1 + (" " in w) for w in s["words"] if _has(low, w)) for sid, s in WTSCRIPT_STYLES.items()}
+        best = max(score, key=lambda sid: score[sid])
+        if score[best]:
+            return WTSCRIPT_STYLES[best]
+    return WTSCRIPT_STYLES[DEFAULT_STYLE]
 
 
 def clean_name(name: Any) -> str:
