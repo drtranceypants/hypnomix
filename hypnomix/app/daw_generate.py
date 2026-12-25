@@ -933,6 +933,7 @@ _INTENT_WORDS: dict[str, str] = {
     "syncopated": r"syncopat(?:ed|ion)|funk(?:y|ier)?|pocket|loose(?:r)?|laid[- ]back|off[- ]?beats?",
     "warm": r"warm(?:er|th)?|soft(?:er|ly)?|mellow(?:er)?|gentle(?:r)?|quiet(?:er)?",
     "bright": r"bright(?:er)?|aggressive(?:ly)?|punch(?:y|ier)|loud(?:er)?|hard[- ]hitting",
+    "live_room": r"raw|live[- ]?room|room(?:y|ier)?|unpolished",
 }
 _INTENT_RE = {k: re.compile(rf"\b(?:{v})\b") for k, v in _INTENT_WORDS.items()}
 _DOUBLE_RE = re.compile(r"\b(?:blast(?:s|ing)?|double[- ]?time)\b")
@@ -970,6 +971,7 @@ def _parse_prompt_intent(prompt: str) -> dict[str, Any]:
         "density": 2 if density == 1 and double else density,   # -1 sparse, 1 busy, 2 double-time
         "tone": max(-1, min(1, score["bright"] - score["warm"])),   # -1 warm/soft, 1 bright/hard
         "syncopated": score["syncopated"] > 0,
+        "live_room": score["live_room"] > 0,
     }
 
 
@@ -1164,6 +1166,10 @@ def _apply_human_guidance_to_notes(
     beat_sec = 60.0 / max(20.0, float(bpm))
     if intent["tone"] > 0:
         humanize_ms *= 0.5   # bright and punchy parts sit tighter
+    if intent.get("live_room"):
+        # Raw live-room feel: slightly wider natural velocity swings and looser room pocket
+        humanize_ms = max(humanize_ms * 1.4, 14.0) if follow_human_groove else 10.0
+        vel_jitter = int(round(vel_jitter * 1.35)) + 3
     max_jitter_beats = (humanize_ms / 1000.0) / beat_sec
     # A syncopated pocket sits a touch behind the beat; downbeats stay where they are
     lay_back_beats = (0.012 / beat_sec) if intent["syncopated"] else 0.0
@@ -1220,7 +1226,7 @@ def _apply_human_guidance_to_notes(
             local_st = last_start
 
         vel = int(raw["vel"])
-        if follow_human_groove:
+        if follow_human_groove or intent.get("live_room"):
             step = bits(dyn_bits)
             while step >= dyn_width:
                 step = bits(dyn_bits)

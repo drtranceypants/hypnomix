@@ -881,3 +881,30 @@ class Guides(AppCase):
             cow.clone_or_copy(src, dst)
             assert dst.read_bytes() == src.read_bytes()
         assert len(seen) == 2 and all(kw["encoding"] == "utf-8" and kw["errors"] == "replace" for kw in seen)
+
+
+class NewcomerPolishRegressions(unittest.TestCase):
+    def test_command_palette_honest_timetravel_subtitle_and_genre_search(self):
+        pal_src = text("js/command_palette.js")
+        self.assertIn("Save, restore, or branch song milestones", pal_src)
+        self.assertNotIn("hear it first", pal_src)
+        res = run_node(
+            "globalThis.window = globalThis; globalThis.HX = HX;\n"
+            + pal_src + "\n"
+            "const g1 = HX.commandPalette.search('genre');\n"
+            "const g2 = HX.commandPalette.search('genres');\n"
+            "console.log(JSON.stringify({ g1: g1.slice(0, 3).map(x => x.id), g2: g2.slice(0, 3).map(x => x.id) }));\n",
+            {},
+        )
+        self.assertEqual(res["g1"][0], "act:automixGenres")
+        self.assertEqual(res["g2"][0], "act:automixGenres")
+
+    def test_voice_convert_modal_uses_plain_english_and_collapsible_setup_details(self):
+        app_src = code_only(text("js/app.js"))
+        vc = app_src[app_src.index("HX.openVoiceConvert = function"):]
+        self.assertIn("optional free local voice engine", vc)
+        self.assertIn("details.vc-setup", vc)
+        self.assertIn("Setup instructions", vc)
+        css = code_only(text("css/live.css"))
+        self.assertIn(".vc-setup", css)
+        self.assertIn(".vc-setup summary", css)

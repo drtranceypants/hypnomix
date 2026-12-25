@@ -636,6 +636,7 @@
           const isCurrent = snap.id === state.ttActiveId;
           const isPlaying = snap.id === state.ttAuditionId;
           const isBranching = snap.id === state.ttBranchingId;
+          const hasPreview = !!(snap.has_preview || snap.preview_relpath);
           const trig = triggerBadge(snap.trigger);
           const editsCount = Number(snap.human_edits_count) || 0;
           const editsLabel = editsCount > 0
@@ -674,13 +675,13 @@
             railNode(!!snap.is_branch, isCurrent),
             h('div.hx-tt-body', null,
               h('div.hx-tt-top', null,
-                h('button.hx-tt-play' + (isPlaying ? '.playing' : ''), {
+                hasPreview ? h('button.hx-tt-play' + (isPlaying ? '.playing' : ''), {
                   type: 'button',
                   'aria-label': (isPlaying ? 'Stop audition for ' : 'Audition ') + snap.summary,
                   'aria-pressed': String(isPlaying),
                   'data-action': 'tt-play-' + snap.id,
                   onclick: () => auditionSnapshot(snap),
-                }, isPlaying ? '■' : '▶'),
+                }, isPlaying ? '■' : '▶') : null,
                 h('div.hx-tt-title-col', null,
                   h('div.hx-tt-summary', null, snap.summary || 'Session Snapshot'),
                   h('div.hx-tt-badges', null,

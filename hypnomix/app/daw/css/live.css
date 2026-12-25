@@ -222,6 +222,9 @@ button.pg-h:hover .pg-chev { color: var(--dev-cat, var(--acc)); }
 .vc-status { display: flex; flex-direction: column; gap: 4px; padding: 9px 11px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg0); color: var(--tx1); font-size: var(--fs-s); line-height: 1.45; overflow-wrap: anywhere; }
 .vc-status.warn { border-color: var(--warn); }
 .vc-status strong { color: var(--tx0); }
+.vc-setup { margin-top: 4px; border-top: 1px solid var(--line2); padding-top: 6px; }
+.vc-setup summary { cursor: pointer; color: var(--tx0); font-weight: 600; font-size: var(--fs-s); user-select: none; }
+.vc-setup-steps { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--tx1); font-size: var(--fs-xs); line-height: 1.45; }
 .vc-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .vc-lbl { flex: 0 0 38%; color: var(--tx1); font-size: var(--fs-s); }
 .vc-file { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx0); font-size: var(--fs-s); }

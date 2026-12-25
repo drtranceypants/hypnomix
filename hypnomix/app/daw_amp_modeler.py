@@ -12,10 +12,14 @@ REST Routes (prefix `/api/daw/amp-modeler`):
     POST /api/daw/amp-modeler/import-nam   -> validate & import a dropped .nam JSON file
     POST /api/daw/amp-modeler/import-ir    -> validate & import a dropped .wav cab IR
     POST /api/daw/amp-modeler/tone-match   -> analyze reference clip & recommend rig + gentle post-EQ
-    POST /api/daw/amp-modeler/preview      -> render offline wet/dry A/B preview audio (WAV base64)
+    POST /api/daw/amp-modeler/preview      -> render offline wet/dry A/B preview audio (WAV base64) of the
+                                              selected clip (`audio_path`) or the built-in test riff
+    POST /api/daw/amp-modeler/apply        -> print a whole clip through the rig into a new WAV in the song's folder
 
 Over REST, captures and cab IRs are chosen by library id (`nam_id`, `ir_id`) or by the `~/…` path the
-library reported. Anything outside the library is refused. No reply contains an absolute home path.
+library reported. Anything outside the library is refused. A clip's audio (`audio_path`) is only read from
+inside the open song's folder. No reply contains an absolute home path, except `import_path` of `/apply`:
+the engine needs the printed file's real place to put it on a track.
 """
 
 from __future__ import annotations
@@ -50,12 +54,17 @@ MAX_IR_BYTES = 10 * MB      # one cabinet IR
 MAX_AUDIO_BYTES = 50 * MB   # preview input or tone-match reference
 MAX_SCAN_FILES = 500
 MAX_WALK_ENTRIES = 20000
-MAX_PREVIEW_SEC = 12.0
+MAX_PREVIEW_SEC = 15.0
+MAX_PRINT_SEC = 600.0      # one printed clip
+PRINTS_FOLDER = "amp-prints"
 MIN_SAMPLE_RATE = 8000
 MAX_SAMPLE_RATE = 192000
 MAX_FILE_SAMPLE_RATE = 384000
 MAX_JSON_DEPTH = 32
 MAX_POST_EQ_BANDS = 16
+
+
+NOT_A_NAM_FILE = "This file isn't a valid Neural Amp (.nam) file."
 
 
 class AmpError(ValueError):
@@ -721,12 +730,10 @@ def _parse_nam(text: Any, source_name: str) -> NamModel:
     try:
         doc = json.loads(text, object_pairs_hook=_Obj, parse_float=_json_number,
                          parse_int=_json_int, parse_constant=_json_constant)
-    except json.JSONDecodeError as exc:
-        raise AmpError(f"invalid .nam JSON: {exc.msg}") from None
-    except RecursionError:
-        raise AmpError("JSON is nested too deeply") from None
+    except (json.JSONDecodeError, RecursionError):
+        raise AmpError(NOT_A_NAM_FILE) from None
     if not isinstance(doc, _Obj):
-        raise AmpError(".nam root must be a JSON object")
+        raise AmpError(NOT_A_NAM_FILE)
 
     version = architecture = None
     weights = np.zeros(0)
@@ -1872,6 +1879,65 @@ def _post_eq_filters(post_eq: Any, sr: int) -> List[Response]:
     return filters
 
 
+def _pick_tone(rig_id: Any, params: Any, cab_id: Any, ir_path: Optional[str]) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]], Dict[str, float]]:
+    """(rig, cab, knob values), checked. The cab is None when only a cab IR was chosen."""
+    rig = _RIG_BY_ID.get(rig_id) if isinstance(rig_id, str) else None
+    if rig is None:
+        raise AmpError("unknown amp rig")
+    cab = _CAB_BY_ID.get(cab_id or rig["cab_id"]) if isinstance(cab_id, (str, type(None))) else None
+    if cab is None and not ir_path:
+        raise AmpError("unknown cabinet")
+    return rig, cab, _preview_params(rig, params)
+
+
+def _in_blocks(x: np.ndarray, sr: int, render: Callable[[np.ndarray], Render]) -> Render:
+    """`render(x)`, in blocks of 20 s for long audio, so a whole take never needs gigabytes of memory.
+
+    Each block starts 2 s early: by its own first sample the filters, the sag and a capture's memory have
+    settled where one long pass would be. A 10 ms crossfade joins the blocks."""
+    step, lead, fade = 20 * sr, 2 * sr, sr // 100
+    if len(x) <= step + step // 2:
+        return render(x)
+    out = np.zeros(x.shape, dtype=np.float32)
+    parts = []
+    for at in range(0, len(x), step):
+        early = min(at, lead)
+        part = render(x[at - early: at + step + fade])
+        new = part.audio[early:]
+        k = min(fade, len(new)) if at else 0
+        ramp = (np.arange(k, dtype=np.float32)[:, None] + 0.5) / max(k, 1)
+        out[at: at + k] = out[at: at + k] * (1.0 - ramp) + new[:k] * ramp
+        out[at + k: at + len(new)] = new[k:]
+        parts.append(part)
+    return Render(out, min(r.sag_db for r in parts), sum(r.touch_clean for r in parts) / len(parts),
+                  parts[0].nam_mode, parts[0].nam_reason)
+
+
+def _render_tone(dry: np.ndarray, sr: int, rig: Dict[str, Any], cab: Optional[Dict[str, Any]], p: Dict[str, float],
+                 ir_path: Optional[str], nam_path: Optional[str], eq: List[Response]) -> Tuple[str, Render]:
+    """The whole signal path: capture or rig, tone stack, power amp, cab, post-EQ. Used by Audition and by Print."""
+    ir = decode_wav_bytes(_read_file(ir_path, MAX_IR_BYTES, "cab IR")) if ir_path else None
+    nam_text = _read_nam_text(nam_path) if nam_path else None
+    cab_index = cab["c_index"] if cab else 0
+
+    def with_eq(r: Render) -> Render:
+        return r._replace(audio=_filter(r.audio.astype(np.float64), sr // 2, *eq)) if eq else r
+
+    lib = _native_library()
+    if lib:
+        whole = _render_native(lib, dry, sr, rig, p, cab_index, ir, nam_text)
+        return "hypnoamp-native", _in_blocks(whole.audio, sr, lambda x: with_eq(whole._replace(audio=x)))
+    return "hypnoamp-numpy", _in_blocks(
+        dry, sr, lambda x: with_eq(_render_numpy(x, sr, rig, p, cab_index, ir, nam_text)))
+
+
+def _below_full_scale(wet: np.ndarray) -> Tuple[np.ndarray, float]:
+    """A WAV holds up to 0 dBFS: turn hotter audio down as a whole instead of clipping it."""
+    loudest = float(np.max(np.abs(wet)))
+    trim = 0.999 / loudest if loudest > 1.0 else 1.0
+    return wet * trim, trim
+
+
 def render_preview(
     rig_id: str = "edge-tweed",
     params: Optional[Dict[str, Any]] = None,
@@ -1893,13 +1959,7 @@ def render_preview(
     With `output_path` the preview is also written there; an existing file is never replaced.
     With `save=True` and no path it gets a fresh name in the previews folder.
     """
-    rig = _RIG_BY_ID.get(rig_id) if isinstance(rig_id, str) else None
-    if rig is None:
-        raise AmpError("unknown amp rig")
-    cab = _CAB_BY_ID.get(cab_id or rig["cab_id"]) if isinstance(cab_id, (str, type(None))) else None
-    if cab is None and not ir_path:
-        raise AmpError("unknown cabinet")
-    p = _preview_params(rig, params)
+    rig, cab, p = _pick_tone(rig_id, params, cab_id, ir_path)
     if isinstance(params, dict) and "bypass" in params:
         bypass = _flag(params["bypass"], "bypass")
     duration = _clamp(_number(duration_sec, "duration_sec", 2.4), 0.5, MAX_PREVIEW_SEC)
@@ -1916,23 +1976,9 @@ def render_preview(
     if bypass:
         engine, result = "bypass", Render(dry, 0.0, 1.0, None, "")
     else:
-        ir = decode_wav_bytes(_read_file(ir_path, MAX_IR_BYTES, "cab IR")) if ir_path else None
-        nam_text = _read_nam_text(nam_path) if nam_path else None
-        cab_index = cab["c_index"] if cab else 0
-        lib = _native_library()
-        engine = "hypnoamp-native" if lib else "hypnoamp-numpy"
-        if lib:
-            result = _render_native(lib, dry, sr, rig, p, cab_index, ir, nam_text)
-        else:
-            result = _render_numpy(dry, sr, rig, p, cab_index, ir, nam_text)
-        if eq:
-            result = result._replace(audio=_filter(result.audio.astype(np.float64), sr // 2, *eq))
+        engine, result = _render_tone(dry, sr, rig, cab, p, ir_path, nam_path, eq)
 
-    wet = result.audio
-    # The WAV holds up to 0 dBFS: turn a hotter preview down as a whole instead of clipping it
-    loudest = float(np.max(np.abs(wet)))
-    trim = 0.999 / loudest if loudest > 1.0 else 1.0
-    wet = wet * trim
+    wet, trim = _below_full_scale(result.audio)
     wav_out = encode_wav_pcm16(wet, sr)
 
     if out_file is not None:
@@ -1989,6 +2035,117 @@ def _request_audio(payload: Dict[str, Any], path_key: str) -> Dict[str, Any]:
     return {"samples": audio, "sample_rate": sr}
 
 
+_CLIP_REF_ERROR = ("That clip's audio file can't be used here. It has to be inside the open song's folder: "
+                   "consolidate the clip, which writes a copy there, then try again.")
+
+
+def _open_session_dir() -> Optional[Path]:
+    """The folder of the song that is open in the app (never one a request names), or None."""
+    from hypnomix.app import daw
+
+    folder = daw.ENGINE._session_dir()
+    return Path(os.path.realpath(folder)) if folder and os.path.isdir(folder) else None
+
+
+class Clip(NamedTuple):
+    audio: np.ndarray           # [frames, 1 or 2], the clip's own gain applied
+    sample_rate: int
+    session: Path               # the open song's folder
+
+
+def _session_clip(payload: Dict[str, Any], limit_sec: float) -> Clip:
+    """The part of its file the selected clip plays, at most `limit_sec` of it.
+
+    `audio_path` is the clip's file; `audio_paths` its two mono files when a stereo import was kept that way.
+    Only audio inside the open song's folder is read, and every other path gets one identical answer.
+    """
+    import soundfile as sf
+
+    from hypnomix.app import daw_stems
+
+    folder = _open_session_dir()
+    if folder is None:
+        raise AmpError("Open a song and select an audio clip first.")
+    wanted = payload.get("audio_paths") or [payload.get("audio_path") or payload.get("input_path")]
+    if not isinstance(wanted, list) or len(wanted) > 2:
+        raise AmpError("audio_paths must list one or two files")
+    offset = _clamp(_number(payload.get("offset_sec"), "offset_sec", 0.0), 0.0, 1e6)
+    length = _clamp(_number(payload.get("length_sec"), "length_sec", limit_sec), 0.0, limit_sec)
+    gain = 10.0 ** (_clamp(_number(payload.get("gain_db"), "gain_db", 0.0), -60.0, 36.0) / 20.0)
+
+    channels, sr = [], 0
+    try:
+        for raw in wanted:
+            path = os.path.realpath(daw_stems.resolve_audio_path(raw, session_dir=folder))
+            if not Path(path).is_relative_to(folder) or not stat.S_ISREG(os.stat(path).st_mode):
+                raise AmpError(_CLIP_REF_ERROR)
+            with sf.SoundFile(path) as f:
+                if channels and f.samplerate != sr:
+                    raise AmpError(_CLIP_REF_ERROR)
+                sr = f.samplerate
+                f.seek(min(f.frames, int(round(offset * sr))))
+                channels.append(f.read(int(round(length * sr)), dtype="float32", always_2d=True))
+    except (OSError, ValueError, RuntimeError):         # soundfile's own errors are RuntimeErrors
+        raise AmpError(_CLIP_REF_ERROR) from None
+    if len(channels) == 2:
+        n = min(len(c) for c in channels)
+        audio = np.concatenate([c[:n, :1] for c in channels], axis=1)
+    else:
+        audio = channels[0][:, :2]
+    if not len(audio):
+        raise AmpError("The selected clip has no audio in it.")
+    return Clip(_clean_audio(audio * gain), _sample_rate(sr), folder)
+
+
+def print_clip(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Print the whole selected clip through the rig into a new 24-bit WAV in the song's folder.
+
+    The clip's own file is only read, and an existing print is never replaced (a second one is named `…_2.wav`).
+    """
+    params = payload.get("params")
+    if _flag(payload.get("bypass"), "bypass") or (isinstance(params, dict) and _flag(params.get("bypass"), "bypass")):
+        raise AmpError("A/B Bypass is on, so there is no amp tone to print. Turn it off first.")
+    length = _number(payload.get("length_sec"), "length_sec", MAX_PRINT_SEC)
+    if length > MAX_PRINT_SEC:
+        raise AmpError(f"This clip is longer than {MAX_PRINT_SEC / 60:.0f} minutes. Split it and print each part.")
+    ir_path = _library_path(payload, "ir", ".wav", "cab IR")
+    nam_path = _library_path(payload, "nam", ".nam", "amp capture")
+    rig, cab, p = _pick_tone(_text(payload.get("rig_id"), "rig_id") or "edge-tweed", params,
+                             None if ir_path else _text(payload.get("cab_id"), "cab_id"), ir_path)
+    clip = _session_clip(payload, MAX_PRINT_SEC)
+    folder = clip.session / PRINTS_FOLDER
+    if os.path.realpath(folder) != str(folder):         # a link would write outside the song
+        raise AmpError(f"The song's {PRINTS_FOLDER} folder is a link to another place. Rename it, then print again.")
+    track = _text(payload.get("track_name"), "track_name") or "Track"
+    tone = _text(payload.get("tone_name"), "tone_name") or rig["name"]
+    filename = _sanitize_filename(re.sub(r"[\\/]", "-", f"{track[:60]} - {tone[:60]}"), "wav")
+
+    engine, result = _render_tone(clip.audio, clip.sample_rate, rig, cab, p, ir_path, nam_path,
+                                  _post_eq_filters(payload.get("post_eq"), clip.sample_rate))
+    wet, trim = _below_full_scale(result.audio)
+    out_file = _write_unique(folder, filename, _encode_wav_pcm24(wet, clip.sample_rate))
+    return {
+        "ok": True,
+        "import_path": str(out_file),
+        "filename": out_file.name,
+        "folder": PRINTS_FOLDER,
+        "sample_rate": clip.sample_rate,
+        "duration_sec": round(len(wet) / float(clip.sample_rate), 3),
+        "trim_db": round(20.0 * math.log10(trim), 2),
+        "engine": engine,
+        "nam_mode": result.nam_mode,
+        "nam_mode_reason": result.nam_reason,
+    }
+
+
+def _encode_wav_pcm24(audio: np.ndarray, sample_rate: int) -> bytes:
+    import soundfile as sf
+
+    buf = io.BytesIO()
+    sf.write(buf, np.nan_to_num(np.asarray(audio, dtype=np.float32)), int(sample_rate), format="WAV", subtype="PCM_24")
+    return buf.getvalue()
+
+
 def _library_path(payload: Dict[str, Any], kind: str, ext: str, what: str) -> Optional[str]:
     """Resolve `<kind>_id` or `<kind>_path` to a library file. Nothing else can be opened."""
     wanted_id = _text(payload.get(f"{kind}_id"), f"{kind}_id")
@@ -2029,7 +2186,15 @@ def _route(route: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return {"ok": True, "ir": import_ir(payload.get("filename"), raw)}
     if route == "POST /tone-match":
         return tone_match_reference(**_request_audio(payload, "audio_path"))
+    if route == "POST /apply":
+        return print_clip(payload)
     if route == "POST /preview":
+        inline = payload.get("wav_base64") is not None or payload.get("samples") is not None
+        if not inline and any(payload.get(k) for k in ("audio_path", "audio_paths", "input_path")):
+            clip = _session_clip(payload, MAX_PREVIEW_SEC)
+            source = {"samples": clip.audio, "sample_rate": clip.sample_rate}
+        else:                                                   # sound sent with the request, or the test riff
+            source = _request_audio(payload, "input_path")
         cab_id = _text(payload.get("cab_id"), "cab_id")
         ir_path = _library_path(payload, "ir", ".wav", "cab IR")
         return render_preview(
@@ -2042,7 +2207,7 @@ def _route(route: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             bypass=_flag(payload.get("bypass"), "bypass"),
             duration_sec=payload.get("duration_sec"),
             save=_flag(payload.get("save"), "save"),
-            **_request_audio(payload, "input_path"),
+            **source,
         )
     return None
 

@@ -6406,10 +6406,21 @@
       [srcBtn, tgtBtn, engine, pitch, vibrato.inp, breath.inp].forEach((el) => { el.disabled = st.busy; });
       if (st.busy || !st.caps) return;
       status.classList.toggle('warn', !usable);
-      status.replaceChildren(...(usable
-        ? [h('span', null, c.name + (needsModelOnly(c) && !st.target ? ' needs a voice model: choose a .pth file below.' : ' is ready. Everything stays on this computer.'))]
-        : [h('strong', null, (c ? c.name : 'This voice converter') + ' is not installed on this computer yet.'),
-          h('span', null, (c && c.install_hint) || 'Install a local voice converter to use this.')]));
+      if (usable) {
+        status.replaceChildren(h('span', null, c.name + (needsModelOnly(c) && !st.target ? ' needs a voice model: choose a .pth file below.' : ' is ready. Everything stays on this computer.')));
+      } else {
+        const plainSummary = (c && c.summary) || 'Voice Convert connects to an optional free local voice engine that runs privately on your computer — nothing is sent to the cloud. Best for users comfortable with a quick terminal setup.';
+        const steps = (c && Array.isArray(c.setup_steps) && c.setup_steps.length)
+          ? c.setup_steps
+          : [(c && c.install_hint) || 'Install a local voice engine (Seed-VC or RVC v2) in your Python environment.'];
+        status.replaceChildren(
+          h('strong', null, (c ? c.name : 'This voice converter') + ' is not set up on this computer yet.'),
+          h('span', null, plainSummary),
+          h('details.vc-setup', null,
+            h('summary', null, 'Setup instructions'),
+            h('ol.vc-setup-steps', null, ...steps.map((step) => h('li', null, step))))
+        );
+      }
     }
     const say = (msg, bad) => { status.classList.toggle('warn', !!bad); status.replaceChildren(h('span', null, msg)); };
     async function convert() {

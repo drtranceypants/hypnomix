@@ -424,7 +424,22 @@
       }
       if (typeof HX.refreshSnapshots === 'function') await HX.refreshSnapshots().catch(() => {});
       HX.emit('timetravel', res);
-      HX.toast('Created branch version "' + (res.branch_name || cleanName) + '"', 3200);
+      const branchName = res.branch_name || cleanName;
+      const branchFile = res.branch_path || joinSnapPath(ttSessionDir(), branchName);
+      if (branchFile && typeof HX.switchSnapshot === 'function') {
+        HX.toast(
+          'Saved branch "' + branchName + '.ardour" next to your song.',
+          7000,
+          {
+            action: {
+              label: 'Open Branch',
+              onClick: () => HX.switchSnapshot({ name: branchName, file: branchFile, current: false }),
+            },
+          }
+        );
+      } else {
+        HX.toast('Saved branch "' + branchName + '.ardour" next to your song — open it anytime from File → Open or Snapshots.', 6000);
+      }
       return res;
     }
     return practiceBranch(snapshotId, cleanName);

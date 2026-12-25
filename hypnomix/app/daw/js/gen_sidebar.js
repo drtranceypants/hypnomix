@@ -2983,8 +2983,8 @@
       { id: 'keys', label: 'Keys' },
       { id: 'synth', label: 'Synth' },
       { id: 'percussion', label: 'Percussion' },
-      { id: 'sample_loop', label: 'Sample Loop' },
-      { id: 'one_shot', label: 'One-Shot' },
+      { id: 'sample_loop', label: 'Loop Pattern (MIDI)' },
+      { id: 'one_shot', label: 'One-Shot Pattern (MIDI)' },
     ];
     const selGenres = [
       { id: 'indie', label: 'Warm Indie Pop' },

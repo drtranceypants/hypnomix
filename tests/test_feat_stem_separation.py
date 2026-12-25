@@ -305,7 +305,10 @@ class TestStemSeparationExecution(unittest.TestCase):
             self.assertFalse(body["ok"])
             self.assertEqual(body["status"], "error")
             self.assertTrue(body.get("missing_ml"))
-            self.assertIn("ml", body["error"].lower())
+            self.assertIn("setup", body["error"].lower())
+            self.assertIn("extras", body["error"].lower())
+            self.assertNotIn("pip", body["error"].lower())
+            self.assertNotIn("--stems", body["error"].lower())
             self.assertEqual(body["stems"], [])
             # Empty output directory was cleaned up cleanly
             self.assertFalse(Path(body["output_dir"]).exists())

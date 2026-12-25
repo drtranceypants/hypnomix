@@ -16,14 +16,18 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   splitting models are an optional extra (Setup → Extras).
 - **Time Travel:** save a milestone before you try something bold, then restore it or turn it into a second version of the
   song. Restoring always saves a backup of your current mix first. If the song isn't saved yet, Time Travel asks you to
-  save it, and gives you a practice list to try in the meantime.
+  save it, and gives you a sample practice milestone to try Restore and Branch on in the meantime.
 - **Amp & Tone Studio:** find a guitar or bass sound with ready-made rigs and seven familiar knobs, load a `.nam` amp
   capture or your own cabinet file (IR), and let Tone Match suggest a start from a clip you love. A badge says whether you
-  hear the capture itself or a close stand-in. Audition Tone plays a preview and changes nothing in your song.
-- **Auto-Mix & Master Genres:** 20 gentle starting points, from Indie Folk to Orchestral Score. **Preserve Human Dynamics**
-  starts at 80%, and a picture shows what the preset would do before you click Add to Main.
+  hear the capture itself or a close stand-in. Audition Tone previews either your selected audio clip or the built-in test
+  riff without changing your song, and **Print to New Track** renders the tone non-destructively onto a new track while
+  muting the dry track (reversible with one Undo).
+- **Auto-Mix & Master Genres:** 20 gentle starting points, from Indie Folk to Orchestral Score, that add tone shaping and
+  gentle compression to Main. **Preserve Human Dynamics** starts at 80%, and a picture shows what the preset would do
+  before you click Add to Main.
 - **Voice Convert (early feature):** hear your vocal in another voice, on your own computer, with your timing, vibrato and
-  breaths leading. It always makes a new file, and needs a free voice engine that you install yourself.
+  breaths leading. It always makes a new file, and connects to an optional free local voice engine you install yourself via
+  the terminal.
 - **Next-step suggestions in the Assistant:** up to three buttons picked from what is in your song, such as "Add bass to
   my groove" or "Save Time Travel milestone". Each opens a tool; none changes a take by itself.
 - **Share & Mobile Collab:** send a link or QR code, and bandmates open the song in the browser on an iPhone or Android
