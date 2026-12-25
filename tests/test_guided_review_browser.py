@@ -331,6 +331,56 @@ class GuidedReviewBrowserQA(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_a_card_drawn_again_goes_on_where_the_old_one_was(self):
+        """The chat draws a card again whenever the server has news of it: on a slow computer "I prefer B" was gone
+        before the person could press it (Windows, December 25, 2026)."""
+        ctx, page = self._open_daw()
+        try:
+            out = page.evaluate("""async () => {
+              const card = (rev, b) => ({ id: 'again1', card: 'ab', state: 'open', rev, title: 'Harsh', actions: [{ id: 'change', label: 'Change it' }],
+                data: { guided_review: true, clips: true, finding_id: 'f1', scan_dir: '/nowhere', a: { url: '/a.wav' }, b: { url: b || '/b.wav' } } });
+              const act = { playAB: () => HX.chatCards.stopLocalAudio(), stopAB: () => {}, act: () => Promise.resolve() };
+              const host = document.body.appendChild(document.createElement('div'));
+              const q = (s) => host.querySelector(s);
+              const look = () => ({ b: q('[data-ab-side="b"]').getAttribute('aria-pressed'), asks: !q('.hx-ab-keep').hidden,
+                change: !q('.hx-ab-change').hidden, note: q('.hx-ab-change input[type="text"]').value, amount: q('.hx-ab-amt-val').textContent,
+                typing: document.activeElement === q('.hx-ab-change input[type="text"]'), said: q('.hx-ab-picked').textContent,
+                off: q('[data-ab-pick="b"]').disabled });
+              const again = async (rev, b) => { HX.chatCards.update(host.firstElementChild, card(rev, b), act); await new Promise((r) => setTimeout(r, 20)); return look(); };
+              const out = {}, kept = HX.guidedReview.pickAB;
+              host.append(HX.chatCards.render(card(1), act));
+              out.first = look();
+              q('[data-ab-side="b"]').click();
+              q('[data-card-action="change"]').click();
+              const inp = q('.hx-ab-change input[type="text"]');
+              inp.value = 'half as much'; inp.dispatchEvent(new Event('input'));
+              const amt = q('.hx-ab-amt-slider');
+              amt.value = '30'; amt.dispatchEvent(new Event('input'));
+              out.played = await again(2);
+              let answer; HX.guidedReview.pickAB = () => new Promise((r) => { answer = r; });
+              HX.chatCards.update(host.firstElementChild, card(3), act);
+              q('[data-ab-pick="b"]').click();
+              out.asking = await again(4);
+              answer(); await new Promise((r) => setTimeout(r, 20));
+              out.picked = look();
+              HX.chatCards.stopLocalAudio();
+              out.stopped = look();
+              out.newClips = await again(5, '/b2.wav');
+              HX.guidedReview.pickAB = kept; host.remove();
+              return out;
+            }""")
+        finally:
+            ctx.close()
+        fresh = {"b": "false", "asks": False, "change": False, "note": "", "amount": "65%", "typing": False, "said": "", "off": False}
+        kept = {"b": "true", "asks": True, "change": True, "note": "half as much", "amount": "30%", "typing": True, "said": "", "off": False}
+        self.assertEqual(out["first"], fresh)
+        self.assertEqual(out["played"], kept)
+        self.assertEqual({**out["asking"], "typing": True}, {**kept, "off": True})
+        self.assertEqual({**out["picked"], "typing": True}, {**kept, "off": True, "said": "Noted: you prefer B"})
+        self.assertEqual(out["stopped"]["b"], "false")
+        self.assertTrue(out["stopped"]["asks"])
+        self.assertEqual(out["newClips"], fresh)
+
     def test_the_layout_is_there_before_the_first_paint_and_stays(self):
         self._scan()                                            # someone who scanned songs before, in a browser that remembers nothing
         ctx, page = self._open_daw()
