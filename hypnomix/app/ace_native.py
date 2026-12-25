@@ -313,7 +313,9 @@ def _fetch(name, folder, on_bytes, cancelled, say):
                 with _open_url(BASE_URL + urllib.parse.quote(name), have) as r:
                     if have and r.status != 206:            # no resume here: start this file again
                         have, h = 0, hashlib.sha256()
-                    with open(part, "ab" if have else "wb") as f:
+                    if not have:
+                        part.unlink(missing_ok=True)
+                    with open(part, "ab") as f:
                         while have < size:
                             if cancelled():
                                 raise Cancelled()
