@@ -15,7 +15,7 @@
 .taste-switch small { display: block; }
 
 .taste-rate { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: var(--fs-xs); }
-.rmx-hist-item .taste-rate { flex: 1 1 100%; }
+.rmx-hist-item .taste-rate { flex: 1 1 100%; font-size: var(--fs-2xs); }
 .taste-stars { display: inline-flex; flex: none; }
 .taste-stars button { appearance: none; border: 0; background: none; color: var(--acc); font: inherit; font-size: var(--fs-m); line-height: 1; min-width: 24px; min-height: 24px; padding: 2px; border-radius: 4px; cursor: pointer; }
 .taste-stars button:hover { background: var(--bg2); }
