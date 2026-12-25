@@ -191,12 +191,12 @@
   ];
 
   const INSTRUMENT_ROLES = [
-    { id: 'vocals', label: 'Vocals & All Harmonies', note: 'Lead vocal + every backing & harmony track at matched levels & reverb' },
-    { id: 'guitars', label: 'Guitars / Melodic', note: 'Electric, acoustic, plucked & longer 4-8 bar phrase loops' },
-    { id: 'strings', label: 'Strings / Violin', note: 'Rising & falling reverbed violin and strings arcs (4-16 bars)' },
-    { id: 'keys_pads', label: 'Keys / Synths / Pads', note: 'Chords, synths, piano & atmospheric reverse swells' },
-    { id: 'bass', label: 'Bass / Low End', note: 'Clean mono sub-bass & genre bassline' },
-    { id: 'drums', label: 'Drums & Percussion', note: 'Existing kit vs. layered companion beat or fresh kit' },
+    { id: 'vocals', label: 'Vocals & All Harmonies', note: 'Lead vocal and every harmony stay together at matched levels & reverb' },
+    { id: 'guitars', label: 'Guitars / Melodic', note: 'Your guitar stays. Pieces of it can come back reversed, chopped or shifted, under it' },
+    { id: 'strings', label: 'Strings / Violin', note: 'Your strings stay. Long rising and falling layers made from them sit under' },
+    { id: 'keys_pads', label: 'Keys / Synths / Pads', note: 'Your keys stay. Reversed swells made from them sit under' },
+    { id: 'bass', label: 'Bass / Low End', note: 'Your bass stays the only bass. Or swap it for a clean sub and a new bassline' },
+    { id: 'drums', label: 'Drums & Percussion', note: 'Your drummer stays, with a light beat along. Or keep only yours, or play a fresh kit' },
   ];
 
   const ACTION_OPTIONS = [
@@ -268,13 +268,13 @@
       end_to_end_mix_master: false,
       allowed_new_instruments: {
         drums: true,
-        sub_bass: true,
-        synth_bass: true,
-        pads: true,
+        sub_bass: false,
+        synth_bass: false,
+        pads: false,
         keys: false,
         strings: true,
         vocal_chops: true,
-        fx_risers: true,
+        fx_risers: false,
         sample_pads: false,
       },
       genre: 'sample_flip',
@@ -298,33 +298,33 @@
         strings_violin_loops: true,
         longer_phrase_loops: true,
         match_reverb_fx: true,
-        ratchet_buildups: true,
-        filter_sweeps: true,
-        sidechain_pump: true,
+        ratchet_buildups: false,
+        filter_sweeps: false,
+        sidechain_pump: false,
         tape_flutter: false,
       },
       instrument_actions: {
         vocals: 'keep',
-        guitars: 'sample_flip',
-        strings: 'sample_flip',
-        keys_pads: 'sample_flip',
-        bass: 'replace',
-        drums: 'replace',
+        guitars: 'layer_overdub',
+        strings: 'layer_overdub',
+        keys_pads: 'layer_overdub',
+        bass: 'keep',
+        drums: 'layer_overdub',
       },
       track_overrides: {},
       untouched_track_ids: [],
       selective_fx: {
-        washout_riser: true,
-        filter_sweep: true,
+        washout_riser: false,
+        filter_sweep: false,
         stutter_gate: false,
-        tape_stop: true,
-        dub_delay_throws: true,
+        tape_stop: false,
+        dub_delay_throws: false,
         shimmer_breakdown: true,
         drive_crunch: false,
         dubstep_wobble_fill: false,
       },
       fx_target_scope: 'per_section_smart',
-      fx_sparsity: 'balanced',
+      fx_sparsity: 'subtle',
       preserve_editable_tracks: true,
       build_on_existing_tracks: true,
       staged_intro_outro: true,
@@ -342,7 +342,8 @@
       custom_prompt: '',
       placement_mode: 'append_after',
       add_to_session_scenes: true,
-      generate_sample_pads: true,
+      generate_sample_pads: false,
+      use_separated_stems: false,
       reference_track_path: '',
     };
   }
@@ -417,7 +418,143 @@
     abCompare: null,
     userToggledMixMaster: false,
     remixCopies: [],   // { trackId, start, len } of every original clip an earlier pass copied to its remix's first bar
+    startYours: [],
+    startNews: '',
+    guideQuestion: null,
+    guideSay: '',
+    guideBusy: false,
+    guideSession: 'rmx-' + Date.now().toString(36),
+    lastRenderLevels: [],
+    remixTrackStarts: {},
+    userMovedFaders: new Set(),
+    faderListenerBound: false,
   };
+
+  function currentProjectName() {
+    const sess = getSession();
+    return String(sess.name || sess.title || '').trim();
+  }
+
+  function detectSongContext() {
+    const tracks = getSessionTracks().filter((tr) => tr && !tr.isMaster && !tr.isReturn && !isGeneratedTrack(tr));
+    if (!tracks.length) return {};
+    const audioTracks = tracks.filter((tr) => {
+      const tType = String(tr.type || tr.kind || '').toLowerCase();
+      return !(tType === 'midi' || tType === 'bus' || tType === 'master' || tType === 'return');
+    });
+    const roleMap = { Drums: 'drums', Bass: 'bass', Strings: 'strings', Guitars: 'guitars', 'Keys/Pads': 'keys_pads', Vocals: 'vocals' };
+    const has = [];
+    tracks.forEach((tr) => {
+      const r = roleMap[detectTrackRoleLabel(tr.name)];
+      if (r && !has.includes(r)) has.push(r);
+    });
+    if (audioTracks.length === 1 && !has.length) return { one_file: true };
+    return has.length ? { has } : {};
+  }
+
+  function applySettingsPatch(sets) {
+    if (!sets || typeof sets !== 'object') return;
+    if (Array.isArray(sets.allowed_new_instruments)) {
+      const want = new Set(sets.allowed_new_instruments);
+      ALLOWED_NEW_INSTRUMENTS.forEach((it) => { state.prefs.allowed_new_instruments[it.id] = want.has(it.id); });
+    }
+    if (Array.isArray(sets.allow)) {
+      sets.allow.forEach((id) => { state.prefs.allowed_new_instruments[id] = true; });
+    }
+    if (Array.isArray(sets.without)) {
+      sets.without.forEach((id) => {
+        if (id in state.prefs.allowed_new_instruments) state.prefs.allowed_new_instruments[id] = false;
+        if (id in state.prefs.techniques) state.prefs.techniques[id] = false;
+      });
+    }
+    if (Array.isArray(sets.techniques)) {
+      const want = new Set(sets.techniques);
+      Object.keys(state.prefs.techniques).forEach((k) => { state.prefs.techniques[k] = want.has(k); });
+    }
+    if (Array.isArray(sets.selective_fx)) {
+      const want = new Set(sets.selective_fx);
+      SELECTIVE_DJ_FX_CATALOG.forEach((fx) => { state.prefs.selective_fx[fx.id] = want.has(fx.id); });
+    }
+    if (sets.instrument_actions && typeof sets.instrument_actions === 'object') {
+      Object.assign(state.prefs.instrument_actions, sets.instrument_actions);
+    }
+    ['structure_mode', 'fx_sparsity', 'drum_groove_mode', 'humanized_pitch_timing', 'companion_balance',
+      'placement_mode', 'use_separated_stems'].forEach((k) => {
+      if (sets[k] !== undefined) state.prefs[k] = sets[k];
+    });
+  }
+
+  async function loadGuideQuestion() {
+    if (!HX.api || !HX.api.inApp) return;
+    try {
+      const res = await HX.api.post('/api/chat/memory', {
+        action: 'guide_next',
+        kind: 'remix',
+        request: String(state.prefs.custom_prompt || '').trim(),
+        context: detectSongContext(),
+        session: state.guideSession,
+        project: currentProjectName(),
+      });
+      state.guideQuestion = (res && res.question) || null;
+      if (state.guideQuestion) state.guideSay = '';
+      render();
+    } catch (_) {}
+  }
+
+  async function answerGuideQuestion(choice) {
+    const q = state.guideQuestion;
+    if (!q || state.guideBusy) return;
+    state.guideBusy = true;
+    render();
+    try {
+      const res = await HX.api.post('/api/chat/memory', {
+        action: 'guide_answer',
+        id: q.id,
+        choice,
+        session: state.guideSession,
+        project: currentProjectName(),
+        where: 'remix',
+      });
+      const out = res && res.result;
+      if (out && out.sets) applySettingsPatch(out.sets);
+      state.guideQuestion = null;
+      state.guideSay = choice === 'stop' ? '' : String((out && out.say) || '');
+    } catch (_) {
+      state.guideQuestion = null;
+    } finally {
+      state.guideBusy = false;
+      render();
+    }
+  }
+
+  function bindFaderTracker() {
+    if (state.faderListenerBound || typeof HX.on !== 'function') return;
+    state.faderListenerBound = true;
+    const timers = {};
+    HX.on('param', (op) => {
+      if (!op || (op.param !== 'fader' && op.param !== 'vol')) return;
+      const tid = String(op.trackId || '');
+      const rec = state.remixTrackStarts[tid];
+      if (!rec) return;
+      state.userMovedFaders.add(tid);
+      const tr = typeof HX.track === 'function' ? HX.track(tid) : null;
+      const now = Number(tr && tr.faderDb != null ? tr.faderDb : op.after);
+      if (!Number.isFinite(now) || !HX.api || !HX.api.inApp) return;
+      const delta = now - rec.startDb;
+      if (Math.abs(delta) < 1.5) return;
+      clearTimeout(timers[tid]);
+      timers[tid] = setTimeout(() => {
+        HX.api.post('/api/chat/memory', {
+          action: 'fader_moved',
+          role: rec.role,
+          delta_db: Math.round(delta * 10) / 10,
+          track_name: rec.name,
+          project: currentProjectName(),
+          signal: 'fader:' + state.guideSession + ':' + rec.role,
+        }).catch(() => {});
+      }, 700);
+    });
+  }
 
   const TRACK_OVERRIDE_OPTIONS = [
     { id: '', label: 'Inherit Role' },
@@ -1095,6 +1232,9 @@
       remix_version: version,
       add_to_session_scenes: state.prefs.add_to_session_scenes,
       generate_sample_pads: state.prefs.generate_sample_pads,
+      use_separated_stems: !!state.prefs.use_separated_stems,
+      song_parts: detectSongContext().has,
+      project_name: currentProjectName() || undefined,
       reference_track_path: (state.prefs.reference_track_path || '').trim() || undefined,
       conform_tempo: state.prefs.drum_groove_mode === 'ai_sets_groove',
       daw_target: 'studio',
@@ -1112,10 +1252,16 @@
       if (st && Array.isArray(st.techniques) && st.techniques.length) {
         state.techniquesCatalog = st.techniques;
       }
+      if (st && st.start && typeof st.start === 'object') {
+        if (st.start.settings) applySettingsPatch(st.start.settings);
+        state.startYours = Array.isArray(st.start.yours) ? st.start.yours : [];
+        state.startNews = typeof st.start.news === 'string' ? st.start.news : '';
+      }
     } catch (_) {
       // Static/offline mode keeps FALLBACK_GENRES & DEFAULT_TECHNIQUES
     }
     render();
+    loadGuideQuestion();
   }
 
   async function scanSong() {
@@ -1350,14 +1496,20 @@
       vocal_chops: -5.0,
       strings_swells: -8.5,
     };
-    Object.entries((remix && remix.taste && remix.taste.fader_db) || {}).forEach(([role, db]) => {   /* lessons in use */
+    Object.entries((typeof remix !== 'undefined' && remix && remix.taste && remix.taste.fader_db) || {}).forEach(([role, db]) => {   /* lessons in use */
       if (roleFaderDb[role] !== undefined && Number.isFinite(db)) roleFaderDb[role] += db;
     });
-    /* the render's Release Gate judge settles each stem's fader (bounded critic moves, at most 3 dB from these) */
+    /* the render's Release Gate judge settles each stem's fader (bounded critic moves, at most 3 dB from these);
+       if the judge did not move it, use the measured beside-your-part level from part_levels.py */
     const judged = (renderRes && renderRes.release_gate && renderRes.release_gate.fader_db) || {};
+    const stemFader = {};
+    ((renderRes && Array.isArray(renderRes.stems)) ? renderRes.stems : []).forEach((st) => {
+      if (st && st.role && typeof st.fader_db === 'number' && Number.isFinite(st.fader_db)) stemFader[st.role] = st.fader_db;
+    });
     const faderDbFor = (role) => {
       const v = judged[role];
       if (typeof v === 'number' && Number.isFinite(v)) return v;
+      if (typeof stemFader[role] === 'number') return stemFader[role];
       return roleFaderDb[role] !== undefined ? roleFaderDb[role] : -4.5;
     };
 
@@ -1483,8 +1635,10 @@
               midi_events: events,
             },
           });
-          if (toolsList.includes('track_set_fader_db') && (roleFaderDb[mRole] != null || mRole in judged)) {
-            try { await M.call('track_set_fader_db', { id: mTid, db: faderDbFor(mRole) }); } catch (_) {}
+          if (toolsList.includes('track_set_fader_db') && (roleFaderDb[mRole] != null || mRole in judged || mRole in stemFader) && !state.userMovedFaders.has(mTid)) {
+            const initDb = faderDbFor(mRole);
+            state.remixTrackStarts[mTid] = { role: mRole, startDb: initDb, name: mName };
+            try { await M.call('track_set_fader_db', { id: mTid, db: initDb }); } catch (_) {}
           }
           midiCreatedRoles.add(mRole);
           midiTrackIds.push(mTid);
@@ -1523,8 +1677,9 @@
         if (tid) {
           const color = roleColors[st.role] || '#d4845a';
           try { await M.call('track_set_color', { track_id: tid, color }); } catch (_) {}
-          if (Array.isArray(M.tools) && M.tools.includes('track_set_fader_db')) {
+          if (Array.isArray(M.tools) && M.tools.includes('track_set_fader_db') && !state.userMovedFaders.has(tid)) {
             const initDb = faderDbFor(st.role);
+            state.remixTrackStarts[tid] = { role: st.role, startDb: initDb, name: trackName };
             try { await M.call('track_set_fader_db', { id: tid, db: initDb }); } catch (_) {}
           }
           await M.call('session_import_audio', {
@@ -1771,10 +1926,14 @@
           keep_vocal_harmonies: state.prefs.keep_vocal_harmonies,
           add_to_session_scenes: state.prefs.add_to_session_scenes,
           generate_sample_pads: state.prefs.generate_sample_pads,
+          use_separated_stems: !!state.prefs.use_separated_stems,
           reference_track_path: (state.prefs.reference_track_path || '').trim() || undefined,
           placement_mode: state.prefs.placement_mode,
           remix_version: version,
         });
+        state.lastRenderLevels = Array.isArray(renderRes && renderRes.stems)
+          ? renderRes.stems.map((s) => s && s.level_words).filter(Boolean)
+          : [];
         resultCounts = await applyLiveEngineStemsAndScenes(remix, renderRes, startBar, version);
         gateNote = remixGateNote(renderRes && renderRes.release_gate);
         const pads = Array.isArray(renderRes && renderRes.sample_pads) ? renderRes.sample_pads : [];
@@ -1818,6 +1977,17 @@
         + (gateNote ? ' ' + gateNote : '');
       state.noticeKind = 'ok';
       if (HX.toast) HX.toast('Added Remix #' + version + ' at Bar ' + startBar, 3800);
+      if (HX.api && HX.api.inApp) {
+        HX.api.post('/api/chat/memory', {
+          action: 'guide_finished',
+          kind: 'remix',
+          session: state.guideSession,
+          has: detectSongContext().has || [],
+        }).then(() => {
+          state.guideSession = 'rmx-' + Date.now().toString(36);
+          loadGuideQuestion();
+        }).catch(() => {});
+      }
     } catch (err) {
       state.notice = 'Remix generation failed: ' + (err && err.message ? err.message : String(err));
       state.noticeKind = 'err';
@@ -1841,12 +2011,50 @@
     if (HX.toast) HX.toast('Jumped to Bar ' + bar, 2000);
   }
 
+  function renderGuideStrip() {
+    if (state.guideQuestion) {
+      const q = state.guideQuestion;
+      return h('aside.rmx-guide#rmxGuideStrip', { 'aria-label': 'Guided taste question' },
+        h('p.rmx-guide-ask', null, q.ask),
+        h('div.rmx-guide-opts', { role: 'group', 'aria-label': q.ask },
+          ...(q.options || []).map((o) =>
+            h('button.rmx-guide-opt' + (o.recommended ? '.rec' : ''), {
+              type: 'button',
+              disabled: state.guideBusy,
+              'data-guide-opt': o.id,
+              onclick: () => answerGuideQuestion(o.id),
+            },
+              h('span.rmx-guide-lbl', null, o.label + (o.recommended ? ' (recommended)' : '')),
+              h('small.rmx-guide-does', null, o.does)))),
+        h('div.rmx-guide-foot', null,
+          h('button.btn.sm.ghost#rmxGuideDecide', {
+            type: 'button',
+            disabled: state.guideBusy,
+            onclick: () => answerGuideQuestion('decide'),
+          }, q.decide || 'You decide'),
+          h('button.btn.sm.ghost#rmxGuideStop', {
+            type: 'button',
+            disabled: state.guideBusy,
+            onclick: () => answerGuideQuestion('stop'),
+          }, q.stop || 'Stop asking me')));
+    }
+    if (state.guideSay) {
+      return h('div.rmx-guide.done#rmxGuideStrip', { role: 'status' },
+        h('span', null, state.guideSay));
+    }
+    return null;
+  }
+
   function renderTimelineCard() {
     const sections = (state.lastRemix && state.lastRemix.sections)
       || (state.analysis && state.analysis.sections)
       || buildLocalFallbackRemix(1, state.nextVersion).sections;
     const totalBars = sections.reduce((acc, s) => acc + Math.max(1, Number(s.bars) || 4), 0) || 32;
     const startBar = state.prefs.placement_mode === 'append_after' ? computeNextAppendStartBar() : 1;
+    const planSays = (state.lastRemix && state.lastRemix.start && Array.isArray(state.lastRemix.start.says))
+      ? state.lastRemix.start.says : [];
+    const planYours = (state.lastRemix && state.lastRemix.start && Array.isArray(state.lastRemix.start.yours))
+      ? state.lastRemix.start.yours : state.startYours;
 
     return h('div.rmx-card#rmxBlueprintCard', null,
       h('div.rmx-card-head', null,
@@ -1854,10 +2062,16 @@
         h('span.rmx-meta-pill', null, 'Bars ' + startBar + '–' + remixEndBar(startBar, totalBars) + ' (' + totalBars + ' bars)')),
       h('p.rmx-card-sub', null,
         state.prefs.structure_mode === 'keep_structure'
-          ? 'Play-Along Mode: keeps your original song intact & layers companion tracks with strategic drop-outs at turnarounds, risers, and breakdowns.'
+          ? 'Your song stays as it is, start to finish. New layers come and go around it.'
           : (state.prefs.structure_mode === 'club_extended'
             ? 'Extended DJ intro & outro wrapping a double-drop arrangement.'
             : 'Re-arranged dynamic arc with breakdowns, buildup ratchets, and high-impact drops.')),
+      planSays.length
+        ? h('ul.rmx-start-says#rmxStartSays', null, ...planSays.map((line) => h('li', null, line)))
+        : null,
+      state.lastRenderLevels.length
+        ? h('ul.rmx-start-says#rmxLevelWords', null, ...state.lastRenderLevels.map((line) => h('li', null, line)))
+        : null,
       h('div.rmx-timeline', null,
         ...sections.map((sec) => {
           const share = Math.max(10, Math.round(((Number(sec.bars) || 4) / totalBars) * 100));
@@ -1870,6 +2084,7 @@
             h('span.rmx-sec-name', null, sec.name || sec.role),
             h('span.rmx-sec-bars', null, (sec.bars || 4) + ' bars'));
         })),
+      ...(planYours || []).map((line) => h('p.taste-used', null, h('span', null, line))),
       ...((state.lastRemix && state.lastRemix.taste && state.lastRemix.taste.notes) || []).map((n) => HX.tasteUsed && HX.tasteUsed(n)));
   }
 
@@ -2157,6 +2372,21 @@
             type: 'button',
             onclick: () => HX.setView && HX.setView('session'),
           }, 'Session View'))),
+
+      state.startNews
+        ? h('div.rmx-news#rmxStartNews', { role: 'status' },
+            h('span', null, state.startNews),
+            h('button.btn.sm.ghost', {
+              type: 'button',
+              onclick: () => {
+                state.startNews = '';
+                if (HX.api && HX.api.inApp) HX.api.post('/api/chat/memory', { action: 'guide_told' }).catch(() => {});
+                render();
+              },
+            }, 'Got it'))
+        : null,
+
+      renderGuideStrip(),
 
       renderVersionSwitcherCard(),
 
@@ -2880,6 +3110,7 @@
     state.host = host;
     state.mounted = true;
     host.dataset.remixMounted = 'custom';
+    bindFaderTracker();
     render();
     loadStatus();
     loadRemixVersionsAndClipboard();

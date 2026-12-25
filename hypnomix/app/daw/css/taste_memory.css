@@ -9,10 +9,11 @@
 .taste-fold > summary { cursor: pointer; padding: 3px 8px; }
 .taste-fold > .taste-row { margin-top: 3px; }
 .taste-empty { margin: 0; font-size: var(--fs-xs); color: var(--tx2); line-height: 1.45; }
-.taste-switch { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fs-xs); color: var(--tx0); cursor: pointer; }
+.taste-switch { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fs-xs); color: var(--tx0); cursor: pointer; line-height: 1.4; }
+.taste-switch > span { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
 .taste-switch input { flex: none; width: 1em; height: 1em; margin: 0.2em 0 0; }
 .taste-export { max-width: 100%; height: auto; white-space: normal; }
-.taste-switch small { display: block; }
+.taste-switch small { display: block; margin-top: 2px; line-height: 1.35; }
 
 .taste-rate { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: var(--fs-xs); }
 .rmx-hist-item .taste-rate { flex: 1 1 100%; font-size: var(--fs-2xs); }
