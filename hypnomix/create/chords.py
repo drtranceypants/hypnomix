@@ -717,13 +717,13 @@ def _no_beat_error(path, bpm):
 
 
 def track_beats(path, bpb, bpm):
-    """The beat tracker's reading of a recording (see session/beats.py track), or None when it finds no beat and a tempo was given."""
+    """The beat tracker's reading of a recording (see session/beats.py track_hits), or None when it finds no beat and a tempo was given."""
     import warnings
     from hypnomix.session import beats as B
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            return B.track(path, bpb=int(bpb), bpm=bpm)
+            return B.track_hits(path, bpb=int(bpb), bpm=bpm)
     except ValueError:
         if bpm:
             return None
