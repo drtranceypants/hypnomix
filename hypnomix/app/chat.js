@@ -1,14 +1,34 @@
 // The Assistant tab (served at /chat.js; uses the page's own helpers: $, esc, get, post, S, render).
-const C = {items: [], total: 0, busy: false, pending: null, settings: null, open: false, models: [], draft: '', usage: null,
-  lopen: false, lmodels: [], draftProv: null, listening: false};
+const C = {
+  items: [], total: 0, rev: 0, run: '', busy: false, pending: null, settings: null, open: false, models: [],
+  draft: '', usage: null, lopen: false, lmodels: [], draftProv: null, listening: false,
+  queue: [], queueHeld: false, jobs: [], es: null, esBroken: false, editQueueId: '', editResend: false,
+  showThinking: (() => { try { return localStorage.getItem('hx.chat.showThinking') === '1'; } catch (_) { return false; } })(),
+};
 
-(function () {   // the tab's own look, on top of the page's styles
+(function () {   // the tab's own look, on top of the page's styles (calm hierarchy, single accent, no moving backgrounds)
   const st = document.createElement('style');
   st.textContent = `#chatlog{display:flex;flex-direction:column;gap:8px;margin:14px 0;max-height:60vh;overflow:auto}
   .msg{padding:10px 12px;border-radius:10px;max-width:85%;line-height:1.45;white-space:normal;overflow-wrap:anywhere;word-break:break-word;min-width:0}
   .msg.me{align-self:flex-end;background:var(--card);border:1px solid var(--line)}
-  .msg.ai{align-self:flex-start;border:1px solid var(--line)}.msg.err{border:1px solid var(--hi);color:var(--hi)}
+  .msg.ai{align-self:flex-start;border:1px solid var(--line);border-left:3px solid var(--accent,#8578de)}
+  .msg.err{border:1px solid var(--hi);color:var(--hi)}
+  .msg.replaced{opacity:.48;text-decoration:line-through}
   .msg pre,.ask pre{white-space:pre-wrap;word-break:break-all;overflow-x:auto}.msg code{overflow-wrap:anywhere;word-break:break-all}.act{color:var(--mute);font-size:.9em;overflow-wrap:anywhere}
+  .c-actions{display:flex;gap:6px;margin-top:6px;opacity:.8}.c-actions button{font-size:.82em;padding:2px 7px}
+  .c-think{border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:.88em;color:var(--mute);background:var(--card)}
+  .c-think summary{cursor:pointer}.c-think pre{margin:6px 0 0;white-space:pre-wrap;font:inherit;color:var(--ink)}
+  .c-tool{border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:.86em;display:flex;flex-direction:column;gap:4px;background:var(--card)}
+  .c-tool-top{display:flex;align-items:center;gap:8px}.c-tool-ms{margin-left:auto;color:var(--mute);font-family:monospace;font-size:.85em}
+  .c-card{border:1px solid var(--accent,#8578de);border-radius:10px;padding:10px 12px;background:var(--card);display:flex;flex-direction:column;gap:8px}
+  .c-card.closed{border-color:var(--line);opacity:.86}
+  .c-card-h{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .c-opt-list{display:flex;flex-direction:column;gap:6px}.c-opt{text-align:left;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+  .c-opt.rec{border-color:var(--accent,#8578de)}.c-opt small{display:block;color:var(--mute);margin-top:2px}
+  .c-jobs,.c-queue{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+  .c-job-chip,.c-q-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:.9em}
+  .c-q-row{border-style:dashed}
+  .c-bar{height:6px;border-radius:99px;background:var(--line);overflow:hidden}.c-bar i{display:block;height:100%;background:var(--accent,#8578de)}
   #ctext{width:100%;box-sizing:border-box;font:inherit}
   #ckey,#clkey{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);flex:1;min-width:200px}
   #cbudget{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
@@ -16,6 +36,70 @@ const C = {items: [], total: 0, busy: false, pending: null, settings: null, open
   #cspeak.on{border-color:var(--accent,#f5a623);color:var(--accent,#f5a623)}`;
   document.head.appendChild(st);
 })();
+
+function chatCloseStream() {
+  if (C.es) { try { C.es.close(); } catch (_) {} C.es = null; }
+}
+
+function chatOpenStream() {
+  if (C.es || C.esBroken || typeof EventSource !== 'function') return;
+  try {
+    const es = new EventSource('/api/chat/stream?since=' + C.total + '&rev=' + C.rev);
+    C.es = es;
+    es.onmessage = (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        chatApplyDelta(d, false);
+        if (d && d.idle) { chatCloseStream(); chatPoll(false).catch(() => {}); }
+      } catch (_) {}
+    };
+    es.onerror = () => {
+      chatCloseStream();
+      C.esBroken = true;
+      setTimeout(() => { C.esBroken = false; }, 5000);
+    };
+  } catch (_) { chatCloseStream(); }
+}
+
+function chatMergeItems(r, full) {
+  if (full || (typeof r.total === 'number' && r.total < C.total) || (r.run && C.run && r.run !== C.run)) {
+    C.items = []; C.rev = 0; C.total = 0;
+  }
+  if (r.run) C.run = r.run;
+  const byId = Object.create(null);
+  C.items.forEach((x, idx) => { if (x && x.id) byId[x.id] = idx; });
+  const incoming = (Array.isArray(r.changed) ? r.changed : []).concat(Array.isArray(r.items) ? r.items : []);
+  let mutated = false;
+  incoming.forEach((it) => {
+    if (!it) return;
+    if (it.id && byId[it.id] != null) {
+      if ((it.rev || 0) >= (C.items[byId[it.id]].rev || 0)) {
+        C.items[byId[it.id]] = it;
+        mutated = true;
+      }
+    } else {
+      if (it.id) byId[it.id] = C.items.length;
+      C.items.push(it);
+      mutated = true;
+    }
+  });
+  return mutated;
+}
+
+function chatApplyDelta(r, full) {
+  if (!r || typeof r !== 'object') return false;
+  const mutated = chatMergeItems(r, full);
+  if (typeof r.total === 'number') C.total = r.total;
+  if (typeof r.rev === 'number') C.rev = Math.max(full ? 0 : C.rev, r.rev);
+  if (typeof r.busy === 'boolean') C.busy = r.busy;
+  if ('pending' in r) C.pending = r.pending;
+  if (r.queue && Array.isArray(r.queue.items)) { C.queue = r.queue.items; C.queueHeld = !!r.queue.held; }
+  if (Array.isArray(r.jobs)) C.jobs = r.jobs;
+  if (!C.busy) C.stopping = false;
+  if (C.busy || C.jobs.length) chatOpenStream(); else chatCloseStream();
+  if (mutated && S.view === 'chat') chatDraw(true);
+  return mutated;
+}
 
 // One request at a time. Two requests in the air asked for the same "since" and both added the same
 // new messages, so a reply showed twice (and was read aloud twice). A call made while one is running
@@ -30,18 +114,21 @@ function chatPoll(full) {
 }
 
 async function chatPollOnce(full) {
-  const r = await get('/api/chat/state?since=' + (full ? 0 : C.total), 20000);   // a stalled request gives up, so the next can ask
+  const r = await get('/api/chat/state?since=' + (full ? 0 : C.total) + '&rev=' + (full ? 0 : C.rev), 20000);   // a stalled request gives up, so the next can ask
   if (!r || typeof r !== 'object') return;
   if (!Array.isArray(r.items)) r.items = [];
   if (typeof r.total !== 'number') r.total = full ? r.items.length : C.total + r.items.length;
   const prevBusy = !!C.busy;
-  const changed = full || r.items.length || r.busy !== C.busy || JSON.stringify(r.pending) !== JSON.stringify(C.pending)
+  const prevQ = JSON.stringify(C.queue) + '|' + C.queueHeld;
+  const prevJ = JSON.stringify(C.jobs);
+  const changed = full || r.items.length || (Array.isArray(r.changed) && r.changed.length) || r.busy !== C.busy
+    || JSON.stringify(r.pending) !== JSON.stringify(C.pending)
     || JSON.stringify(r.settings) !== JSON.stringify(C.settings) || JSON.stringify(r.usage) !== JSON.stringify(C.usage)
     || JSON.stringify(r.last_turn || null) !== JSON.stringify(C.last_turn || null);
-  if (full || r.total < C.total) C.items = [];
+  chatMergeItems(r, full);
   if (!r.busy) C.stopping = false;
   if (!full && r.items.length && window.HXVoice && window.HXVoice.isSpeakEnabled()) {
-    const fresh = r.items.filter(x => x.kind === 'assistant' || x.kind === 'ask');
+    const fresh = r.items.filter(x => (x.kind === 'assistant' && !x.live) || x.kind === 'ask');
     if (fresh.length) {
       const last = fresh[fresh.length - 1];
       const spoken = last.kind === 'ask'
@@ -50,24 +137,86 @@ async function chatPollOnce(full) {
       if (spoken.trim()) window.HXVoice.speak(spoken);
     }
   }
-  C.items.push(...r.items); C.total = r.total; C.busy = r.busy; C.pending = r.pending; C.settings = r.settings; C.usage = r.usage;
+  C.total = r.total; C.rev = typeof r.rev === 'number' ? Math.max(full ? 0 : C.rev, r.rev) : C.rev;
+  C.busy = !!r.busy; C.pending = r.pending; C.settings = r.settings; C.usage = r.usage;
   C.last_turn = r.last_turn || null;
+  if (r.queue && Array.isArray(r.queue.items)) { C.queue = r.queue.items; C.queueHeld = !!r.queue.held; }
+  if (Array.isArray(r.jobs)) C.jobs = r.jobs;
+  if (C.busy || C.jobs.length) chatOpenStream(); else chatCloseStream();
   // a card drawn earlier keeps its place: how it ended (approved and done, failed, cancelled, expired) comes from the server
   if (r.asks) C.items.forEach(x => { const a = x.id && r.asks[x.id]; if (a) Object.assign(x, a); });
   const sig = JSON.stringify(r.asks || {}), asked = sig !== C.asksSig; C.asksSig = sig;
-  if (S.view === 'chat' && (changed || asked)) chatDraw(true);    // only when something changed, and what is being typed is kept
-  if (prevBusy && !C.busy && !C.pending && Array.isArray(C.queue) && C.queue.length) {
-    const nextText = C.queue.shift();
-    if (nextText) {
-      post('/api/chat/send', {text: nextText}).then(() => chatPoll()).catch(() => {});
-    }
+  const qjChanged = (JSON.stringify(C.queue) + '|' + C.queueHeld) !== prevQ || JSON.stringify(C.jobs) !== prevJ;
+  if (S.view === 'chat' && (changed || asked || qjChanged)) chatDraw(true);    // only when something changed, and what is being typed is kept
+  if (prevBusy && !C.busy && !C.pending && !r.queue && Array.isArray(C.queue) && C.queue.length) {
+    const nextItem = C.queue.shift();
+    const nextText = typeof nextItem === 'string' ? nextItem : (nextItem && nextItem.text);
+    if (nextText) post('/api/chat/send', {text: nextText}).then(() => chatPoll()).catch(() => {});
   }
 }
 
-function chatItem(it) {
-  if (it.kind === 'user') return `<div class="msg me">${esc(it.text)}</div>`;
-  if (it.kind === 'assistant') return `<div class="msg ai">${chatMd(it.text)}</div>`;
-  if (it.kind === 'tool') return `<div class="act">↳ ${esc(it.text)}</div>`;
+function chatFmtMs(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n < 0) return '';
+  return n < 1000 ? Math.round(n) + ' ms' : (n / 1000).toFixed(1) + ' s';
+}
+
+function chatCardHtml(it) {
+  const d = it.data || {}, open = it.state === 'open', cls = 'c-card' + (open ? '' : ' closed');
+  const badge = it.state && it.state !== 'open' ? `<span class="note">${esc(it.state)}</span>` : '';
+  let body = '';
+  if (it.card === 'choices') {
+    const opts = (d.options || []).map(o =>
+      `<button type="button" class="c-opt${o.recommended ? ' rec' : ''}" data-ccard="${esc(it.id)}" data-cact="choose" data-cval="${esc(o.id)}" data-crev="${esc(it.rev || 0)}" ${open ? '' : 'disabled'}><b>${esc(o.label)}</b>${o.recommended ? ' <span class="note">(Recommended)</span>' : ''}${o.why ? `<small>${esc(o.why)}</small>` : ''}</button>`).join('');
+    const other = (open && d.other !== false) ? `<div class="row"><input type="text" data-cother-in="${esc(it.id)}" placeholder="Something else…" style="flex:1"><button type="button" data-cother-go="${esc(it.id)}" data-crev="${esc(it.rev || 0)}">Send</button></div>` : '';
+    body = `<div class="c-opt-list">${opts}</div>${other}`;
+  } else if (it.card === 'ab') {
+    const a = d.a || {}, b = d.b || {};
+    const rng = d.range ? ` · ${Math.floor(d.range.from)}s–${Math.floor(d.range.to)}s` : '';
+    body = `<div class="note">${esc(d.matched || 'Compare A and B')}${esc(rng)}</div>
+      <div class="row"><span><b>A:</b> ${esc(a.label || 'Now')}</span> <span><b>B:</b> ${esc(b.label || 'With fix')}</span></div>`;
+  } else if (it.card === 'fixlist') {
+    body = (d.rows || []).map((r, i) => `<div class="row"><button type="button" data-ccard="${esc(it.id)}" data-cact="open" data-cval="${esc(r.id)}" data-crev="${esc(it.rev || 0)}" ${open ? '' : 'disabled'}>${i + 1}. ${esc(r.what)}</button> <span class="note">${esc(r.where || '')} ${esc(r.sure || '')}</span></div>`).join('');
+  } else if (it.card === 'job') {
+    const pct = d.pct == null ? 35 : Math.max(0, Math.min(100, Math.round(Number(d.pct) || 0)));
+    body = `<div class="c-bar"><i style="width:${pct}%"></i></div><div class="note">${d.pct == null ? '' : pct + '% · '}${esc(d.note || d.state || '')}</div>`;
+  } else if (it.card === 'file' || it.card === 'slices') {
+    const extra = it.card === 'slices' && Array.isArray(d.cuts) ? ` · ${d.cuts.length} slices` : '';
+    body = `<div class="note">${esc(d.name || it.title)}${d.seconds != null ? ' · ' + Math.round(d.seconds) + ' s' : ''}${esc(extra)}</div>`;
+  }
+  const acts = open ? (it.actions || []).map(a =>
+    `<button type="button" class="${a.style === 'primary' ? 'primary' : ''}" data-ccard="${esc(it.id)}" data-cact="${esc(a.id)}" data-crev="${esc(it.rev || 0)}">${esc(a.label)}</button>`).join(' ') : '';
+  return `<div class="${cls}"><div class="c-card-h"><b>${esc(it.title || 'Card')}</b>${badge}</div>${body}${it.result ? `<div class="note">${esc(it.result)}</div>` : ''}${acts ? `<div class="row">${acts}</div>` : ''}</div>`;
+}
+
+function chatItem(it, lastUserId) {
+  if (!it || it.gone) return '';
+  const rep = it.replaced ? ' replaced' : '';
+  if (it.kind === 'user') {
+    const canEdit = !C.busy && !it.replaced && it.id && it.id === lastUserId;
+    const editUi = (canEdit && C.editResend)
+      ? `<div class="row" style="margin-top:6px"><input type="text" id="cresendIn" value="${esc(it.text)}" style="flex:1"><button type="button" class="primary" id="cresendGo">Resend</button><button type="button" id="cresendNo">Cancel</button></div>`
+      : (canEdit ? `<div class="c-actions"><button type="button" id="cresendOpen">Edit & resend</button></div>` : '');
+    return `<div class="msg me${rep}">${esc(it.text)}${editUi}</div>`;
+  }
+  if (it.kind === 'assistant') {
+    const live = it.live ? ' <span class="note">●</span>' : '';
+    const stopped = it.stopped ? ' <span class="note">(Stopped)</span>' : '';
+    const copy = (!it.live && (it.text || '').trim()) ? `<div class="c-actions"><button type="button" data-ccopy="${esc(it.id || '')}">Copy</button></div>` : '';
+    return `<div class="msg ai${rep}">${chatMd(it.text || '')}${live}${stopped}${copy}</div>`;
+  }
+  if (it.kind === 'thinking') {
+    const lbl = !it.done ? 'Thinking…' : `Thought for ${Math.max(1, Math.round((Number(it.ms) || 0) / 1000))} s`;
+    return `<details class="c-think" data-cthink="1" ${C.showThinking ? 'open' : ''}><summary>${esc(lbl)}</summary><pre>${esc(it.text || (it.done ? 'No reasoning summary.' : 'Working…'))}</pre></details>`;
+  }
+  if (it.kind === 'tool') {
+    const st = it.state || 'ok';
+    const ico = st === 'run' ? '⋯' : st === 'ok' ? '✓' : st === 'fail' ? '✗' : '■';
+    const ms = it.ms != null && st !== 'run' ? `<span class="c-tool-ms">${esc(chatFmtMs(it.ms))}</span>` : '';
+    const det = it.detail ? `<details><summary class="note">Details</summary><div class="note">${esc(it.detail)}</div></details>` : '';
+    return `<div class="c-tool"><div class="c-tool-top"><span>${ico}</span><span>${esc(it.label || it.text || it.name || 'Tool')}</span>${ms}</div>${det}</div>`;
+  }
+  if (it.kind === 'card') return chatCardHtml(it);
   if (it.kind === 'ask' && (it.what === 'daw' || it.what === 'scan' || it.what === 'measure')) {   // DAW mode: a change to the open session, through the engine
     const live = C.pending && C.pending.id === it.id, daw = it.what === 'daw';
     const rows = (it.rows || []).length ? `<table class="rows">${it.rows.map(r => `<tr><td>${esc(r.what)}</td><td>${esc(r.before)}</td><td>→</td><td><b>${esc(r.after)}</b></td></tr>`).join('')}</table>` : '';
@@ -203,19 +352,35 @@ function chatView() {
       <span><b>Last turn</b> · ${lt.count} change${lt.count === 1 ? '' : 's'}</span>
       <button id="cundoturn" ${lt.user_edited_since ? 'disabled title="You edited the session by hand since — use normal Undo"' : ''}>${lt.user_edited_since ? 'Edited by hand since (use ⌘Z)' : '↶ Undo this turn'}</button>
     </div></div>` : '';
-  const qHtml = (C.queue && C.queue.length) ? C.queue.map((qt, i) =>
-    `<div class="msg me" style="opacity:.82;border-style:dashed"><b>Queued:</b> ${esc(qt)} <button data-cqun="${i}" style="margin-left:8px">×</button></div>`).join('') : '';
+  const jobsHtml = (C.jobs && C.jobs.length) ? `<div class="c-jobs">${C.jobs.map(j =>
+    `<div class="c-job-chip"><b>${esc(j.label)}</b>${j.pct != null ? ' ' + Math.round(j.pct) + '%' : ''}${j.state === 'paused' ? ' (paused)' : ''}
+      ${j.pausable ? `<button type="button" data-cjob="${esc(j.id)}" data-cjact="${j.state === 'paused' ? 'resume' : 'pause'}">${j.state === 'paused' ? 'Go on' : 'Pause'}</button>` : ''}
+      <button type="button" data-cjob="${esc(j.id)}" data-cjact="cancel">Cancel</button></div>`).join('')}</div>` : '';
+  const qHtml = (C.queue && C.queue.length) ? `<div class="c-queue">${C.queueHeld ? '<div class="note">Queued messages held after stop. <button type="button" id="cqclear">Clear queue</button></div>' : ''}${C.queue.map((qm, i) => {
+    const qid = typeof qm === 'string' ? '' : (qm.id || ''), txt = typeof qm === 'string' ? qm : (qm.text || '');
+    if (qid && C.editQueueId === qid) {
+      return `<div class="c-q-row"><input type="text" id="cqeditIn" value="${esc(txt)}" style="flex:1"><button type="button" class="primary" data-cqsave="${esc(qid)}">Save</button><button type="button" id="cqeditNo">Cancel</button></div>`;
+    }
+    return `<div class="c-q-row"><b>Queued:</b> <span style="flex:1">${esc(txt)}</span>
+      ${qid ? `<button type="button" data-cqnow="${esc(qid)}">Send now</button><button type="button" data-cqedit="${esc(qid)}">Edit</button>` : ''}
+      <button type="button" data-cqun="${qid || i}">×</button></div>`;
+  }).join('')}</div>` : '';
+  let lastUserId = '';
+  for (let i = C.items.length - 1; i >= 0; i--) {
+    if (C.items[i] && C.items[i].kind === 'user' && !C.items[i].replaced && !C.items[i].gone) { lastUserId = C.items[i].id || ''; break; }
+  }
   return `<h1>Assistant</h1>
   <p class="sub">Talk about your song and let an AI run HypnoMix for you. Bring a key from the AI service you like.
   It reads HypnoMix's reports${st && st.listen && st.listen.provider ? ', listens to a song only when you click Send it,' : ', never your audio,'} and anything that changes a set waits for your click.</p>
-  ${!ready || C.open ? chatSettings() : `<p class="note">${esc(p.label)} · ${esc(p.model)}${p.model === p.default_model ? ' (default)' : ''} <button id="copen">Settings</button> <button id="creset">New conversation</button></p>`}
+  ${!ready || C.open ? chatSettings() : `<p class="note">${esc(p.label)} · ${esc(p.model)}${p.model === p.default_model ? ' (default)' : ''} <button id="copen">Settings</button> <button id="creset">New conversation</button> <button type="button" id="cthinktog">${C.showThinking ? 'Hide thinking' : 'Show thinking'}</button></p>`}
   ${chatListen()}
   ${chatCost()}
-  <div id="chatlog" aria-live="polite">${C.items.map(chatItem).join('') ||
+  <div id="chatlog" aria-live="polite">${C.items.map(it => chatItem(it, lastUserId)).join('') ||
     '<p class="note">Try: "Do a first pass on my song" (attach the set below), "What does the review say about the vocals?", or "Apply what I approved".</p>'}
-    ${ltHtml}${qHtml}
+    ${ltHtml}
     ${C.busy && !C.pending ? '<div class="act"><span class="spin"></span>working…</div>' : ''}</div>
-  <div class="card"><textarea id="ctext" rows="3" placeholder="${C.listening ? 'Listening… speak now' : ready ? (C.busy ? 'Type to queue your next message (↑ or Esc recalls it)…' : 'Ask, speak with Voice, or tell it what to do…') : 'Add a key and a model above first'}">${esc(C.draft)}</textarea>
+  ${jobsHtml}${qHtml}
+  <div class="card"><textarea id="ctext" rows="3" placeholder="${C.listening ? 'Listening… speak now' : ready ? (C.busy ? 'Type to queue your next message (↑ or Esc recalls it)…' : 'Ask, speak with Voice, or type /new, /stop, /thinking…') : 'Add a key and a model above first'}">${esc(C.draft)}</textarea>
     <div class="row"><button class="primary" id="csend" ${ready ? '' : 'disabled'}>${C.busy ? 'Queue' : 'Send'}</button>
       <button type="button" id="cvoice" class="${C.listening ? 'listening' : ''}" aria-pressed="${C.listening ? 'true' : 'false'}" title="Talk to the AI Assistant (Voice Mode)">${C.listening ? '● Listening… (click to send)' : '🎤 Voice'}</button>
       <button type="button" id="cspeak" class="${typeof window !== 'undefined' && window.HXVoice && window.HXVoice.isSpeakEnabled() ? 'on' : ''}" aria-pressed="${typeof window !== 'undefined' && window.HXVoice && window.HXVoice.isSpeakEnabled() ? 'true' : 'false'}" title="Read Assistant replies aloud">${typeof window !== 'undefined' && window.HXVoice && window.HXVoice.isSpeakEnabled() ? '🔊 Replies aloud: On' : '🔇 Replies aloud: Off'}</button>
@@ -229,14 +394,18 @@ function chatDraw() {
   const t = $('#ctext'); if (t) C.draft = t.value;
   const focus = document.activeElement && document.activeElement.id;
   const m = $('#main'); if (!m) return;
+  const prevLog = $('#chatlog');
+  const wasNearBottom = !prevLog || (prevLog.scrollHeight - prevLog.scrollTop - prevLog.clientHeight) < 48;
+  const prevScrollTop = prevLog ? prevLog.scrollTop : 0;
   // On the page's own redraw, a key or model name being typed in the settings stays, and so does the caret.
   const typed = {}, caret = {};
-  if (keep) ['ckey', 'cmodel', 'cbase', 'cbudget', 'clkey', 'clmodel'].forEach(id => { const el = $('#' + id); if (el) typed[id] = el.value; });
+  if (keep) ['ckey', 'cmodel', 'cbase', 'cbudget', 'clkey', 'clmodel', 'cqeditIn', 'cresendIn'].forEach(id => { const el = $('#' + id); if (el) typed[id] = el.value; });
   const fe = focus && $('#' + focus);
   if (fe) { try { if (typeof fe.selectionStart === 'number') { caret.a = fe.selectionStart; caret.b = fe.selectionEnd; caret.top = fe.scrollTop; } } catch (e) {} }
   m.innerHTML = chatView();
   Object.keys(typed).forEach(id => { const el = $('#' + id); if (el && el.value !== typed[id]) el.value = typed[id]; });
-  const log = $('#chatlog'); if (log) log.scrollTop = log.scrollHeight;
+  const log = $('#chatlog');
+  if (log) log.scrollTop = wasNearBottom ? log.scrollHeight : prevScrollTop;
   const now = focus && $('#' + focus);
   if (now) {
     now.focus();
@@ -263,6 +432,22 @@ async function chatSaveSettings() {
   C.notice = C.settings.notice || '';
 }
 
+function chatSetThinking(on) {
+  C.showThinking = !!on;
+  try { localStorage.setItem('hx.chat.showThinking', C.showThinking ? '1' : '0'); } catch (_) {}
+  chatDraw(true);
+}
+
+async function chatHandleSlash(text) {
+  const cmd = text.slice(1).trim().toLowerCase();
+  if (cmd === 'new') { await post('/api/chat/reset', {}); C.draft = ''; await chatPoll(true); return true; }
+  if (cmd === 'stop' && C.busy) { await post('/api/chat/stop', {}); await chatPoll(); return true; }
+  if (cmd === 'thinking') { chatSetThinking(!C.showThinking); return true; }
+  if (cmd === 'undo') { await post('/api/chat/undo-turn', {}); await chatPoll(true); return true; }
+  if (cmd === 'clear-queue') { await post('/api/chat/queue', {op: 'clear'}); await chatPoll(); return true; }
+  return false;
+}
+
 document.addEventListener('click', async e => {
   if (S.view !== 'chat') return;
   const b = e.target.closest('button'); if (!b) return;
@@ -274,6 +459,7 @@ document.addEventListener('click', async e => {
     else if (b.id === 'clforget') { C.settings = await post('/api/chat/settings', {listen_provider: $('#clisten').value, listen_forget: true}); chatDraw(); }
     else if (b.id === 'csave') { await chatSaveSettings(); C.open = !!C.notice; chatDraw(); }
     else if (b.id === 'copen') { C.open = true; chatDraw(); }
+    else if (b.id === 'cthinktog') { chatSetThinking(!C.showThinking); }
     else if (b.id === 'cforget') { C.settings = await post('/api/chat/settings', {provider: $('#cprov').value, forget: true}); chatDraw(); }
     else if (b.id === 'clist') { await chatSaveSettings(); const r = await post('/api/chat/models', {provider: $('#cprov').value}); C.models = r.models || []; chatDraw();
       const s = $('#csaved'); if (s) s.textContent = C.models.length + ' models: pick one in the Model box'; }
@@ -284,12 +470,67 @@ document.addEventListener('click', async e => {
       const res = await post('/api/chat/undo-turn', {});
       if (res && !res.ok && res.error) (typeof showMsg === 'function' ? showMsg : alert)(res.error);
       await chatPoll(true); }
+    else if (b.id === 'cresendOpen') { C.editResend = true; chatDraw(); }
+    else if (b.id === 'cresendNo') { C.editResend = false; chatDraw(); }
+    else if (b.id === 'cresendGo') {
+      const inp = $('#cresendIn'), val = inp && inp.value.trim(); if (!val) return;
+      C.editResend = false; C.esBroken = false;
+      await post('/api/chat/queue', {op: 'resend', text: val});
+      chatOpenStream(); await chatPoll();
+    }
+    else if (b.id === 'cqclear') { await post('/api/chat/queue', {op: 'clear'}); await chatPoll(); }
+    else if (b.id === 'cqeditNo') { C.editQueueId = ''; chatDraw(); }
+    else if (b.dataset && b.dataset.cqedit) { C.editQueueId = b.dataset.cqedit; chatDraw(); }
+    else if (b.dataset && b.dataset.cqsave) {
+      const inp = $('#cqeditIn'), val = inp && inp.value.trim(); C.editQueueId = '';
+      if (val) await post('/api/chat/queue', {op: 'edit', id: b.dataset.cqsave, text: val});
+      await chatPoll();
+    }
+    else if (b.dataset && b.dataset.cqnow) {
+      C.esBroken = false;
+      await post('/api/chat/queue', {op: 'send_now', id: b.dataset.cqnow});
+      chatOpenStream(); await chatPoll();
+    }
     else if (b.dataset && b.dataset.cqun != null) {
-      if (Array.isArray(C.queue)) { C.queue.splice(Number(b.dataset.cqun), 1); chatDraw(); } }
+      const qid = b.dataset.cqun;
+      if (qid && isNaN(Number(qid))) {
+        const res = await post('/api/chat/queue', {op: 'remove', id: qid});
+        if (res && res.text && !C.draft) { C.draft = res.text; }
+        await chatPoll();
+      } else if (Array.isArray(C.queue)) { C.queue.splice(Number(qid), 1); chatDraw(); }
+    }
+    else if (b.dataset && b.dataset.cjob) {
+      await post('/api/chat/job', {id: b.dataset.cjob, action: b.dataset.cjact});
+      await chatPoll();
+    }
+    else if (b.dataset && b.dataset.ccard) {
+      b.disabled = true;
+      await post('/api/chat/card', {id: b.dataset.ccard, action: b.dataset.cact, value: b.dataset.cval || null, rev: Number(b.dataset.crev || 0)});
+      await chatPoll();
+    }
+    else if (b.dataset && b.dataset.cotherGo) {
+      const inp = document.querySelector(`[data-cother-in="${b.dataset.cotherGo}"]`);
+      const val = inp && inp.value.trim(); if (!val) return;
+      b.disabled = true;
+      await post('/api/chat/card', {id: b.dataset.cotherGo, action: 'other', value: val, rev: Number(b.dataset.crev || 0)});
+      await chatPoll();
+    }
+    else if (b.dataset && b.dataset.ccopy != null) {
+      const it = C.items.find(x => x && x.id === b.dataset.ccopy);
+      if (it && navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(it.text || '');
+        b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1200);
+      }
+    }
     else if (b.id === 'csend') { const t = $('#ctext').value.trim(); if (!t) return; C.draft = ''; $('#ctext').value = '';
-      if (C.busy) { (C.queue = C.queue || []).push(t); chatDraw(); return; }
-      try { await post('/api/chat/send', {text: t}); } catch (err) { C.draft = t; if ($('#ctext')) $('#ctext').value = t; throw err; }
-      await chatPoll(); }
+      if (t.startsWith('/') && await chatHandleSlash(t)) return;
+      C.esBroken = false;
+      try { await post('/api/chat/queue', {op: 'add', text: t}); }
+      catch (err) {
+        try { await post('/api/chat/send', {text: t}); }
+        catch (err2) { C.draft = t; if ($('#ctext')) $('#ctext').value = t; throw err2; }
+      }
+      chatOpenStream(); await chatPoll(); }
     else if (b.id === 'cspeak') {
       const voice = typeof window !== 'undefined' ? window.HXVoice : null;
       if (voice) {
@@ -350,6 +591,12 @@ document.addEventListener('click', async e => {
       const t = $('#ctext'); if (r && r.path && t) { t.value = (t.value + ' "' + r.path + '"').trim(); C.draft = t.value; t.focus(); } }
   } catch (err) { (typeof showMsg === 'function' ? showMsg : alert)((err && err.message) || String(err)); }
 });
+document.addEventListener('toggle', e => {
+  if (S.view === 'chat' && e.target && e.target.dataset && e.target.dataset.cthink === '1') {
+    C.showThinking = !!e.target.open;
+    try { localStorage.setItem('hx.chat.showThinking', C.showThinking ? '1' : '0'); } catch (_) {}
+  }
+}, true);
 document.addEventListener('change', e => { if (S.view === 'chat' && e.target.id === 'clisten') {
   post('/api/chat/settings', {listen_provider: e.target.value})
     .then(s => { C.settings = s; C.lmodels = []; C.lopen = true; chatDraw(); })
@@ -362,11 +609,20 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); const s = $('#csend'); if (s && !s.disabled) s.click();
   } else if ((e.key === 'Escape' || e.key === 'ArrowUp') && !e.target.value.trim() && Array.isArray(C.queue) && C.queue.length) {
     e.preventDefault();
-    const recalled = C.queue.pop();
-    e.target.value = recalled || '';
-    C.draft = e.target.value;
-    chatDraw(true);
+    const last = C.queue[C.queue.length - 1];
+    if (last && last.id) {
+      post('/api/chat/queue', {op: 'remove', id: last.id}).then(res => {
+        e.target.value = (res && res.text) || last.text || '';
+        C.draft = e.target.value;
+        chatPoll();
+      }).catch(() => {});
+    } else {
+      const recalled = C.queue.pop();
+      e.target.value = (typeof recalled === 'string' ? recalled : (recalled && recalled.text)) || '';
+      C.draft = e.target.value;
+      chatDraw(true);
+    }
   }
 });
-setInterval(() => { if (!document.hidden && !C.polls && (S.view === 'chat' || C.busy)) chatPoll().catch(() => {}); }, 1000);   // a hidden tab asks nothing (the page's own poll does the same)
+setInterval(() => { if (!document.hidden && !C.polls && (S.view === 'chat' || C.busy || C.jobs.length)) chatPoll().catch(() => {}); }, 1000);   // a hidden tab asks nothing (the page's own poll does the same)
 chatPoll(true).catch(() => {});

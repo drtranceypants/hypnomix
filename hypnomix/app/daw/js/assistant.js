@@ -119,6 +119,9 @@
           HX.setSoloAssistantExpanded(false);
           return;
         }
+        /* When floating or docked in a sidebar, clicking the header title should not minimize it out from under
+           a drag or double-click-to-dock gesture (the dedicated − button minimizes). */
+        if (appEl && (appEl.classList.contains('as-floating') || appEl.classList.contains('as-left-dock') || appEl.classList.contains('as-right-dock'))) return;
         HX.toggleDock && HX.toggleDock();
       },
     }, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant');
@@ -144,6 +147,14 @@
       'data-info': 'Float or dock AI Assistant window (drag header anywhere; double-click header to dock)',
       onclick: (e) => { e.stopPropagation(); HX.toggleAssistantFloat && HX.toggleAssistantFloat(); },
     }, '⤢');
+    const dockBtn = h('button.as-float-btn#asDockBtn', {
+      type: 'button',
+      'aria-haspopup': 'menu',
+      title: 'Chat position: left, right, bottom, or float',
+      'aria-label': 'Chat position menu',
+      'data-info': 'Move Assistant to left sidebar, right sidebar, bottom bar, or floating window (keyboard accessible)',
+      onclick: (e) => { e.stopPropagation(); HX.chatDock && HX.chatDock.openMenu(dockBtn); },
+    }, '⊞');
     const menuBtn = h('button.as-menu-btn#asMenuBtn', {
       type: 'button', 'aria-haspopup': 'menu',
       title: 'Assistant menu: Chat, Undo History, Engine Log, Float / Dock & Minimize',
@@ -156,6 +167,8 @@
         const appEl = HX.$('#app');
         const isBot = !!(appEl && appEl.classList.contains('as-bottom-dock'));
         const isFloat = !!(appEl && appEl.classList.contains('as-floating'));
+        const curDock = (HX.chatDock && HX.chatDock.getMode) ? HX.chatDock.getMode() : (isFloat ? 'float' : isBot ? 'bottom' : 'left');
+        const showTh = !!(HX.chat && HX.chat.getShowThinking && HX.chat.getShowThinking());
         HX.openContextMenu(r.left, r.bottom + 4, [
           { header: R.on ? 'Assistant · Live' : 'Assistant · Demo' },
           { label: 'AI Chat', checked: curTab === 'chat', run: () => setTab('chat') },
@@ -163,6 +176,7 @@
           { label: 'Past Chats', checked: curTab === 'chats', run: () => setTab('chats') },
           { label: 'Memory & Tastes', checked: curTab === 'memory', run: () => setTab('memory') },
           { sep: true },
+          { label: 'Show thinking', checked: showTh, run: () => { if (HX.chat && HX.chat.toggleThinking) HX.chat.toggleThinking(); if (tab === 'chat') renderBody(); } },
           { label: 'Undo History', checked: curTab === 'history', run: () => setTab('history') },
           { label: 'Engine Log', checked: curTab === 'log', run: () => setTab('log') },
           { sep: true },
@@ -170,8 +184,10 @@
           { label: 'Read Replies Aloud', checked: !!(window.HXVoice && window.HXVoice.isSpeakEnabled()), run: () => toggleSpeak() },
           { label: 'Connect Free Google AI…', run: () => openQuickAiCard() },
           { sep: true },
+          { label: 'Dock Left sidebar', checked: curDock === 'left', run: () => HX.chatDock ? HX.chatDock.setMode('left') : (HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock(false)) },
+          { label: 'Dock Right sidebar', checked: curDock === 'right', run: () => HX.chatDock && HX.chatDock.setMode('right') },
+          { label: 'Dock Bottom bar', checked: curDock === 'bottom', run: () => HX.chatDock ? HX.chatDock.setMode('bottom') : (HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock(true)) },
           { label: isFloat ? 'Dock window' : 'Float window', checked: isFloat, run: () => HX.toggleAssistantFloat && HX.toggleAssistantFloat() },
-          { label: isBot ? 'Move to sidebar' : 'Move to bottom bar', run: () => { if (isFloat && HX.toggleAssistantFloat) HX.toggleAssistantFloat(false); HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock(); } },
         ], 'Assistant menu');
       },
     }, 'Menu ▾');
@@ -285,7 +301,7 @@
       onclick: (e) => { e.stopPropagation(); HX.toggleDock && HX.toggleDock(); },
     }, '−');
     feelSlot = h('span.as-feel-slot#hxHumanFeelMount');                 // human_feel.js puts its pill here
-    headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, workingPill, feelSlot, talkCtaBtn, expandBtn, speakBtn, floatBtn, menuBtn, minBtn);
+    headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, workingPill, feelSlot, talkCtaBtn, expandBtn, speakBtn, dockBtn, floatBtn, menuBtn, minBtn);
     root.append(headEl);
     if (HX.humanFeel && HX.humanFeel.mountPill) HX.humanFeel.mountPill(feelSlot);
     body = h('div.as-body');
@@ -737,11 +753,20 @@
       if (HX.syncPanelToggles) HX.syncPanelToggles();
       if (HX.arrange) HX.arrange.dirty = true;
     };
-    HX.toggleAssistantFloat = (force, opts) => setFloating(typeof force === 'boolean' ? force : !(app && app.classList.contains('as-floating')), opts);
+    HX.toggleAssistantFloat = (force, opts) => {
+      if (HX.chatDock && HX.chatDock.toggleFloat) return HX.chatDock.toggleFloat(force, opts);
+      return setFloating(typeof force === 'boolean' ? force : !(app && app.classList.contains('as-floating')), opts);
+    };
 
-    /* Header pointer drag: drags when floating, OR auto-undocks into floating window when dragged > 7px from ANY dock */
+    /* Header pointer drag: drags when floating, OR auto-undocks into floating window when dragged > 7px from ANY dock.
+       Dragging near left, right or bottom edge lights up a drop zone and snaps in on release without timeline flicker. */
     headEl.ondblclick = (e) => {
-      if (e.target && e.target.closest && e.target.closest('#asTalkCta, #asExpandBtn, #asSpeakBtn, #asFloatBtn, #asMenuBtn, #asMinBtn')) return;
+      if (e.target && e.target.closest && e.target.closest('#asTalkCta, #asExpandBtn, #asSpeakBtn, #asDockBtn, #asFloatBtn, #asMenuBtn, #asMinBtn')) return;
+      if (HX.chatDock && HX.chatDock.toggleFloat) {
+        const next = HX.chatDock.toggleFloat();
+        HX.toast && HX.toast(next === 'float' ? 'Assistant floating' : ('Assistant docked ' + next), 1400);
+        return;
+      }
       if (app && app.classList.contains('as-floating')) {
         setFloating(false);
         HX.toast && HX.toast('Assistant docked', 1400);
@@ -750,7 +775,7 @@
     headEl.onpointerdown = (e) => {
       if (isResizingAs) return;
       if (e.button !== 0) return;
-      if (e.target && e.target.closest && e.target.closest('#asTalkCta, #asExpandBtn, #asSpeakBtn, #asFloatBtn, #asMenuBtn, #asMinBtn, .as-resize, .as-w-resize, .as-float-resize, input, select')) return;
+      if (e.target && e.target.closest && e.target.closest('#asTalkCta, #asExpandBtn, #asSpeakBtn, #asDockBtn, #asFloatBtn, #asMenuBtn, #asMinBtn, .as-resize, .as-w-resize, .as-side-resize, .as-float-resize, input, select')) return;
       if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
       const startX = e.clientX, startY = e.clientY;
       const wasFloating = !!(app && app.classList.contains('as-floating'));
@@ -770,20 +795,29 @@
           if (Math.hypot(dx, dy) <= 7) return;
           dragging = true;
           headEl.classList.add('dragging');
+          if (app) app.classList.add('as-dragging');
           if (!wasFloating) {
-            setFloating(true, { rect: { x: baseX, y: baseY, w: initW, h: initH }, skipSave: false });
+            if (HX.chatDock && HX.chatDock.setMode) {
+              HX.chatDock.setMode('float', { rect: { x: baseX, y: baseY, w: initW, h: initH }, skipSave: false, deferLayout: true });
+            } else {
+              setFloating(true, { rect: { x: baseX, y: baseY, w: initW, h: initH }, skipSave: false });
+            }
           }
         }
         applyFloatRect({ x: baseX + dx, y: baseY + dy, w: floatRect.w, h: floatRect.h });
+        if (HX.chatDock && HX.chatDock.onDragMove) HX.chatDock.onDragMove(ev.clientX, ev.clientY);
       };
-      const up = () => {
+      const up = (ev) => {
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
         window.removeEventListener('pointercancel', up);
         headEl.classList.remove('dragging');
+        if (app) app.classList.remove('as-dragging');
         if (dragging) {
           if (performance && performance.now) suppressTitleClickUntil = performance.now() + 180;
-          saveFloatRect();
+          const snapped = HX.chatDock && HX.chatDock.onDragEnd ? HX.chatDock.onDragEnd(ev.clientX, ev.clientY) : '';
+          if (!snapped) saveFloatRect();
+          if (HX.arrange) HX.arrange.dirty = true;
         }
       };
       window.addEventListener('pointermove', move);
@@ -909,7 +943,16 @@
       syncSoloCompactState();
       if (HX.arrange) HX.arrange.dirty = true;
     };
-    HX.toggleAssistantBottomDock = (force, skipSave) => setBottomDock(typeof force === 'boolean' ? force : !app.classList.contains('as-bottom-dock'), !!skipSave);
+    HX.toggleAssistantBottomDock = (force, skipSave) => {
+      const want = typeof force === 'boolean' ? force : !app.classList.contains('as-bottom-dock');
+      if (HX.chatDock && HX.chatDock.setMode) {
+        return HX.chatDock.setMode(want ? 'bottom' : 'left', { skipSave: !!skipSave });
+      }
+      return setBottomDock(want, !!skipSave);
+    };
+    const initDockMode = (HX.chatDock && HX.chatDock.attach)
+      ? HX.chatDock.attach({ app, root, col, headEl, floatBtn, setFloating, setBottomDock })
+      : null;
     let userForcedChatInClip = false;
     let userForcedChatInView = false;
     /* A short window (small screen, big zoom) has no room for the open Assistant under the view:
@@ -1021,9 +1064,13 @@
     const rafFit = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
     rafFit(() => {
       fitDefaultHeight();
-      const wantBot = HX.prefs ? HX.prefs.get('asBottomDock', true) : true;
-      if (wantBot !== false) setBottomDock(true, true);
-      if (HX.prefs && HX.prefs.get('asFloating', false) === true) setFloating(true, { skipSave: true });
+      if (HX.chatDock && HX.chatDock.setMode && initDockMode) {
+        HX.chatDock.setMode(initDockMode, { skipSave: true });
+      } else {
+        const wantBot = HX.prefs ? HX.prefs.get('asBottomDock', true) : true;
+        if (wantBot !== false) setBottomDock(true, true);
+        if (HX.prefs && HX.prefs.get('asFloating', false) === true) setFloating(true, { skipSave: true });
+      }
       reclampDocked();
       syncClipChatVisibility();
     });
@@ -1383,6 +1430,7 @@
   let nextTimer = 0;
   const nextSoon = () => { clearTimeout(nextTimer); nextTimer = setTimeout(refreshNextSteps, 120); };
   HX.assistantNextSteps = () => nextSteps().map((x) => ({ id: x.id, label: x.label, title: x.title }));
+  if (HX.chatSuggest && typeof HX.chatSuggest.setNextSteps === 'function') HX.chatSuggest.setNextSteps(nextSteps);
   function msgEl(m) {
     const el = h('div.msg.' + m.role, { html: m.html });
     if (m.typing) el.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
@@ -2573,9 +2621,103 @@
 
   /* ── the real Assistant: the app's (chat.py), with the engine's tools; every change is an Approve / Cancel card ── */
   const R = {
-    on: false, total: 0, items: [], pending: null, busy: false, label: '', why: '', ranDaw: false, ranTools: [],
-    lastTurn: null, autonomy: 'ask_all', autonomyModes: [], userDeltasCount: 0, queue: [],
+    on: false, total: 0, rev: 0, run: '', items: [], pending: null, busy: false, label: '', why: '', ranDaw: false, ranTools: [],
+    lastTurn: null, autonomy: 'ask_all', autonomyModes: [], userDeltasCount: 0, queue: [], queueHeld: false, jobs: [],
+    es: null, esBroken: false,
   };
+  let editQueueId = '', editResendOpen = false;
+  function closeRealStream() {
+    if (R.es) { try { R.es.close(); } catch (_) {} R.es = null; }
+  }
+  function openRealStream() {
+    if (R.es || R.esBroken || !HX.api || !HX.api.inApp || typeof EventSource !== 'function') return;
+    const tok = window.HX_TOKEN ? '&token=' + encodeURIComponent(window.HX_TOKEN) : '';
+    try {
+      const es = new EventSource('/api/chat/stream?since=' + (R.total || 0) + '&rev=' + (R.rev || 0) + tok);
+      R.es = es;
+      es.onmessage = (ev) => {
+        try {
+          const d = JSON.parse(ev.data);
+          applyRealDelta(d);
+          if (d && d.idle) { closeRealStream(); realPoll(false); }
+        } catch (_) {}
+      };
+      es.onerror = () => {
+        closeRealStream();
+        R.esBroken = true;
+        setTimeout(() => { R.esBroken = false; }, 5000);
+      };
+    } catch (_) { closeRealStream(); }
+  }
+  function mergeRealItems(st, full) {
+    const addedIds = [], changedIds = [];
+    if (full) { R.items = []; R.rev = 0; }
+    const byId = Object.create(null);
+    for (let i = 0; i < R.items.length; i++) if (R.items[i] && R.items[i].id) byId[R.items[i].id] = i;
+    const incoming = (Array.isArray(st.changed) ? st.changed : []).concat(Array.isArray(st.items) ? st.items : []);
+    for (let i = 0; i < incoming.length; i++) {
+      const it = incoming[i];
+      if (!it) continue;
+      if (it.id && byId[it.id] != null) {
+        if ((it.rev || 0) >= (R.items[byId[it.id]].rev || 0)) {
+          R.items[byId[it.id]] = it;
+          changedIds.push(it.id);
+        }
+      } else {
+        if (it.id) byId[it.id] = R.items.length;
+        R.items.push(it);
+        if (it.id) addedIds.push(it.id);
+      }
+    }
+    return { addedIds, changedIds };
+  }
+  function tryFastTokenPatch(addedIds, changedIds) {
+    if (!body || tab !== 'chat' || !R.on || addedIds.length || !changedIds.length) return false;
+    for (let i = 0; i < changedIds.length; i++) {
+      const cid = changedIds[i];
+      const it = R.items.find((x) => x && x.id === cid);
+      const el = body.querySelector && body.querySelector('[data-item-id="' + cid + '"]');
+      if (!it || !el) return false;
+      if (it.kind === 'assistant' && !it.replaced) {
+        const mdEl = el.querySelector('.hx-msg-md');
+        if (!mdEl) return false;
+        mdEl.innerHTML = md(it.text || '');
+        const dot = el.querySelector('.hx-msg-live-dot');
+        if (!it.live && dot) dot.remove();
+        if (it.stopped && !el.querySelector('.hx-msg-stopped')) el.append(h('span.hx-msg-stopped', null, 'Stopped'));
+      } else if (it.kind === 'thinking') {
+        const tb = el.querySelector('.hx-think-body'), tl = el.querySelector('.hx-think-lbl');
+        if (!tb || !tl) return false;
+        tb.textContent = it.text || (it.done ? 'No reasoning summary.' : 'Working…');
+        tl.textContent = !it.done ? 'Thinking…' : ('Thought for ' + Math.max(1, Math.round((Number(it.ms) || 0) / 1000)) + ' s');
+        if (it.done) { const sp = el.querySelector('.hx-spinner'); if (sp) sp.remove(); }
+      } else {
+        return false;
+      }
+    }
+    if (stick) body.scrollTop = body.scrollHeight;
+    return true;
+  }
+  function applyRealDelta(d) {
+    if (!d || typeof d !== 'object') return;
+    if ((d.run && R.run && d.run !== R.run) || (typeof d.total === 'number' && d.total < R.total)) {
+      R.total = 0; R.rev = 0;
+      realPoll(true);
+      return;
+    }
+    if (d.run) R.run = d.run;
+    const { addedIds, changedIds } = mergeRealItems(d, false);
+    if (typeof d.total === 'number') R.total = d.total;
+    if (typeof d.rev === 'number') R.rev = Math.max(R.rev, d.rev);
+    if (typeof d.busy === 'boolean') R.busy = d.busy || !!R.sending;
+    if ('pending' in d) R.pending = d.pending;
+    if (d.queue && Array.isArray(d.queue.items)) { R.queue = d.queue.items; R.queueHeld = !!d.queue.held; }
+    if (Array.isArray(d.jobs)) R.jobs = d.jobs;
+    if (HX.chat && typeof HX.chat.applyDelta === 'function') HX.chat.applyDelta(d, false);
+    if (addedIds.length || changedIds.length) {
+      if (!tryFastTokenPatch(addedIds, changedIds) && tab === 'chat') renderBody();
+    }
+  }
   let lastReportedHistEntry = null;
   if (typeof HX.on === 'function') {
     HX.on('history', () => {
@@ -2627,11 +2769,14 @@
     if (!HX.api.inApp) return;
     let st;
     const asked = full ? 0 : (R.total || 0);
-    try { st = await HX.api.get('/api/chat/state?since=' + asked); } catch (e) { return; }
+    const askedRev = full ? 0 : (R.rev || 0);
+    try { st = await HX.api.get('/api/chat/state?since=' + asked + '&rev=' + askedRev); } catch (e) { return; }
     if (!st || typeof st !== 'object') return;       // an empty or odd reply (the app restarting): try again next tick
     /* two polls can be on their way at once (the steady one, and the one right after a send or an answer). The one that
        asked from an older place would add the same messages a second time: it is dropped, the next tick reads on */
     if (!full && asked !== (R.total || 0)) return;
+    if (!full && st.run && R.run && st.run !== R.run) { R.total = 0; R.rev = 0; return realPoll(true); }
+    if (st.run) R.run = st.run;
     /* your message is still on its way to the app: a reply that left before it arrived says "not busy", which is not
        "finished" */
     const stBusy = !!st.busy || !!R.sending;
@@ -2660,14 +2805,14 @@
     }
     uiActionsBootstrapped = true;
     const items = Array.isArray(st.items) ? st.items : [];
-    if (!full && st.total < R.total) { R.total = 0; return realPoll(true); }   // a new conversation (another tab reset it)
-    if (full) R.items = [];
-    if (items.length) R.items.push(...items);
+    const changedItems = Array.isArray(st.changed) ? st.changed : [];
+    if (!full && st.total < R.total) { R.total = 0; R.rev = 0; return realPoll(true); }   // a new conversation (another tab reset it)
+    const { addedIds, changedIds } = mergeRealItems(st, full);
     if (!full && items.some((x) => x.kind === 'ask')) HX.emit('assistant', { what: 'card' });
     if (full) {
       lastSpokenRealId = R.items.length;
     } else if (window.HXVoice && window.HXVoice.isSpeakEnabled() && items.length) {
-      const fresh = items.filter((x) => x.kind === 'assistant' || x.kind === 'ask');
+      const fresh = items.filter((x) => (x.kind === 'assistant' && !x.live) || x.kind === 'ask');
       if (fresh.length) {
         const last = fresh[fresh.length - 1];
         const spoken = last.kind === 'ask'
@@ -2679,22 +2824,30 @@
     }
     /* a card that was drawn earlier keeps its place: how it ended (approved and done, failed, cancelled) comes from the app */
     if (st.asks) R.items.forEach((x) => { const a = x.id && st.asks[x.id]; if (a) Object.assign(x, a); });
-    /* a card answered, or the turn finished: read every item again (a card's state is updated in place) */
-    if (!full && ((R.busy && !stBusy) || ((R.pending && R.pending.id) || null) !== ((st.pending && st.pending.id) || null))) return realPoll(true);
+    const prevQueueSig = JSON.stringify(R.queue) + '|' + R.queueHeld;
+    const prevJobsSig = JSON.stringify(R.jobs);
+    if (st.queue && Array.isArray(st.queue.items)) { R.queue = st.queue.items; R.queueHeld = !!st.queue.held; }
+    if (Array.isArray(st.jobs)) R.jobs = st.jobs;
+    if (typeof st.rev === 'number') R.rev = Math.max(full ? 0 : R.rev, st.rev);
+    if (HX.chat && typeof HX.chat.applyDelta === 'function') HX.chat.applyDelta(st, full);
+    /* a card answered, or the turn finished: read every item again when server did not send rev deltas */
+    if (!full && typeof st.rev !== 'number' && ((R.busy && !stBusy) || ((R.pending && R.pending.id) || null) !== ((st.pending && st.pending.id) || null))) return realPoll(true);
     const prevLastTurn = JSON.stringify(R.lastTurn || null);
     const prevAutonomy = R.autonomy;
     const nextLastTurn = st.last_turn || null;
     const nextAutonomy = (st.settings && st.settings.autonomy) || 'ask_all';
     const nextAutonomyModes = (st.settings && Array.isArray(st.settings.autonomy_modes)) ? st.settings.autonomy_modes : R.autonomyModes;
-    const changed = full || items.length || on !== R.on || prevUnconf !== quickAi.unconfigured
+    const changed = full || items.length || changedItems.length || on !== R.on || prevUnconf !== quickAi.unconfigured
       || stBusy !== !!R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending)
-      || JSON.stringify(nextLastTurn) !== prevLastTurn || nextAutonomy !== prevAutonomy;
+      || JSON.stringify(nextLastTurn) !== prevLastTurn || nextAutonomy !== prevAutonomy
+      || (JSON.stringify(R.queue) + '|' + R.queueHeld) !== prevQueueSig || JSON.stringify(R.jobs) !== prevJobsSig;
     const finished = R.busy && !stBusy;
     const wasStopping = !!R.stopping;
     R.total = +st.total || 0; R.busy = stBusy; R.pending = st.pending; R.label = p ? p.label + ' · ' + p.model : '';
     R.lastTurn = nextLastTurn; R.autonomy = nextAutonomy; R.autonomyModes = nextAutonomyModes;
     R.userDeltasCount = +st.user_deltas_count || 0;
     if (!R.busy) R.stopping = false;
+    if (R.busy || R.jobs.length) openRealStream(); else closeRealStream();
     if (awaitingReplyPopup && items.some((x) => x.kind === 'assistant' || x.kind === 'ask')) {
       awaitingReplyPopup = false;
       if (HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
@@ -2708,7 +2861,7 @@
       const ts = R.ranTools; R.ranDaw = false; R.ranTools = [];
       refreshFromEngine(ts.some((t) => !/^(track_set_|plugin_set_|region_)/.test(t || '')) ? 'all' : ts.some((t) => /^region_/.test(t || '')) ? 'regions' : '');
     }
-    if (finished && !R.pending && R.queue.length) {
+    if (finished && !R.pending && R.queue.length && !st.queue) {
       let lastUserIdx = -1;
       for (let qi = R.items.length - 1; qi >= 0; qi--) {
         if (R.items[qi] && R.items[qi].kind === 'user') { lastUserIdx = qi; break; }
@@ -2728,7 +2881,10 @@
         }
       }
     }
-    if (changed && tab === 'chat') renderBody();
+    if (changed && tab === 'chat') {
+      if (!full && !tryFastTokenPatch(addedIds, changedIds)) renderBody();
+      else if (full) renderBody();
+    }
   }
   /* fast only while the Assistant works or waits for you; slow when idle (another tab may still write to it) */
   /* poll fast only while a reply or card is in flight; slower while the window is hidden (less CPU on older Macs) */
@@ -2813,36 +2969,177 @@
       list,
       HX.tasteRating ? HX.tasteRating({ what: 'fix', id: lt.turn_id, about: lt.changes.map((c) => c.title || c.tool).join('; ').slice(0, 150) }) : null);
   }
+  function copyPlain(txt) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(String(txt || '')).catch(() => {});
+    }
+  }
+  function realToolRow(it) {
+    const state = it.state || 'ok';
+    const msStr = (it.ms != null && state !== 'run') ? (HX.chat && HX.chat.fmtMs ? HX.chat.fmtMs(it.ms) : (it.ms + ' ms')) : '';
+    const ico = state === 'run'
+      ? h('span.hx-tool-ico', { 'aria-label': 'Running' }, h('span.hx-spinner', { 'aria-hidden': 'true' }))
+      : h('span.hx-tool-ico', { 'aria-hidden': 'true' }, state === 'ok' ? '✓' : state === 'fail' ? '✗' : '■');
+    const det = String(it.detail || '').trim();
+    const detEl = det ? h('div.hx-tool-det', { hidden: true }, det) : null;
+    const detBtn = det ? h('button.hx-tool-det-btn', {
+      type: 'button', 'aria-expanded': 'false',
+      onclick: () => { detEl.hidden = !detEl.hidden; detBtn.textContent = detEl.hidden ? 'Details ▸' : 'Details ▾'; detBtn.setAttribute('aria-expanded', String(!detEl.hidden)); },
+    }, 'Details ▸') : null;
+    return h('div.hx-tool.st-' + state, { 'data-item-id': it.id || '' },
+      h('div.hx-tool-row', null, ico, h('span.hx-tool-lbl', null, it.label || it.text || it.name || 'Tool'), msStr ? h('span.hx-tool-ms', null, msStr) : null, detBtn),
+      detEl);
+  }
+  function realQueueOp(op, id, text) {
+    return HX.api.post('/api/chat/queue', { op, id, text, view: S.ui && S.ui.view })
+      .then((res) => { if (op === 'send_now' || op === 'resend') { R.esBroken = false; openRealStream(); } realPoll(false); return res; })
+      .catch((e) => { HX.toast && HX.toast((e && e.message) || 'Queue action failed', 3000); });
+  }
   function renderReal() {
-    const promptChips = ['Run Mix Check', 'Summarize this mix', 'Check the vocal levels', 'Align MIDI to audio', 'Scan the mix'];
     if (shouldShowQuickAiCard()) body.append(buildQuickAiCard());
     if (quickAi.connectedMsg) body.append(buildQuickAiSuccessBanner());
     body.append(buildAutonomyBar());
     if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · <span class="as-promise">AI molds around your human feel — your takes are never overwritten.</span> Ask anything about HypnoDAW or tell me what to open or mix:', chips: starterChips(), intro: true, real: true }));
-    R.items.forEach((it) => {
-      if (it.kind === 'user') body.append(h('div.msg.me', null, it.text));
-      else if (it.kind === 'assistant') body.append(h('div.msg.ai', { html: md(it.text) }));
-      else if (it.kind === 'tool') body.append(h('div.tool-line', null, '↳ ' + it.text));
-      else if (it.kind === 'ask') body.append(realCard(it));
-      else body.append(h('div.msg.sys', null, it.text, it.notes_to ? h('button.btn.sm.taste-go', { type: 'button', onclick: () => setTab('memory') }, 'Memory & Tastes') : null));
-    });
+
+    const rows = (HX.chat && typeof HX.chat.buildDisplayRows === 'function')
+      ? HX.chat.buildDisplayRows(R.items)
+      : R.items.filter((x) => x && !x.gone).map((it, idx) => ({ rowId: it.id || ('r' + idx), kind: it.kind, item: it }));
+    const showTh = !!(HX.chat && HX.chat.getShowThinking && HX.chat.getShowThinking());
+    let lastUid = '';
+    for (let i = R.items.length - 1; i >= 0; i--) {
+      if (R.items[i] && R.items[i].kind === 'user' && !R.items[i].replaced && !R.items[i].gone) { lastUid = R.items[i].id || ''; break; }
+    }
+    const maxVisible = rows.length > 120 ? 100 : rows.length;
+    const startIdx = Math.max(0, rows.length - maxVisible);
+    if (startIdx > 0) {
+      body.append(h('div.msg.sys', null, 'Showing latest ' + maxVisible + ' of ' + rows.length + ' items'));
+    }
+    for (let i = startIdx; i < rows.length; i++) {
+      const row = rows[i];
+      if (row.kind === 'tool-group') {
+        const totalMs = row.items.reduce((a, x) => a + (Number(x.ms) || 0), 0);
+        const det = h('details.hx-tool-group', null,
+          h('summary', null, h('span.hx-tool-ico', { 'aria-hidden': 'true' }, '✓'), h('span.hx-tool-lbl', null, 'Read ' + row.items.length + ' things'), totalMs > 0 ? h('span.hx-tool-ms', null, HX.chat.fmtMs(totalMs)) : null));
+        const list = h('div.hx-tool-group-list');
+        row.items.forEach((t) => list.append(realToolRow(t)));
+        det.append(list);
+        body.append(det);
+        continue;
+      }
+      const it = row.item;
+      if (it.kind === 'user') {
+        const uEl = h('div.msg.me' + (it.replaced ? '.replaced' : ''), { 'data-item-id': it.id || '' }, it.text);
+        if (it.id && it.id === lastUid && !R.busy && !it.replaced) {
+          uEl.append(h('div.hx-msg-actions', null,
+            h('button.hx-mini-btn', {
+              type: 'button', 'aria-label': 'Edit and resend your last message',
+              onclick: () => {
+                if (editResendOpen) return;
+                editResendOpen = true;
+                const ta = h('textarea', { 'aria-label': 'Edit your message' }, it.text || '');
+                ta.value = it.text || '';
+                const box = h('div.hx-resend-box', null, ta,
+                  h('div.hx-msg-actions', null,
+                    h('button.btn.sm.hx-card-btn.pri', { type: 'button', onclick: () => { const v = (ta.value || '').trim(); if (!v) return; editResendOpen = false; realQueueOp('resend', '', v); } }, 'Resend'),
+                    h('button.btn.sm.hx-card-btn.quiet', { type: 'button', onclick: () => { editResendOpen = false; box.remove(); } }, 'Cancel')));
+                uEl.append(box);
+                ta.focus();
+              },
+            }, 'Edit & resend')));
+        }
+        body.append(uEl);
+      } else if (it.kind === 'assistant') {
+        const aiEl = h('div.msg.ai' + (it.replaced ? '.replaced' : ''), { 'data-item-id': it.id || '' },
+          h('div.hx-msg-md', { html: md(it.text || '') }));
+        if (it.live) aiEl.append(h('span.hx-msg-live-dot', { 'aria-label': 'Writing' }));
+        if (it.stopped) aiEl.append(h('span.hx-msg-stopped', null, 'Stopped'));
+        if (!it.live && (it.text || '').trim()) {
+          const cp = h('button.hx-mini-btn', { type: 'button', 'aria-label': 'Copy reply', onclick: () => { copyPlain(it.text); cp.textContent = 'Copied'; setTimeout(() => { cp.textContent = 'Copy'; }, 1400); } }, 'Copy');
+          aiEl.append(h('div.hx-msg-actions', null, cp));
+        }
+        body.append(aiEl);
+      } else if (it.kind === 'thinking') {
+        const bodyTh = h('div.hx-think-body', { hidden: !showTh }, it.text || (it.done ? 'No reasoning summary.' : 'Working…'));
+        const caret = h('span.hx-think-caret', { 'aria-hidden': 'true' }, showTh ? '▾' : '▸');
+        const lbl = !it.done ? 'Thinking…' : ('Thought for ' + Math.max(1, Math.round((Number(it.ms) || 0) / 1000)) + ' s');
+        const headBtn = h('button.hx-think-head', {
+          type: 'button', 'aria-expanded': String(showTh),
+          onclick: () => {
+            const nxt = bodyTh.hidden;
+            bodyTh.hidden = !nxt;
+            caret.textContent = nxt ? '▾' : '▸';
+            headBtn.setAttribute('aria-expanded', String(nxt));
+            if (HX.chat && HX.chat.setShowThinking) HX.chat.setShowThinking(nxt);
+          },
+        }, caret, !it.done ? h('span.hx-spinner', { 'aria-hidden': 'true' }) : null, h('span.hx-think-lbl', null, lbl));
+        body.append(h('div.hx-think', { 'data-item-id': it.id || '' }, headBtn, bodyTh));
+      } else if (it.kind === 'tool') {
+        body.append(realToolRow(it));
+      } else if (it.kind === 'card' && HX.chatCards) {
+        body.append(HX.chatCards.render(it, {
+          act: (action, value) => HX.api.post('/api/chat/card', { id: it.id, action, value, rev: it.rev }).then(() => realPoll(false)),
+        }));
+      } else if (it.kind === 'ask') {
+        body.append(realCard(it));
+      } else if (it.kind === 'error') {
+        body.append(h('div.hx-msg.hx-msg-err', { role: 'alert' }, it.text));
+      } else {
+        body.append(h('div.msg.sys', null, it.text, it.notes_to ? h('button.btn.sm.taste-go', { type: 'button', onclick: () => setTab('memory') }, 'Memory & Tastes') : null));
+      }
+    }
     const ledger = buildTurnLedger();
     if (ledger) body.append(ledger);
+    if (Array.isArray(R.jobs) && R.jobs.length) {
+      const jr = h('div.hx-job-chips', { role: 'status', 'aria-label': 'Running background tasks' });
+      R.jobs.forEach((j) => {
+        const pct = j.pct == null ? '' : (' ' + Math.round(j.pct) + '%');
+        jr.append(h('div.hx-job-chip', null,
+          j.state === 'run' ? h('span.hx-spinner', { 'aria-hidden': 'true' }) : null,
+          h('span', null, j.label + pct + (j.state === 'paused' ? ' (paused)' : '')),
+          j.pausable ? h('button.hx-mini-btn', { type: 'button', onclick: () => HX.api.post('/api/chat/job', { id: j.id, action: j.state === 'paused' ? 'resume' : 'pause' }).then(() => realPoll(false)) }, j.state === 'paused' ? 'Go on' : 'Pause') : null,
+          h('button.hx-mini-btn', { type: 'button', onclick: () => HX.api.post('/api/chat/job', { id: j.id, action: 'cancel' }).then(() => realPoll(false)) }, 'Cancel')));
+      });
+      body.append(jr);
+    }
     if (R.queue.length) {
+      if (R.queueHeld) {
+        body.append(h('div.hx-queue-held', null,
+          h('span', null, 'Queued messages held after stop.'),
+          h('button.hx-mini-btn', { type: 'button', onclick: () => realQueueOp('clear') }, 'Clear queue')));
+      }
       R.queue.forEach((qm, idx) => {
-        body.append(h('div.msg.me.as-queued', {
-          style: { opacity: '0.82', borderStyle: 'dashed', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' },
-        },
-          h('span', null, h('small', { style: { display: 'inline-block', marginRight: '6px', padding: '1px 5px', borderRadius: '4px', background: 'var(--ai)', color: '#fff', fontSize: '10px', fontWeight: '600' } }, 'Queued'), qm.text),
-          h('button.btn.sm.ghost', {
-            type: 'button',
-            'aria-label': 'Remove queued message',
-            onclick: () => { R.queue.splice(idx, 1); renderBody(); },
+        if (qm.id && editQueueId === qm.id) {
+          const inp = h('input.hx-choice-other-in', { type: 'text', value: qm.text, 'aria-label': 'Edit queued message' });
+          inp.value = qm.text;
+          const save = h('button.hx-mini-btn', { type: 'button', onclick: () => { const v = (inp.value || '').trim(); editQueueId = ''; if (v) realQueueOp('edit', qm.id, v); else renderBody(); } }, 'Save');
+          inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } else if (e.key === 'Escape') { editQueueId = ''; renderBody(); } });
+          body.append(h('div.hx-queue-item', null, h('span.hx-queue-tag', null, 'Edit'), inp, save));
+          return;
+        }
+        body.append(h('div.hx-queue-item.as-queued', null,
+          h('span.hx-queue-tag', null, 'Queued'),
+          h('span.hx-queue-text', { title: qm.text }, qm.text),
+          qm.id ? h('button.hx-mini-btn', { type: 'button', title: 'Stop current reply and send this now', onclick: () => realQueueOp('send_now', qm.id) }, 'Send now') : null,
+          qm.id ? h('button.hx-mini-btn', { type: 'button', onclick: () => { editQueueId = qm.id; renderBody(); } }, 'Edit') : null,
+          h('button.hx-mini-btn', {
+            type: 'button', 'aria-label': 'Remove queued message',
+            onclick: () => {
+              if (qm.id) realQueueOp('remove', qm.id).then((r) => { if (input && !input.value) input.value = (r && r.text) || qm.text || ''; });
+              else { R.queue.splice(idx, 1); renderBody(); }
+            },
           }, '×')));
       });
     }
     if (R.items.length && !R.busy && !R.pending) {
-      body.append(h('div.chips.as-quick-prompts', { style: { marginTop: '6px' } }, promptChips.map((c) => h('button.chip-btn', { onclick: () => HX.assistantAsk(c) }, c))));
+      const viewNow = (S.ui && S.ui.view) || 'arrange';
+      const sug = HX.chatSuggest ? HX.chatSuggest.get(viewNow) : [];
+      if (sug.length) {
+        body.append(h('div.chips.as-quick-prompts', { role: 'group', 'aria-label': 'Suggestions for ' + viewNow, style: { marginTop: '6px' } },
+          sug.map((c) => h('button.chip-btn', {
+            type: 'button', title: c.why || c.label, 'data-suggest-id': c.id,
+            onclick: () => { if (typeof c.run === 'function') c.run(HX.chatSuggest.buildContext({ view: viewNow })); else HX.assistantAsk(c.run); },
+          }, c.label))));
+      }
       placeNextSteps(body);
     }
     if (R.busy && !R.pending) {
@@ -2963,18 +3260,19 @@
       if (HX.$('#app').classList.contains('dock-min')) HX.toggleDock();
       setTab('chat');
       if (R.busy) {
-        R.queue.push({ text: text.trim(), view: S.ui && S.ui.view });
         toLatest = true;
-        renderBody();
-        HX.toast('Queued — will send after this step (↑ or Esc recalls it)', 2400);
+        HX.api.post('/api/chat/queue', { op: 'add', text: text.trim(), view: S.ui && S.ui.view })
+          .then((res) => { if (res && res.queue && Array.isArray(res.queue.items)) R.queue = res.queue.items; renderBody(); realPoll(false); })
+          .catch(() => { R.queue.push({ text: text.trim(), view: S.ui && S.ui.view }); renderBody(); });
+        HX.toast('Queued — will send after this step (edit, Send now, or ↑ to recall)', 2400);
         return true;
       }
       awaitingReplyPopup = true;
-      R.busy = true; R.sending = true; R.stopping = false;
+      R.busy = true; R.sending = true; R.stopping = false; R.esBroken = false;
       if (workingPill && HX.$('#app') && HX.$('#app').classList.contains('as-solo-compact')) workingPill.hidden = false;
       toLatest = true;                                       // your own message is always in view
       renderBody();
-      HX.api.post('/api/chat/send', { text, view: S.ui && S.ui.view }).then(() => { R.sending = false; return realPoll(false); }).catch((e) => {
+      HX.api.post('/api/chat/send', { text, view: S.ui && S.ui.view }).then(() => { R.sending = false; openRealStream(); return realPoll(false); }).catch((e) => {
         R.sending = false; awaitingReplyPopup = false; R.busy = false; if (workingPill) workingPill.hidden = true;
         if (typed && input && !input.value) input.value = text;   /* not sent: the words are back in the box, not lost */
         HX.toast((e && e.message ? e.message : 'The message could not be sent') + (typed ? ' · your message is back in the box' : ''), 3600); renderBody();
@@ -3088,6 +3386,31 @@
   }
   function renderPal() {
     const q = input.value.trim();
+    if (q.startsWith('/') && HX.chatSlash) {
+      const sCtx = {
+        view: (S.ui && S.ui.view) || 'arrange',
+        busy: !!R.busy,
+        queueCount: R.queue.length,
+        stop: stopReply,
+        newChat: startNewChat,
+        undoTurn: undoLastTurn,
+        clearQueue: () => realQueueOp('clear'),
+        toggleThinking: () => { if (HX.chat && HX.chat.toggleThinking) HX.chat.toggleThinking(); if (tab === 'chat') renderBody(); },
+      };
+      const sc = HX.chatSlash.match(q, sCtx);
+      palItems = sc.map((cmd) => ({ type: 'cmd', c: { k: '/' + cmd.name, n: cmd.desc, kb: cmd.key || '', run: () => cmd.run(q.split(/\s+/).slice(1).join(' '), sCtx) } }));
+      palIdx = HX.clamp(palIdx, 0, Math.max(0, palItems.length - 1));
+      pal.innerHTML = '';
+      if (palItems.length) pal.append(h('div.pal-sec.label', null, 'Slash commands'));
+      palItems.forEach((it, i) => {
+        const row = h('div.pal-item' + (i === palIdx ? '.on' : ''), null, h('span.k', null, it.c.k), h('span', null, it.c.n), h('span.kb', null, it.c.kb));
+        row.addEventListener('mousedown', (e) => { e.preventDefault(); palIdx = i; run(); });
+        row.addEventListener('mousemove', () => { if (palIdx !== i) { palIdx = i; HX.$$('.pal-item', pal).forEach((r, k) => r.classList.toggle('on', k === i)); } });
+        pal.append(row);
+      });
+      pal.hidden = !palOpen || !palItems.length;
+      return;
+    }
     const cmds = q ? commands().filter((c) => match(c.n, q)).slice(0, 8) : commands().slice(0, 7);
     palItems = cmds.map((c) => ({ type: 'cmd', c }));
     if (q) palItems.push({ type: 'ask', text: q });
@@ -3212,7 +3535,22 @@
     if (changed && tab === 'chat') renderBody();
   });
   HX.on('history', () => { if (tab === 'chat') renderBody(); });
-  HX.on('select', nextSoon);
+  function refreshViewSuggestions() {
+    if (!body || !HX.chatSuggest || tab !== 'chat' || !R.on || R.busy || R.pending) return;
+    const row = body.querySelector && body.querySelector('.as-quick-prompts');
+    if (!row) return;
+    const viewNow = (S.ui && S.ui.view) || 'arrange';
+    const sug = HX.chatSuggest.get(viewNow);
+    row.setAttribute('aria-label', 'Suggestions for ' + viewNow);
+    row.innerHTML = '';
+    sug.forEach((c) => row.append(h('button.chip-btn', {
+      type: 'button', title: c.why || c.label, 'data-suggest-id': c.id,
+      onclick: () => { if (typeof c.run === 'function') c.run(HX.chatSuggest.buildContext({ view: viewNow })); else HX.assistantAsk(c.run); },
+    }, c.label)));
+  }
+  HX.on('select', () => { nextSoon(); refreshViewSuggestions(); });
+  HX.on('view', () => { refreshViewSuggestions(); });
+  HX.on('chat-tools-changed', () => { refreshViewSuggestions(); });
   HX.on('session-light', nextSoon);
   ['view', 'layoutMode', 'bottom'].forEach((ev) => HX.on(ev, () => setTimeout(fitHead, 0)));
   HX.on('log', () => { if (tab === 'log') { clearTimeout(renderBody._t); renderBody._t = setTimeout(renderBody, 60); } });

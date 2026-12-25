@@ -53,6 +53,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   waits for your OK, and never counts as your word. New commands: `hypnomix memory` and `hypnomix mcp`.
 - **The AI agent folder comes with the app:** instructions, skills and the MCP file for your AI program are in
   `AI agent` inside your songs folder after the first start, and are brought up to date with the app. A file you changed is kept.
+- **One streaming Assistant chat across every view:** replies and reasoning summaries stream live over Server-Sent Events
+  (Anthropic, OpenAI-compatible services, and installed CLIs) with chunk-boundary secret scrubbing and automatic poll
+  fallback. Includes folded **Show thinking** preference, plain-English tool rows that fold consecutive quick reads,
+  rich in-chat cards (`choices`, `ab`, `fixlist`, `job`, `file`, `slices`) that keep the approval gate intact, persistent
+  background job chips with pause/cancel, server-backed message queuing with **Edit** and **Send now**, **Edit & resend**
+  and **Copy** on messages, extensible `/` slash commands, per-view selection-aware suggestion chips, virtualized
+  rendering for 1,000+ message threads, and unified drag-to-float / snap-to-edge docking (left sidebar, right sidebar,
+  bottom bar, or floating window, plus menu and keyboard controls remembered per view across restarts).
 
 ### Fixed
 - **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took
