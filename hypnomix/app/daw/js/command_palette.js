@@ -297,7 +297,7 @@
     [
       ['timeTravel', 'Studio', 'Time Travel: Versions & Milestones', 'Go back to any saved moment, hear it first, or branch a new version', 'time travel versions history milestone snapshot restore branch backup'],
       ['ampStudio', 'Studio', 'Amp & Tone Studio', 'Amps, cabs and pedals for guitar and bass, plus tone match to a recording you love', 'amp tone studio guitar bass cab pedal tone match rig modeler'],
-      ['collab', 'Session', 'Share & Mobile Collab', 'Send a bandmate a link to listen, comment and record a part from their phone', 'share link mobile collab bandmate overdub phone invite comments'],
+      ['collab', 'Session', 'Share & Mobile Collab', 'Let bandmates hear the song on their phone, mute parts to practise and leave notes', 'share link mobile collab bandmate overdub phone invite comments'],
       ['voiceConvert', 'AI', 'Voice Convert', 'Hear your vocal in another voice on a new track, with your vibrato and breaths kept', 'voice convert change singer timbre vocal seed rvc'],
       ['deepStems', 'AI', 'Deep Stem Separation', 'Split drums into kit pieces, lead from backing vocals, or a dry vocal from its room', 'deep stem separation explode drums kick snare lead backing vocals reverb split unmix'],
       ['humanFeel', 'AI', 'Human Feel Profile', 'Choose how much of your timing and dynamics the AI keeps, and see what it has learned', 'human feel profile groove timing preferences learned bandmate support level'],

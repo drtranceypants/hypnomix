@@ -177,14 +177,14 @@ def test_share_links_say_honestly_what_each_connection_can_do(mgr: Any) -> None:
 
 
 def test_recording_works_unless_wi_fi_is_asked_for(mgr: Any) -> None:
-    """Remote (HTTPS) is what you get without choosing, and only a Wi-Fi link opens anything on the network."""
+    """A request without a mode is remote (HTTPS), and only a Wi-Fi link opens anything on the network. The panel starts with Wi-Fi."""
     for body in ({}, {"mode": ""}, {"mode": "remote"}, {"mode": "something else"}):
         assert _share(mgr, **body)["mode"] == "remote"
     assert mgr.lan_guest_port() == 0
     js = (DAW_JS / "collab_panel.js").read_text(encoding="utf-8")
-    assert re.search(r"^    mode: 'remote',", js, re.M)
+    assert re.search(r"^    mode: 'lan',", js, re.M)
     shell = js[js.index("const SHELL"):]
-    assert shell.index('data-collab-mode="remote"') < shell.index('data-collab-mode="lan"')
+    assert shell.index('data-collab-mode="lan"') < shell.index('data-collab-mode="remote"')
 
 
 def test_passcode_bypass_is_closed(mgr: Any) -> None:

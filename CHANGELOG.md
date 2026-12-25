@@ -26,10 +26,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   breaths leading. It always makes a new file, and needs a free voice engine that you install yourself.
 - **Next-step suggestions in the Assistant:** up to three buttons picked from what is in your song, such as "Add bass to
   my groove" or "Save Time Travel milestone". Each opens a tool; none changes a take by itself.
-- **Share & Mobile Collab:** send a link or QR code, and bandmates open the song in the browser on an iPhone or Android
-  phone, with no app store and no account. They can mute parts to practise, pin notes to a moment, and record a take that
-  lands on its own new track. Recording on the phone needs a Remote Bandmates link; Studio Wi-Fi links are for listening
-  and notes.
+- **Share & Mobile Collab:** make a link and QR code, and bandmates on the same Wi-Fi hear the song in the browser on an
+  iPhone or Android phone, while HypnoDAW is open. HypnoDAW prepares one part per track, so they can mute parts to
+  practise, and they can pin notes to a moment. No app store, no account. Recording on the phone needs a Remote Bandmates
+  link instead: that one goes through a collab site that somebody runs, and you need its address and host key. Recorded
+  takes land on their own new tracks. The effects on your Master are not in the parts.
 - **Disk care finds identical audio in your projects** and lets the copies share the same disk space, where your disk can.
 - **Studio Link (off by default):** let the HypnoMix app on your phone or tablet play, stop and mix the session that is
   open on this computer. Turn it on in Preferences → Studio Link (or for one run with `hypnomix app --studio-link`), show a
