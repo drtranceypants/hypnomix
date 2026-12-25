@@ -87,6 +87,19 @@ def _bind_without_dns():
     http.server.HTTPServer.server_bind = server_bind
 
 
+def clean_up(td, tries=10):
+    """Delete a TemporaryDirectory that a program was using. Windows lets go of a dead program's folder a moment late (WinError
+    32 and 5), and Python 3.9 then calls itself again and again until it gives up with a RecursionError."""
+    import shutil
+    import time
+    for _ in range(tries):
+        try:
+            return td.cleanup()
+        except (OSError, RecursionError):
+            time.sleep(0.5)
+    shutil.rmtree(td.name, ignore_errors=True)
+
+
 TEST_ENGINE = "HYPNOMIX_TEST_ENGINE"      # opt in to the tests that run a real Studio engine: the path of a hypnomix-engine program
 
 

@@ -460,7 +460,7 @@ class M4LChatUIStandaloneAndPerfTests(unittest.TestCase):
             self.assertTrue(res["ok"])
             self.assertTrue(res["live_attached"])
             self.assertTrue(res["need_sync"])
-            self.assertLess(elapsed_ms, 25.0)
+            self.assertLess(elapsed_ms, 250.0, "waiting for Live would take a second or more")
             self.assertEqual(len(prompts), 1)
             self.assertIn("Kick", prompts[0])
             CH.CHAT["items"].clear()

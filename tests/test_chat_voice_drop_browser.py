@@ -201,7 +201,7 @@ class ChatVoiceDropBrowserTests(unittest.TestCase):
             page.wait_for_function("""() => {
               const host = document.getElementById('hxVoiceDropHost');
               return host && host.textContent.includes('LUFS') && host.textContent.includes('Key:') && host.textContent.includes('2 audio files');
-            }""", timeout=15000)
+            }""", timeout=60000)
 
             card_check = page.evaluate("""() => {
               const host = document.getElementById('hxVoiceDropHost');

@@ -190,16 +190,18 @@ class FolderTests(Base):
 
     def test_a_folder_that_has_a_commands_name_can_be_reviewed(self):
         was = os.getcwd()
-        self.addCleanup(os.chdir, was)
         os.chdir(self.root)
-        for name in ("quick", "start", "ab"):
-            Path(name).mkdir()
-            self.assertFalse(WREV._names_a_folder([name]), "an ordinary folder is no scan")
-            Path(name, "findings.json").write_text("{}", encoding="utf-8")
-            self.assertTrue(WREV._names_a_folder([name]))
-            self.assertTrue(WREV._names_a_folder([name, "--serve"]))
-            self.assertFalse(WREV._names_a_folder([name, "--json"]))
-            self.assertFalse(WREV._names_a_folder([name, str(self.root)]))
+        try:                        # not addCleanup: that comes after tearDown, and Windows deletes no folder somebody is in
+            for name in ("quick", "start", "ab"):
+                Path(name).mkdir()
+                self.assertFalse(WREV._names_a_folder([name]), "an ordinary folder is no scan")
+                Path(name, "findings.json").write_text("{}", encoding="utf-8")
+                self.assertTrue(WREV._names_a_folder([name]))
+                self.assertTrue(WREV._names_a_folder([name, "--serve"]))
+                self.assertFalse(WREV._names_a_folder([name, "--json"]))
+                self.assertFalse(WREV._names_a_folder([name, str(self.root)]))
+        finally:
+            os.chdir(was)
 
     def test_decisions_made_in_advanced_show_at_once(self):
         sd = _make_scan_dir(self.work_dir, findings=NINE)

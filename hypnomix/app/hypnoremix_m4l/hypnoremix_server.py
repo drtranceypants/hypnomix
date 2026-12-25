@@ -23,6 +23,7 @@ import math
 import os
 import re
 import shutil
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -1871,6 +1872,13 @@ class HypnoRemixHandler(BaseHTTPRequestHandler):
             self._send_json(500, {"ok": False, "error": str(exc)})
 
 
+class _Server(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        # HTTPServer's own asks for this computer's name, which can take half a minute with a slow resolver. Nothing here uses it.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def serve(host: str = "127.0.0.1", port: int = 56780, allow_remote: bool = False) -> None:
     if not allow_remote and not _is_loopback_bind_host(host):
         raise ValueError(
@@ -1879,7 +1887,7 @@ def serve(host: str = "127.0.0.1", port: int = 56780, allow_remote: bool = False
     token = os.environ.get("HYPNOREMIX_TOKEN", "")
     if allow_remote and not token:
         raise ValueError("--allow-remote needs a shared secret: set the HYPNOREMIX_TOKEN environment variable first")
-    httpd = ThreadingHTTPServer((host, port), HypnoRemixHandler)
+    httpd = _Server((host, port), HypnoRemixHandler)
     httpd.allow_remote = bool(allow_remote)  # type: ignore[attr-defined]
     httpd.token = token if allow_remote else None  # type: ignore[attr-defined]
     print(f"HypnoRemix M4L daemon v{VERSION} listening on http://{host}:{port}", flush=True)
