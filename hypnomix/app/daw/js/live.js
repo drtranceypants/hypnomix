@@ -57,6 +57,7 @@
   /* ── 1. the poll: meters + transport ── */
   const DOWN_STATES = new Set(['starting', 'stopped', 'failed', 'crashed', 'exited']);
   const LOST_FAILS = 3;
+  const REOPEN_MAX_MS = 180000;
   /* a poll that timed out while a change or a slow tool is still out, or just after the engine answered something
      else: the engine is busy (one control thread), not gone */
   const engineBusy = () => (HX.mcp.busy > 0) || (HX.mcp.lastReplyAt > 0 && performance.now() - HX.mcp.lastReplyAt < 1500);
@@ -80,8 +81,21 @@
   function isEngineStarting() {
     return !!(HX.mcp._starting || (HX.engineState && HX.engineState.state === 'starting'));
   }
+  /* the page is reopening the engine on purpose (Time Travel, a snapshot, Review). Bounded: a caller that never clears
+     the flag must not stop the meters for good. */
+  let reopenSince = 0;
+  function isReopening() {
+    if (!HX.reopening) { reopenSince = 0; return false; }
+    if (!reopenSince) reopenSince = performance.now();
+    return performance.now() - reopenSince < REOPEN_MAX_MS;
+  }
   function isPollPaused() {
-    return isOffline() || !!(HX.mcp._starting || (HX.engineState && DOWN_STATES.has(HX.engineState.state)));
+    const reopening = isReopening();
+    return isOffline() || !!(reopening || HX.mcp._starting || (HX.engineState && DOWN_STATES.has(HX.engineState.state)));
+  }
+  /* how long a paused poll rests: a reopen ends at a moment nobody announces, so it is looked at twice a second (no request goes out) */
+  function pauseDelay() {
+    return isReopening() ? 500 : Math.min(15000, 1000 * Math.pow(2, Math.min(pauseTries++, 4)));
   }
   function emitLive() {
     if (isEngineStarting()) {
@@ -142,9 +156,8 @@
   async function tick(g) {
     if (g !== gen || !HX.mcp.connected) return;
     if (isPollPaused()) {
-      const delay = Math.min(15000, 1000 * Math.pow(2, Math.min(pauseTries++, 4)));
       clearTimeout(timer);
-      timer = setTimeout(() => tick(g), delay);
+      timer = setTimeout(() => tick(g), pauseDelay());
       return;
     }
     pauseTries = 0;
@@ -204,7 +217,7 @@
     const routeCount = (S.session && Array.isArray(S.session.tracks)) ? S.session.tracks.length : 0;
     const playCadence = routeCount >= 48 ? 100 : routeCount >= 24 ? 66 : PLAY_MS;
     const stopCadence = routeCount >= 24 ? 500 : STOP_MS;
-    let every = isPollPaused() ? Math.min(15000, 1000 * Math.pow(2, Math.min(pauseTries++, 4))) : document.hidden ? HIDDEN_MS : (fails || late) ? 1000 : T.playing ? playCadence : stopCadence;   // a hidden tab asks rarely; large sessions pace HTTP polls to prevent audio/WebKit CPU spikes
+    let every = isPollPaused() ? pauseDelay() : document.hidden ? HIDDEN_MS : (fails || late) ? 1000 : T.playing ? playCadence : stopCadence;   // a hidden tab asks rarely; large sessions pace HTTP polls to prevent audio/WebKit CPU spikes
     if (streamOpen()) every = Math.max(every, 500);
     clearTimeout(timer);
     /* the engine answers on one thread: when an answer takes longer than the poll's period, the next poll used to
@@ -1387,6 +1400,14 @@
     if (!ST.ws) L.openStream();
     L.kick();
   }
+  /* the engine is about to be restarted on purpose: the meter stream is closed from this side first (HX.reopening keeps
+     it closed), and L.resume starts everything again at once when HX.reopening is cleared */
+  L.holdStream = function () {
+    reopenSince = 0; closeStream();
+    if (!L.on) return;
+    L.metersLive = HX.mcp.has('meters_get'); L.master = null; showLoudness(null);
+  };
+  L.resume = resumeLive;
   HX.on('engine-app', () => {
     if (isPollPaused()) {
       if (isEngineStarting() && ST.ws) closeStream();

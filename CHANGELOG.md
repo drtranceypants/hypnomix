@@ -16,7 +16,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   splitting models are an optional extra (Setup → Extras).
 - **Time Travel:** save a milestone before you try something bold, then restore it or turn it into a second version of the
   song. Restoring always saves a backup of your current mix first. If the song isn't saved yet, Time Travel asks you to
-  save it, and gives you a sample practice milestone to try Restore and Branch on in the meantime.
+  save it first, and shows a Practice Preview timeline where you can try branching and restoring without touching any
+  files.
 - **Amp & Tone Studio:** find a guitar or bass sound with ready-made rigs and seven familiar knobs, load a `.nam` amp
   capture or your own cabinet file (IR), and let Tone Match suggest a start from a clip you love. A badge says whether you
   hear the capture itself or a close stand-in. Audition Tone previews either your selected audio clip or the built-in test

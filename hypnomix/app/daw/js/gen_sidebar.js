@@ -2880,7 +2880,7 @@
         h('div.gs-track-list', null,
           state.remix.tracks.map((tr) => h('div.gs-track-row', null,
             h('span.gs-track-name', null, tr.name || tr.role || 'Track'),
-            h('span.gs-track-meta', null, ((tr.notes && tr.notes.length) || 0) + ' notes')))),
+            h('span.gs-track-meta', null, ((tr.notes && tr.notes.length) || 0) + (tr.notes && tr.notes.length === 1 ? ' note' : ' notes'))))),
         curveCount > 0 ? h('div.gs-hint', null, curveCount + ' continuous automation curves ready (filter, wash, sidechain, wobble, risers).') : null,
         fbWidget));
     }

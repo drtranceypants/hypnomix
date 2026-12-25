@@ -929,12 +929,14 @@ def run_separation(
     is_cascade = bool(cascade_from and stage1_role and not skip_stage1)
     stages_run: list[str] = []
 
+    new_parents: list[Path] = []               # the folders above out_dir (``stems/``) that this run makes
+
     def _stopped() -> bool:
         return cancel_event is not None and cancel_event.is_set()
 
     def _cancelled(progress: float, created: bool) -> dict[str, Any]:
         if created:
-            _cleanup_failed_dir(out_dir, True)
+            _cleanup_failed_dir(out_dir, True, new_parents)
         return {
             "ok": False,
             "status": "error",
@@ -991,6 +993,7 @@ def run_separation(
 
     # Only a folder this call created may be removed again after a failure.
     created_here = not out_dir.exists()
+    new_parents.extend(p for p in out_dir.parents if not p.exists())
     out_dir.mkdir(parents=True, exist_ok=True)
     _report(0.3, "running")
 
@@ -1111,7 +1114,7 @@ def run_separation(
                 raw_out = _call_separate(str(split_src), str(out_dir), mode)
     except ImportError:
         # The runner's own text is written for the command line (pip commands, --stems DIR): not shown here.
-        _cleanup_failed_dir(out_dir, created_here)
+        _cleanup_failed_dir(out_dir, created_here, new_parents)
         return {
             "ok": False,
             "status": "error",
@@ -1127,7 +1130,7 @@ def run_separation(
     except Exception as exc:
         if _stopped():
             return _cancelled(0.3, created_here)
-        _cleanup_failed_dir(out_dir, created_here)
+        _cleanup_failed_dir(out_dir, created_here, new_parents)
         return {
             "ok": False,
             "status": "error",
@@ -1157,7 +1160,7 @@ def run_separation(
     _report(0.85, "running")
     stems = _package_stems(raw_out, mode=mode, clip_label=clip_label, companion_outputs=companion_outputs)
     if not stems:
-        _cleanup_failed_dir(out_dir, created_here)
+        _cleanup_failed_dir(out_dir, created_here, new_parents)
         return {
             "ok": False,
             "status": "error",
@@ -1212,12 +1215,14 @@ def _clear_dir_files(path: Path) -> None:
             pass
 
 
-def _cleanup_failed_dir(path: Path, created_here: bool) -> None:
+def _cleanup_failed_dir(path: Path, created_here: bool, new_parents: list[Path] | None = None) -> None:
     """Remove what a failed separation left behind.
 
     A folder this run created holds only its own partial files, so the whole
     folder goes (half-written stems can be hundreds of MB). A folder that
-    already existed is left alone.
+    already existed is left alone. `new_parents` are the folders above it that
+    this run made too (nearest first): each goes when it is empty, so a failed
+    split leaves no empty ``stems/`` folder in the song.
     """
     if not created_here:
         return
@@ -1225,9 +1230,11 @@ def _cleanup_failed_dir(path: Path, created_here: bool) -> None:
         for wait in (0.0, 0.1, 0.2, 0.4, 0.8):
             time.sleep(wait)
             if not path.is_dir() or path.is_symlink():
-                return
+                break
             # Windows refuses while a program that was just stopped (or a virus scanner) still has a file open
             shutil.rmtree(path, ignore_errors=True)
+        for parent in new_parents or []:
+            parent.rmdir()                     # refuses, and stops here, when anything else is inside
     except OSError:
         pass
 

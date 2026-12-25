@@ -74,6 +74,17 @@
     return true;
   };
 
+  /* The engine goes away and comes back on purpose: no "engine stopped" screen, no polls, and the meter stream is closed
+     before the restart. endReopen starts the polls and the stream again, also when nothing was reopened. */
+  function beginReopen() {
+    HX.reopening = true;
+    if (HX.liveEngine && typeof HX.liveEngine.holdStream === 'function') HX.liveEngine.holdStream();
+  }
+  function endReopen() {
+    HX.reopening = false;
+    if (HX.liveEngine && typeof HX.liveEngine.resume === 'function') HX.liveEngine.resume();
+  }
+
   /* one switch at a time: a second click while the first is asking or reopening would open two sessions */
   let switching = false;
   HX.switchSnapshot = async function (snap) {
@@ -98,26 +109,23 @@
           '/api/daw/open',
           { path },
           'Switching to snapshot “' + snap.name + '” closes ' + S.session.name + '.',
-          { before: () => { HX.reopening = true; } }
+          { before: beginReopen }
         );
-        if (st == null) {
-          HX.reopening = false;
-          return false;
-        }
+        if (st == null) return false;   /* cancelled at Save / Don't save / Cancel */
         if (!st.connected) throw new Error(st.error || ('the engine is ' + st.state));
         HX.mcp.disconnect();
         HX.engineLost = false;
         HX.userMock = false;
         await HX.connectEngine();
-        HX.reopening = false;
         HX.toast('Opened snapshot ' + snap.name);
         return true;
       } catch (e) {
-        HX.reopening = false;
         const msg = (e && e.message) || String(e);
         HX.toast('Could not open snapshot: ' + msg, 6000);
         HX.log('err', 'snapshot open · ' + msg);
         return false;
+      } finally {
+        if (HX.reopening) endReopen();
       }
     }
     /* demo or offline mode */
@@ -365,7 +373,7 @@
         return { ok: false, code: 'session_unsaved', unsaved: true, error: TT_UNSAVED_SAVE };
       }
       const wasConnected = !!HX.mcp.connected;
-      if (wasConnected) HX.reopening = true;   /* the engine goes away and comes back on purpose: no "engine stopped" screen */
+      if (wasConnected) beginReopen();
       let res;
       try {
         res = await ttCall('restore', () => HX.api.post('/api/daw/timetravel/restore', {
@@ -380,7 +388,7 @@
           }
         }
       } finally {
-        if (wasConnected) HX.reopening = false;
+        if (wasConnected) endReopen();
       }
       if (!res.ok) {
         HX.toast('Could not restore: ' + res.error, 6000);
