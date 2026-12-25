@@ -711,8 +711,12 @@
         wasDockMin: app.classList.contains('dock-min'),
         wasBrowserMin: app.classList.contains('browser-min'),
       };
-      if (HX.toggleAssistantBottomDock) HX.toggleAssistantBottomDock(true, true);
-      app.classList.remove('dock-min');
+      if (HX.guidedReview && HX.guidedReview.shouldRenderGuided && HX.guidedReview.shouldRenderGuided()) {
+        app.classList.add('dock-min', 'review-guided-full');
+      } else {
+        if (HX.toggleAssistantBottomDock) HX.toggleAssistantBottomDock(true, true);
+        app.classList.remove('dock-min', 'review-guided-full');
+      }
       app.classList.add('browser-min');
       if (HX.browserPopout && HX.browserPopout.close) HX.browserPopout.close();
       if (HX.arrange) HX.arrange.dirty = true;

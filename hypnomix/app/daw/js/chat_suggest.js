@@ -259,8 +259,8 @@
     {
       id: 'rev_quick_listen',
       label: 'Quick Listen & top 3 fixes',
-      why: 'Scan the song and walk through the most important fixes one by one',
-      run: 'Walk me through the top 3 things to fix in this song, starting with the biggest impact.',
+      why: 'Scan quickly, start background deep scan, and walk through top fixes with A/B cards',
+      run: () => (HX.guidedReview && HX.guidedReview.startQuickListen ? HX.guidedReview.startQuickListen() : (HX.assistantAsk && HX.assistantAsk('Run Quick Listen and walk me through the top 3 fixes.'))),
     },
     {
       id: 'rev_goals',
@@ -269,16 +269,16 @@
       run: 'Ask me what I want this song to feel like and what is bugging me most.',
     },
     {
-      id: 'rev_measure',
-      label: 'Measure loudness & true peak',
-      why: 'Check integrated LUFS and clipping before mastering',
-      run: 'Measure the loudness and true peak of the loudest section.',
+      id: 'rev_deep_scan',
+      label: 'Run a deeper scan',
+      why: 'Refresh repair and mastering checks from a fresh snapshot',
+      run: () => (HX.guidedReview && HX.guidedReview.runDeeper ? HX.guidedReview.runDeeper('quick_mix') : (HX.runScan && HX.runScan())),
     },
     {
-      id: 'rev_scan',
-      label: 'Run a fresh mix scan',
-      why: 'Save and scan the open session',
-      run: () => (typeof HX.runScan === 'function' ? HX.runScan() : (HX.assistantAsk && HX.assistantAsk('Scan the mix'))),
+      id: 'rev_advanced',
+      label: 'Switch to Advanced layout',
+      why: 'Open the full findings table, strength sliders, and evidence plots',
+      run: () => { if (HX.guidedReview && HX.guidedReview.setLayout) HX.guidedReview.setLayout('advanced'); },
     },
   ]);
 
@@ -548,6 +548,10 @@
   registerSlash({ name: 'undo', desc: 'Undo the last Assistant turn or edit', run: (a, ctx) => ctx.undoTurn ? ctx.undoTurn() : (HX.undo && HX.undo()) });
   registerSlash({ name: 'thinking', desc: 'Toggle showing model thinking', run: (a, ctx) => ctx.toggleThinking ? ctx.toggleThinking() : (HX.chat && HX.chat.toggleThinking && HX.chat.toggleThinking()) });
   registerSlash({ name: 'clear-queue', desc: 'Clear queued messages', available: (ctx) => !!(ctx.queueCount > 0), run: (a, ctx) => ctx.clearQueue ? ctx.clearQueue() : (HX.chat && HX.chat.clearQueue && HX.chat.clearQueue()) });
+  registerSlash({ name: 'quick', desc: 'Start Quick Listen in Guided Review', available: () => !!(HX.guidedReview || HX.runScan), run: () => { if (HX.setView) HX.setView('review'); if (HX.guidedReview && HX.guidedReview.startQuickListen) HX.guidedReview.startQuickListen(); else if (HX.runScan) HX.runScan(); } });
+  registerSlash({ name: 'deep', desc: 'Run a deeper scan (quick_mix, repair, mastering)', available: () => !!(HX.guidedReview || HX.runScan), run: (args) => { const m = String(args || '').trim().toLowerCase(); if (HX.guidedReview && HX.guidedReview.runDeeper) HX.guidedReview.runDeeper(['quick_mix', 'repair', 'mastering'].includes(m) ? m : 'quick_mix'); else if (HX.runScan) HX.runScan(); } });
+  registerSlash({ name: 'advanced', desc: 'Toggle Guided Review and Advanced layout', available: () => !!(HX.guidedReview && HX.guidedReview.setLayout), run: () => { const cur = HX.guidedReview.getLayout(); HX.guidedReview.setLayout(cur === 'advanced' ? 'guided' : 'advanced'); } });
+  registerSlash({ name: 'ab', desc: 'Toggle A/B on the open Review card', available: () => !!(HX.guidedReview || HX.reviewApi), run: (args) => { const side = String(args || '').trim().toLowerCase() === 'b' ? 'b' : 'a'; const btn = document.querySelector('.hx-card-ab.hx-card-open [data-ab-side="' + side + '"]'); if (btn) btn.click(); } });
   registerSlash({ name: 'scan', desc: 'Scan the mix in Review', available: () => typeof HX.runScan === 'function' || typeof HX.setView === 'function', run: () => { if (HX.setView) HX.setView('review'); if (HX.runScan) HX.runScan(); } });
   registerSlash({ name: 'review', desc: 'Switch to Review view', available: () => typeof HX.setView === 'function', run: () => HX.setView('review') });
   registerSlash({ name: 'arrange', desc: 'Switch to Arrangement view', available: () => typeof HX.setView === 'function', run: () => HX.setView('arrange') });

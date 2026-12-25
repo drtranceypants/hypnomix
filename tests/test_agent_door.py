@@ -68,7 +68,8 @@ class Protocol(Door):
         self.assertEqual(listed["id"], "b")
         self.assertEqual([t["name"] for t in listed["result"]["tools"]],
                          ["taste_get", "memory_search", "memory_add", "feedback_record", "memory_forget",
-                          "guide_next", "guide_answer", "dubstep_styles", "doctor", "list_songs", "scan_report"])
+                          "guide_next", "guide_answer", "dubstep_styles", "doctor", "list_songs", "scan_report",
+                          "review_quick", "review_status", "review_findings"])
         self.assertFalse(called["result"]["isError"])
 
     def test_programs_that_begin_with_initialize(self):
@@ -82,7 +83,7 @@ class Protocol(Door):
             self.assertEqual(hello["result"]["protocolVersion"], get)
             self.assertEqual(hello["result"]["serverInfo"]["name"], "hypnomix")
             self.assertEqual(pong, {"jsonrpc": "2.0", "id": 1, "result": {}})
-            self.assertEqual(len(listed["result"]["tools"]), 11)
+            self.assertEqual(len(listed["result"]["tools"]), 14)
             self.assertEqual(called["result"]["content"][0]["text"], "Nothing found.")
 
     def test_what_is_wrong_is_answered_with_the_right_code(self):

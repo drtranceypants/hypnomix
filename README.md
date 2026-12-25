@@ -48,6 +48,12 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
   no separated stems in the audio and few effects — while bold choices stay one click away. On your first three sessions of each
   kind, the Assistant and Remix Mode ask one short question at a time with clickable options, then taper off. Switch any default
   or guidance off under **Memory & Tastes**.
+- **Guided Review & Quick Listen (default Review):** Review now opens as one full-window guided chat by default, with an
+  **Advanced layout** toggle remembered per person (existing users keep their layout with a one-time "Try guided Review"
+  note; floating the chat reveals Advanced layout underneath). **Quick Listen** runs the fast local scan plus optional
+  Listener excerpt pass right away while a pausable background deep scan runs from an immutable snapshot — checking for
+  edits since the snapshot before proposing anything. Merged Scan + Listener findings arrive one by one as level-matched
+  A/B cards (**Approve · Skip · Change it · Undo**) that feed Taste Memory, with matching CLI (`hypnomix review quick|start|status|findings|apply|skip|undo|ab|deeper`) and read-only MCP tools (`review_quick`, `review_status`, `review_findings`).
 - **Taste Memory:** rate a remix, undo a change or say "less bass". Said twice, it becomes a lesson, and the next remix or
   timing fix starts there. The app says so, and one click undoes it.
 - **Connect my agent:** Setup shows the exact line for Claude Code, Codex, Gemini CLI, Antigravity and Cursor, so your AI

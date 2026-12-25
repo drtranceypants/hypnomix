@@ -148,6 +148,41 @@ def chose(what, picked, about="", project="", signal=""):
     AM.learn("choice", what, str(picked), where="ab", project=project, about=str(about), signal=signal or f"choice:{_hash(project, about)}")
 
 
+@quiet
+def guided_event(kind, fix_id, fix_kind="", value="", *, words="", source="assistant", project="", subject="", signal="", home=None):
+    """Record one Guided Review interaction in Taste Memory (accept|reject|ab_choice|undo|user_edit).
+
+    `source` names the surface ('assistant', 'm4l', 'studio'); Taste Memory's own actor stays 'person' when triggered by
+    a real click in the app so the event can teach lessons via the >=2-signals rule.
+    """
+    k = str(kind or "").strip().lower()
+    if k not in ("accept", "reject", "ab_choice", "undo", "user_edit"):
+        return None
+    where = str(source or "assistant").strip().lower()
+    if where not in ("assistant", "m4l", "studio", "review", "cli"):
+        where = "assistant"
+    subj = str(subject or "").strip().lower()
+    if not subj:
+        fk = str(fix_kind or "").strip().lower()
+        subj = TOOL_SUBJECT.get(fk, TM.role_subject(fk) or fk or "fix")
+    about = f"{fix_id} ({fix_kind})" if fix_kind else str(fix_id or "")
+    sig = signal or f"guided:{_hash(project, fix_id, fix_kind, k)}"
+    val = value
+    if not val:
+        if k in ("reject", "undo"):
+            val = "less"
+        elif k == "accept":
+            val = "more"
+        else:
+            val = k
+    ev = AM.learn(k, subj, val, words=str(words or "").strip(), where=where, project=str(project or ""),
+                  about=about, signal=sig, home=home)
+    if words and str(words).strip() and TM.read_words(words):
+        AM.learn_words("note", str(words).strip(), where=where, project=str(project or ""),
+                       about=about, signal=f"{sig}:words", home=home)
+    return ev
+
+
 # what a tag of the Human Feel feedback says about a subject
 _TAGS = {"too_robotic": ("timing", "less"), "keep_my_timing": ("timing", "less")}
 

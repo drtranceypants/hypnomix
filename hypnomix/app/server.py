@@ -2817,6 +2817,11 @@ def make_handler(port):
                                                dir=JOB["dir"], step=JOB["step"], total=total, log=lines, skipped=skipped, keeps=LOG_KEEP,
                                                stopped=JOB["stopped"], files=[dict(name=Path(f).name, path=f, folder=str(Path(f).parent)) for f in JOB["files"]],
                                                reason=JOB["reason"], out=JOB["out"], progress=job_progress(), **extra))
+                if u.path.startswith("/api/review/guided/"):
+                    from hypnomix.app import guided_review as GR
+                    r = GR.handle_get(u.path, q)
+                    if r:
+                        return self.send(*r)
                 if u.path == "/api/review":
                     d = scan_dir(need(q, "dir"))
                     if LIVE["dir"] != str(d):
@@ -3373,6 +3378,11 @@ def make_handler(port):
                 if u.path.startswith("/api/m4l/"):         # Max for Live floating AI Assistant chat & LiveAPI approval queue
                     from hypnomix.app import m4l_chat_ui as MCU
                     r = MCU.handle_post(u.path, body)
+                    if r:
+                        return self.send(*r)
+                if u.path.startswith("/api/review/guided/"):
+                    from hypnomix.app import guided_review as GR
+                    r = GR.handle_post(u.path, body)
                     if r:
                         return self.send(*r)
                 if u.path.startswith("/api/chat/"):        # the Assistant tab (needs the page's token, like the rest)

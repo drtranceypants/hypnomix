@@ -266,11 +266,14 @@
     const b = data.b || { label: 'B (proposed)', note: '' };
 
     const meta = h('div.hx-ab-meta');
+    if (data.badge) meta.append(h('span.hx-ab-pill.hx-ab-badge', null, data.badge));
+    if (data.where) meta.append(h('span.hx-ab-where', null, data.where));
     if (data.matched) meta.append(h('span.hx-ab-pill', null, data.matched));
     if (data.range && typeof data.range.from === 'number' && typeof data.range.to === 'number') {
       meta.append(h('span.hx-ab-range.mono', null, fmtSec(data.range.from) + ' – ' + fmtSec(data.range.to)));
     }
     if (meta.childNodes.length) body.append(meta);
+    if (data.why) body.append(h('p.hx-ab-why', null, data.why));
 
     let playing = '';
     const btnA = h('button.hx-ab-side', { type: 'button', 'aria-pressed': 'false', 'data-ab-side': 'a' },
@@ -311,6 +314,21 @@
     body.append(h('div.hx-ab-sides', { role: 'group', 'aria-label': 'Compare A and B' }, btnA, btnB, btnStop));
 
     const changeBox = h('div.hx-ab-change', { hidden: true });
+    const startAmt = Number.isFinite(Number(data.amount)) ? Math.max(5, Math.min(100, Math.round(Number(data.amount)))) : 65;
+    let curAmt = startAmt;
+    const amtOut = h('span.hx-ab-amt-val.mono', null, curAmt + '%');
+    const amtSlider = h('input.hx-ab-amt-slider', {
+      type: 'range',
+      min: '5',
+      max: '100',
+      step: '5',
+      value: String(curAmt),
+      'aria-label': 'Fix amount percentage',
+      oninput: (e) => {
+        curAmt = Math.max(5, Math.min(100, Math.round(Number(e.target.value) || 65)));
+        amtOut.textContent = curAmt + '%';
+      },
+    });
     const changeInp = h('input.hx-choice-other-in', {
       type: 'text',
       placeholder: 'How should it change? (e.g. half as much, warmer…)',
@@ -320,12 +338,14 @@
       type: 'button',
       onclick: () => {
         const v = (changeInp.value || '').trim();
-        if (!v) { changeInp.focus(); return; }
-        safeAct(el, card, ctx, 'change', v);
+        const payload = data.guided_review ? { amount: curAmt, note: v } : (v || (curAmt + '%'));
+        safeAct(el, card, ctx, 'change', payload);
       },
-    }, 'Apply note');
+    }, 'Apply change');
     changeInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); changeGo.click(); } });
-    changeBox.append(changeInp, changeGo);
+    changeBox.append(
+      h('div.hx-ab-slider-row', null, h('span.hx-ab-amt-lbl', null, 'Amount'), amtSlider, amtOut),
+      h('div.hx-ab-change-row', null, changeInp, changeGo));
     body.append(changeBox);
     el.append(body);
 

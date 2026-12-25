@@ -101,6 +101,20 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   highlight-only `"approve"` (never auto-applies), a voice mic picker separate from your DAW record input, automatic
   disable while a track is record-armed and recording, playback ducking and exact-level restore, spoken Taste Memory
   events, and optional read-aloud with barge-in.
+- **Guided Review & Quick Listen as the default Review experience:** Review opens as one full-window guided chat by
+  default for new users (`mode: 'full', view: 'review'`), with a top-bar **Advanced layout** toggle remembered per person
+  (existing users keep their layout with a one-time "Try guided Review" note; both layouts share findings and
+  `decisions.json`; floating the chat in Review reveals Advanced layout underneath). **Quick Listen** runs the fast local
+  scan plus optional Listener excerpt pass (or an honest local-only note with **Set up a listener**) while launching a
+  pausable/cancellable background **deep scan** from an immutable snapshot that never drives the DAW, respects `daw.lock`
+  and recording pauses, and re-measures or drops stale findings if you edited a track or region since the snapshot. Local
+  scan and Listener findings merge and deduplicate (boosting `both` agreement, demoting unverified Listener notes as
+  *"heard, not measured"*, reordering by Taste Memory without hiding anything, and surfacing human tempo drift), presenting
+  the top 3 fixes one by one as level-matched A/B cards (**Approve · Skip · Change it · Undo**, never auto-applied), followed
+  by **Next 5 fixes**, **Show everything**, **I'm done**, and on-demand **Run a deeper scan**. Every decision and A/B pick
+  writes a Taste Memory event (`accept|reject|ab_choice|undo|user_edit`), with matching CLI subcommands
+  (`hypnomix review quick|start|status|findings|apply|skip|undo|ab|deeper`) and strictly read-only MCP tools
+  (`review_quick`, `review_status`, `review_findings`).
 - **Drag audio files into the chat:** drop single or multiple audio files (`.wav`, `.aiff`, `.flac`, `.mp3`, `.m4a`,
   `.ogg`), folders, pasted files, video files (with an audio-extraction offer), or sets (`.als`, `.rpp`, `.ardour`,
   routed to **Attach a set**) onto any chat panel. Files are copied into `assistant/attachments/` without touching
