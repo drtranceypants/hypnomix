@@ -338,6 +338,24 @@ class StatusChecks(OwnHome):
         DG.local_models()["ace_step"] = False
         assert ready()["ace-step"] is True, "callers get a copy"
 
+    def test_a_model_is_seen_when_the_folder_time_did_not_move(self) -> None:
+        """Windows' clock can tick as slowly as every 16 ms: a file written right after its folder leaves the folder's
+        time as it was. The kept answer then has to go by what is in the folder, both ways."""
+        self.mp.setattr(importlib.util, "find_spec", lambda *a, **k: None)
+        self.mp.setattr(DG, "MODEL_CACHE_S", 3600.0)
+        weights = self.home / "models" / "ace-step"
+        weights.mkdir(parents=True)
+        before = os.stat(weights)
+        same_time = lambda: os.utime(weights, ns=(before.st_atime_ns, before.st_mtime_ns))
+        same_time()
+        assert DG.local_models()["ace_step"] is False
+        (weights / "model.safetensors").write_bytes(b"x")
+        same_time()
+        assert DG.local_models()["ace_step"] is True
+        (weights / "model.safetensors").unlink()
+        same_time()
+        assert DG.local_models()["ace_step"] is False
+
     def test_kept_answers_are_quicker_than_looking(self) -> None:
         def median_ms(fn: object, n: int = 150) -> float:
             times = []
