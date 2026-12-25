@@ -99,8 +99,8 @@ class TestReviewUserEditProtectionBrowser(unittest.TestCase):
             # Reset any leftover protection state
             page.evaluate("() => window.HX.reviewProtection.reset()")
 
-            # 1. Run first review scan & apply all
-            page.evaluate("() => { window.HX.setView('review'); window.HX.runScan(true); }")
+            # 1. Run first review scan & apply all (in the Advanced layout, which has the list and Apply all)
+            page.evaluate("() => { window.HX.guidedReview.setLayout('advanced', { localOnly: true }); window.HX.setView('review'); window.HX.runScan(true); }")
             page.wait_for_function("() => window.HX.S.findings && window.HX.S.findings.length >= 5", timeout=15000)
             page.wait_for_selector("#rvApplyAll:not([disabled])", timeout=10000)
             page.click("#rvApplyAll")

@@ -136,7 +136,7 @@ class TestServerBreakItFixes(unittest.TestCase):
         self.assertFalse(SV.safe("my song... ").endswith((".", " ")))
 
     def test_audio_range_handling_rfc9110(self):
-        """GET /audio must handle suffix ranges, inverted ranges, out-of-bounds, and 0-byte WAVs per RFC 9110."""
+        """GET /audio must handle suffix ranges, ranges that end before they start, out-of-bounds, and 0-byte WAVs per RFC 9110."""
         from hypnomix.app import server as SV
         from hypnomix.core.serve import LocalServer
 
@@ -176,9 +176,9 @@ class TestServerBreakItFixes(unittest.TestCase):
                     self.assertEqual(code, 416)
                     self.assertEqual(hdrs.get("Content-Range"), "bytes */100")
 
-                    # Inverted range must return 416
-                    code, _, hdrs = fetch("clip.wav", "bytes=50-10")
-                    self.assertEqual(code, 416)
+                    # A range that ends before it starts is not a valid range: RFC 9110 14.1.1 says to ignore it (the whole file)
+                    code, body, hdrs = fetch("clip.wav", "bytes=50-10")
+                    self.assertEqual((code, body), (200, payload))
 
                     # Zero-byte suffix range must return 416
                     code, _, hdrs = fetch("clip.wav", "bytes=-0")

@@ -602,7 +602,8 @@ jobs:
           # route that loads them answers 500 and the gates fail on the setup, not on the app
           # -p tests._browserjob prints each file's seconds at the end (HX_FILE_SECONDS) for tools/browser_groups.py; `python -m
           # pytest` puts the checkout on the import path so it can be loaded
-          uv run --no-project --with-editable . --with playwright --with pytest python -m pytest -q -rs -p tests._browserjob ${{ matrix.files }}
+          # [assistant]: the chat tests stand in for the Anthropic and OpenAI clients, so both libraries have to be there
+          uv run --no-project --with-editable ".[assistant]" --with playwright --with pytest python -m pytest -q -rs -p tests._browserjob ${{ matrix.files }}
 
   unittest-shuffle:
     # Nightly (and by hand): the suite with its files dealt into groups in a random order (header), on Windows, 3.12.

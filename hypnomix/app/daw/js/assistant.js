@@ -196,6 +196,7 @@
     }, 'Menu ▾');
     const speakSvg = () => svg('M2.5 6.2h2.6L8.8 3.2v9.6L5.1 9.8H2.5zM11.2 5.4c1 .9 1 4.3 0 5.2M13 3.7c1.9 2 1.9 6.6 0 8.6', false);
     const micSvg = () => svg('M8 2a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1-4.4 0V4.2A2.2 2.2 0 0 1 8 2zM4.2 7.8a3.8 3.8 0 0 0 7.6 0M8 11.6v2.6M5.8 14.2h4.4', false);
+    const clipSvg = () => svg('M13 7.3 7.9 12.4a3.1 3.1 0 0 1-4.4-4.4l5.4-5.4a2.1 2.1 0 0 1 3 3L6.6 10.9a1 1 0 0 1-1.5-1.5l4.7-4.7', false);
     function syncSpeakBtn() {
       if (!speakBtn) return;
       const on = !!(window.HXVoice && window.HXVoice.isSpeakEnabled());
@@ -462,7 +463,7 @@
       title: 'Attach audio files, folder, or set…',
       'data-info': 'Attach audio files, a folder, or a set (or drag and drop anywhere on the chat)',
       onclick: (e) => { e.stopPropagation(); asAttachInput.click(); },
-    }, '📎');
+    }, clipSvg());
     let asDragDepth = 0;
     if (root.addEventListener) {
       root.addEventListener('dragenter', (e) => {
@@ -502,7 +503,7 @@
       });
     }
     inputBoxEl = h('div.box', null, h('span.mode', null, '›'), asAttachBtn, input, voiceBtn, h('span.kbd', null, MOD + 'K'));
-    const inputWrap = h('div.as-input', null, pal, voiceBar, asAttachInput, inputBoxEl);
+    const inputWrap = h('div.as-input', null, pal, voiceBar, inputBoxEl, asAttachInput);
     root.append(inputWrap, asDropOverlay);
     if (typeof HX.on === 'function') {
       HX.on('transport', syncVoiceRecordGuard);

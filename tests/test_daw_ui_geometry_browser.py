@@ -465,7 +465,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                     page.wait_for_function("() => window.HX && window.HX.realReview && window.HX.reviewIntake", timeout=15000)
                     page.evaluate(stub)
                     for mode in ("simple", "advanced"):
-                        page.evaluate(f"() => {{ HX.layoutMode.set('{mode}'); HX.setView('review'); }}")
+                        page.evaluate(f"() => {{ HX.layoutMode.set('{mode}'); HX.guidedReview.setLayout('advanced', {{ localOnly: true }}); HX.setView('review'); }}")
                         page.wait_for_timeout(300)
                         page.evaluate("() => { HX.realReview.reset(); HX.realReview.scan(false); }")
                         page.wait_for_selector(".rvi .rvi-opt", timeout=8000)
@@ -915,8 +915,8 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                     # Session Mid-Dark is mid-grey by design: its dimmest text tier cannot reach 4.5:1 there, so only the
                     # two items that read worst (2.5:1) are held to it
                     only = "#btnFollow, .rv-listener-key-warn" if theme == "session-mid-dark" else None
-                    for view in ("arrange", "mixer", "session", "review"):
-                        page.evaluate("(v) => HX.setView(v)", view)
+                    for view in ("arrange", "mixer", "session", "review", "review-advanced"):
+                        page.evaluate("(v) => { HX.guidedReview.setLayout(v === 'review-advanced' ? 'advanced' : 'guided', { localOnly: true }); HX.setView(v.split('-')[0]); }", view)
                         page.wait_for_timeout(350)
                         for r in page.evaluate(self._AA_AUDIT, only):
                             bad.append(f"{theme}/{view}: {r['ratio']}:1 {r['px']}px {r['sel']} '{r['t']}'")
@@ -1495,8 +1495,8 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                     res = self._room(page, 500)
                     self.assertTrue(res["compact"], f"{eng}: short again should fold again, not draw the view under the chat: {res}")
                     self.assertLessEqual(res["mainBottom"], res["barTop"] + 1, f"{eng}: view under the Assistant: {res}")
-                    # opened on Review, then another page in the same short window
-                    page.evaluate("() => HX.setView('review')")
+                    # opened on Review (its Advanced layout: the guided one has no Assistant bar), then another page in the same short window
+                    page.evaluate("() => { HX.guidedReview.setLayout('advanced', { localOnly: true }); HX.setView('review'); }")
                     res = self._room(page)
                     self.assertTrue(res["compact"], f"{eng}: Review starts folded: {res}")
                     page.click(".assistant.as-compact-bar .as-title-btn")
@@ -1683,7 +1683,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             for vw, vh in ((1440, 900), (1280, 800)):
                 browser, page = self._open_page(p, vw, vh)
                 try:
-                    page.evaluate("() => { HX.setView('review'); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }")
+                    page.evaluate("() => { HX.guidedReview.setLayout('advanced', { localOnly: true }); HX.setView('review'); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }")
                     page.wait_for_timeout(500)
                     res = page.evaluate(js)
                     self.assertEqual(len(res["keys"]), 1, f"{vw}x{vh}: Review must show exactly one Connect AI Key link: {res['keys']}")

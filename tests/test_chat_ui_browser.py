@@ -17,7 +17,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from tests import _isolate, _jscheck, _timeouts
+from tests import _browserjob, _isolate, _jscheck, _timeouts
 
 REPO = Path(__file__).resolve().parent.parent
 DAW_JS = REPO / "hypnomix" / "app" / "daw" / "js"
@@ -363,7 +363,6 @@ class ChatCoreBrowserTests(unittest.TestCase):
     and visual screenshots for light/dark, 280px, 1440px, 2560px, 200% text, and all card types."""
 
     def setUp(self):
-        from playwright.sync_api import sync_playwright
         from hypnomix.app import chat as CH, daw as DW, server as S
         from tests.test_daw_assistant import FakeEngine
 
@@ -386,8 +385,7 @@ class ChatCoreBrowserTests(unittest.TestCase):
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.port}"
 
-        self.pw = sync_playwright().start()
-        self.browser = self.pw.chromium.launch(channel="chrome", headless=True)
+        self.pw, self.browser = _browserjob.start_chrome()
 
     def tearDown(self):
         try:

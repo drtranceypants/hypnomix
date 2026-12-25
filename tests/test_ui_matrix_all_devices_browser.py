@@ -349,6 +349,8 @@ class DawUiFullMatrixBrowserChecks(unittest.TestCase):
     _CHROME_AUDIT_JS = r"""async ([emu, mode, scale, view, theme, label, OWN, CORE]) => {
         HX.emulator.set(emu, { silent: true });
         if (HX.layoutMode) HX.layoutMode.set(mode);
+        // Review has two layouts of its own: the guided one is measured with Simple, the Advanced one with Advanced
+        HX.guidedReview.setLayout(mode === 'advanced' ? 'advanced' : 'guided', { localOnly: true });
         if (HX.setTheme) HX.setTheme(theme);
         HX.setScale(scale);
         HX.setView(view);

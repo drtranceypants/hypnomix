@@ -23,6 +23,7 @@ from hypnomix.app import daw_stems as DS
 from hypnomix.app import masterchain as MC
 from hypnomix.ears import separate as ES
 from hypnomix.store.human_profile import HumanFeelProfile
+from tests import _timeouts
 from tests._fixtures import Patches
 
 REPO = Path(__file__).resolve().parent.parent
@@ -212,7 +213,7 @@ setTimeout(() => {
 """
             run = subprocess.run(
                 ["node", "-e", script, str(js_path), json.dumps(menu)],
-                capture_output=True, text=True, encoding="utf-8", timeout=30, check=True,
+                capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30), check=True,
             )
             out = json.loads(run.stdout)
             assert out["gets"] == ["/api/master/chain/genres"], f"expected 0 per-genre GETs, got {out['gets']}"

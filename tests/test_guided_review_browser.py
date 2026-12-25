@@ -30,13 +30,12 @@ import wave
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from tests import _isolate
+from tests import _browserjob, _isolate
 
 
 @unittest.skipUnless(os.environ.get("HX_BROWSER_JOB") == "1", "set HX_BROWSER_JOB=1 to run real-Chrome browser QA")
 class GuidedReviewBrowserQA(unittest.TestCase):
     def setUp(self):
-        from playwright.sync_api import sync_playwright
         from hypnomix.app import chat as CH, guided_review as GR, server as S
 
         self.td = tempfile.TemporaryDirectory()
@@ -70,8 +69,7 @@ class GuidedReviewBrowserQA(unittest.TestCase):
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.port}"
 
-        self.pw = sync_playwright().start()
-        self.browser = self.pw.chromium.launch(channel="chrome", headless=True, args=["--mute-audio"])
+        self.pw, self.browser = _browserjob.start_chrome(args=["--mute-audio"])
 
     def tearDown(self):
         try:

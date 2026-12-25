@@ -35,12 +35,11 @@ import numpy as np
 
 from hypnomix.app import chat as CH, chat_cards as K, chat_queue as Q, daw as DW, daw_slice_sampler as SL
 from hypnomix.create import audio as CA
-from tests import _isolate, _jscheck, _timeouts
+from tests import _browserjob, _isolate, _jscheck, _timeouts
 from tests.test_daw_assistant import FakeEngine
 
 REPO = Path(__file__).resolve().parent.parent
 DAW_JS = REPO / "hypnomix" / "app" / "daw" / "js"
-REQUIRED_BROWSER = os.environ.get("HX_BROWSER_JOB") == "1"
 
 
 def _make_drum_wav(path: Path, sr: int = 44100, hits: int = 8, spacing_s: float = 0.5) -> Path:
@@ -430,14 +429,7 @@ class SliceSamplerChromeBrowserTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        try:
-            from playwright.sync_api import sync_playwright
-            cls._pw = sync_playwright().start()
-            cls.browser = cls._pw.chromium.launch(channel="chrome", headless=True, args=["--mute-audio"])
-        except Exception as e:
-            if REQUIRED_BROWSER:
-                raise AssertionError(f"HX_BROWSER_JOB=1 but real Chrome Playwright failed: {e}") from e
-            raise unittest.SkipTest(f"Real Chrome Playwright unavailable: {e}")
+        cls._pw, cls.browser = _browserjob.start_chrome(args=["--mute-audio"])
 
         cls.td = tempfile.TemporaryDirectory()
         cls.root = Path(cls.td.name)

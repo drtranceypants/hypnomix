@@ -31,6 +31,27 @@ def needs_browser(available, reason):
     return deco
 
 
+def start_chrome(**launch):
+    """(playwright, browser): Google Chrome, or the Chromium that comes with Playwright when Chrome does not start.
+
+    A Playwright that is left running after a failed launch makes every later browser test of the same process fail
+    ("Sync API inside the asyncio loop": one Chrome that would not start on Windows took 24 tests with it), so it is
+    always stopped here before the test is told."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as e:
+        skip_or_fail(f"Playwright cannot be imported: {e}")
+    pw = sync_playwright().start()
+    why = []
+    for how in ({"channel": "chrome"}, {"channel": "chrome"}, {}):
+        try:
+            return pw, pw.chromium.launch(headless=True, **how, **launch)
+        except Exception as e:
+            why.append(str(e).splitlines()[0] if str(e) else type(e).__name__)
+    pw.stop()
+    skip_or_fail("no Chrome and no Chromium starts: " + " | ".join(why))
+
+
 # ---- a pytest plugin for the CI browser job (`python -m pytest -p tests._browserjob ...` in .github/workflows/tests.yml):
 # at the end it prints how many seconds each test file took (setUpClass and every test, all engines), and the same as one
 # line of JSON after HX_FILE_SECONDS, which tools/browser_groups.py reads back from a run's logs to rebalance the job's

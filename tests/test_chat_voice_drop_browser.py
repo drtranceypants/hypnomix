@@ -27,7 +27,7 @@ from unittest import mock
 
 import numpy as np
 
-from tests import _isolate
+from tests import _browserjob, _isolate
 
 
 def _wav_bytes(seconds: float = 1.0, sr: int = 22050, freqs=(220.0, 261.63, 329.63)) -> bytes:
@@ -48,7 +48,6 @@ def _wav_bytes(seconds: float = 1.0, sr: int = 22050, freqs=(220.0, 261.63, 329.
 @unittest.skipUnless(os.environ.get("HX_BROWSER_JOB") == "1", "Set HX_BROWSER_JOB=1 to run real Chrome Playwright checks")
 class ChatVoiceDropBrowserTests(unittest.TestCase):
     def setUp(self):
-        from playwright.sync_api import sync_playwright
         from hypnomix.app import chat as CH, daw as DW, server as S
         from tests.test_daw_assistant import FakeEngine
 
@@ -75,8 +74,7 @@ class ChatVoiceDropBrowserTests(unittest.TestCase):
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.port}"
 
-        self.pw = sync_playwright().start()
-        self.browser = self.pw.chromium.launch(channel="chrome", headless=True)
+        self.pw, self.browser = _browserjob.start_chrome()
 
     def tearDown(self):
         try:

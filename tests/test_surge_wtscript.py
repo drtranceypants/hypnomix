@@ -135,7 +135,7 @@ class SoundTests(unittest.TestCase):
             for sid in W.WTSCRIPT_STYLES:
                 for words, frames, samples in (("", 64, 512), ("bright heavy", 256, 512), ("dark clean", 16, 2048), ("", 1, 512)):
                     script.write_text(W.generate_surge_wtscript(words, style=sid)["lua"], encoding="utf-8")
-                    r = subprocess.run([lua, str(run), str(script), str(frames), str(samples)], capture_output=True, text=True, timeout=120)
+                    r = subprocess.run([lua, str(run), str(script), str(frames), str(samples)], capture_output=True, text=True, encoding="utf-8", timeout=120)
                     self.assertEqual(r.returncode, 0, f"{sid}: {r.stderr[:400]}")
                     rows = [[float(x) for x in line.split()] for line in r.stdout.splitlines()]
                     self.assertEqual(len(rows), frames, sid)

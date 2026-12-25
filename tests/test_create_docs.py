@@ -222,7 +222,8 @@ class TheFaq(unittest.TestCase):
         html = read(ARTICLES / "28-faq.html")
         self.assertIn("Can it write music for me?", html)
         item = html.split("Can it write music for me?")[1].split("</details>")[0].lower()
-        for phrase in ("by rule", "facts of", "several takes", "does <b>not</b> generate audio with an ai model", "your music stays yours"):
+        for phrase in ("by rule", "facts of", "several takes", "these tools do <b>not</b> generate audio with an ai model", "your music stays yours",
+                       "that one does use a music model", "only when you ask"):
             self.assertIn(phrase, item)
 
 
