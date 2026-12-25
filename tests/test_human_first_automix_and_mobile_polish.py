@@ -333,7 +333,9 @@ class StatusChecks(OwnHome):
         weights = self.home / "models" / "ace-step"
         weights.mkdir(parents=True)
         assert ready()["ace-step"] is False, "an empty folder is not a model"
+        was = weights.stat()
         (weights / "model.safetensors").write_bytes(b"x")
+        os.utime(weights, ns=(was.st_atime_ns, was.st_mtime_ns))   # as on Windows, where the clock ticks slowly
         assert ready()["ace-step"] is True
         DG.local_models()["ace_step"] = False
         assert ready()["ace-step"] is True, "callers get a copy"
