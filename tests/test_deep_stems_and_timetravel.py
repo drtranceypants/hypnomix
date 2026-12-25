@@ -249,6 +249,49 @@ class TestDeepStemSeparationCascade(unittest.TestCase):
                         self.assertEqual(res["stems"], [])
             self.assertFalse((sess / "stems").exists())      # not even an empty folder
 
+    def test_only_the_part_a_trimmed_clip_plays_is_split(self):
+        import soundfile as sf
+
+        sr = 8000
+        ramp = np.arange(sr) / sr
+        with tempfile.TemporaryDirectory() as td:
+            sess = Path(td) / "Trim"
+            folder = sess / "audio"
+            folder.mkdir(parents=True)
+            left, right, whole = folder / "take%L.wav", folder / "take%R.wav", folder / "whole.wav"
+            sf.write(left, ramp, sr, subtype="PCM_24")
+            sf.write(right, -ramp, sr, subtype="PCM_24")
+            sf.write(whole, np.c_[ramp, ramp], sr, subtype="PCM_16")
+            seen: list[tuple[str, np.ndarray]] = []
+
+            def fake(src, dest, model="4stem", **_kw):
+                seen.append((str(src), sf.read(src, always_2d=True)[0]))
+                return _make_cascade_mock([])(src, dest, model=model, **_kw)
+
+            def split(**body):
+                seen.clear()
+                with mock.patch.object(ears_separate, "separate_to", side_effect=fake):
+                    return daw_stems.handle_post("/api/daw/separate-stems", {
+                        "session_dir": str(sess), "mode": "4stem", "sync": True, **body})
+
+            code, reply = split(path=str(left), paths=[str(left), str(right)], source_offset_s=0.25, length_s=0.5)
+            self.assertEqual([code, reply["status"]], [200, "done"], reply)
+            sent, audio = seen[0]
+            self.assertEqual(audio.shape, (sr // 2, 2))
+            np.testing.assert_allclose(audio[[0, -1], 0], ramp[[sr // 4, 3 * sr // 4 - 1]], atol=1e-4)
+            np.testing.assert_allclose(audio[:, 1], -audio[:, 0], atol=1e-4)
+            self.assertFalse(Path(sent).exists())                              # the working copy is gone again
+            self.assertEqual(reply["source_path"], str(left.resolve()))
+
+            split(path=str(whole), source_offset_s=0, length_s=1.0)            # the whole file: read as it is
+            self.assertEqual(seen[0][0], str(whole.resolve()))
+
+            code, reply = split(path=str(whole), source_offset_s=4)
+            self.assertEqual([code, reply["status"], reply["stems"], seen], [200, "error", [], []])
+            self.assertIn("after the end", reply["error"])
+            for bad in ({"source_offset_s": -1}, {"length_s": "long"}, {"paths": []}, {"paths": ["../x.wav"]}):
+                self.assertEqual(split(path=str(whole), **bad)[0], 400, bad)
+
     def test_runner_available_knows_the_second_step_models(self):
         for mode, checkpoint in daw_stems.STAGE2_CHECKPOINTS.items():
             self.assertEqual(ears_separate.MODELS[mode], checkpoint)
@@ -1168,11 +1211,15 @@ __BODY__
       branch: await TT.branch('tt_1', 'Alt'),
     });
   }
-  HX.S.session = { name: 'Never saved', tracks: [] };   /* no folder yet: still the app's answer, not the demo's */
-  reply = () => new Error('open a session first');
-  out.noFolder = await TT.list();
+  out.runsEmitted = emitted.filter((n) => n === 'timetravel').length;
   out.stored = Object.keys(store).length;
-  out.emitted = emitted.filter((n) => n === 'timetravel').length;
+  HX.S.session = { name: 'Never saved', tracks: [] };   /* no folder yet: short-circuit cleanly without firing a doomed HTTP 400 */
+  posted.length = 0;
+  reply = () => new Error('should not be called');
+  out.noFolder = await TT.list();
+  out.noFolderSnap = await TT.createSnapshot('manual', 'Take', 1, null);
+  out.noFolderCalls = posted.length;
+  out.storedAfter = Object.keys(store).length;
 """)
         for i, run in enumerate(out["runs"]):
             for what, res in run.items():
@@ -1184,8 +1231,13 @@ __BODY__
                     if i < 2:
                         self.assertEqual(res["error"], "disk full")
             self.assertEqual(run["list"]["snapshots"], [])
-        self.assertEqual((out["noFolder"]["ok"], out["noFolder"]["error"]), (False, "open a session first"))
-        self.assertEqual((out["stored"], out["emitted"]), (0, 0))
+        self.assertEqual((out["stored"], out["runsEmitted"]), (0, 0))
+        self.assertEqual(out["noFolderCalls"], 0)
+        self.assertIs(out["noFolder"]["unsaved"], True)
+        self.assertIn("Save your song first", out["noFolder"]["notice"])
+        self.assertIs(out["noFolderSnap"]["ok"], False)
+        self.assertEqual(out["noFolderSnap"]["code"], "session_unsaved")
+        self.assertEqual(out["storedAfter"], 0)
 
     def test_an_unsaved_song_gets_a_next_step_and_never_a_parameter_name(self):
         """The app's own answers for a song with no folder, shown in the drawer: friendly words, no `session_dir`."""
@@ -1471,6 +1523,181 @@ __BODY__
         self.assertEqual(out["stem"], [False, "vocals"])         # the app skips on the exact role
         self.assertEqual(out["ticked"], [True, ""])
         self.assertEqual(out["unticked"], [False, ""])
+
+
+    # ---- a song that was opened again: the page knows a clip's id, not its file
+    REOPENED = r"""
+  delete clip.path;
+  Object.assign(clip, { id: 'region-77', real: true, source: 'take%L.wav', pos: 0, lenS: 192000, offS: 0 });
+  HX.mcp.tools.push('region_get_info');
+  const engineCall = HX.mcp.call, asked = [];
+  let info = { regionId: 'region-77', sourceFiles: ['/songs/Song/interchange/Song/audiofiles/take%L.wav', '/songs/Song/interchange/Song/audiofiles/take%R.wav'],
+    sourceStartSamples: 24000, startSample: 0, lengthSamples: 96000 };
+  HX.mcp.call = async (name, a, o) => {
+    if (name !== 'region_get_info') return engineCall(name, a, o);
+    asked.push(a.regionId);
+    if (!info) throw new Error('no such region');
+    return info;
+  };
+  const urls = [], post = HX.api.post;
+  HX.api.post = async (u, b) => { urls.push(u); return post(u, b); };
+"""
+
+    def test_a_reopened_song_asks_the_engine_for_the_clips_file(self):
+        out = self._live_split(self.REOPENED + r"""
+  out.made = (await split('4stem')).map((t) => t.isLiveStem);
+  out.asked = asked; out.urls = urls; out.job = jobs[0];
+""")
+        self.assertEqual(out["asked"], ["region-77"])
+        self.assertEqual(out["urls"], ["/api/daw/separate-stems"])
+        self.assertEqual(out["job"]["path"], "/songs/Song/interchange/Song/audiofiles/take%L.wav")
+        self.assertEqual(len(out["job"]["paths"]), 2)                          # both channels of a stereo import
+        self.assertEqual([out["job"]["source_offset_s"], out["job"]["length_s"]], [0.5, 2])
+        self.assertEqual(out["made"], [True, True])                            # the app's own stems, not sample ones
+
+    def test_a_reopened_song_without_the_models_says_so_and_adds_no_track(self):
+        with tempfile.TemporaryDirectory() as td:
+            sess = Path(td) / "Song"
+            src = _write_wav(sess / "interchange" / "Song" / "audiofiles" / "take.wav")
+            before = src.read_bytes()
+            missing = ImportError("stem separation: uv pip install -e '.[ml]' (or give stems you already have with --stems DIR)")
+            for mode in ("4stem", "drum_explode"):
+                with self.subTest(mode=mode), _stage2_installed(False), \
+                        mock.patch.object(ears_separate, "python_runner_installed", return_value=False), \
+                        mock.patch.object(ears_separate, "separate_to", side_effect=missing):
+                    code, reply = daw_stems.handle_post("/api/daw/separate-stems", {
+                        "path": str(src), "session_dir": str(sess), "mode": mode, "sync": True,
+                        "source_offset_s": 0.02, "length_s": 0.05})
+                    self.assertEqual(code, 200)
+                    self.assertEqual(reply["error"], (
+                        "Deep stem splits need the free Stem Separation extra. "
+                        "Open Setup → Extras to install it — no files were changed."))
+                    self.assertTrue(reply["missing_ml"])
+                    out = self._live_split(self.REOPENED + r"""
+  const reply = __REPLY__;
+  HX.api.post = async (u, b) => { urls.push(u); jobs.push(b); return reply; };
+  out.made = await split('__MODE__');
+  out.asked = asked; out.urls = urls; out.toasts = toasts;
+  out.ids = ids(); out.mutes = srcMutes(); out.history = HX.S.history.length;
+""".replace("__REPLY__", json.dumps(reply)).replace("__MODE__", mode))
+                    self.assertIsNone(out["made"])
+                    self.assertEqual(out["asked"], ["region-77"])
+                    self.assertEqual(out["urls"], ["/api/daw/separate-stems"])
+                    self.assertEqual(out["toasts"][-1], reply["error"])
+                    self.assertFalse(any(t.startswith("Separated") for t in out["toasts"]), out["toasts"])
+                    self.assertEqual(out["ids"], [["src"], ["src"]])
+                    self.assertEqual([out["mutes"], out["history"]], [[False, False], 0])
+            self.assertEqual(src.read_bytes(), before)
+            self.assertEqual([p for p in sess.rglob("*") if p.is_file()], [src])   # nothing half-made is left
+
+    def test_in_the_app_sample_stems_never_stand_in_for_a_clip_without_a_file(self):
+        out = self._live_split(self.REOPENED + r"""
+  const run = async (prepare) => {
+    toasts.length = urls.length = 0;
+    prepare();
+    const made = await split('4stem');
+    return [made, toasts.slice(), urls.slice(), ids(), srcMutes(), HX.S.history.length];
+  };
+  delete clip.source;
+  out.unknown = await run(() => { info = null; });
+  out.demoSong = await run(() => { HX.userMock = true; HX.mcp.connected = false; });
+  out.noSong = await run(() => { HX.userMock = false; delete HX.S.session.path; clip.source = 'Take 1.wav'; });
+  out.engineOnly = await run(() => { HX.api.inApp = false; HX.mcp.connected = true; });
+""")
+        hint = "Open a song and select an audio clip first to split stems"
+        for key, want in (("unknown", "could not be found"), ("demoSong", hint), ("noSong", hint), ("engineOnly", "HypnoMix app")):
+            with self.subTest(key=key):
+                made, toasts, urls, ids, mutes, history = out[key]
+                self.assertIsNone(made)
+                self.assertEqual(len(toasts), 1, toasts)
+                self.assertIn(want, toasts[0])
+                self.assertEqual([urls, ids, mutes, history], [[], [["src"], ["src"]], [False, False], 0])
+
+    def test_a_printed_amp_track_mutes_the_dry_track_and_undo_takes_both_back(self):
+        out = self._live_split(r"""
+  const file = { path: '/songs/Song/amp-prints/Lead Guitar - Tweed.wav', name: 'Lead Guitar · Tweed', label: 'Tweed' };
+  const print = () => HX.stemSeparate.addCompanionTrack(HX.track('src'), clip, file, 'Print Amp Tone');
+  out.made = !!(await print());
+  out.names = engine.map((t) => t.name); out.mutes = srcMutes(); out.calls = calls.map((c) => c[0]);
+  await HX.undo();
+  out.undone = [engine.map((t) => t.name), srcMutes(), HX.S.history.length];
+  fail = 'session_import_audio';
+  out.refused = [await print(), engine.map((t) => t.name), srcMutes()];
+""")
+        self.assertTrue(out["made"])
+        self.assertEqual(out["names"], ["Lead Guitar", "Lead Guitar · Tweed"])
+        self.assertEqual(out["mutes"], [True, True])
+        self.assertIn("session_import_audio", out["calls"])
+        self.assertEqual(out["undone"], [["Lead Guitar"], [False, False], 0])
+        self.assertEqual(out["refused"], [None, ["Lead Guitar"], [False, False]])
+
+    def test_a_second_request_for_the_same_clip_waits_for_the_first(self):
+        out = self._live_split(self.REOPENED + r"""
+  const both = await Promise.all([split('4stem'), split('4stem')]);
+  out.made = both.map((m) => (m ? m.length : null));
+  out.jobs = jobs.length; out.toasts = toasts;
+""")
+        self.assertEqual([out["made"], out["jobs"]], [[2, None], 1])
+        self.assertTrue(any("already being separated" in t for t in out["toasts"]))
+
+    def test_timetravel_hides_play_button_when_milestone_has_no_preview(self):
+        out = self._live_page(r"""
+  reply = (method, url) => {
+    if (url.includes('/timetravel/list')) {
+      return {
+        ok: true,
+        active_id: 'tt_no_prev',
+        count: 3,
+        snapshots: [
+          { id: 'tt_no_prev', trigger: 'manual', summary: 'No Preview Take', timestamp_12h: '2:10 PM', preview_relpath: null, has_preview: false },
+          { id: 'tt_rel_prev', trigger: 'manual', summary: 'Has Relpath Preview', timestamp_12h: '2:05 PM', preview_relpath: '.hypnodaw_timetravel/previews/p.wav' },
+          { id: 'tt_flag_prev', trigger: 'manual', summary: 'Has Flag Preview', timestamp_12h: '2:00 PM', has_preview: true },
+        ],
+      };
+    }
+    return { ok: true };
+  };
+  await HX.timeTravelDrawer.open();
+  const drawer = document.body.children.find((c) => c.id === 'hxMixSnaps');
+  const actions = drawer.querySelectorAll('[data-action]').map((n) => n.getAttribute('data-action'));
+  out.playActions = actions.filter((a) => a && a.startsWith('tt-play-'));
+""")
+        self.assertNotIn("tt-play-tt_no_prev", out["playActions"])
+        self.assertIn("tt-play-tt_rel_prev", out["playActions"])
+        self.assertIn("tt-play-tt_flag_prev", out["playActions"])
+
+    def test_timetravel_branch_toast_offers_one_click_open_branch(self):
+        out = self._live_page(r"""
+  const toastCalls = [];
+  const switched = [];
+  HX.toast = (msg, ms, opts) => { toastCalls.push({ msg, ms, opts }); };
+  HX.switchSnapshot = async (snap) => { switched.push(snap); return true; };
+  reply = (method, url) => {
+    if (url.includes('/timetravel/branch')) {
+      return { ok: true, branch_name: 'Acoustic Alt', branch_path: '/songs/Song/Acoustic Alt.ardour', active_id: 'tt_1' };
+    }
+    return { ok: true, snapshots: [] };
+  };
+  const res = await HX.timeTravel.branch('tt_1', 'Acoustic Alt');
+  out.ok = !!(res && res.ok);
+  const last = toastCalls[toastCalls.length - 1];
+  out.msg = last && last.msg;
+  out.actionLabel = last && last.opts && last.opts.action && last.opts.action.label;
+  if (last && last.opts && last.opts.action && last.opts.action.onClick) {
+    await last.opts.action.onClick();
+  }
+  out.switched = switched;
+  /* Fallback when switchSnapshot is not present */
+  HX.switchSnapshot = null;
+  await HX.timeTravel.branch('tt_1', 'Acoustic Alt');
+  out.fallbackMsg = toastCalls[toastCalls.length - 1].msg;
+""")
+        self.assertTrue(out["ok"])
+        self.assertIn("Acoustic Alt.ardour", out["msg"])
+        self.assertEqual(out["actionLabel"], "Open Branch")
+        self.assertEqual(out["switched"], [{"name": "Acoustic Alt", "file": "/songs/Song/Acoustic Alt.ardour", "current": False}])
+        self.assertIn("Acoustic Alt.ardour", out["fallbackMsg"])
+        self.assertIn("File", out["fallbackMsg"])
 
 
 if __name__ == "__main__":

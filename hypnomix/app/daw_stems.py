@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import math
 import os
 import re
 import secrets
@@ -494,18 +495,10 @@ def _normalize_role(raw_name: str, mode: str | None = None) -> str:
     return key.replace(" ", "_") or "other"
 
 
-def _ml_install_hint() -> str:
-    try:
-        from hypnomix.extras import hint
-        return (
-            f"AI stem separation is unavailable because the ML audio extra is not installed "
-            f"({hint('ml')}; installs audio-separator / demucs models)."
-        )
-    except Exception:
-        return (
-            "AI stem separation requires the optional ML extra. "
-            "Install it with: pip install -e '.[ml]' (or open Setup -> Extras in HypnoMix)."
-        )
+MISSING_EXTRA_MESSAGE = (
+    "Deep stem splits need the free Stem Separation extra. "
+    "Open Setup → Extras to install it — no files were changed."
+)
 
 
 # The Studio page asks which splitter is installed on every status poll. The answer is kept for
@@ -769,10 +762,10 @@ def _stage2_unavailable_reason(mode: str) -> str | None:
         return None
     if ears_separate.python_runner_installed():
         return (
-            f"{STEM_MODES[mode]['label']} needs the ML audio extra, which is installed but switched off by "
-            "HYPNOMIX_STEMS_BACKEND=native. Set it to auto and try again."
+            f"{STEM_MODES[mode]['label']} is switched off on this computer: a setting (HYPNOMIX_STEMS_BACKEND) allows "
+            "only the built-in splitter. Remove that setting, or set it to auto, and try again — no files were changed."
         )
-    return _ml_install_hint()
+    return MISSING_EXTRA_MESSAGE
 
 
 def _run_stage2_audio_separator(
@@ -814,6 +807,75 @@ def _run_stage2_audio_separator(
     return out
 
 
+def _number_field(val: Any, field: str) -> float | None:
+    """A time in seconds from a request, or None when it was not given."""
+    if val is None or val == "":
+        return None
+    try:
+        num = float(val) if not isinstance(val, bool) else float("nan")
+    except (TypeError, ValueError):
+        num = float("nan")
+    if not math.isfinite(num) or num < 0:
+        raise PathValidationError(f"{field} must be a number of seconds, 0 or more")
+    return num
+
+
+def _write_clip_excerpt(
+    sources: list[Path],
+    offset_s: float,
+    length_s: float | None,
+    folder: Path,
+) -> Path | None:
+    """Copy only the part of the file a clip plays into `folder`, so the stems line up with a trimmed clip.
+
+    `sources` is one file, or the two mono files of an imported stereo clip (written as one stereo file).
+    Returns None when the clip plays its whole file: that file is then read as it is.
+    """
+    import numpy as np
+    import soundfile as sf
+
+    try:
+        infos = [sf.info(str(p)) for p in sources]
+    except Exception:
+        if len(sources) == 1 and offset_s <= 0.001:
+            return None                       # a format only the splitter itself can read: it gets the whole file
+        raise RuntimeError(f"the clip's audio file could not be read ({sources[0].name})") from None
+    if len(sources) > 1 and (len({i.samplerate for i in infos}) > 1 or any(i.channels != 1 for i in infos)):
+        sources, infos = sources[:1], infos[:1]          # not a left and right pair after all
+    sr = infos[0].samplerate
+    total = min(i.frames for i in infos)
+    start = int(round(offset_s * sr))
+    if start >= total:
+        raise RuntimeError("the clip starts after the end of its audio file")
+    frames = total - start if length_s is None else min(total - start, int(round(length_s * sr)))
+    if frames <= 0:
+        raise RuntimeError("the clip has no length")
+    if len(sources) == 1 and start <= 0.001 * sr and total - start - frames <= 0.05 * sr:
+        return None
+
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / f"{sources[0].stem}.wav"
+    subtype = infos[0].subtype if infos[0].subtype in ("PCM_16", "PCM_24", "FLOAT") else "FLOAT"
+    readers = [sf.SoundFile(str(p)) for p in sources]
+    try:
+        channels = len(readers) if len(readers) > 1 else infos[0].channels
+        with sf.SoundFile(str(dest), "w", samplerate=sr, channels=channels, subtype=subtype, format="WAV") as out:
+            for r in readers:
+                r.seek(start)
+            left = frames
+            while left > 0:
+                blocks = [r.read(min(left, 1 << 18), dtype="float32", always_2d=True) for r in readers]
+                got = min(len(b) for b in blocks)
+                if got == 0:
+                    break
+                out.write(np.concatenate([b[:got] for b in blocks], axis=1))
+                left -= got
+    finally:
+        for r in readers:
+            r.close()
+    return dest
+
+
 def run_separation(
     src_path: str | Path,
     mode: str = "4stem",
@@ -825,6 +887,7 @@ def run_separation(
     skip_stage1: bool = False,
     include_companion_stems: bool = False,
     preserve_source_copy: bool = False,
+    clip_part: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Synchronously run AI stem separation (single-stage or 2-stage cascade) into a new non-destructive folder.
 
@@ -833,6 +896,9 @@ def run_separation(
     plain-English ``error`` message. When `cancel_event` is set (the user cancelled, or the time
     limit ran out) the run stops at its next step, removes the folder it made and returns a
     ``cancelled`` error.
+
+    `clip_part` names the part of the file to split, for a trimmed clip or one kept as two mono files:
+    ``{"paths": [Path, ...], "offset_s": float, "length_s": float | None}``.
     """
     if mode not in STEM_MODES:
         raise ValueError(f"unsupported stem mode {mode!r}; expected one of {tuple(STEM_MODES)}")
@@ -899,7 +965,7 @@ def run_separation(
             "source_path": str(resolved_src),
             "output_dir": str(out_dir),
             "stems": [],
-            "error": _ml_install_hint(),
+            "error": MISSING_EXTRA_MESSAGE,
             "missing_ml": True,
         }
 
@@ -979,21 +1045,31 @@ def run_separation(
 
     raw_out: dict[str, Any] = {}
     stage1_dir: Path | None = None
+    excerpt_dir: Path | None = None
+    split_src = resolved_src
     companion_outputs: dict[str, Path] = {}
     cow_ops: list[str] = []
 
     try:
+        if clip_part:
+            excerpt_dir = Path(tempfile.mkdtemp(prefix="hypnomix-work-", dir=str(out_dir)))
+            split_src = _write_clip_excerpt(
+                list(clip_part.get("paths") or [resolved_src]),
+                float(clip_part.get("offset_s") or 0.0),
+                clip_part.get("length_s"),
+                excerpt_dir,
+            ) or resolved_src
         if is_cascade and cascade_from and stage1_role:
             # Stage 1: isolate the parent stem (e.g. Drums or Vocals) in a temp subfolder
             stage1_dir = Path(tempfile.mkdtemp(prefix="hypnomix-work-", dir=str(out_dir)))
             _report(0.32, "running")
             stages_run.append(cascade_from)
             if cascade_from == "vocals":
-                s1_raw, s1_fb = _run_vocals_with_fallback(str(resolved_src), stage1_dir)
+                s1_raw, s1_fb = _run_vocals_with_fallback(str(split_src), stage1_dir)
                 if s1_fb:
                     fallback_used = True
             else:
-                s1_raw = _call_separate(str(resolved_src), str(stage1_dir), cascade_from)
+                s1_raw = _call_separate(str(split_src), str(stage1_dir), cascade_from)
 
             if _stopped():
                 return _cancelled(0.55, created_here)
@@ -1028,16 +1104,14 @@ def run_separation(
         else:
             stages_run.append(mode)
             if mode == "vocals":
-                raw_out, fallback_used = _run_vocals_with_fallback(str(resolved_src), out_dir)
+                raw_out, fallback_used = _run_vocals_with_fallback(str(split_src), out_dir)
                 if fallback_used:
                     model_used = "htdemucs_2stem_fallback"
             else:
-                raw_out = _call_separate(str(resolved_src), str(out_dir), mode)
-    except ImportError as exc:
+                raw_out = _call_separate(str(split_src), str(out_dir), mode)
+    except ImportError:
+        # The runner's own text is written for the command line (pip commands, --stems DIR): not shown here.
         _cleanup_failed_dir(out_dir, created_here)
-        hint_msg = str(exc).strip() or _ml_install_hint()
-        if "install" not in hint_msg.lower() and "extra" not in hint_msg.lower():
-            hint_msg = f"{hint_msg}. {_ml_install_hint()}"
         return {
             "ok": False,
             "status": "error",
@@ -1047,7 +1121,7 @@ def run_separation(
             "source_path": str(resolved_src),
             "output_dir": str(out_dir),
             "stems": [],
-            "error": hint_msg,
+            "error": MISSING_EXTRA_MESSAGE,
             "missing_ml": True,
         }
     except Exception as exc:
@@ -1067,8 +1141,9 @@ def run_separation(
             "missing_ml": False,
         }
     finally:
-        if stage1_dir is not None and stage1_dir.is_dir():
-            shutil.rmtree(stage1_dir, ignore_errors=True)
+        for work_dir in (stage1_dir, excerpt_dir):
+            if work_dir is not None and work_dir.is_dir():
+                shutil.rmtree(work_dir, ignore_errors=True)
 
     if _stopped():
         # The model came back after the job was cancelled or timed out: its
@@ -1188,6 +1263,7 @@ def start_separation_job(
     skip_stage1: bool = False,
     include_companion_stems: bool = False,
     preserve_source_copy: bool = False,
+    clip_part: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create and run (async background thread or sync) a stem separation job.
 
@@ -1275,6 +1351,7 @@ def start_separation_job(
                 skip_stage1=skip_stage1,
                 include_companion_stems=include_companion_stems,
                 preserve_source_copy=preserve_source_copy,
+                **({"clip_part": clip_part} if clip_part else {}),
             )
             res = dict(res) if isinstance(res, dict) else {}
             stems = [dict(s) for s in (res.get("stems") or []) if isinstance(s, dict)]
@@ -1430,6 +1507,21 @@ def handle_get(path: str, query: dict[str, Any] | None = None) -> tuple[int, dic
     return None
 
 
+def _requested_clip_part(
+    payload: dict[str, Any], src: Path, sdir: Path | None, engine: Any
+) -> dict[str, Any] | None:
+    """The part of its file the clip plays, when the request says so (`source_offset_s`, `length_s`, `paths`)."""
+    offset_s = _number_field(payload.get("source_offset_s"), "source_offset_s")
+    length_s = _number_field(payload.get("length_s"), "length_s")
+    raw_paths = payload.get("paths")
+    if raw_paths is not None and (not isinstance(raw_paths, list) or not 1 <= len(raw_paths) <= 2):
+        raise PathValidationError("paths must list one or two audio files")
+    paths = [resolve_audio_path(p, session_dir=sdir, engine=engine) for p in raw_paths] if raw_paths else [src]
+    if not offset_s and not length_s and len(paths) == 1:
+        return None
+    return {"paths": paths, "offset_s": offset_s or 0.0, "length_s": length_s or None}
+
+
 def handle_post(
     path: str,
     body: dict[str, Any] | None,
@@ -1484,6 +1576,7 @@ def handle_post(
         # Validate output_base up front so traversal returns HTTP 400 cleanly.
         if output_base_raw is not None:
             _infer_output_base(resolved_src, session_dir=sdir, output_base=output_base_raw)
+        clip_part = _requested_clip_part(payload, resolved_src, sdir, engine)
     except PathValidationError as exc:
         return 400, {"ok": False, "error": str(exc)}
     except AudioNotFoundError as exc:
@@ -1502,6 +1595,7 @@ def handle_post(
             skip_stage1=skip_stage1,
             include_companion_stems=include_companion_stems,
             preserve_source_copy=preserve_source_copy,
+            **({"clip_part": clip_part} if clip_part else {}),
         )
         return 200, job
     except PathValidationError as exc:

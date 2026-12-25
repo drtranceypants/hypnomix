@@ -295,7 +295,7 @@
     });
     /* Human-first studio tools: one place (HX.studioTools in app.js) knows how to open each of them */
     [
-      ['timeTravel', 'Studio', 'Time Travel: Versions & Milestones', 'Go back to any saved moment, hear it first, or branch a new version', 'time travel versions history milestone snapshot restore branch backup'],
+      ['timeTravel', 'Studio', 'Time Travel: Versions & Milestones', 'Save, restore, or branch song milestones', 'time travel versions history milestone snapshot restore branch backup'],
       ['ampStudio', 'Studio', 'Amp & Tone Studio', 'Amps, cabs and pedals for guitar and bass, plus tone match to a recording you love', 'amp tone studio guitar bass cab pedal tone match rig modeler'],
       ['collab', 'Session', 'Share & Mobile Collab', 'Let bandmates hear the song on their phone, mute parts to practise and leave notes', 'share link mobile collab bandmate overdub phone invite comments'],
       ['voiceConvert', 'AI', 'Voice Convert', 'Hear your vocal in another voice on a new track, with your vibrato and breaths kept', 'voice convert change singer timbre vocal seed rvc'],
@@ -306,7 +306,7 @@
         if (HX.studioTools && typeof HX.studioTools[id] === 'function') HX.studioTools[id]();
       });
     });
-    add('act:automixGenres', 'AI', 'Auto-Mix & Master Genres', 'Twenty gentle mastering starting points, with a slider for how much of your dynamics to keep', '', 'auto mix automix master mastering genre genres preset human dynamics loudness lufs glue chain', () => {
+    add('act:automixGenres', 'AI', 'Auto-Mix & Master Genres', '20 gentle genre starting points for Main (tone & gentle compression), with a slider for your dynamics', '', 'auto mix automix master mastering genre genres preset human dynamics loudness lufs glue chain', () => {
       if (HX.studioTools && typeof HX.studioTools.automixGenres === 'function') HX.studioTools.automixGenres();
     });
     add('act:openRecent', 'File', 'Open Recent & Autosaved Sessions', 'Browse recent sets, crash-recovery (.pending), autosaves (.bak), and snapshots', '', 'open recent autosave recovery crash backup snapshot file menu', () => {
@@ -511,7 +511,10 @@
     if (title === q) return 1000;
     if (title.startsWith(q)) return 600;
     const idxTitle = title.indexOf(q);
-    if (idxTitle >= 0) return 400 - idxTitle;
+    if (idxTitle >= 0) {
+      const atWordStart = idxTitle === 0 || /[\s\-_/:&()]/.test(title[idxTitle - 1]);
+      return (atWordStart ? 500 : 400) - idxTitle;
+    }
     const tokens = q.split(/\s+/).filter(Boolean);
     if (tokens.length > 1 && tokens.every((tk) => hay.includes(tk))) return 320;
     const idxHay = hay.indexOf(q);

@@ -1600,3 +1600,56 @@ console.log(JSON.stringify(out));
         assert "kept" in out["kept"] and out["keptTracks"] == 1
         assert out["blocked"] == [False, 0, "Wait for the export"]
         assert out["offline"] == [True, 0, 2]
+
+    def test_raw_live_room_intent_shapes_velocity_and_timing(self) -> None:
+        tmp_path = self.tmp_path
+        parsed = DG._parse_prompt_intent("Raw Live Room")
+        assert parsed["live_room"] is True
+        assert "live_room" in parsed["matched"]
+
+        base = DG.generate_selection_part({
+            "start_bar": 1, "end_bar": 4, "role": "Drums", "genre_preset": "indie",
+            "prompt": "", "num_takes": 1, "follow_human_groove": False, "seed": "room_seed",
+            "artist_id": "nick", "project_id": "room_proj",
+        }, base_dir=tmp_path)
+        raw_room = DG.generate_selection_part({
+            "start_bar": 1, "end_bar": 4, "role": "Drums", "genre_preset": "indie",
+            "prompt": "Raw Live Room", "num_takes": 1, "follow_human_groove": False, "seed": "room_seed",
+            "artist_id": "nick", "project_id": "room_proj",
+        }, base_dir=tmp_path)
+        base_notes = base["take_lanes"][0]["track"]["notes"]
+        room_notes = raw_room["take_lanes"][0]["track"]["notes"]
+        # With follow_human_groove=False, base is on-grid and static; Raw Live Room adds natural timing & velocity variation
+        assert [(n["local_start"], n["vel"]) for n in room_notes] != [(n["local_start"], n["vel"]) for n in base_notes]
+
+    @needs_node
+    def test_ask_ai_selection_role_labels_and_raw_live_room_tooltip(self) -> None:
+        out = _run_js(r"""
+load('ask_ai_selection');
+HX.askAIForSelection({ kind: 'song' });
+const opts = body.all().filter((k) => k.tagName === 'OPTION').map((k) => ({ val: k.value, text: k.textContent }));
+const rawBtn = body.all().find((k) => k.tagName === 'BUTTON' && k.textContent === 'Raw Live Room');
+console.log(JSON.stringify({
+  sampleLoop: opts.find((o) => o.val === 'sample_loop'),
+  oneShot: opts.find((o) => o.val === 'one_shot'),
+  rawTitle: rawBtn ? rawBtn.attrs.title : '',
+}));
+""")
+        assert out["sampleLoop"] == {"val": "sample_loop", "text": "Loop Pattern (MIDI)"}
+        assert out["oneShot"] == {"val": "one_shot", "text": "One-Shot Pattern (MIDI)"}
+        assert "does not react" not in out["rawTitle"].lower()
+        assert "velocity" in out["rawTitle"].lower() and "timing" in out["rawTitle"].lower()
+
+    def test_voice_convert_capabilities_include_plain_summary_and_setup_steps(self) -> None:
+        tmp_path, monkeypatch = self.tmp_path, self.monkeypatch
+        monkeypatch.delenv("HYPNOMIX_SEED_VC_DIR", raising=False)
+        monkeypatch.delenv("HYPNOMIX_RVC_V2_DIR", raising=False)
+        monkeypatch.setattr(DVC, "_has_module", lambda name: False)
+
+        caps = DVC.detect_voice_convert_capabilities(base_dir=tmp_path)
+        for bid in ("seed_vc", "rvc_v2"):
+            b = caps["backends"][bid]
+            assert "optional free local voice engine" in b["summary"].lower()
+            assert "nothing is sent to the cloud" in b["summary"].lower()
+            assert "terminal setup" in b["summary"].lower()
+            assert isinstance(b["setup_steps"], list) and len(b["setup_steps"]) >= 2

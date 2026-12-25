@@ -145,14 +145,69 @@ JS_HAZARDS = (
 )
 
 
+def strip_js_strings(js: str) -> str:
+    """Replace string and template-literal text with spaces (keeping newlines and ${...} expressions) so HTML
+    markup like `</i></div>` inside strings is not mistaken for a RegExp literal such as `/i></div`."""
+    out, i, n = [], 0, len(js)
+    tpl_braces: list[int] = []
+    while i < n:
+        c = js[i]
+        if c in "'\"":
+            out.append(c)
+            i += 1
+            while i < n and js[i] != c:
+                if js[i] == "\\" and i + 1 < n:
+                    out.append(" ")
+                    out.append("\n" if js[i + 1] == "\n" else " ")
+                    i += 2
+                else:
+                    out.append("\n" if js[i] == "\n" else " ")
+                    i += 1
+            if i < n:
+                out.append(js[i])
+                i += 1
+        elif c == "`" or (c == "}" and tpl_braces and tpl_braces[-1] == 0):
+            if c == "}":
+                tpl_braces.pop()
+            out.append(c)
+            i += 1
+            while i < n and js[i] != "`":
+                if js[i] == "\\" and i + 1 < n:
+                    out.append(" ")
+                    out.append("\n" if js[i + 1] == "\n" else " ")
+                    i += 2
+                elif js[i] == "$" and i + 1 < n and js[i + 1] == "{":
+                    out.append("${")
+                    tpl_braces.append(0)
+                    i += 2
+                    break
+                else:
+                    out.append("\n" if js[i] == "\n" else " ")
+                    i += 1
+            else:
+                if i < n:
+                    out.append(js[i])
+                    i += 1
+        else:
+            if tpl_braces:
+                if c == "{":
+                    tpl_braces[-1] += 1
+                elif c == "}":
+                    tpl_braces[-1] -= 1
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
 def js_hazards(label: str, js: str) -> list[str]:
     hits = []
+    code = strip_js_strings(js)
     for spec in JS_HAZARDS:
         name, use = spec[0], spec[1]
         guard = spec[2] if len(spec) > 2 else None
         if guard is not None and guard.search(js):
             continue
-        for m in use.finditer(js):
+        for m in use.finditer(code):
             hits.append(f"{label}:{line_of(js, m.start())} [{name}] {js[max(0, m.start() - 30):m.end() + 20].strip()!r}")
     return hits
 
@@ -278,6 +333,8 @@ class CssSafari15(unittest.TestCase):
         self.assertTrue(js_hazards("t", "const b = structuredClone(a);"))
         self.assertFalse(js_hazards("t", "const b = typeof structuredClone === 'function' ? structuredClone(a) : JSON.parse(JSON.stringify(a));"))
         self.assertTrue(js_hazards("t", "x.findLast(f)"))
+        self.assertTrue(js_hazards("t", "const r = /[a]/v;"))
+        self.assertEqual(js_hazards("t", "const s = `<i></i></div>`;"), [])
         self.assertTrue(js_hazards("t", "requestIdleCallback(go)"))
         self.assertFalse(js_hazards("t", "(window.requestIdleCallback || setTimeout)(go)"))
         self.assertTrue(js_hazards("t", "class A {\n  static {\n    init();\n  }\n}"))

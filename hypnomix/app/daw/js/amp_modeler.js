@@ -131,6 +131,8 @@
   // larger: 18 MB becomes 24 MB, just inside the app's 25 MB request limit. Cab IRs have their own 10 MB limit.
   const MAX_UPLOAD_BYTES = 18 * 1024 * 1024;
   const MAX_IR_BYTES = 10 * 1024 * 1024;
+  const PREVIEW_CLIP_SEC = 15; // as MAX_PREVIEW_SEC and MAX_PRINT_SEC in daw_amp_modeler.py
+  const PRINT_MAX_SEC = 600;
   const megabytes = (bytes) => bytes / (1024 * 1024) + ' MB';
   const LIMITS = {
     nam: 'Max ' + megabytes(MAX_UPLOAD_BYTES) + ' (.nam capture)',
@@ -158,6 +160,7 @@
     postEq: null,
     busy: false,
     playing: false,
+    useRiff: false, // the person chose the test riff although a clip is selected
     statusText: 'Ready · Play softly to clean up organically, dig in for tube bloom.',
   };
 
@@ -244,6 +247,70 @@
 
   function currentRig() {
     return state.presets.find((r) => r.id === state.rigId) || state.presets[0] || FALLBACK_RIGS[1];
+  }
+
+  function toneName() {
+    return state.namModel ? state.namModel.name : currentRig().name;
+  }
+
+  /* ---- The clip selected in the song ---- */
+  /** { track, clip } of an audio clip of the song, or null. */
+  function audioClip(id) {
+    const hit = id && typeof HX.findClip === 'function' ? HX.findClip(id) : null;
+    return hit && hit.track && hit.clip && hit.clip.kind === 'audio' ? hit : null;
+  }
+
+  function selectedClip() {
+    return clipsUnusable() ? null : audioClip(HX.S && HX.S.ui && HX.S.ui.clipId);
+  }
+
+  /** Why no clip of this page can be read at all, or ''. */
+  function clipsUnusable() {
+    if (!HX.api || !HX.api.inApp || !HX.stemSeparate || !HX.stemSeparate.clipSource) return 'Open a song in the HypnoMix app first';
+    if (HX.userMock) return 'The demo song has no audio files. Open your own song first';
+    return '';
+  }
+
+  function whyNoClip() {
+    return clipsUnusable() || (selectedClip() ? '' : 'Select an audio clip in your song first');
+  }
+
+  function whyNoPrint() {
+    const why = whyNoClip();
+    if (why) return why;
+    if (!HX.mcp || !HX.mcp.connected) return 'Open a song first: printing adds a track to it';
+    return state.bypass ? 'A/B Bypass is on, so there is no amp tone to print. Turn it off first' : '';
+  }
+
+  const auditionsClip = () => !state.useRiff && !whyNoClip();
+  const clipTitle = (hit) => hit.clip.name || hit.track.name || 'clip';
+
+  /** The request fields that name the clip's audio. The app reads it only from inside the open song's folder. */
+  async function clipFields(hit, forPrint) {
+    const src = await HX.stemSeparate.clipSource(hit.clip);
+    if (!src.path) throw new Error('the audio file behind “' + clipTitle(hit) + '” could not be found');
+    if (forPrint && src.warped) throw new Error('this clip is warped, so its file runs at another speed than the song. Turn Warp off for it first');
+    if (forPrint && (src.offsetS == null || !src.lengthS)) throw new Error('the engine did not say which part of its file this clip plays. Try again');
+    if (forPrint && src.lengthS > PRINT_MAX_SEC) throw new Error('this clip is longer than 10 minutes. Split it and print each part');
+    const out = { audio_path: src.path, offset_sec: src.offsetS || 0, gain_db: src.gainDb || 0 };
+    if (src.paths.length > 1) out.audio_paths = src.paths;
+    const length = src.lengthS || PREVIEW_CLIP_SEC;
+    out.length_sec = forPrint ? length : Math.min(length, PREVIEW_CLIP_SEC);
+    return out;
+  }
+
+  /** The request fields that describe the sound on the panel. */
+  function toneFields() {
+    const out = {
+      rig_id: state.rigId,
+      params: Object.assign({}, state.params, { bypass: state.bypass }),
+      post_eq: state.postEq,
+      bypass: state.bypass,
+    };
+    if (state.userIr) out.ir_id = state.userIr.id;
+    else out.cab_id = state.cabId;
+    if (state.namModel) out.nam_id = state.namModel.id;
+    return out;
   }
 
   /** What the loaded capture really is: its own network, or an amp model shaped by it. */
@@ -592,27 +659,22 @@
       render();
       return;
     }
-    const message = state.bypass ? 'Rendering dry A/B bypass preview…' : 'Rendering amp & cab preview…';
+    const hit = auditionsClip() ? selectedClip() : null;
+    const what = hit ? '“' + clipTitle(hit) + '”' : 'the test riff';
+    const message = state.bypass ? 'Rendering ' + what + ' dry (A/B Bypass)…' : 'Rendering ' + what + ' through the amp & cab…';
     await whileBusy(message, 'Preview error', async () => {
       const ticket = ++previewTicket;
       const model = state.namModel;
-      const body = {
-        rig_id: state.rigId,
-        params: Object.assign({}, state.params, { bypass: state.bypass }),
-        post_eq: state.postEq,
-        bypass: state.bypass,
-        duration_sec: 2.4,
-      };
-      if (state.userIr) body.ir_id = state.userIr.id;
-      else body.cab_id = state.cabId;
-      if (model) body.nam_id = model.id;
-      const name = state.bypass ? 'Dry Bypass' : (model ? model.name : currentRig().name);
+      const name = state.bypass ? 'Dry Bypass' : toneName();
+      const body = toneFields();
+      if (hit) Object.assign(body, await clipFields(hit, false));
+      else body.duration_sec = 2.4;
       const data = await api('POST', '/preview', body);
 
       if (model && model === state.namModel && data.nam_mode) {
         state.renderedMode = { mode: data.nam_mode, reason: data.nam_mode_reason };
       }
-      state.statusText = name + ' · Dynamics ' + data.crest_db + ' dB' +
+      state.statusText = (hit ? clipTitle(hit) : 'Test riff') + ' · ' + name + ' · Dynamics ' + data.crest_db + ' dB' +
         (state.bypass ? '' : ' · Sag ' + data.sag_db + ' dB');
 
       const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -638,6 +700,63 @@
       previewSrc.start(0);
     });
   }
+
+  /* ---- Print: the whole clip through this tone, on a new track ---- */
+  const songKey = () => {
+    const sess = (HX.S && HX.S.session) || {};
+    return [sess.path || sess.dir || HX.engineSessionPath || '', sess.name || ''].join('|');
+  };
+
+  async function printToTrack() {
+    const why = whyNoPrint();
+    if (why) {
+      toast(why + '.', 3600);
+      return;
+    }
+    const clipId = selectedClip().clip.id;
+    const tone = toneName();
+    const song = songKey();
+    await whileBusy('Printing “' + clipTitle(selectedClip()) + '” through ' + tone + '…', 'Could not print', async () => {
+      const start = selectedClip();
+      const body = Object.assign(toneFields(), await clipFields(start, true), { track_name: start.track.name || 'Track', tone_name: tone });
+      const res = await api('POST', '/apply', body);
+      const saved = 'The print is saved as “' + res.filename + '” in the song’s ' + res.folder + ' folder';
+      if (songKey() !== song) throw new Error('another song is open now. ' + saved);
+      const now = audioClip(clipId); // the clip may have moved, or gone, while this was rendering
+      if (!now) throw new Error('the clip is no longer in the song. ' + saved);
+      const name = (now.track.name || 'Track') + ' · ' + tone;
+      const made = await HX.stemSeparate.addCompanionTrack(now.track, now.clip, {
+        path: res.import_path, name, label: tone, color: now.track.color,
+      }, 'Print Amp Tone: ' + name);
+      if (!made) throw new Error('the engine did not add the track, so the song is as it was. ' + saved);
+      // Back to the dry clip: the next Audition or Print starts from it, never from an already amped sound
+      if (typeof HX.select === 'function') HX.select(now.track.id, clipId);
+      const others = (now.track.clips || []).length > 1 ? ' (with every clip on it)' : '';
+      const turned = res.trim_db < -0.05 ? ' Turned down ' + Math.abs(res.trim_db).toFixed(1) + ' dB so it does not clip.' : '';
+      state.statusText = 'Printed “' + name + '” on a new track. The dry track is kept and muted' + others + '; Undo brings it back.' + turned;
+      toast(state.statusText, 6000);
+    });
+  }
+
+  function chooseSource(riff) {
+    const why = riff ? '' : whyNoClip();
+    if (why) {
+      toast(why + '.', 3200);
+      return;
+    }
+    if (state.playing) stopPreview();
+    state.useRiff = riff;
+    render();
+  }
+
+  let lastClipId = null;
+  function selectionChanged() {
+    const id = (HX.S && HX.S.ui && HX.S.ui.clipId) || null;
+    if (id !== lastClipId && id) state.useRiff = false; // a newly chosen clip is what the person wants to hear
+    lastClipId = id;
+    if (state.open) render();
+  }
+  if (typeof HX.on === 'function') ['select', 'session', 'mode'].forEach((ev) => HX.on(ev, selectionChanged));
 
   /* ---- Library & File Helpers ---- */
   async function refreshLibrary(forceScan) {
@@ -816,6 +935,7 @@
   function buildHead() {
     // Busy uses aria-disabled: a disabled button would lose keyboard focus halfway through
     ui.audition = button('', 'Audition Tone', auditionPreview);
+    ui.print = button('', 'Print to New Track', () => { if (!state.busy) printToTrack(); });
     ui.bypass = button('', 'A/B Bypass', () => {
       setBypass(!state.bypass);
       emitChange();
@@ -833,9 +953,21 @@
       h('div.hx-amp-spacer'),
       h('div.hx-amp-head-actions', null,
         ui.audition,
+        ui.print,
         ui.bypass,
         state.inline ? null : button('.hx-amp-btn-icon', '×', close, { 'aria-label': 'Close Amp & Tone Studio' })
       )
+    );
+  }
+
+  function buildSource() {
+    ui.fromClip = button('.hx-amp-seg', 'Selected Clip', () => chooseSource(false));
+    ui.fromRiff = button('.hx-amp-seg', 'Built-in Test Riff', () => chooseSource(true), { title: 'A short built-in guitar or bass phrase' });
+    ui.fromNote = h('span.hx-amp-source-note');
+    return h('div.hx-amp-source', null,
+      h('span.hx-amp-source-label', { id: 'hx-amp-source-label' }, 'Audition'),
+      h('div.hx-amp-segs', { role: 'group', 'aria-labelledby': 'hx-amp-source-label' }, ui.fromClip, ui.fromRiff),
+      ui.fromNote
     );
   }
 
@@ -979,6 +1111,7 @@
       namInput, irInput, refInput,
       buildHead(),
       h('div.hx-amp-body', null,
+        buildSource(),
         ui.rigs,
         buildFaceplate(),
         h('div.hx-amp-deck', null, buildCabCard(irInput), buildNamCard(namInput)),
@@ -1006,6 +1139,28 @@
     ui.bypass.classList.toggle('is-bypass-on', state.bypass);
     setAttr(ui.bypass, 'aria-pressed', String(state.bypass));
     [ui.audition, ui.matchPick].forEach((b) => setAttr(b, 'aria-disabled', String(state.busy)));
+    refreshSource();
+  }
+
+  function refreshSource() {
+    const hit = selectedClip();
+    const noClip = whyNoClip();
+    const noPrint = whyNoPrint();
+    const clip = auditionsClip();
+    // Not `disabled`: the tooltip and the keyboard must still reach a button that says what it is waiting for
+    [[ui.fromClip, noClip], [ui.print, noPrint]].forEach(([b, why]) => {
+      setAttr(b, 'aria-disabled', String(!!why || (b === ui.print && state.busy)));
+      b.classList.toggle('is-unavailable', !!why);
+    });
+    setAttr(ui.fromClip, 'title', noClip || 'Audition “' + clipTitle(hit) + '”, up to its first ' + PREVIEW_CLIP_SEC + ' seconds');
+    setAttr(ui.print, 'title', noPrint || 'Record this tone from “' + clipTitle(hit) +
+      '” onto a new track. The original is never changed: its track is muted, and Undo brings it back');
+    [[ui.fromClip, clip], [ui.fromRiff, !clip]].forEach(([b, on]) => {
+      setAttr(b, 'aria-pressed', String(on));
+      b.classList.toggle('is-on', on);
+    });
+    setText(ui.fromNote, clip ? '“' + clipTitle(hit) + '” on ' + (hit.track.name || 'this track')
+      : noClip ? noClip + ' to hear your own part.' : 'Built-in phrase, not your song');
   }
 
   function refreshRigs() {

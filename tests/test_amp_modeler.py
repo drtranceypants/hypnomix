@@ -318,15 +318,24 @@ class RigsAndPreview(FixtureCase):
 
 
 # ---------------------------------------------------------------- Shared set-up for the tests below
-AMP_SOURCE = Path(
-    os.environ.get("HYPNOAMP_SOURCE")
-    or Path(__file__).resolve().parents[2] / "ai-producer" / "plugins" / "hypnoamp"
-)
+def _find_amp_source() -> Path:
+    env = os.environ.get("HYPNOAMP_SOURCE")
+    if env:
+        return Path(env)
+    vendored = Path(__file__).resolve().parents[1] / "native" / "hypnoamp"
+    if (vendored / "src" / "hx_hypnoamp_core.c").is_file():
+        return vendored
+    return Path(__file__).resolve().parents[2] / "ai-producer" / "plugins" / "hypnoamp"
+
+
+AMP_SOURCE = _find_amp_source()
 
 
 @functools.lru_cache(maxsize=None)
 def _build_native_engine():
     """The real C engine, built once from the plug-in's source."""
+    if os.name == "nt":
+        raise unittest.SkipTest("native C build test runs via CMake/MSVC on Windows")
     cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
     source = AMP_SOURCE / "src" / "hx_hypnoamp_core.c"
     if not cc or not source.is_file():
@@ -713,6 +722,159 @@ class HonestModes(AmpCase):
 # ---------------------------------------------------------------- #20 Privacy
 
 
+class SelectedClip(AmpCase):
+    """Audition and Print on the clip selected in the open song."""
+
+    def setUp(self):
+        super().setUp()
+        self.library
+        # A real folder, as the app sees it (macOS temp folders are links)
+        self.song = Path(os.path.realpath(self.tmp_path)) / "My Song"
+        self.audio = self.song / "interchange" / "My Song" / "audiofiles"
+        self.audio.mkdir(parents=True)
+        self.monkeypatch.setattr(amp, "_open_session_dir", lambda: self.song)
+
+    def take(self, sec: float = 1.0, name: str = "di.wav", freq: float = 196.0) -> Path:
+        path = self.audio / name
+        path.write_bytes(_make_float32_wav(_pluck(sec=sec, freq=freq)))
+        return path
+
+    def print_(self, **over):
+        body = {"audio_path": str(self.audio / "di.wav"), "length_sec": 1.0, "track_name": "Guitar", "tone_name": "Edge Tweed"}
+        return _post("/apply", {**body, **over})
+
+    def audition(self, **body) -> np.ndarray:
+        code, reply = _post("/preview", body)
+        self.assertEqual(code, 200, reply)
+        return amp.decode_wav_bytes(base64.b64decode(reply["wav_base64"]))[0]
+
+    def test_the_audition_plays_the_clips_own_part_of_its_file(self):
+        self.take(20.0)
+        path = str(self.audio / "di.wav")
+        for want, body in ((2.0, {"offset_sec": 1.0, "length_sec": 2.0}), (15.0, {"length_sec": 20.0}), (1.0, {"offset_sec": 19.0})):
+            with self.subTest(body):
+                self.assertAlmostEqual(len(self.audition(audio_path=path, **body)) / 48000, want, delta=0.01)
+        # Dry bypass is the clip itself: the right place in the file, at the clip's own gain
+        source = _pluck(sec=20.0)[24000:48000]
+        dry = self.audition(audio_path=path, offset_sec=0.5, length_sec=0.5, gain_db=-6.0, bypass=True)
+        dry = dry.reshape(len(dry), -1)[:, 0]
+        self.assertGreater(np.corrcoef(dry, source)[0, 1], 0.999)
+        # A bare name is looked for in the song's own folder; two mono files make one stereo sound
+        self.assertEqual(len(self.audition(audio_path="di.wav", length_sec=0.5)), 24000)
+        self.take(0.5, "s%L.wav")
+        self.take(0.5, "s%R.wav", freq=440.0)
+        both = self.audition(audio_paths=[str(self.audio / "s%L.wav"), str(self.audio / "s%R.wav")], bypass=True)
+        self.assertEqual(both.shape[1], 2)
+        self.assertLess(abs(np.corrcoef(both.T)[0, 1]), 0.5)
+
+    def test_only_audio_inside_the_open_song_is_read(self):
+        outside = self.tmp_path / "private.wav"
+        outside.write_bytes(_make_float32_wav(_pluck()))
+        inside = self.take()
+        refs = [str(outside), str(self.tmp_path / "missing.wav"), "/etc/passwd", "/dev/zero", str(self.audio),
+                str(self.audio / ".." / ".." / ".." / ".." / "private.wav"), "../private.wav", 7, "a\x00b.wav"]
+        try:
+            (self.audio / "link.wav").symlink_to(outside)
+            refs.append(str(self.audio / "link.wav"))
+        except OSError:
+            pass                                            # Windows without the right to make links
+        for route in ("/preview", "/apply"):
+            with self.subTest(route):
+                replies = [_post(route, {"audio_path": ref, "length_sec": 1.0, "session_dir": str(self.tmp_path)}) for ref in refs]
+                self.assertTrue(all(code == 400 and reply["ok"] is False for code, reply in replies), replies)
+                self.assertEqual(len({json.dumps(r) for ref, r in zip(refs, replies) if isinstance(ref, str)}), 1, replies)
+                pair = _post(route, {"audio_paths": [str(inside), str(outside)], "length_sec": 1.0})
+                self.assertEqual(pair, replies[0])
+        self.assertFalse((self.song / amp.PRINTS_FOLDER).exists())
+        self.monkeypatch.setattr(amp, "_open_session_dir", lambda: None)
+        for route in ("/preview", "/apply"):
+            code, reply = _post(route, {"audio_path": str(inside)})
+            self.assertEqual((code, reply["error"]), (400, "Open a song and select an audio clip first."))
+
+    def test_the_open_song_comes_from_the_engine(self):
+        from hypnomix.app import daw
+
+        self.monkeypatch.undo()
+        self.library
+        for folder, want in ((str(self.song), self.song), (None, None), (str(self.song / "gone"), None)):
+            self.monkeypatch.setattr(daw.ENGINE, "_session_dir", lambda folder=folder: folder)
+            self.assertEqual(amp._open_session_dir(), want)
+
+    def test_a_print_is_a_new_24_bit_file_and_the_dry_take_is_untouched(self):
+        import soundfile as sf
+
+        take = self.take(1.0)
+        before = take.read_bytes()
+        code, first = self.print_()
+        self.assertEqual(code, 200, first)
+        kept = Path(first["import_path"]).read_bytes()
+        second = self.print_(rig_id="modern-high-gain")[1]
+        self.assertEqual([first["filename"], second["filename"]], ["Guitar - Edge Tweed.wav", "Guitar - Edge Tweed_2.wav"])
+        self.assertEqual(Path(first["import_path"]).read_bytes(), kept)
+        self.assertEqual(take.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in (self.song / amp.PRINTS_FOLDER).iterdir()), [first["filename"], second["filename"]])
+        for reply in (first, second):
+            path = Path(reply["import_path"])
+            self.assertEqual(path.parent, self.song / "amp-prints")
+            info = sf.info(str(path))
+            self.assertEqual((info.subtype, info.samplerate, info.frames), ("PCM_24", 48000, 48000))
+            audio, _ = sf.read(str(path))
+            self.assertTrue(0.01 < np.abs(audio).max() < 1.0)
+            self.assertNotIn(str(self.song), json.dumps({k: v for k, v in reply.items() if k != "import_path"}))
+
+    def test_a_print_uses_the_capture_and_the_cab_on_the_panel(self):
+        self.take()
+        nam = _post("/import-nam", {"filename": "a.nam", "content": _capture("Linear")})[1]["model"]["id"]
+        wav = base64.b64encode(amp.encode_wav_pcm16(np.r_[0.9, np.zeros(63)], 48000)).decode("ascii")
+        ir = _post("/import-ir", {"filename": "b.wav", "wav_base64": wav})[1]["ir"]["id"]
+        prints = [self.print_(**over) for over in ({}, {"nam_id": nam}, {"nam_id": nam, "ir_id": ir})]
+        self.assertEqual([code for code, _ in prints], [200] * 3)
+        self.assertEqual(len({Path(reply["import_path"]).read_bytes() for _, reply in prints}), 3)
+        self.assertEqual([reply["nam_mode"] for _, reply in prints][1], "neural")
+
+    def test_names_never_leave_the_prints_folder(self):
+        self.take()
+        for name in ("../../up", "/etc/x", "a/b\\c", "", "CON", "Ünï · 吉他"):
+            with self.subTest(name):
+                code, reply = self.print_(track_name=name, tone_name=name)
+                self.assertEqual(code, 200, reply)
+                path = Path(reply["import_path"])
+                self.assertTrue(path.is_file())
+                self.assertEqual(path.parent, self.song / amp.PRINTS_FOLDER)
+
+    def test_what_cannot_be_printed_leaves_no_file(self):
+        self.take()
+        for words, over in (("Bypass", {"bypass": True}), ("Bypass", {"params": {"bypass": True}}),
+                            ("longer than 10 minutes", {"length_sec": 601}), ("no audio", {"offset_sec": 50}),
+                            ("no audio", {"length_sec": 0})):
+            with self.subTest(over):
+                code, reply = self.print_(**over)
+                self.assertEqual(code, 400)
+                self.assertIn(words, reply["error"])
+        self.assertFalse((self.song / amp.PRINTS_FOLDER).exists())
+
+    def test_a_long_print_sounds_like_one_pass(self):
+        rng = np.random.default_rng(5)
+        sr = 8000
+        x = (_pluck(sr, 1.0)[np.arange(sr * 45) % sr] * 0.5 + rng.normal(0, 1e-3, sr * 45)).astype(np.float32)[:, None]
+        rig = next(r for r in amp.BUILTIN_RIGS if r["id"] == "edge-tweed")
+        render = functools.partial(amp._render_numpy, sr=sr, rig=rig, p=dict(rig["params"]), cab_index=0, ir=None, nam_text=None)
+        whole, parts = render(x).audio, amp._in_blocks(x, sr, render).audio
+        self.assertEqual(parts.shape, whole.shape)
+        error = np.sqrt(np.mean((parts - whole) ** 2) / np.mean(whole ** 2))
+        self.assertLess(20 * np.log10(error + 1e-12), -40)
+
+
+class FriendlyCaptureErrors(AmpCase):
+    def test_a_file_that_is_not_a_capture_is_named_plainly(self):
+        self.library
+        want = "This file isn't a valid Neural Amp (.nam) file."
+        for content in ("hello, this is a text file", "{not valid json", "[1, 2]", "RIFF\x00\x00"):
+            with self.subTest(content):
+                code, reply = _post("/import-nam", {"filename": "x.nam", "content": content})
+                self.assertEqual((code, reply["error"]), (400, want))
+
+
 class Privacy(AmpCase):
     def test_no_reply_contains_the_home_folder(self):
         self.library
@@ -812,7 +974,9 @@ let replies = {};
 const flush = async () => { for (let i = 0; i < 40; i++) await null; };
 globalThis.document = document;
 globalThis.CustomEvent = class { constructor(type, o) { this.type = type; this.detail = o.detail; } };
-globalThis.window = { HX: { toast() {} }, dispatchEvent: (e) => changes.push(e.detail) };
+const heard = {};
+const emit = (ev) => (heard[ev] || []).forEach((f) => f());
+globalThis.window = { HX: { toast() {}, on: (ev, f) => (heard[ev] = heard[ev] || []).push(f) }, dispatchEvent: (e) => changes.push(e.detail) };
 globalThis.fetch = async (url, o) => {
   const route = url.replace('/api/daw/amp-modeler', '');
   requests.push({ route, body: o.body ? JSON.parse(o.body) : null });
@@ -828,6 +992,32 @@ const shownText = () => document.body.all().filter((n) => {
   for (let p = n; p; p = p.parentNode) if (p.hidden) return false;
   return n.text !== null;
 }).map((n) => n.text).join('\n');
+/** A song in the app: a guitar take on its own track, and what the engine and the track maker are asked. */
+function openSong() {
+  const HX = window.HX;
+  const clip = { id: 'r7', name: 'DI Take', kind: 'audio' };
+  const other = { id: 'r8', name: 'Verse', kind: 'audio' };
+  const song = { clip, other, toasts: [], made: [], picked: [],
+    track: { id: 't1', name: 'Guitar', color: '#abc', clips: [clip, other] },
+    midi: { id: 'm1', name: 'Keys', kind: 'midi' },
+    source: { path: '/songs/S/take.wav', paths: ['/songs/S/take.wav'], offsetS: 1.5, lengthS: 40, gainDb: -3, warped: false } };
+  Object.assign(HX, {
+    toast: (m) => song.toasts.push(m),
+    S: { session: { name: 'S', path: '/songs/S' }, ui: { clipId: null } },
+    api: { inApp: true }, mcp: { connected: true },
+    findClip: (id) => { const c = song.track.clips.concat(song.midi).find((x) => x.id === id); return c ? { track: song.track, clip: c } : null; },
+    select: (t, c) => { song.picked.push([t, c]); HX.S.ui.clipId = c; emit('select'); },
+    stemSeparate: {
+      clipSource: async () => song.source,
+      addCompanionTrack: async (t, c, file, label) => { song.made.push([t.id, c.id, file, label]); return song.refuse ? null : { id: 'new' }; },
+    },
+  });
+  song.select = (id) => { HX.S.ui.clipId = id; emit('select'); };
+  return song;
+}
+const sentTo = (route) => requests.filter((r) => r.route === route).map((r) => r.body);
+const pressed = (text) => buttonNamed(text).getAttribute('aria-pressed');
+const off = (text) => buttonNamed(text).getAttribute('aria-disabled');
 /* Pointer events go to whoever holds the capture, as in a browser */
 const move = (y, more) => { if (captured.el) captured.el.fire('pointermove', Object.assign({ pointerId: 1, clientY: y }, more)); };
 
@@ -1020,6 +1210,113 @@ const TESTS = {
       assert.strictEqual(dialOf('Gain'), dial, 'an upload must not rebuild the knobs');
     }
   },
+  async source_choice() {
+    replies['/preview'] = { ok: true, crest_db: 12, sag_db: -1 };
+    panel.open();
+    await flush();
+    const dial = dialOf('Gain');
+    // No app, then no selected clip: the riff plays, and both unusable buttons say what they wait for
+    assert.deepStrictEqual([pressed('Selected Clip'), pressed('Built-in Test Riff'), off('Selected Clip'), off('Print to New Track')],
+      ['false', 'true', 'true', 'true']);
+    assert(buttonNamed('Print to New Track').getAttribute('title').includes('Open a song'));
+    const song = openSong();
+    emit('session');
+    assert(buttonNamed('Print to New Track').getAttribute('title').includes('Select an audio clip'));
+    song.select('m1');
+    assert.strictEqual(off('Selected Clip'), 'true', 'a MIDI clip has no audio to audition');
+    buttonNamed('Selected Clip').click();
+    buttonNamed('Print to New Track').click();
+    assert.strictEqual(song.toasts.length, 2);
+    assert.strictEqual(pressed('Built-in Test Riff'), 'true');
+    buttonNamed('Audition Tone').click();
+    await flush();
+    assert.deepStrictEqual([sentTo('/preview')[0].duration_sec, 'audio_path' in sentTo('/preview')[0]], [2.4, false]);
+
+    // An audio clip is taken by itself, at most 15 seconds of it, from where the clip starts
+    song.select('r7');
+    assert.deepStrictEqual([pressed('Selected Clip'), off('Selected Clip'), off('Print to New Track')], ['true', 'false', 'false']);
+    assert(shownText().includes('\u201cDI Take\u201d on Guitar'));
+    buttonNamed('Audition Tone').click();
+    await flush();
+    const sent = sentTo('/preview')[1];
+    assert.deepStrictEqual([sent.audio_path, sent.offset_sec, sent.length_sec, sent.gain_db, 'audio_paths' in sent, 'duration_sec' in sent],
+      ['/songs/S/take.wav', 1.5, 15, -3, false, false]);
+    assert(shownText().includes('DI Take \u00b7'));
+
+    // The riff can be chosen instead, until another clip is selected
+    buttonNamed('Built-in Test Riff').click();
+    song.select('r7');
+    assert.strictEqual(pressed('Built-in Test Riff'), 'true');
+    song.select('r8');
+    assert.strictEqual(pressed('Selected Clip'), 'true');
+    // Both files of a stereo import are sent; a clip without a file is said plainly and nothing is rendered
+    song.source = Object.assign({}, song.source, { paths: ['/songs/S/t%L.wav', '/songs/S/t%R.wav'] });
+    buttonNamed('Audition Tone').click();
+    await flush();
+    assert.strictEqual(sentTo('/preview')[2].audio_paths.length, 2);
+    song.source = { path: '', paths: [] };
+    buttonNamed('Audition Tone').click();
+    await flush();
+    assert.strictEqual(sentTo('/preview').length, 3);
+    assert(shownText().includes('could not be found'));
+    window.HX.userMock = true;
+    emit('mode');
+    assert.deepStrictEqual([off('Selected Clip'), off('Print to New Track')], ['true', 'true']);
+    assert(buttonNamed('Print to New Track').getAttribute('title').includes('demo song'));
+    assert.strictEqual(dialOf('Gain'), dial, 'choosing a source must not rebuild the knobs');
+  },
+  async print() {
+    replies['/apply'] = { ok: true, import_path: '/songs/S/amp-prints/Guitar - Edge Tweed.wav', filename: 'Guitar - Edge Tweed.wav',
+      folder: 'amp-prints', trim_db: -2.5 };
+    const song = openSong();
+    panel.open();
+    await flush();
+    song.select('r7');
+    const rig = panel.getState().rigId;
+    const print = buttonNamed('Print to New Track');
+    print.focus();
+    print.click();
+    print.click(); // a second click while it is rendering does nothing
+    assert.strictEqual(off('Print to New Track'), 'true');
+    await flush();
+    assert.strictEqual(document.activeElement, print);
+    const [body, ...more] = sentTo('/apply');
+    assert.strictEqual(more.length, 0);
+    assert.deepStrictEqual([body.audio_path, body.offset_sec, body.length_sec, body.track_name, body.rig_id], ['/songs/S/take.wav', 1.5, 40, 'Guitar', rig]);
+    const [[trackId, clipId, file, label]] = song.made;
+    assert.deepStrictEqual([trackId, clipId, file.path], ['t1', 'r7', '/songs/S/amp-prints/Guitar - Edge Tweed.wav']);
+    assert.strictEqual(file.name, 'Guitar \u00b7 ' + body.tone_name);
+    assert(label.includes(file.name));
+    assert.deepStrictEqual(song.picked, [['t1', 'r7']], 'the dry clip is selected again');
+    assert(/kept and muted.*Undo brings it back.*2\.5 dB/.test(song.toasts.pop()));
+
+    // Whatever goes wrong, no track is made and nobody is told it worked
+    const fails = async (words, prepare, during) => {
+      song.made.length = song.toasts.length = requests.length = 0;
+      const undo = prepare();
+      buttonNamed('Print to New Track').click();
+      if (during) during();
+      await flush();
+      assert(!song.toasts.some((t) => t.startsWith('Printed')));
+      assert(song.toasts.join('|').concat(shownText()).includes(words), words + ': ' + song.toasts.join('|'));
+      const seen = [sentTo('/apply').length, song.made.length];
+      if (undo) undo();
+      return seen;
+    };
+    const source = song.source;
+    const withSource = (more) => () => { song.source = Object.assign({}, source, more); return () => { song.source = source; }; };
+    assert.deepStrictEqual(await fails('warped', withSource({ warped: true })), [0, 0]);
+    assert.deepStrictEqual(await fails('longer than 10 minutes', withSource({ lengthS: 601 })), [0, 0]);
+    assert.deepStrictEqual(await fails('did not say which part', withSource({ offsetS: null, lengthS: null })), [0, 0]);
+    assert.deepStrictEqual(await fails('Bypass is on', () => { const b = buttonNamed('A/B Bypass'); b.click(); return () => b.click(); }), [0, 0]);
+    assert.deepStrictEqual(await fails('did not add the track', () => { song.refuse = true; return () => { song.refuse = false; }; }), [1, 1]);
+    const ok = replies['/apply'];
+    assert.deepStrictEqual(await fails('disk is full', () => { replies['/apply'] = { ok: false, error: 'disk is full' }; return () => { replies['/apply'] = ok; }; }), [1, 0]);
+    const session = window.HX.S.session;
+    assert.deepStrictEqual(await fails('another song is open', () => () => { window.HX.S.session = session; },
+      () => { window.HX.S.session = { name: 'T', path: '/songs/T' }; }), [1, 0]);
+    assert.deepStrictEqual(await fails('no longer in the song', () => null, () => { song.track.clips.shift(); }), [1, 0]);
+  },
   async mounting() {
     const box = document.createElement('div');
     document.body.append(box);
@@ -1066,7 +1363,8 @@ class Panel(FixtureCase):
     @unittest.skipIf(NODE is None, "needs Node")
     @cases(
         "scenario",
-        ["drag", "keyboard", "cab_mix", "wheel_and_reset", "refresh_mid_drag", "honest_badge_and_ids", "upload_limits", "mounting"],
+        ["drag", "keyboard", "cab_mix", "wheel_and_reset", "refresh_mid_drag", "honest_badge_and_ids", "upload_limits",
+         "source_choice", "print", "mounting"],
     )
     def test_panel_behaviour(self, scenario: str):
         tmp_path = self.tmp_path

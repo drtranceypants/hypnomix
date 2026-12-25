@@ -67,5 +67,24 @@ jobs:
         run: |
           uv run --no-project --python 3.12 --with-editable . --with pytest --with pyyaml python -m pytest -q -rs \
             tests/test_cross_platform_ci_guardrails.py \
+            tests/test_hypnoamp_installer_packaging.py \
             tests/test_fix_portability.py::NoImplicitEncoding \
             tests/test_repo_rules.py::Paths
+
+  # The compiled amp engine (native/hypnoamp: C11, no dependencies) builds without a warning and passes its own tests with each
+  # system's compiler. The installers build it again and ship it (installers.yml); this says early that a change broke one.
+  hypnoamp:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Configure
+        run: cmake -S native/hypnoamp -B build/hypnoamp -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build/hypnoamp --config Release
+      - name: Test (the sound, and every public function of the shared library)
+        run: ctest --test-dir build/hypnoamp -C Release --output-on-failure --no-tests=error

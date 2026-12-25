@@ -185,6 +185,18 @@
   cursor: progress;
 }
 
+/* Not possible yet (its tooltip says why), as opposed to busy: legible, only quieter */
+.hx-amp-btn.is-unavailable,
+.hx-amp-btn.is-unavailable:hover {
+  opacity: 1;
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--line2);
+  color: var(--tx1);
+  font-weight: 500;
+  cursor: not-allowed;
+}
+
 .hx-amp-btn.is-primary {
   background: var(--acc, #f5a623);
   border-color: var(--acc-dim, #d9820b);
@@ -220,6 +232,38 @@
   gap: 12px;
   overflow-y: auto;
   min-height: 0;
+}
+
+/* ── What Audition plays: the selected clip or the test riff ── */
+.hx-amp-source {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.hx-amp-source-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tx1);
+}
+
+.hx-amp-segs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.hx-amp-seg.is-on {
+  background: var(--acc-bg, rgba(245, 166, 35, 0.16));
+  border-color: var(--acc, #f5a623);
+}
+
+.hx-amp-source-note {
+  font-size: 12px;
+  color: var(--tx1);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* ── Rig Preset Strip ── */

@@ -221,7 +221,27 @@ def detect_voice_convert_capabilities(
     if not seed_has_weights:
         seed_missing.append("seed-vc checkpoints (model weights)")
 
+    plain_unavailable_summary = (
+        "Voice Convert connects to an optional free local voice engine that runs privately on your "
+        "computer — nothing is sent to the cloud. Best for users comfortable with a quick terminal setup."
+    )
+
     seed_available = len(seed_missing) == 0
+    seed_summary = (
+        "Seed-VC is ready locally — everything stays on this computer."
+        if seed_available
+        else plain_unavailable_summary
+    )
+    seed_setup_steps = (
+        []
+        if seed_available
+        else [
+            "Missing right now: " + ", ".join(seed_missing) + ".",
+            "Clone Plachtaa/seed-vc into ~/.hypnomix/models/seed-vc (or set HYPNOMIX_SEED_VC_DIR).",
+            "Install its Python requirements (including torch, soundfile/torchaudio, and ffmpeg) in your local Python environment.",
+            "Run Seed-VC once from your terminal so it downloads its local checkpoints, then reopen Voice Convert.",
+        ]
+    )
     seed_hint = (
         "Seed-VC ready locally (zero-shot vocal timbre conversion)."
         if seed_available
@@ -248,6 +268,20 @@ def detect_voice_convert_capabilities(
         rvc_missing.append("at least one .pth RVC v2 voice model")
 
     rvc_available = len(rvc_missing) == 0
+    rvc_summary = (
+        f"RVC v2 is ready locally ({len(rvc_models)} voice model(s) found) — everything stays on this computer."
+        if rvc_available
+        else plain_unavailable_summary
+    )
+    rvc_setup_steps = (
+        []
+        if rvc_available
+        else [
+            "Missing right now: " + ", ".join(rvc_missing) + ".",
+            "Install the rvc-python package (plus torch, soundfile/torchaudio, and ffmpeg) in your local Python environment.",
+            "Place at least one .pth RVC v2 voice model in ~/.hypnomix/models/rvc-v2 (or set HYPNOMIX_RVC_V2_DIR), or choose a .pth file below.",
+        ]
+    )
     rvc_hint = (
         f"RVC v2 ready locally ({len(rvc_models)} voice model(s) in the models folder). "
         "rvc-python fetches its own base models the first time it runs."
@@ -278,6 +312,8 @@ def detect_voice_convert_capabilities(
                 "kind": "zero-shot",
                 "available": seed_available,
                 "missing_dependencies": seed_missing,
+                "summary": seed_summary,
+                "setup_steps": seed_setup_steps,
                 "install_hint": seed_hint,
                 "models_dir": str(seed_vc_dir or (home / "models" / "seed-vc")),
                 "compute_device": plat["accelerator"],
@@ -288,6 +324,8 @@ def detect_voice_convert_capabilities(
                 "kind": "model-based",
                 "available": rvc_available,
                 "missing_dependencies": rvc_missing,
+                "summary": rvc_summary,
+                "setup_steps": rvc_setup_steps,
                 "install_hint": rvc_hint,
                 "models_dir": str(rvc_dir or (home / "models" / "rvc-v2")),
                 "found_models": rvc_models,

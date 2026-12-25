@@ -53,7 +53,7 @@ def run_node(body, stub):
     head = ("const STUB = %s, HX = { S: { session: STUB.session || null } };\n"
             "if (STUB.songKey) HX.getSongKey = () => STUB.songKey;\n"
             "if (STUB.humanFeel) HX.humanFeel = { getContextIds: () => STUB.humanFeel };\n") % json.dumps(stub)
-    r = subprocess.run([node, "-e", head + body], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
+    r = subprocess.run([node, "-"], input=head + body, capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 
@@ -881,3 +881,84 @@ class Guides(AppCase):
             cow.clone_or_copy(src, dst)
             assert dst.read_bytes() == src.read_bytes()
         assert len(seen) == 2 and all(kw["encoding"] == "utf-8" and kw["errors"] == "replace" for kw in seen)
+
+
+class NewcomerPolishRegressions(unittest.TestCase):
+    def test_command_palette_honest_timetravel_subtitle_and_genre_search(self):
+        pal_src = text("js/command_palette.js")
+        self.assertIn("Save, restore, or branch song milestones", pal_src)
+        self.assertNotIn("hear it first", pal_src)
+        res = run_node(
+            "globalThis.window = globalThis; globalThis.HX = HX;\n"
+            + pal_src + "\n"
+            "const g1 = HX.commandPalette.search('genre');\n"
+            "const g2 = HX.commandPalette.search('genres');\n"
+            "console.log(JSON.stringify({ g1: g1.slice(0, 3).map(x => x.id), g2: g2.slice(0, 3).map(x => x.id) }));\n",
+            {},
+        )
+        self.assertEqual(res["g1"][0], "act:automixGenres")
+        self.assertEqual(res["g2"][0], "act:automixGenres")
+
+    def test_voice_convert_modal_uses_plain_english_and_collapsible_setup_details(self):
+        app_src = code_only(text("js/app.js"))
+        vc = app_src[app_src.index("HX.openVoiceConvert = function"):]
+        self.assertIn("optional free local voice engine", vc)
+        self.assertIn("details.vc-setup", vc)
+        self.assertIn("Setup instructions", vc)
+        css = code_only(text("css/live.css"))
+        self.assertIn(".vc-setup", css)
+        self.assertIn(".vc-setup summary", css)
+
+    def test_timetravel_unsaved_or_no_song_never_fires_400(self):
+        snap_src = text("js/snapshots.js")
+        res = run_node(
+            "const calls = [], toasts = [], store = {};\n"
+            "globalThis.window = globalThis;\n"
+            "globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };\n"
+            "globalThis.HX = HX;\n"
+            "HX.api = {\n"
+            "  inApp: true,\n"
+            "  get: () => { calls.push('get'); return Promise.resolve({ ok: false, error: 'should not be called' }); },\n"
+            "  post: () => { calls.push('post'); return Promise.resolve({ ok: false, error: 'should not be called' }); },\n"
+            "};\n"
+            "HX.userMock = false;\n"
+            "HX.engineSessionPath = '';\n"
+            "HX.emit = () => {};\n"
+            "HX.toast = (msg) => { toasts.push(msg); };\n"
+            + snap_src + "\n"
+            "(async () => {\n"
+            "  const listRes = await HX.timeTravel.list();\n"
+            "  const createRes = await HX.timeTravel.createSnapshot('manual', 'Test');\n"
+            "  const restoreRes = await HX.timeTravel.restore('tt_live_1');\n"
+            "  const branchRes = await HX.timeTravel.branch('tt_live_1', 'Alt');\n"
+            "  console.log(JSON.stringify({ calls, toasts, listRes, createRes, restoreRes, branchRes }));\n"
+            "})();\n",
+            {"session": {"name": "Untitled"}},
+        )
+        self.assertEqual(res["calls"], [])
+        self.assertIs(res["listRes"]["unsaved"], True)
+        self.assertIn("Save your song first", res["listRes"]["notice"])
+        for key in ("createRes", "restoreRes", "branchRes"):
+            self.assertIs(res[key]["ok"], False, key)
+            self.assertEqual(res[key]["code"], "session_unsaved", key)
+
+    def test_deep_stems_guards_no_engine_screen(self):
+        app_src = code_only(text("js/app.js"))
+        m = re.search(r"deepStems:\s*\(role\)\s*=>\s*\{.*?\n    \},", app_src, flags=re.S)
+        self.assertIsNotNone(m)
+        fn_src = m.group(0).rstrip(",")
+        res = run_node(
+            "const opened = [], toasts = [];\n"
+            "const missing = (w) => ({ missing: w });\n"
+            "const findAudioClip = () => ({ track: { name: 'Verse 1 A' }, clip: { id: 'c1' } });\n"
+            "HX.noEngineScreen = () => true;\n"
+            "HX.toast = (msg) => { toasts.push(msg); };\n"
+            "HX.stemSeparate = { openModeSelector: (t, c) => { opened.push([t, c]); return 'opened'; } };\n"
+            "const tools = { " + fn_src + " };\n"
+            "const ret = tools.deepStems('vocals');\n"
+            "console.log(JSON.stringify({ ret, opened, toasts }));\n",
+            {},
+        )
+        self.assertIsNone(res["ret"])
+        self.assertEqual(res["opened"], [])
+        self.assertTrue(any("Open a song" in t for t in res["toasts"]), res["toasts"])

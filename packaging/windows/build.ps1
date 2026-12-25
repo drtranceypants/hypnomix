@@ -12,6 +12,7 @@
 # Optional native plug-ins staging (zero effect when unset or folder absent):
 #   -NativePluginsDir <dir> or HYPNOMIX_NATIVE_PLUGINS_DIR=<dir>
 #     Puts the native plug-ins (from tools\build_native_plugins.ps1) in <app>\plugins\{CLAP,VST3}; the app offers to install them
+#     <dir>\lib\hypnoamp.dll, the compiled amp engine (native\hypnoamp), goes beside the app's own code
 #
 # Needs uv (https://docs.astral.sh/uv/) and Inno Setup 6 (iscc.exe; preinstalled on GitHub's Windows runners).
 # Optional signing: set HYPNOMIX_SIGNTOOL to a full signtool command line, e.g.
@@ -129,6 +130,21 @@ if ($NativePluginsDir -and (Test-Path $NativePluginsDir -PathType Container)) {
 } elseif ($NativePluginsDir) {
   Write-Host "-- native plug-ins directory '$NativePluginsDir' not found; skipping native plug-ins staging"
 }
+
+# >>> hypnoamp-stage (tests/test_hypnoamp_installer_packaging.py runs this block on its own)
+# The compiled amp engine (native\hypnoamp) goes where hypnomix\app\daw_amp_modeler.py looks first. Without it previews still
+# work, on the slower NumPy version, so installers.yml checks each installed app (native\hypnoamp\check_installed.py).
+$HypnoAmpDll = if ($NativePluginsDir) { "$NativePluginsDir\lib\hypnoamp.dll" } else { "" }
+if ($HypnoAmpDll -and (Test-Path $HypnoAmpDll -PathType Leaf)) {
+  Write-Host "-- HypnoAmp, the compiled amp engine"
+  $AmpPkg = "$App\python\Lib\site-packages\hypnomix\app"
+  if (-not (Test-Path $AmpPkg -PathType Container)) { throw "no hypnomix\app folder in the app's Python: $AmpPkg" }
+  New-Item -ItemType Directory -Force -Path "$AmpPkg\native" | Out-Null
+  Copy-Item -Force $HypnoAmpDll "$AmpPkg\native\hypnoamp.dll"
+} else {
+  Write-Host "-- no HypnoAmp library given: amp previews in this app use the slower NumPy version"
+}
+# <<< hypnoamp-stage
 
 Write-Host "-- removing Mac leftovers (._* AppleDouble, .DS_Store, __MACOSX) from the install folder"
 # Engine kits and plug-in folders packed on a Mac can carry them; on Windows they are junk files the installer would copy

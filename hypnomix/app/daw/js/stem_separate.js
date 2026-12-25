@@ -2,7 +2,8 @@
    Splits an audio clip into color-coded stem audio tracks aligned to clip.start
    in a single reversible undo step via HX.commit. Works both live through
    POST /api/daw/separate-stems + polling GET /api/daw/separate-stems/status
-   and offline in Demo mode. */
+   and, outside the app only, with sample stems on the demo page. Inside the app
+   a clip without a readable audio file is said so: sample stems never stand in for it. */
 (function () {
   'use strict';
   const HX = (window.HX = window.HX || {});
@@ -442,7 +443,7 @@
         } else if (wantMute) {
           const src = findTrack(op.srcTrackId);
           if (src) src.mute = false;
-          if (typeof HX.toast === 'function') HX.toast('The original track could not be muted by this engine: mute it to hear only the stems', 6000);
+          if (typeof HX.toast === 'function') HX.toast('The original track could not be muted by this engine: mute it to hear only the new tracks', 6000);
         }
         const createdIds = [];
         try {
@@ -462,7 +463,7 @@
         retagStemTracks(v, op.srcTrackId);
         selectStemTracks(v);
       } else if (Array.isArray(op.after) && op.after.length) {
-        if (!mcpAccepts('track_remove')) throw new Error('this engine cannot remove the stem tracks');
+        if (!mcpAccepts('track_remove')) throw new Error('this engine cannot remove the added tracks');
         const unmuted = !!op.srcMuteSent;
         if (unmuted) await setEngineMute(op.srcTrackId, false);
         try {
@@ -568,9 +569,75 @@
     return null;
   }
 
+  /* ---- where a clip's sound lives ---- */
+  const NO_CLIP_MESSAGE = 'Open a song and select an audio clip first to split stems';
+
+  function hasFolder(p) {
+    return /[\\/]/.test(p);
+  }
+
+  function cachedNames(clip) {
+    return [clip.path, clip.sourcePath, clip.source].map(function (p) {
+      return typeof p === 'string' ? p.trim() : '';
+    }).filter(Boolean);
+  }
+
+  function engineIsOn() {
+    return !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
+  }
+
+  /* The files a region plays. An imported stereo file is one mono file per channel. */
+  function regionFiles(info) {
+    if (!info || typeof info !== 'object') return [];
+    const list = Array.isArray(info.sourceFiles) ? info.sourceFiles : [];
+    const one = info.sourcePath || info.filePath || info.path ||
+      (info.audio && (info.audio.sourcePath || info.audio.filePath)) || '';
+    return (list.filter(Boolean).length ? list : [one])
+      .map(function (f) { return typeof f === 'string' ? f.trim() : ''; })
+      .filter(Boolean)
+      .slice(0, 2);
+  }
+
+  /* The file or files behind a clip, and which part of them it plays. After a song is opened again the page knows
+     a clip's id but not its file (at most a bare name), so the engine is asked first.
+     Resolves to { path, paths, offsetS, lengthS, gainDb, warped }: path is '' when nothing is known, offsetS and
+     lengthS are null when only the page's own note of the file could be used. */
+  async function clipSource(clip) {
+    const out = { path: '', paths: [], offsetS: null, lengthS: null, gainDb: 0, warped: false };
+    if (!clip || clip.kind !== 'audio') return out;
+    out.gainDb = Number(clip.gainDb) || 0;
+    out.warped = !!clip.warped;
+    const names = cachedNames(clip);
+    const full = names.find(hasFolder) || '';
+    let info = null;
+    if ((clip.real || !full) && clip.id != null && engineIsOn() && mcpAccepts('region_get_info')) {
+      try {
+        info = await HX.mcp.call('region_get_info', { regionId: String(clip.id) }, { quiet: true });
+      } catch (_) {
+        info = null;
+      }
+    }
+    const files = regionFiles(info);
+    if (files.length && (files.every(hasFolder) || !full)) {
+      const S = getS();
+      const sess = (S && S.session) || {};
+      const sr = Number(sess.sampleRate || sess.sr) || 48000;
+      const from = Number(info.sourceStartSamples);
+      const len = Number(info.lengthSamples);
+      out.paths = files;
+      out.offsetS = Number.isFinite(from) && from > 0 ? from / sr : 0;
+      out.lengthS = Number.isFinite(len) && len > 0 ? len / sr : null;
+      out.warped = out.warped || !!info.warped;
+    } else if (full || names.length) {
+      out.paths = [full || names[0]];   /* a bare name: the app looks for it inside the song's own folder */
+    }
+    out.path = out.paths[0] || '';
+    return out;
+  }
+
   async function runLiveSeparation(track, clip, mode, opts) {
-    const clipPath = String(clip.path || clip.sourcePath || clip.source || '').trim();
-    const flightKey = clipPath + '|' + mode;
+    const startedInSession = sessionKey();
+    const flightKey = (clip.id != null ? 'clip:' + clip.id : cachedNames(clip)[0] || '') + '|' + mode;
     if (liveJobsInFlight.has(flightKey)) {
       if (typeof HX.toast === 'function') {
         HX.toast('This clip is already being separated — the stem tracks appear when it finishes', 3600);
@@ -579,16 +646,21 @@
     }
     liveJobsInFlight.add(flightKey);
     try {
-      return await runLiveSeparationJob(track, clip, mode, opts, clipPath);
+      const source = await clipSource(clip);
+      if (!source.path || (!hasFolder(source.path) && !currentSessionDir())) {
+        return stemFail(currentSessionDir()
+          ? 'The audio file behind "' + (clip.name || 'this clip') + '" could not be found, so nothing was split. Select another audio clip and try again.'
+          : NO_CLIP_MESSAGE);
+      }
+      return await runLiveSeparationJob(track, clip, mode, opts, source, startedInSession);
     } finally {
       liveJobsInFlight.delete(flightKey);
     }
   }
 
-  async function runLiveSeparationJob(track, clip, mode, opts, clipPath) {
+  async function runLiveSeparationJob(track, clip, mode, opts, source, startedInSession) {
     const modeSpec = STEM_MODES[mode];
     const sdir = currentSessionDir();
-    const startedInSession = sessionKey();
     const pollIntervalMs = (opts && Number(opts.pollIntervalMs) > 0) ? Number(opts.pollIntervalMs) : 500;
     const maxPolls = (opts && Number(opts.maxPolls) > 0) ? Number(opts.maxPolls) : 720;
 
@@ -597,10 +669,15 @@
     }
 
     const payload = {
-      path: clipPath,
+      path: source.path,
       mode: mode,
       clip_name: clip.name || (track && track.name) || 'Audio',
     };
+    /* the part of the file this clip plays, so the stems line up with a trimmed clip (a warped clip's file runs at
+       another speed: it is sent whole) */
+    if (source.paths.length > 1) payload.paths = source.paths;
+    if (!source.warped && source.offsetS != null) payload.source_offset_s = source.offsetS;
+    if (!source.warped && source.lengthS != null) payload.length_s = source.lengthS;
     if (sdir) payload.session_dir = sdir;
     if (opts && opts.skipStage1) payload.skip_stage1 = true;
     if (opts && opts.includeCompanionStems) payload.include_companion_stems = true;
@@ -688,26 +765,8 @@
       return buildStemTrackSpec(track, clip, Object.assign({}, st, { mode: mode }), true);
     });
     const baseName = clip.name || (track && track.name) || 'clip';
-    const commitLabel = 'Separate Stems (' + modeSpec.label + '): ' + baseName;
-    const op = {
-      trackId: track ? track.id : '',
-      param: 'separateStemsTracks',
-      key: mode + ':' + (clip.id || baseName),
-      mode: mode,
-      srcTrackId: track ? track.id : null,
-      srcClipId: clip.id || null,
-      startBeat: Number(clip.start) || 0,
-      before: null,
-      after: trackSpecs,
-    };
-
-    if (typeof HX.commit === 'function') {
-      await HX.commit(commitLabel, [op]);
-      if (op.failed) return null;   /* the engine refused and everything was put back: HX.commit has said so */
-    } else {
-      HX.opHandlers.separateStemsTracks.apply(op, trackSpecs);
-      await HX.opHandlers.separateStemsTracks.send(op, trackSpecs);
-    }
+    const added = await commitNewTracks(track, clip, trackSpecs, 'Separate Stems (' + modeSpec.label + '): ' + baseName, mode);
+    if (!added) return null;   /* the engine refused and everything was put back: HX.commit has said so */
 
     if (typeof HX.toast === 'function') {
       HX.toast('Separated ' + baseName + ' into ' + trackSpecs.length + ' stem tracks', 4000);
@@ -719,6 +778,42 @@
       });
     }
     return trackSpecs;
+  }
+
+  /* Add new tracks under the clip's own track and mute the original, as one undoable step.
+     false when the engine refused: everything is back as it was, and HX.commit has said why. */
+  async function commitNewTracks(track, clip, trackSpecs, label, mode) {
+    const op = {
+      trackId: track ? track.id : '',
+      param: 'separateStemsTracks',
+      key: mode + ':' + (clip.id || clip.name || ''),
+      mode: mode,
+      srcTrackId: track ? track.id : null,
+      srcClipId: clip.id || null,
+      startBeat: Number(clip.start) || 0,
+      before: null,
+      after: trackSpecs,
+    };
+    if (typeof HX.commit === 'function') {
+      await HX.commit(label, [op]);
+      return !op.failed;
+    }
+    HX.opHandlers.separateStemsTracks.apply(op, trackSpecs);
+    await HX.opHandlers.separateStemsTracks.send(op, trackSpecs);
+    return true;
+  }
+
+  /* One finished WAV as a companion of its clip: a new track beside the original, at the same place, with the
+     original muted. Undo removes the track and lets the original play again. Used by Amp & Tone Studio's print.
+     file: { path, name (the track), label (the clip's note), color }. Resolves to the new track, or null. */
+  async function addCompanionTrack(track, clip, file, commitLabel) {
+    if (!track || !clip || !file || !file.path) return null;
+    const spec = buildStemTrackSpec(track, clip, {
+      role: 'print', label: file.label, name: file.name, color: file.color, path: file.path, mode: 'print',
+    }, true);
+    spec.stemRole = '';               /* a print is not a stem: it must never skip a later split's first step */
+    spec.clips[0].stemRole = '';
+    return (await commitNewTracks(track, clip, [spec], commitLabel, 'print')) ? spec : null;
   }
 
   async function runDemoSeparation(track, clip, mode) {
@@ -733,24 +828,7 @@
         mode: mode,
       }, false);
     });
-    const commitLabel = 'Separate Stems (' + modeSpec.label + '): ' + baseName;
-    const op = {
-      trackId: track ? track.id : '',
-      param: 'separateStemsTracks',
-      key: mode + ':' + (clip.id || baseName),
-      mode: mode,
-      srcTrackId: track ? track.id : null,
-      srcClipId: clip.id || null,
-      startBeat: Number(clip.start) || 0,
-      before: null,
-      after: trackSpecs,
-    };
-
-    if (typeof HX.commit === 'function') {
-      await HX.commit(commitLabel, [op]);
-    } else {
-      HX.opHandlers.separateStemsTracks.apply(op, trackSpecs);
-    }
+    await commitNewTracks(track, clip, trackSpecs, 'Separate Stems (' + modeSpec.label + '): ' + baseName, mode);
 
     if (typeof HX.toast === 'function') {
       HX.toast('Separated ' + baseName + ' into ' + trackSpecs.length + ' stem tracks (' + modeSpec.label + ')', 3600);
@@ -773,18 +851,13 @@
   async function separateClip(track, clip, mode, opts) {
     if (!clip || clip.kind !== 'audio') return null;
     const chosenMode = STEM_MODES[mode] ? mode : '4stem';
-    const clipPath = (clip.path || clip.sourcePath || clip.source) ? String(clip.path || clip.sourcePath || clip.source).trim() : '';
-    const canLive = !!(
-      HX.api &&
-      HX.api.inApp &&
-      typeof HX.api.post === 'function' &&
-      typeof HX.api.get === 'function' &&
-      clipPath
-    );
-    if (canLive) {
-      return runLiveSeparation(track, clip, chosenMode, opts);
+    const inApp = !!(HX.api && HX.api.inApp);
+    if (!inApp && !engineIsOn()) return runDemoSeparation(track, clip, chosenMode);   /* the demo page on the website */
+    if (HX.userMock) return stemFail(NO_CLIP_MESSAGE);                                /* the sample song has no audio files */
+    if (!inApp || typeof HX.api.post !== 'function' || typeof HX.api.get !== 'function') {
+      return stemFail('Splitting stems needs the HypnoMix app. Open this song there and try again.');
     }
-    return runDemoSeparation(track, clip, chosenMode);
+    return runLiveSeparation(track, clip, chosenMode, opts);
   }
 
   function deepMenuItems(track, clip) {
@@ -961,6 +1034,8 @@
 
   HX.stemSeparate = {
     separateClip: separateClip,
+    clipSource: clipSource,
+    addCompanionTrack: addCompanionTrack,
     menuItems: menuItems,
     deepMenuItems: deepMenuItems,
     clipContextActions: clipContextActions,

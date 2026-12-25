@@ -188,8 +188,8 @@
     { id: 'keys', label: 'Keys' },
     { id: 'synth', label: 'Synth' },
     { id: 'percussion', label: 'Percussion' },
-    { id: 'sample_loop', label: 'Sample Loop' },
-    { id: 'one_shot', label: 'One-Shot' },
+    { id: 'sample_loop', label: 'Loop Pattern (MIDI)' },
+    { id: 'one_shot', label: 'One-Shot Pattern (MIDI)' },
   ];
 
   const SELECTION_GENRES = [
@@ -607,14 +607,14 @@
   }
 
   /* ---- Mood / Groove quick tags, shared with the Compose tab in gen_sidebar.js ----
-     `text` is what goes into the prompt. The built-in note maker reacts to warm, soft, loose, driving and sparse. */
+     `text` is what goes into the prompt. The built-in note maker reacts to warm, soft, loose, driving, sparse, and raw live room. */
   const MOOD_TAGS = [
     { label: 'Warm Tape', text: 'Warm Tape' },
     { label: 'Loose Pocket', text: 'Loose Pocket' },
     { label: 'Intimate Acoustic', text: 'Soft Intimate Acoustic' },
     { label: 'Driving Pulse', text: 'Driving Pulse' },
     { label: 'Sparse & Breathing', text: 'Sparse & Breathing' },
-    { label: 'Raw Live Room', text: 'Raw Live Room', note: 'A style note for the AI Assistant. The built-in note maker does not react to it.' },
+    { label: 'Raw Live Room', text: 'Raw Live Room', note: 'Shapes raw live-room feel with wider natural velocity and looser timing.' },
   ];
 
   /* A tag counts only as a phrase of its own, so words typed in a sentence are never cut out of it */
