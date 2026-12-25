@@ -14,7 +14,13 @@
   const MAX_ZONES = 64;
   const DEFAULT_BASE_NOTE = 36; /* C1 */
   const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-  const SEPARATED_RE = /(?:^|[\\/._ -])(?:htdemucs(?:_ft|_6s)?|demucs|mdx(?:_extra)?|spleeter|deep[_-]?stems?|separated[_-]?stems?|stem[_-]?split|no_vocals)(?:$|[\\/._ -])/i;
+  /* What says that audio is a separated stem (the same rules as daw_stems.py; the app also reads the note in the stem folder):
+     the clip's flag, a folder the split made, or a name that is a separator's own label. Words in a person's own names
+     ("My Demucs-free take", "Separated Ways (live)") say nothing. */
+  const SEPARATOR_FOLDERS = new Set(['separated', 'demucs', 'htdemucs', 'htdemucs_ft', 'htdemucs_6s', 'hdemucs_mmi', 'mdx', 'mdx_q',
+    'mdx_extra', 'mdx_extra_q', 'spleeter', 'deep_stems', 'separated_stems', 'stem_split', 'stems_split', 'stems_out']);
+  const STEM_FOLDER_RE = /_(?:4stem|6stem|vocals|drums|drum_explode|vocal_split|de_reverb|htdemucs(?:_ft|_6s)?)_[0-9a-f]{8}(?:[0-9a-f]{8})?$/i;
+  const SEPARATED_NAME_RE = /^\s*(?:(?:ht|hd)?demucs(?:_ft|_6s|_mmi)?|spleeter|mdx(?:_extra)?|separated)[\s_:·-]+(?:vocals?|drums?|bass|other|guitar|piano|instrumental|no_vocals|stems?)\s*$/i;
 
   let activeAudio = null;
   let activeTimer = null;
@@ -82,16 +88,19 @@
     return 'btn.sm.hx-card-btn.quiet';
   }
 
+  function isSeparatedPath(path) {
+    const parts = String(path || '').split(/[\\/]+/).filter(Boolean);
+    const file = parts.pop() || '';
+    if (!parts.length || file.startsWith('_source_original')) return false;     /* the person's own recording, kept with its stems */
+    if (parts.some((p) => SEPARATOR_FOLDERS.has(p.toLowerCase().replace(/[ -]+/g, '_')))) return true;
+    return (parts[parts.length - 2] || '').toLowerCase() === 'stems' && STEM_FOLDER_RE.test(parts[parts.length - 1]);
+  }
+
   function isSeparatedSource(track, clip) {
-    const check = (val) => typeof val === 'string' && SEPARATED_RE.test(val);
-    if (clip && (clip.isSeparatedStem || clip.demucs || clip.sourceKind === 'demucs_stem' || clip.sourceKind === 'separated_stem')) {
-      return true;
-    }
-    if (track && (track.isSeparatedStem || track.demucs || track.sourceKind === 'demucs_stem')) {
-      return true;
-    }
-    const clipPath = clip && (clip.path || clip.sourcePath || clip.source);
-    return check(clipPath) || check(clip && clip.name) || check(track && track.name);
+    const flagged = (x) => !!x && !!(x.isSeparatedStem || x.demucs || x.sourceKind === 'demucs_stem' || x.sourceKind === 'separated_stem');
+    if (flagged(clip) || flagged(track)) return true;
+    if (clip && [clip.path, clip.sourcePath, clip.source].some(isSeparatedPath)) return true;
+    return [clip && clip.name, track && track.name].some((n) => SEPARATED_NAME_RE.test(String(n || '')));
   }
 
   function stopPreview() {
@@ -119,6 +128,7 @@
     const usePerSliceFile = !!(sliceObj && sliceObj.preview_url);
     try {
       const a = new Audio(url);
+      if (HX.chatCards && HX.chatCards.usePreviewVolume) HX.chatCards.usePreviewVolume(a);
       if (!usePerSliceFile && range && typeof range.from === 'number' && range.from > 0) {
         a.currentTime = range.from;
       }
@@ -177,6 +187,46 @@
     }
   }
 
+  /* ── The track of a build that the person pressed in this window ──
+     A build takes seconds, so the press is mostly answered with a card that is still busy; the finished card arrives later,
+     with the conversation. Whichever way it comes, its track is added once. A card that was built before (an old chat that is
+     opened again) was not pressed here, and adds nothing. */
+  const pressedBuilds = new Map();     /* card id -> the revision it was pressed at */
+  const addedBuilds = new Set();
+  let following = false;
+
+  function settleBuild(card) {
+    if (!card || !pressedBuilds.has(card.id)) return;
+    const data = card.data || {};
+    if (card.state === 'done') {
+      pressedBuilds.delete(card.id);
+      const key = data.built_id || card.id;
+      if (!data.zones_text || addedBuilds.has(key)) return;
+      if (commitBuiltSamplerTrack(data)) addedBuilds.add(key);
+    } else if (card.state === 'failed' || card.state === 'expired'
+        || (card.state === 'open' && (card.rev || 0) > pressedBuilds.get(card.id))) {
+      pressedBuilds.delete(card.id);     /* it did not build: nothing to add */
+    }
+  }
+
+  function followChat() {
+    if (following || !HX.chat || typeof HX.chat.subscribe !== 'function') return;
+    following = true;
+    HX.chat.subscribe((st) => {
+      if (!pressedBuilds.size) return;
+      st.items.forEach((it) => { if (it && it.card === 'slices') settleBuild(it); });
+    });
+  }
+
+  /* The chat may be closed while the build runs, and then nobody asks for news of it. */
+  function waitForBuild(cardId, triesLeft) {
+    if (!pressedBuilds.has(cardId) || triesLeft <= 0) return;
+    setTimeout(() => {
+      if (!pressedBuilds.has(cardId) || !HX.chat || typeof HX.chat.sync !== 'function') return;
+      Promise.resolve(HX.chat.sync(false)).catch(() => {}).then(() => waitForBuild(cardId, triesLeft - 1));
+    }, 1000);
+  }
+
   function safeAct(el, card, ctx, actionId, value) {
     if (!ctx || typeof ctx.act !== 'function') return;
     if (card.state !== 'open') return;
@@ -184,15 +234,20 @@
     if (el && el.dataset) el.dataset.sending = '1';
     const btns = el && el.querySelectorAll ? Array.from(el.querySelectorAll('button[data-card-action]')) : [];
     btns.forEach((b) => { b.disabled = true; });
+    const building = actionId === 'build' || actionId === 'go';
+    if (building) {
+      followChat();
+      pressedBuilds.set(card.id, card.rev || 0);
+    }
     Promise.resolve()
       .then(() => ctx.act(actionId, value, card))
       .then((res) => {
-        /* When a server build card completes with zones_text, offer/commit safely if requested */
-        const updated = (res && res.card) || null;
-        if ((actionId === 'build' || actionId === 'go') && updated && updated.state === 'done' && updated.data && updated.data.zones_text) {
-          commitBuiltSamplerTrack(updated.data);
-        }
-      })
+        if (!building) return;
+        const now = (res && res.card) || null;
+        if (now) settleBuild(now);
+        if (res && res.ok === false && !(now && now.state === 'busy')) pressedBuilds.delete(card.id);
+        waitForBuild(card.id, 600);
+      }, () => { if (building) pressedBuilds.delete(card.id); })
       .catch(() => {})
       .finally(() => {
         if (el && el.dataset) delete el.dataset.sending;

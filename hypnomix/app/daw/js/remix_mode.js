@@ -664,9 +664,10 @@
       state.prefs.allowed_new_instruments.drums = false;
       state.prefs.allowed_new_instruments.sub_bass = true;
       state.prefs.allowed_new_instruments.synth_bass = true;
-      if (state.prefs.instrument_actions.bass === 'keep') {
-        state.prefs.instrument_actions.bass = 'layer_overdub';
-      }
+      /* "Bass only, keep my drums" says what it does: whatever a whole new drop had set before is taken back */
+      state.prefs.instrument_actions.bass = 'layer_overdub';
+      state.prefs.add_buildups = false;
+      state.prefs.allowed_new_instruments.fx_risers = false;
     } else {
       state.prefs.instrument_actions.drums = 'replace';
       state.prefs.instrument_actions.bass = 'replace';

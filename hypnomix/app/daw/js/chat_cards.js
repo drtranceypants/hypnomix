@@ -9,6 +9,8 @@
   const registry = Object.create(null);
   const DRAG_TYPE = 'application/x-hypnomix-chat-card';
   let activeAudio = null;
+  let lastPreview = null;        /* the last thing the chat played, whoever made the player */
+  let previewDb = 0;             /* how much quieter than the file previews play (a browser player cannot go above the file) */
 
   function cardDragPayload(card) {
     if (!card || typeof card !== 'object') return null;
@@ -36,6 +38,7 @@
   function bindCardDrag(el, card) {
     const payload = cardDragPayload(card);
     if (!payload || !el || !el.setAttribute || !el.addEventListener) return;
+    if (el.getAttribute && el.getAttribute('data-drag-audio') === '1') return;    /* one listener per card */
     el.setAttribute('draggable', 'true');
     el.setAttribute('data-drag-audio', '1');
     if (el.classList && el.classList.add) el.classList.add('hx-card-draggable');
@@ -47,11 +50,25 @@
       try {
         e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(payload));
         e.dataTransfer.setData('text/plain', payload.name);
+        if (payload.cardType === 'file' && payload.path) {      /* what the chat's own drop field reads */
+          e.dataTransfer.setData('application/x-hypnomix-audio', JSON.stringify({
+            path: payload.path,
+            name: payload.name,
+            seconds: payload.seconds || 0,
+            attachment_id: (card.data && card.data.attachment_id) || '',
+          }));
+        }
       } catch (_) {}
     });
     el.addEventListener('dragend', () => {
       if (HX._dragChatCard === payload) HX._dragChatCard = null;
     });
+  }
+
+  /* A card drawn again gets a new element, and the old one, being out of the page, never hears its dragend: without this
+     the page would take every later drag for this card. */
+  function forgetDrag(card) {
+    if (card && HX._dragChatCard && HX._dragChatCard.cardId === (card.id || '')) HX._dragChatCard = null;
   }
 
   function readDragPayload(dt) {
@@ -202,6 +219,23 @@
     }
   }
 
+  /* Every player of a preview goes through here, so that "louder" and "softer" reach it. */
+  function usePreviewVolume(audio) {
+    lastPreview = audio;
+    if (audio) audio.volume = Math.pow(10, previewDb / 20);
+    return audio;
+  }
+
+  /* Louder or softer for what the chat plays. The song, its faders and its undo steps are not touched. -> what to say */
+  function nudgePreviewVolume(deltaDb) {
+    const next = Math.max(-40, Math.min(0, previewDb + (Number(deltaDb) || 0)));
+    const moved = next !== previewDb;
+    previewDb = next;
+    if (lastPreview) usePreviewVolume(lastPreview);
+    if (!moved) return 'Previews are already at their ' + (deltaDb > 0 ? 'loudest' : 'quietest') + '. The mix was not changed.';
+    return 'Previews ' + (deltaDb > 0 ? 'louder' : 'softer') + ' (' + (next ? '−' + Math.abs(next) : '0') + ' dB). The mix was not changed.';
+  }
+
   function playViaHostOrAudio(ctx, url, range, card) {
     if (ctx && typeof ctx.playAudio === 'function') {
       return ctx.playAudio(url, range, card);
@@ -209,7 +243,7 @@
     if (!url || typeof Audio !== 'function') return null;
     stopLocalAudio();
     try {
-      const a = new Audio(url);
+      const a = usePreviewVolume(new Audio(url));
       if (range && typeof range.from === 'number' && range.from > 0) {
         a.currentTime = range.from;
       }
@@ -525,23 +559,6 @@
     });
     drawWaveform(canvas, data.peaks, null, data.seconds || 0, -1);
 
-    if (data.path && el.setAttribute) {
-      el.setAttribute('draggable', 'true');
-      el.addEventListener('dragstart', (e) => {
-        try {
-          if (e.dataTransfer && e.dataTransfer.setData) {
-            e.dataTransfer.setData('application/x-hypnomix-audio', JSON.stringify({
-              path: data.path,
-              name: data.name || card.title || 'Audio',
-              seconds: data.seconds || 0,
-              attachment_id: data.attachment_id || '',
-            }));
-            e.dataTransfer.effectAllowed = 'copy';
-          }
-        } catch (_) {}
-      });
-    }
-
     let playing = false;
     const playBtn = h('button.btn.sm.hx-wave-play', {
       type: 'button',
@@ -692,6 +709,7 @@
   }
 
   function render(card, ctx) {
+    forgetDrag(card);
     const entry = card && registry[card.card];
     const el = entry ? entry.render(card, ctx || {}) : renderUnknown(card || {}, ctx || {});
     if (el) bindCardDrag(el, card);
@@ -710,6 +728,7 @@
 
   function update(el, card, ctx) {
     if (!el || !card) return render(card, ctx);
+    forgetDrag(card);
     const entry = registry[card.card];
     if (entry && typeof entry.update === 'function') {
       entry.update(el, card, ctx || {});
@@ -742,5 +761,8 @@
     has: (type) => !!registry[type],
     types: () => Object.keys(registry),
     stopLocalAudio,
+    usePreviewVolume,
+    nudgePreviewVolume,
+    previewVolumeDb: () => previewDb,
   };
 })();

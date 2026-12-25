@@ -99,13 +99,13 @@
   /* ── Shared API helpers ── */
   function apiGet(path) {
     if (HX.api && typeof HX.api.get === 'function') return HX.api.get(path);
-    const hdr = window.HX_TOKEN ? { 'X-HypnoMix-Token': window.HX_TOKEN } : {};
+    const hdr = window.HX_TOKEN ? { 'X-Hypnomix': window.HX_TOKEN } : {};
     return fetch(path, { headers: hdr, credentials: 'same-origin' }).then((r) => r.json());
   }
 
   function apiPost(path, body) {
     if (HX.api && typeof HX.api.post === 'function') return HX.api.post(path, body);
-    const hdr = Object.assign({ 'Content-Type': 'application/json' }, window.HX_TOKEN ? { 'X-HypnoMix-Token': window.HX_TOKEN } : {});
+    const hdr = Object.assign({ 'Content-Type': 'application/json' }, window.HX_TOKEN ? { 'X-Hypnomix': window.HX_TOKEN } : {});
     return fetch(path, { method: 'POST', headers: hdr, credentials: 'same-origin', body: JSON.stringify(body || {}) }).then((r) => r.json());
   }
 
@@ -131,12 +131,21 @@
     syncInFlight: false,
   };
 
-  const listeners = new Set();
+  const listeners = new Set();   /* mounted chats: while there is one, the store polls */
+  const watchers = new Set();    /* other parts of the page that follow the conversation; they start no polling */
 
   function notifyAll(info) {
-    listeners.forEach((fn) => {
+    const tell = (fn) => {
       try { fn(store, info || {}); } catch (_) {}
-    });
+    };
+    listeners.forEach(tell);
+    watchers.forEach(tell);
+  }
+
+  /* fn(store, {addedIds, changedIds, reset}) after every change of the conversation -> a function that ends it */
+  function subscribe(fn) {
+    watchers.add(fn);
+    return () => watchers.delete(fn);
   }
 
   function applyDelta(d, fullReset) {
@@ -206,8 +215,8 @@
     if (store.es || store.esBroken) return;
     if (typeof EventSource !== 'function') return;
     if (HX.api && HX.api.inApp === false) return;
-    const tok = window.HX_TOKEN ? '&token=' + encodeURIComponent(window.HX_TOKEN) : '';
-    const url = '/api/chat/stream?since=' + store.total + '&rev=' + store.rev + tok;
+    /* EventSource cannot send a header: the session cookie is what lets it in. The page token never goes into an address. */
+    const url = '/api/chat/stream?since=' + store.total + '&rev=' + store.rev;
     try {
       const es = new EventSource(url);
       store.es = es;
@@ -255,7 +264,8 @@
   }
 
   function hasPendingAnalysis() {
-    return store.items.some((it) => it && it.kind === 'card' && it.card === 'file' && it.data && it.data.analysis_state === 'running');
+    return store.items.some((it) => it && it.kind === 'card'
+      && (it.state === 'busy' || (it.card === 'file' && it.data && it.data.analysis_state === 'running')));
   }
 
   function schedulePoll(ms) {
@@ -320,6 +330,17 @@
     });
   }
 
+  /* file:///Users/me/a%20b.wav -> /Users/me/a b.wav, file:///C:/Music/a.wav -> C:/Music/a.wav, file://nas/x.wav -> //nas/x.wav */
+  function fileUriToPath(uri) {
+    const m = /^file:\/\/([^/]*)(\/.*)$/i.exec(String(uri || '').trim());
+    if (!m) return '';
+    let p = m[2];
+    try { p = decodeURIComponent(p); } catch (_) { /* a stray % in a name: taken as written */ }
+    if (/^\/[A-Za-z][:|](\/|$)/.test(p)) return p[1] + ':' + p.slice(3);
+    const hostName = m[1].toLowerCase();
+    return hostName && hostName !== 'localhost' ? '//' + m[1] + p : p;
+  }
+
   async function extractDropped(dt) {
     const files = [];
     const paths = [];
@@ -361,10 +382,8 @@
       try {
         const uriList = dt.getData('text/uri-list') || '';
         uriList.split(/\r?\n/).forEach((line) => {
-          const s = line.trim();
-          if (s.startsWith('file://')) {
-            paths.push(decodeURIComponent(s.replace(/^file:\/\//, '')));
-          }
+          const p = fileUriToPath(line);
+          if (p) paths.push(p);
         });
       } catch (_) {}
     }
@@ -384,7 +403,7 @@
     if (o.song) qs.set('song', o.song);
     if (o.samplerAvailable) qs.set('sampler', '1');
     if (o.batchMode) qs.set('batch', '1');
-    const hdr = window.HX_TOKEN ? { 'X-HypnoMix-Token': window.HX_TOKEN } : {};
+    const hdr = window.HX_TOKEN ? { 'X-Hypnomix': window.HX_TOKEN } : {};
     const resp = await fetch('/api/chat/attachments/upload?' + qs.toString(), {
       method: 'POST',
       headers: hdr,
@@ -1457,11 +1476,8 @@
       }
       if (parsed.cmd === 'louder' || parsed.cmd === 'softer') {
         const delta = Number(parsed.deltaDb) || (parsed.cmd === 'louder' ? 2 : -2);
-        if (HX.S && HX.S.session && HX.S.session.master && typeof HX.S.session.master.faderDb === 'number') {
-          HX.S.session.master.faderDb = Math.max(-60, Math.min(6, HX.S.session.master.faderDb + delta));
-          if (HX.emit) HX.emit('param', { trackId: HX.S.session.master.id, param: 'fader', value: HX.S.session.master.faderDb });
-        }
-        setVoiceBar('Voice command: ' + parsed.label + ' (' + (delta > 0 ? '+' : '') + delta + ' dB)', 'info');
+        /* only what the chat plays: a word that was misheard must never move a fader of the song */
+        if (HX.chatCards && HX.chatCards.nudgePreviewVolume) setVoiceBar('Voice command: ' + HX.chatCards.nudgePreviewVolume(delta), 'info');
         return true;
       }
       return false;
@@ -1779,6 +1795,7 @@
     classifyFileName,
     hasFileDrag,
     extractDropped,
+    fileUriToPath,
     uploadSingleFile,
     dropFilesAndPaths,
   };
@@ -1786,6 +1803,7 @@
   HX.chat = {
     mount,
     sync,
+    subscribe,
     applyDelta,
     sendText,
     stop,

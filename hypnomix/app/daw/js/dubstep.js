@@ -76,7 +76,7 @@
     {
       id: 'classic_wobble',
       label: 'Classic Wobble (2010)',
-      desc: 'the classic 2009-2011 UK wobble (Rusko / Caspa): the song\'s bass through a round low-pass filter that opens and closes in sync, the wobble rate switching between 1/4, 1/8 and triplets, with a brighter answer every other bar',
+      desc: 'the classic 2009-2011 UK wobble: the song\'s bass through a round low-pass filter that opens and closes in sync, the wobble rate switching between 1/4, 1/8 and triplets, with a brighter answer every other bar',
       cfg: {
         wobble: 0.92, wobble_div: '1/4', wobble_res: 0.5, formant: 0.12, vowel: 0.4,
         grit: 0.45, comb: 0, disperser: 0, ott: 0.35, pump: 0.3,
@@ -105,7 +105,7 @@
     },
     {
       id: 'talking_growl',
-      label: 'Talking Growl (Scary Monsters style)',
+      label: 'Talking Growl (Bitcrushed)',
       desc: 'a talking growl: the song\'s bass driven hard and pushed through vowel filters that change on every note, with a bright bit-crushed edge',
       cfg: {
         wobble: 0.75, wobble_div: '1/8', wobble_res: 0.36, formant: 0.85, vowel: 0.5,
@@ -135,7 +135,7 @@
     },
     {
       id: 'vowel_wow',
-      label: 'Vowel Bass (Modern Talking)',
+      label: 'Vowel Bass (Wow and Yah)',
       desc: 'a vowel bass saying \'wow\' and \'yah\': vowels stepping between notes, low calls and higher answers',
       cfg: {
         wobble: 0.55, wobble_div: '1/8', wobble_res: 0.3, formant: 0.9, vowel: 0.3,
@@ -150,7 +150,7 @@
     },
     {
       id: 'robot_growl',
-      label: 'Robot Growl (Excision style)',
+      label: 'Robot Growl (Folded)',
       desc: 'a robotic growl: the song\'s bass folded and phased with notch filters, mechanical and constantly shifting, triplet bites',
       cfg: {
         wobble: 0.85, wobble_div: '1/8T', wobble_res: 0.39, formant: 0.45, vowel: 0.55,
@@ -435,7 +435,7 @@
     },
     {
       id: 'bright_vowel_wow',
-      label: 'Vowel Bass (Modern Talking) (Bright)',
+      label: 'Vowel Bass (Wow and Yah) (Bright)',
       desc: 'a brighter, more forward version of this preset: a vowel bass saying \'wow\' and \'yah\': vowels stepping between notes, low calls and higher answers',
       cfg: {
         wobble: 0.772, wobble_div: '1/8', wobble_res: 0.236, formant: 0.822, vowel: 0.615,
@@ -465,7 +465,7 @@
     },
     {
       id: 'bright_talking_growl',
-      label: 'Talking Growl (Scary Monsters style) (Bright)',
+      label: 'Talking Growl (Bitcrushed) (Bright)',
       desc: 'a brighter, more forward version of this preset: a talking growl: the song\'s bass driven hard and pushed through vowel filters that change on every note, with a bright bit-crushed edge',
       cfg: {
         wobble: 0.885, wobble_div: '1/8', wobble_res: 0.508, formant: 0.718, vowel: 0.534,
@@ -496,7 +496,7 @@
     {
       id: 'bright_classic_wobble',
       label: 'Classic Wobble (2010) (Bright)',
-      desc: 'a brighter, more forward version of this preset: the classic 2009-2011 UK wobble (Rusko / Caspa): the song\'s bass through a round low-pass filter that opens and closes in sync, the wobble rate switching between 1/4, 1/8 and triplets, with a brighter answer every other bar',
+      desc: 'a brighter, more forward version of this preset: the classic 2009-2011 UK wobble: the song\'s bass through a round low-pass filter that opens and closes in sync, the wobble rate switching between 1/4, 1/8 and triplets, with a brighter answer every other bar',
       cfg: {
         wobble: 0.551, wobble_div: '1/4', wobble_res: 0.758, formant: 0.762, vowel: 0.56,
         grit: 0.85, comb: 0.302, disperser: 0.143, ott: 0.384, pump: 0.3,
@@ -525,7 +525,7 @@
     },
     {
       id: 'bright_robot_growl',
-      label: 'Robot Growl (Excision style) (Bright)',
+      label: 'Robot Growl (Folded) (Bright)',
       desc: 'a brighter, more forward version of this preset: a robotic growl: the song\'s bass folded and phased with notch filters, mechanical and constantly shifting, triplet bites',
       cfg: {
         wobble: 0.902, wobble_div: '1/8T', wobble_res: 0.665, formant: 0.684, vowel: 0.421,
@@ -599,9 +599,9 @@
       },
     },
     {
-      id: 'v4_subtronics_riddim',
-      label: 'Subtronics Quarter-Note Riddim (Classic)',
-      desc: 'an earlier HypnoMix dubstep preset, kept for its settings: Subtronics Quarter-Note Riddim',
+      id: 'v4_quarter_riddim',
+      label: 'Quarter-Note Riddim (Classic)',
+      desc: 'an earlier HypnoMix dubstep preset, kept for its settings: Quarter-Note Riddim',
       cfg: {
         wobble: 0.88, wobble_div: '1/4', wobble_res: 0.68, formant: 0.34, vowel: 0.42,
         grit: 0.36, comb: 0.46, disperser: 0.72, ott: 0.55, pump: 0.65,
@@ -614,9 +614,9 @@
       },
     },
     {
-      id: 'v4_skrillex_growl',
-      label: 'Skrillex "YoI" Talking Growl (Classic)',
-      desc: 'an earlier HypnoMix dubstep preset, kept for its settings: Skrillex "YoI" Talking Growl',
+      id: 'v4_yoi_growl',
+      label: '"YoI" Talking Growl (Classic)',
+      desc: 'an earlier HypnoMix dubstep preset, kept for its settings: "YoI" Talking Growl',
       cfg: {
         wobble: 0.88, wobble_div: '1/8', wobble_res: 0.66, formant: 0.78, vowel: 0.56,
         grit: 0.52, comb: 0.12, disperser: 0.35, ott: 0.52, pump: 0.58,
@@ -629,9 +629,9 @@
       },
     },
     {
-      id: 'v4_virtual_riot_color',
-      label: 'Virtual Riot Color Bass (Sweeps) (Classic)',
-      desc: 'an earlier HypnoMix dubstep preset, kept for its settings: Virtual Riot Color Bass (Sweeps)',
+      id: 'v4_color_sweeps',
+      label: 'Color Bass (Sweeps) (Classic)',
+      desc: 'an earlier HypnoMix dubstep preset, kept for its settings: Color Bass (Sweeps)',
       cfg: {
         wobble: 0.84, wobble_div: '1/2', wobble_res: 0.58, formant: 0.48, vowel: 0.62,
         grit: 0.34, comb: 0.58, disperser: 0.82, ott: 0.58, pump: 0.56,
@@ -645,8 +645,8 @@
     },
     {
       id: 'v4_tearout_ott',
-      label: 'Excision / Svdden Death Tearout (Classic)',
-      desc: 'an earlier HypnoMix dubstep preset, kept for its settings: Excision / Svdden Death Tearout',
+      label: 'Heavy Tearout (Classic)',
+      desc: 'an earlier HypnoMix dubstep preset, kept for its settings: Heavy Tearout',
       cfg: {
         wobble: 0.92, wobble_div: '1/8T', wobble_res: 0.68, formant: 0.46, vowel: 0.5,
         grit: 0.68, comb: 0.3, disperser: 0.55, ott: 0.64, pump: 0.64,
@@ -659,9 +659,9 @@
       },
     },
     {
-      id: 'v4_noisia_neuro',
-      label: 'Noisia Neuro Reese (Long Sweeps) (Classic)',
-      desc: 'an earlier HypnoMix dubstep preset, kept for its settings: Noisia Neuro Reese (Long Sweeps)',
+      id: 'v4_neuro_reese',
+      label: 'Neuro Reese (Long Sweeps) (Classic)',
+      desc: 'an earlier HypnoMix dubstep preset, kept for its settings: Neuro Reese (Long Sweeps)',
       cfg: {
         wobble: 0.82, wobble_div: '1/1', wobble_res: 0.62, formant: 0.62, vowel: 0.44,
         grit: 0.48, comb: 0.14, disperser: 0.6, ott: 0.5, pump: 0.52,
@@ -675,8 +675,8 @@
     },
     {
       id: 'v4_uk_deep_140',
-      label: 'Mala / Skream UK Deep 140 (Classic)',
-      desc: 'an earlier HypnoMix dubstep preset, kept for its settings: Mala / Skream UK Deep 140',
+      label: 'UK Deep 140 (Classic)',
+      desc: 'an earlier HypnoMix dubstep preset, kept for its settings: UK Deep 140',
       cfg: {
         wobble: 0.78, wobble_div: '1/4', wobble_res: 0.48, formant: 0.22, vowel: 0.34,
         grit: 0.18, comb: 0, disperser: 0, ott: 0.28, pump: 0.5,
@@ -704,7 +704,7 @@
       },
     },
     {
-      id: 'v4_melodic_seven_lions',
+      id: 'v4_melodic_vocal_safe',
       label: 'Melodic Bass (Vocal Safe) (Classic)',
       desc: 'an earlier HypnoMix dubstep preset, kept for its settings: Melodic Bass (Vocal Safe)',
       cfg: {
@@ -886,6 +886,19 @@
   ];
   // PRESETS-END
 
+  /* Old preset ids, so anything saved under one still opens the same settings. Never shown. */
+  const PRESET_ALIASES = {
+    v4_subtronics_riddim: 'v4_quarter_riddim',
+    v4_skrillex_growl: 'v4_yoi_growl',
+    v4_virtual_riot_color: 'v4_color_sweeps',
+    v4_noisia_neuro: 'v4_neuro_reese',
+    v4_melodic_seven_lions: 'v4_melodic_vocal_safe',
+  };
+  function findPreset(id) {
+    const now = Object.prototype.hasOwnProperty.call(PRESET_ALIASES, id) ? PRESET_ALIASES[id] : id;
+    return PRESETS.find(x => x.id === now) || null;
+  }
+
   const KNOBS = [
     { id: 'wobble',     label: 'Wobble',      port: 0,  min: 0, max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%`, hasSync: true, syncKey: 'wobble_div', syncOpts: WOBBLE_DIVS },
     { id: 'wobble_res', label: 'Wobble Res',  port: 2,  min: 0, max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
@@ -921,7 +934,7 @@
     vowel:      [
       { id: 'oo',  label: 'Oo (Dark Sub)',   set: { vowel: 0.15 } },
       { id: 'ah',  label: 'Ah (Open Mid)',   set: { vowel: 0.45 } },
-      { id: 'yai', label: 'Yai (Skrillex)',  set: { vowel: 0.68 } },
+      { id: 'yai', label: 'Yai (Talking)',  set: { vowel: 0.68 } },
       { id: 'ee',  label: 'Ee (Bright Bite)',set: { vowel: 0.90 } },
     ],
     grit:       [
@@ -1327,7 +1340,7 @@
 
   /* ── Preset & Pad Actions ── */
   function applyPreset(presetId) {
-    const p = PRESETS.find(x => x.id === presetId);
+    const p = findPreset(presetId);
     if (!p) return;
     state.preset = p.id;
     Object.assign(state, DEFAULTS, p.cfg); // every control incl. the Pattern comes from the preset
@@ -1917,6 +1930,7 @@
   HX.dubstep = {
     state,
     presets: PRESETS,
+    findPreset,
     knobs: KNOBS,
     render,
     renderInto,

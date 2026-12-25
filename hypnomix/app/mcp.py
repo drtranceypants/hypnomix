@@ -77,7 +77,8 @@ TOOLS = [
            "session": _s("Session id so the same question is not asked twice", maxLength=120),
            "project": PROJECT}, ["kind"], read=False),
     _tool("guide_answer", "Answer a guided question", "Pass on the person's answer to a question from guide_next (an option id, "
-          "'decide' for You decide, or 'stop' to stop asking everywhere). Kept with mark agent.",
+          "'decide' for You decide, or 'stop' for no more questions in this session; only the person can switch them off for good, "
+          "in Memory & Tastes). Kept with mark agent.",
           {"id": _s("The question id from guide_next", minLength=3, maxLength=40),
            "choice": _s("Option id, 'decide', or 'stop'", minLength=1, maxLength=40),
            "session": _s("Session id", maxLength=120),

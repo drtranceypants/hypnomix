@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import json
 import math
 import os
 import re
@@ -458,6 +459,94 @@ def build_output_dir(
         if not cand.exists():
             return cand
     return stems_root / f"{safe_stem}_{mode}_{secrets.token_hex(8)}"
+
+
+# What says that a file is a separated stem: a note the split itself writes next to its files, not a guess from words in a
+# path. A folder from before the note existed is still known by the shape build_output_dir gives it.
+STEM_MARKER = ".separated_stem.json"
+SOURCE_COPY_PREFIX = "_source_original"            # the person's own recording, kept next to its stems
+_STEM_FOLDER_RE = re.compile(
+    r"_(?:" + "|".join(sorted(map(re.escape, STEM_MODES), key=len, reverse=True))
+    + r"|drums|htdemucs(?:_ft|_6s)?)_[0-9a-f]{8}(?:[0-9a-f]{8})?$", re.I)
+# Folders the separation tools make themselves (Demucs writes separated/<model>/<song>/). Whole names only.
+SEPARATOR_FOLDERS = frozenset({
+    "separated", "demucs", "htdemucs", "htdemucs_ft", "htdemucs_6s", "hdemucs_mmi", "mdx", "mdx_q", "mdx_extra",
+    "mdx_extra_q", "spleeter", "deep_stems", "separated_stems", "stem_split", "stems_split", "stems_out",
+})
+
+
+def write_stem_marker(out_dir: Path, mode: str, model: str, stems: list[dict[str, Any]]) -> None:
+    """Note in the stem folder which of its files are separated stems. The split stands even if this cannot be written."""
+    doc = {"format": "hypnomix-separated-stem", "version": 1, "mode": mode, "model": model,
+           "files": [Path(str(st["path"])).name for st in stems if st.get("path")]}
+    try:
+        (Path(out_dir) / STEM_MARKER).write_text(json.dumps(doc, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _marked_files(folder: Path) -> list[str]:
+    """The file names a stem folder's note lists ([] without a readable note)."""
+    try:
+        doc = json.loads((folder / STEM_MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    files = doc.get("files") if isinstance(doc, dict) else None
+    return [f for f in files if isinstance(f, str)] if isinstance(files, list) else []
+
+
+def _wav_shape(path: Path) -> tuple[float, int] | None:
+    try:
+        import soundfile as sf
+        info = sf.info(str(path))
+        return (info.frames / info.samplerate, int(info.samplerate)) if info.samplerate else None
+    except Exception:
+        return None
+
+
+def _imported_copy_of(path: Path) -> str:
+    """The stem that this file inside a session's interchange/ folder is the engine's copy of, or "". The engine copies
+    what it imports, so the copy has the stem's name (with "-1" or "%L" behind it) and its length, but not its folder."""
+    low = [part.lower() for part in path.parts]
+    if "interchange" not in low[1:]:
+        return ""
+    stems_root = Path(*path.parts[:low.index("interchange", 1)]) / "stems"
+    base = re.sub(r"(?:%[a-z0-9]+|-\d+)+$", "", path.stem, flags=re.I).casefold()
+    shape = None
+    try:
+        folders = [d for d in stems_root.iterdir() if d.is_dir()]
+    except OSError:
+        return ""
+    for folder in folders:
+        for name in _marked_files(folder):
+            if Path(name).stem.casefold() != base:
+                continue
+            shape = shape or _wav_shape(path)
+            stem = _wav_shape(folder / Path(name).name)
+            if shape and stem and abs(shape[0] - stem[0]) < 0.05:
+                return name
+    return ""
+
+
+def separated_stem_reason(path: str | Path) -> str:
+    """Why this file is a separated stem, or "" when nothing says so."""
+    given = Path(str(path)).expanduser()
+    try:
+        real = given.resolve()
+    except (OSError, RuntimeError):
+        real = given
+    for p in dict.fromkeys((given, real)):
+        if p.name in _marked_files(p.parent):
+            return "HypnoMix separated it from a song (its stem folder says so)"
+        if p.name.startswith(SOURCE_COPY_PREFIX):
+            continue
+        if p.parent.parent.name.lower() == "stems" and _STEM_FOLDER_RE.search(p.parent.name):
+            return "it is in a folder of stems that HypnoMix separated"
+        for part in p.parts[:-1]:
+            if re.sub(r"[ -]+", "_", part.lower()) in SEPARATOR_FOLDERS:
+                return f"the path is inside a separated-stems folder ('{part}')"
+    name = _imported_copy_of(real)
+    return f"it is the session's copy of the separated stem '{name}'" if name else ""
 
 
 def cow_copy_audio(src: str | Path, dst: str | Path) -> str:
@@ -1170,6 +1259,8 @@ def run_separation(
             "error": "Stem separation finished without writing any WAV files.",
             "missing_ml": False,
         }
+
+    write_stem_marker(out_dir, mode, str(model_used or ""), stems)
 
     # The finished result is returned below; the caller attaches the stem list
     # and the "done" status together, so no "done" is reported from here.

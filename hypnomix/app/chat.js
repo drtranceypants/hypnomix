@@ -667,7 +667,7 @@ async function chatUploadDropped(files) {
   const batchMode = list.length > 1;
   const batchIds = [];
   const errs = [];
-  const hdr = window.HX_TOKEN ? { 'X-HypnoMix-Token': window.HX_TOKEN } : {};
+  const hdr = window.HX_TOKEN ? { 'X-Hypnomix': window.HX_TOKEN } : {};
   for (const f of list) {
     const qs = new URLSearchParams({ name: f.name || 'audio.wav' });
     if (note) qs.set('note', note);

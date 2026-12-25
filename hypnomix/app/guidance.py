@@ -17,7 +17,8 @@ teaches nothing. "Stop asking me" is the same switch as "Guide me" in Memory & T
 every place reads it: the Assistant, Remix Mode, `hypnomix guide` and MCP.
 
 An answer the person gives in the app is a signal like any other choice. One that comes through another program keeps the
-mark `agent`: the question is not asked again, but it teaches the app nothing.
+mark `agent`: the question is not asked again, but it teaches the app nothing. "Stop" from another program ends the
+questions of that session only; the switch itself is the person's.
 """
 
 from __future__ import annotations
@@ -506,12 +507,24 @@ def stop(home: Path | None = None) -> None:
 def answer(qid: str, choice: str, *, source: str = "person", project: str = "", session: str = "", where: str = "",
            home: Path | None = None) -> dict:
     """The person's choice: {"chosen", "label", "say", "sets", "kept"}. "decide" takes the recommended option and keeps nothing.
-    "stop" switches the questions off everywhere."""
+    "stop" switches the questions off everywhere when the person says it here; passed on by another program (source is not
+    "person") it ends them for this session, because a program must not change a setting of the app unseen."""
     q = BY_ID.get(str(qid or ""))
     if q is None:
         raise ValueError(f"there is no question {str(qid)[:60]!r}")
     choice = str(choice or "").strip().lower()
     best = next(o for o in q["options"] if o["id"] == q["best"])
+    if choice == STOP and source != "person":
+        _state(home)
+        _mark(q, str(session or "")[:120], home)
+
+        def enough(t):
+            cur = _open(t, q["kind"], str(session or "")[:120])
+            cur["asked"] += [x["id"] for x in QUESTIONS if x["kind"] == q["kind"] and x["id"] not in cur["asked"]]
+        TM.change_guide(enough, home)
+        return {"chosen": STOP, "label": best["label"], "sets": dict(best["sets"]), "kept": False,
+                "say": f"No more questions in this session. Going on with \"{best['label']}\". To switch them off for good, the "
+                       "person turns off \"Guide me\" in Memory & Tastes."}
     if choice == STOP:
         stop(home)
         return {"chosen": STOP, "label": best["label"], "sets": dict(best["sets"]), "kept": False,
@@ -562,6 +575,12 @@ _LESSON_MOVES = {
 }
 
 
+# Answers about one song: the shape of its file, and which dubstep remix it gets. They never start another song.
+_ONE_SONG = frozenset({"remix_one_file", "remix_dubstep_scope"})
+# What a remix IS stays with the request: an earlier answer changes how the parts are treated, never the style.
+_NOT_REPLAYED = frozenset({"genre", "dubstep_style"})
+
+
 def remix_moves(project: str | None = None, home: Path | None = None) -> list[dict]:
     """[{"sets", "text", "key"}], the oldest first, so what they said last is laid on top. Only the person's own answers and
     the lessons in use; what another program passed on moves nothing."""
@@ -575,9 +594,10 @@ def remix_moves(project: str | None = None, home: Path | None = None) -> list[di
                                     "text": f"{move[1]}, because you asked for {x['direction']} {x['subject']} {TM.times(x['count'])}."}))
     for qid, e in _answers(home).items():
         q = BY_ID.get(qid)
-        o = _option(q, e) if q and q["kind"] == "remix" and e["source"] == "person" and qid != "remix_one_file" else None
-        if o and o["sets"]:
-            got.append((e["t"], {"sets": o["sets"], "key": f"guide:{qid}", "text": f"Started with \"{o['label']}\", as you chose before."}))
+        o = _option(q, e) if q and q["kind"] == "remix" and e["source"] == "person" and qid not in _ONE_SONG else None
+        sets = {k: v for k, v in o["sets"].items() if k not in _NOT_REPLAYED} if o else {}
+        if sets:
+            got.append((e["t"], {"sets": sets, "key": f"guide:{qid}", "text": f"Started with \"{o['label']}\", as you chose before."}))
     got.sort(key=lambda x: x[0])
     return [m for _, m in got]
 

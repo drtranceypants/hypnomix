@@ -489,7 +489,7 @@ class TestGuidedFirstSessions(Home):
             self.assertEqual(asked_args[0][0], "guide")
             self.assertEqual(len(asked_args[0][2]["options"]), 5)  # 3 options + You decide + Stop asking me
 
-    def test_cli_and_mcp_guide_keep_agent_mark_and_stop_everywhere(self):
+    def test_cli_and_mcp_guide_keep_agent_mark_and_only_the_person_stops_everywhere(self):
         env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8")
         r = subprocess.run([sys.executable, "-m", "hypnomix.cli", "guide", "next", "--kind", "remix", "--json"],
                            env=env, cwd=ROOT, capture_output=True, text=True, timeout=60)
@@ -504,7 +504,7 @@ class TestGuidedFirstSessions(Home):
         self.assertEqual(len(evs), 1)
         self.assertEqual(evs[0]["source"], "agent")               # outside agent keeps mark 'agent'
 
-        # MCP guide_next + guide_answer("stop") stops guidance everywhere (also CLI!)
+        # guide_answer("stop") over MCP ends that session's questions; it never touches the person's own switch
         meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {},
                 "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"}}
         req1 = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -519,7 +519,14 @@ class TestGuidedFirstSessions(Home):
         p2 = subprocess.run([sys.executable, "-m", "hypnomix.cli", "mcp"], env=env, cwd=ROOT,
                             input=(json.dumps(req2) + "\n").encode("utf-8"), capture_output=True, timeout=60)
         self.assertFalse(json.loads(p2.stdout.decode("utf-8"))["result"]["isError"])
-        # Now CLI guide next returns null too!
+        self.assertTrue(TM.settings(self.home)["guide"])
+        r4 = subprocess.run([sys.executable, "-m", "hypnomix.cli", "guide", "next", "--kind", "master", "--json"],
+                            env=env, cwd=ROOT, capture_output=True, text=True, timeout=60)
+        self.assertIsNone(json.loads(r4.stdout)["question"])
+        # The command that says it by name switches the questions off everywhere
+        r5 = subprocess.run([sys.executable, "-m", "hypnomix.cli", "guide", "stop", "--json"],
+                            env=env, cwd=ROOT, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r5.returncode, 0, r5.stderr)
         r3 = subprocess.run([sys.executable, "-m", "hypnomix.cli", "guide", "next", "--kind", "remix", "--json"],
                             env=env, cwd=ROOT, capture_output=True, text=True, timeout=60)
         self.assertIsNone(json.loads(r3.stdout)["question"])
