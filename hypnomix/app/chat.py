@@ -126,8 +126,11 @@ def new_usage():
 
 CHAT = {"id": uuid.uuid4().hex[:8], "items": [], "history": [], "provider": None, "busy": False, "pending": None,
         "stop": False, "error": "", "usage": new_usage(), "msg": {}, "elided_at": 0, "ui_actions": [], "in_studio": False,
-        "turn_id": "", "user_deltas": [],
+        "turn_id": "", "user_deltas": [], "rev": 0, "queue": [], "queue_go": "", "next": None, "cut": False,
         "last_turn": {"turn_id": "", "changes": [], "user_edited_since": False, "undone": False}}
+RUN = uuid.uuid4().hex[:8]                # this run of the app: a page that meets another one reads the whole chat again
+CHANGED = threading.Condition(LOCK)       # told on every change, so the live stream (chat_stream.serve) sleeps in between
+BEAT = [0]                                # grows with every change of anything a page shows
 UI_ACTIONS_MAX = 60
 USER_DELTAS_MAX = 25
 _PREV_KEYS = {}          # in-memory backup while a replaced provider key is verified; never written to disk or returned
@@ -667,6 +670,8 @@ def list_models(provider=None):
 
 
 # ---------------------------------------------------------------- what the assistant may do
+from hypnomix.app.chat_cards import ASK_TOOL            # a question with buttons: the one card a model may ask for
+
 TOOLS = [
     dict(name="list_songs",
          description=f"The scanned songs, newest first (at most {SONG_ROWS}): name, scan folder, findings decided/approved.",
@@ -677,13 +682,12 @@ TOOLS = [
                  "tool": ("string", "tool name or ''")}),
     dict(name="run_hypnomix",
          description=("Run one HypnoMix command and get its output, e.g. command='scan', args=['/path/Song.als', '--mix', "
-                      "'/path/bounce.wav']; command='fix', args=['<scan dir>', '--list']; command='check', ...; "
-                      "command='edges' etc. Use `<command> -h` (args=['-h']) to learn a command's options. Anything that "
-                      "writes a set waits for the person to click Run it in the chat; reading and measuring run at once. "
-                      "A scan: ALWAYS add --out <songs folder>/scan/<Song> (see your instructions), so the person sees "
+                      "'/path/bounce.wav']; command='fix', args=['<scan dir>', '--list']; 'check', 'edges' etc. "
+                      "args=['-h'] shows a command's options. What writes a set waits for the person's click; reading and "
+                      "measuring run at once. A scan: ALWAYS add --out <songs folder>/scan/<Song>, so the person sees "
                       "the song in the app; it then runs at once."),
-         params={"command": ("string", "a HypnoMix command name"),
-                 "args": ("array", "the command's arguments, one per item (paths as they are, no quoting)")}),
+         params={"command": ("string", "command name"),
+                 "args": ("array", "one per item, paths as they are, no quoting")}),
     dict(name="read_file",
          description=f"Read a text report (.md/.txt/.json/.csv) {FILE_CHARS:,} chars at a time; use offset for more.",
          params={"path": ("string", "full path"),
@@ -738,6 +742,7 @@ TOOLS = [
              "end_sec": ("number", "End time in seconds (0 for auto excerpt up to 30 s)."),
              "wav_path": ("string", "Existing audio file path to measure, or '' to bounce the open session."),
          }),
+    ASK_TOOL,
     dict(name="studio_help",
          description="Search HypnoMix Studio features, menus, buttons, and shortcuts in plain English.",
          params={"query": ("string", "feature, button, or task to look up")}),
@@ -754,7 +759,7 @@ TOOLS = [
          params={"action": ("string", "remember|forget|list|recall_chats|propose|approve_proposal|dismiss_proposal|proposals"),
                  "arg": ("string", "Text or JSON {text,category,project,reason,id}")}),
     dict(name="knowledge",
-         description="Load preloaded HypnoDAW skills (SKILL.md) or guides (*.md).",
+         description="Load a HypnoDAW skill or guide.",
          params={"action": ("string", "read_skill|read_guide|list"),
                  "name": ("string", "Skill slug or guide name (optional :offset)")}),
 ]
@@ -800,10 +805,9 @@ ENGINE_CORE_TOOLS = ("session_get_info", "tracks_list", "track_get_info")   # an
 POLL_TOOLS = frozenset({"daw_export_status", "daw_transport_get_state", "daw_meters_get"})   # asked again and again while something runs
 POLL_WAIT = 3.0              # a poll of a running export waits this long first: the model's steps are not spent on waiting
 OVERVIEW = dict(name=DAW_PREFIX + "session_overview", engine="", title="Session overview", read_only=True, local=True,
-                description=("[HypnoMix Studio engine, reads only] The whole session in one read: its name, sample rate "
-                             "and tempo, and every track and bus with its id, fader (dB), pan, mute/solo, plug-ins "
-                             "(index, name, on/off), sends and regions (regionId, name, start, length in samples). "
-                             "Read this first: it replaces tracks_list plus a track_get_info per track."),
+                description=("[HypnoMix Studio engine, reads only] The whole session in one read, first of all: name, sample rate, "
+                             "tempo, and every track and bus with id, fader (dB), pan, mute/solo, plug-ins "
+                             "(index, name, on/off), sends and regions (regionId, name, start, length in samples)."),
                 input_schema={"type": "object", "properties": {}, "additionalProperties": False})
 
 
@@ -814,8 +818,7 @@ def _more_tool(groups=None):
     groups = tuple(groups) if groups is not None else tuple(g for g in DA.GROUPS if g not in DA.OPTIONAL_GROUPS)
     about = "; ".join(f"{g}: {DA.GROUP_ABOUT[g]}" for g in groups)
     return dict(name=DAW_PREFIX + "more_tools", engine="", title="More engine tools", read_only=True, local="more",
-                description=("[HypnoMix Studio engine, reads only] Offers more of the engine's tools from your next step on "
-                             "(only the ones for the open view are offered at first, to keep each step cheap). Groups: "
+                description=("[HypnoMix Studio engine, reads only] Offers more of the engine's tools from your next step on. Groups: "
                              + about + "."),
                 input_schema={"type": "object", "properties": {"group": {"type": "string", "enum": list(groups)}},
                               "required": ["group"], "additionalProperties": False})
@@ -1028,11 +1031,54 @@ def _tracks():
     return [dict(id=t.get("id"), name=t.get("name")) for t in (_engine_read("tracks_list", {}) or {}).get("tracks") or []]
 
 
+# ---------------------------------------------------------------- the items of the chat (see chat_cards.py for the contract)
+def ping():
+    """Something a page shows has changed (busy, the queue, a job): wake the live stream."""
+    with LOCK:
+        BEAT[0] += 1
+        CHANGED.notify_all()
+
+
+def touch(it):
+    """An item changed in place: it gets the next number, and every page is sent it again."""
+    with LOCK:
+        CHAT["rev"] = int(CHAT.get("rev") or 0) + 1
+        it["rev"] = CHAT["rev"]
+        ping()
+    return it
+
+
+def add_item(it):
+    """Put an item at the end of the chat, with an id (its own when it has one) and its number."""
+    with LOCK:
+        it.setdefault("id", "i" + uuid.uuid4().hex[:10])
+        touch(it)
+        CHAT["items"].append(it)
+        row = getattr(_ROW, "item", None)
+        if row is not None and it.get("kind") == "ask":      # the card says what the tool's row would: the page shows one of them
+            row["ask"] = it["id"]
+            touch(row)
+    return it
+
+
+def _adopt(items):
+    """Items from a chat saved before items were numbered (or put in directly) get an id and a number of their own."""
+    seen = set()
+    for it in items:
+        if not isinstance(it.get("id"), str) or not it["id"] or it["id"] in seen:
+            it["id"] = "i" + uuid.uuid4().hex[:10]
+        seen.add(it["id"])
+        r = it.get("rev")
+        if not isinstance(r, int) or isinstance(r, bool) or not 0 < r <= CHAT["rev"]:
+            touch(it)
+
+
 def _set_item(pid, **k):
     with LOCK:
         for it in CHAT["items"]:
             if it.get("id") == pid:
                 it.update(k)
+                touch(it)
 
 
 def anthropic_tools(daw=(), studio=None):
@@ -1172,6 +1218,9 @@ def daw_tool(name, inp):
             say("ask", text, id=pid, command=t["engine"], args=[json.dumps(inp, ensure_ascii=False)], what="daw",
                 tool=t["engine"], title=title, summary=summary, undo=undo, undo_text=undo_text, digest=digest,
                 arguments=inp, rows=rows, answer="sending", auto_approved=True)
+        if CHAT["stop"]:                            # Stop between the Approve and the engine: it is not sent
+            _set_item(pid, answer="declined")
+            return "not run: the person pressed Stop before this change was sent, so nothing changed."
         if not _engine_back():
             _set_item(pid, answer="failed", error="the engine stopped before the change could be made")
             return "error: the engine stopped before the change could be made, so nothing changed. Tell the person."
@@ -1324,13 +1373,14 @@ def ask_ok(command, args, text=None, what="write", options=None, pid=None, timeo
     with LOCK:
         CHAT["pending"] = dict(id=pid, command=command, args=[str(x) for x in args], event=ev, ok=None, what=what,
                                options=opts, choice=None, digest=extra.get("digest"))
-        CHAT["items"].append(dict(kind="ask", id=pid, what=what, options=opts, **scrub_obj(extra),
-                                  text=scrub(text or "hypnomix " + " ".join(shlex.quote(str(x)) for x in [command, *args]))))
+        add_item(dict(kind="ask", id=pid, what=what, options=opts, **scrub_obj(extra),
+                      text=scrub(text or "hypnomix " + " ".join(shlex.quote(str(x)) for x in [command, *args]))))
         mid_turn = CHAT["busy"]
     if mid_turn:
         _save()                                         # the card, and the call it belongs to, survive the app closing while it waits
     limit = (time.time() + timeout) if timeout else None
-    expired = False
+    expired, asked_at = False, time.monotonic()
+    row_progress("Waiting for your OK")
     while not ev.wait(0.5):
         if CHAT["stop"]:
             break
@@ -1343,9 +1393,10 @@ def ask_ok(command, args, text=None, what="write", options=None, pid=None, timeo
         choice = p.get("choice") if p else None
         if opts and ok and choice not in [o["value"] for o in opts]:
             ok = False                                # a yes to a question with options must name one of them
-        for it in CHAT["items"]:
-            if it.get("id") == pid:
-                it["answer"] = ("ran" if not opts else choice) if ok else "expired" if expired else "declined"
+        _set_item(pid, answer=("ran" if not opts else choice) if ok else "expired" if expired else "declined")
+    if getattr(_ROW, "item", None) is not None:          # the time on a tool's row is its own, not the person's
+        _ROW.waited += time.monotonic() - asked_at
+        row_progress("")
     if expired:
         return None
     return (choice if opts else True) if ok else (None if opts else False)
@@ -1630,6 +1681,9 @@ def _tool(name, inp):
             if pid:
                 _set_item(pid, answer="failed", error=str(e))
             return f"error: {e}"
+    if name == "ask_choice":
+        from hypnomix.app import chat_cards as K
+        return K.ask_from_model(inp)
     if name == "daw_render_and_measure":
         return _daw_render_and_measure_tool(inp)
     if name.startswith(DAW_PREFIX):
@@ -2073,6 +2127,7 @@ def wait_job():
         if CHAT["stop"] and not stopped:
             stopped = bool(S.JOB.get("proc"))            # again until a command is running to stop with its process group
             S.stop_job()
+        row_progress(next((x.strip() for x in reversed(list(S.JOB["log"])[-20:]) if str(x).strip()), ""))
         time.sleep(0.3)
     return S.JOB["status"], "\n".join(S.JOB["log"])
 
@@ -3066,6 +3121,74 @@ def _interruptible(fn):
     return box.get("r")
 
 
+def say_stopped():
+    """One line that the answer ends here. After "Send now" there is none: the next message is already on its way."""
+    if not CHAT.get("queue_go"):
+        say("note", STOPPED)
+
+
+def _keep_partial(text):
+    """What a reply had said when it ended early stays in the conversation, so "go on" means something to the model."""
+    if (text or "").strip():
+        CHAT["history"].append({"role": "assistant", "content": scrub(text)})
+        CHAT["cut"] = True                         # the model is told with the person's next message (see send)
+
+
+def _answer_of(ask, live, model, provider, again=None):
+    """ask() (one streamed model call), waited for so that Stop is heard at once -> its reply, or None when stopped. What it
+    had said by then stays, on screen and in the conversation; what it had read is counted. again(e): the call will be made
+    once more after this error, so nothing is kept of it."""
+    try:
+        r = _interruptible(ask)
+    except BaseException as e:
+        if not (again and again(e)):
+            _keep_partial(live.cut())
+        raise
+    if r is None:
+        said = live.cut()
+        u = live.usage
+        if u is not None:                          # the provider bills what it read and wrote before Stop
+            count(model, provider, getattr(u, "input_tokens", 0) or 0, len(said) // 4,
+                  getattr(u, "cache_creation_input_tokens", 0) or 0, getattr(u, "cache_read_input_tokens", 0) or 0)
+        _keep_partial(said)
+    return r
+
+
+# ---- one tool call as a row in the chat: running, then a tick or a cross, its time and its numbers
+_ROW = threading.local()                             # the row of the tool this thread is running, if any
+
+
+def row_progress(text):
+    """What the tool under way is doing now, in a few words, beside its row (nothing when no row is open)."""
+    it = getattr(_ROW, "item", None)
+    text = scrub(str(text or "")).strip()[:120]
+    if it is not None and it.get("progress", "") != text:
+        with LOCK:
+            it["progress"] = text
+            touch(it)
+
+
+def run_tool(name, inp):
+    """tool(), as a row of the chat. After Stop nothing more is run: the model's other calls of the same step are answered
+    as not run, so a change it still had in mind never reaches the session."""
+    from hypnomix.app import chat_labels as LB
+    if CHAT["stop"]:
+        return "not run: the person pressed Stop."
+    it = add_item(dict(kind="tool", name=str(name), text=scrub(_label(name, inp)), label=scrub(LB.label(name, inp, CHAT.get("daw_tools"))),
+                       state="run", ms=0, detail="", progress="", t=time.time()))
+    _ROW.item, _ROW.waited, t0 = it, 0.0, time.monotonic()
+    out = ""
+    try:
+        out = tool(name, inp)
+        return out
+    finally:
+        _ROW.item = None
+        state, detail = LB.outcome(name, out, bool(CHAT["stop"]))
+        with LOCK:
+            it.update(state=state, detail=scrub(detail), progress="", ms=int(max(0.0, time.monotonic() - t0 - _ROW.waited) * 1000))
+            touch(it)
+
+
 def _served_model(r, asked):
     """The model that answered: with a fallback it is not always the one asked for, and it is priced at its own rate."""
     for it in getattr(getattr(r, "usage", None), "iterations", None) or []:
@@ -3082,18 +3205,27 @@ def _served_model(r, asked):
 
 # ---------------------------------------------------------------- the conversation
 def say(kind, text, **k):
+    return add_item(dict(kind=kind, text=scrub(text), t=time.time(), **k))
+
+
+def tell_model(text):
+    """A line the model reads with the person's next message (a job ended, a card changed something): no turn of its own."""
     with LOCK:
-        CHAT["items"].append(dict(kind=kind, text=scrub(text), t=time.time(), **k))
+        CHAT["user_deltas"] = (list(CHAT.get("user_deltas") or []) + [scrub(str(text))[:300]])[-USER_DELTAS_MAX:]
 
 
 def _anthropic_turn(model, key):
     import anthropic
+    from hypnomix.app import chat_stream as ST
     client = anthropic.Anthropic(api_key=key, max_retries=3)
     tools = anthropic_tools(_load_daw_tools())
     system = anthropic_system_blocks()
     repeats = Repeats()
     for _ in range(MAX_STEPS):
-        if CHAT["stop"] or not budget_ok("anthropic"):
+        if CHAT["stop"]:
+            say_stopped()
+            return
+        if not budget_ok("anthropic"):
             return
         tidy(model, "anthropic")
         if CHAT.get("daw_more"):                     # daw_more_tools asked for a group: it is offered from this step on
@@ -3101,13 +3233,14 @@ def _anthropic_turn(model, key):
         # cache_control at the top caches the whole conversation so far: each call re-reads it at the cache price
         params = dict(model=model, max_tokens=16000, system=system, tools=tools, messages=list(CHAT["history"]),
                       cache_control=CACHE)
+        live = ST.Live()                  # what the model writes is on screen as it comes (chat_stream.py)
         if model in CLAUDE_FALLBACKS:     # on a policy decline, the API retries on the model it picks for that case
-            ask = lambda: client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **params)
+            ask = lambda: ST.anthropic_call(client.beta.messages, params, live, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
         else:
-            ask = lambda: client.messages.create(**params)
-        r = _interruptible(ask)
+            ask = lambda: ST.anthropic_call(client.messages, params, live)
+        r = _answer_of(ask, live, model, "anthropic")
         if r is None:                      # Stop while the model was still answering: nothing it sends later is used
-            say("note", STOPPED)
+            say_stopped()
             return
         u = r.usage
         served = _served_model(r, model)   # a fallback may have answered: its own price counts
@@ -3117,15 +3250,14 @@ def _anthropic_turn(model, key):
             say("note", f"{served} answered this step instead of {model} (the service's fallback), so it is priced as {served}.")
         # thinking blocks kept as they came; a blank text block is dropped (the API refuses one), and a reply with nothing
         # left in it is never stored (the API refuses an empty message in the middle of a conversation)
-        content = [b for b in scrub_obj([b.model_dump(exclude_none=True) for b in r.content]) if not _blank_text(b)]
+        content = [b for b in scrub_obj(ST.after_fallback([b.model_dump(exclude_none=True) for b in r.content])) if not _blank_text(b)]
         if content:
             CHAT["history"].append({"role": "assistant", "content": content})
-        for b in r.content:
-            if b.type == "text" and b.text.strip():
-                say("assistant", b.text)
+        live.finish([b.text for b in r.content if b.type == "text"])
         if r.stop_reason == "pause_turn":
             continue
-        uses = [b for b in r.content if b.type == "tool_use"]
+        kept = {b.get("id") for b in content if b.get("type") == "tool_use"}
+        uses = [b for b in r.content if b.type == "tool_use" and b.id in kept]
         if uses and r.stop_reason != "tool_use":
             # cut off or declined in the middle of a call: it is not run (its arguments may be half written), but the
             # call is stored, so each still gets its answer or the provider refuses every later message
@@ -3151,8 +3283,7 @@ def _anthropic_turn(model, key):
                 circles = circles or b.name
                 out = "not run: this is the same call with the same arguments as the ones just before it. Stop and tell the person what you are stuck on."
             else:
-                say("tool", _label(b.name, b.input))
-                out = tool(b.name, b.input)
+                out = run_tool(b.name, b.input)
                 repeats.note(out)
             done[key] = out
             results.append({"type": "tool_result", "tool_use_id": b.id, "content": out})
@@ -3215,17 +3346,22 @@ def _busy(e):
     return n in ("RateLimitError", "InternalServerError") or getattr(e, "status_code", 0) in (429, 500, 502, 503, 504)
 
 
-def _create(client, model, tools, messages):
-    """One model call. A busy or rate-limited provider (the free tiers say so often) is tried again a few times,
+def _create(client, model, tools, messages, live=None):
+    """One model call, shown as it is written when live is given. A busy or rate-limited provider (the free tiers say so often) is tried again a few times,
     with the wait shown in the chat; Stop ends the wait. -> the reply, or None when stopped."""
     for i in range(len(BUSY_WAITS) + 1):
         try:
-            return _interruptible(lambda: client.chat.completions.create(model=model, tools=tools, messages=messages))
+            if live is None:
+                return _interruptible(lambda: client.chat.completions.create(model=model, tools=tools, messages=messages))
+            from hypnomix.app import chat_stream as ST
+            return _answer_of(lambda: ST.openai_call(client, model, tools, messages, live), live, model, CHAT["provider"], again=_busy)
         except Exception as e:
             wait = retry_after(e)
             if i == len(BUSY_WAITS) or not _busy(e) or (wait or 0) > BUSY_MAX_WAIT:
                 raise
             wait = max(wait or 0, BUSY_WAITS[i])
+            if live is not None:
+                live.again()
             say("note", f"The model's provider is busy ({provider_error(e)[:160]}). Trying again in {wait:.0f} s…")
             t = time.time()
             while time.time() - t < wait:
@@ -3236,18 +3372,23 @@ def _create(client, model, tools, messages):
 
 def _openai_turn(model, key, base):
     import openai
+    from hypnomix.app import chat_stream as ST
     client = openai.OpenAI(api_key=key, base_url=base or None, max_retries=3)
     tools = openai_tools(_load_daw_tools())
     repeats = Repeats()
     for _ in range(MAX_STEPS):
-        if CHAT["stop"] or not budget_ok(CHAT["provider"]):
+        if CHAT["stop"]:
+            say_stopped()
+            return
+        if not budget_ok(CHAT["provider"]):
             return
         tidy(model, CHAT["provider"])
         if CHAT.get("daw_more"):                     # daw_more_tools asked for a group: it is offered from this step on
             tools = openai_tools(_reoffer())
-        r = _create(client, model, tools, [{"role": "system", "content": system_prompt()}] + CHAT["history"])
+        live = ST.Live()                           # what the model writes is on screen as it comes (chat_stream.py)
+        r = _create(client, model, tools, [{"role": "system", "content": system_prompt()}] + CHAT["history"], live)
         if r is None:                              # stopped: while waiting to try again, or while the model was still answering
-            say("note", STOPPED)
+            say_stopped()
             return
         u = getattr(r, "usage", None)
         if u is not None:
@@ -3274,8 +3415,7 @@ def _openai_turn(model, key, base):
                 msg["tool_calls"].append(tc)
         if calls or (m.content or "").strip():       # a reply with nothing in it is never stored: the next request would carry it
             CHAT["history"].append(scrub_obj(msg))
-        if (m.content or "").strip():
-            say("assistant", m.content)
+        live.finish([m.content or ""])
         if calls and getattr(choice, "finish_reason", None) == "length":
             # cut off in the middle of its calls: not run (the arguments may be half written), but each is answered
             for c in calls:
@@ -3306,8 +3446,7 @@ def _openai_turn(model, key, base):
                 circles = circles or c.function.name
                 out = "not run: this is the same call with the same arguments as the ones just before it. Stop and tell the person what you are stuck on."
             else:
-                say("tool", _label(c.function.name, inp))
-                out = tool(c.function.name, inp)
+                out = run_tool(c.function.name, inp)
                 repeats.note(out)
             done[key] = out
             CHAT["history"].append({"role": "tool", "tool_call_id": c.id, "content": out})
@@ -3381,28 +3520,27 @@ def _parse_cli_tools(text):
 
 def _cli_turn(cli_id):
     """Run one assistant turn via a local subscription CLI subprocess."""
-    from hypnomix.app import cli_provider as CP
+    from hypnomix.app import chat_stream as ST, cli_provider as CP
     daw_tools = _load_daw_tools()
     repeats = Repeats()
     for _ in range(MAX_STEPS):
-        if CHAT["stop"] or not budget_ok(CHAT["provider"]):
+        if CHAT["stop"]:
+            say_stopped()
+            return
+        if not budget_ok(CHAT["provider"]):
             return
         if CHAT.get("daw_more"):
             daw_tools = _reoffer()
         sys_prompt = system_prompt() + "\n\n" + _cli_tool_guide(daw_tools)
         prompt = _cli_history_prompt(CHAT["history"])
 
-        stream_item = None
+        live, fences = ST.Live(), ST.Fences()       # its words are shown as they come, its tool blocks are not
+        live.next_block("thinking")                 # a CLI says nothing of its thinking: only that it is at it, and how long
 
         def on_chunk(chunk):
-            nonlocal stream_item
-            clean = scrub(chunk)
-            with LOCK:
-                if stream_item is None:
-                    stream_item = {"kind": "assistant", "text": clean}
-                    CHAT["items"].append(stream_item)
-                else:
-                    stream_item["text"] += clean
+            shown = fences.feed(chunk)
+            if shown.strip() or live.kind == "text":
+                live.feed("text", shown)
 
         def on_process(proc):
             with LOCK:
@@ -3419,23 +3557,17 @@ def _cli_turn(cli_id):
                 timeout=CLI_TIMEOUT,
             )
         except CP.CLICancelledError:
-            say("note", STOPPED)
+            _keep_partial(live.cut())
+            say_stopped()
             return
+        except BaseException:
+            _keep_partial(live.cut())
+            raise
 
         count(cli_id, CHAT["provider"])
         calls, prose = _parse_cli_tools(reply)
 
-        with LOCK:
-            if stream_item is not None:
-                if prose:
-                    stream_item["text"] = scrub(prose)
-                else:
-                    try:
-                        CHAT["items"].remove(stream_item)
-                    except ValueError:
-                        pass
-            elif prose:
-                CHAT["items"].append({"kind": "assistant", "text": scrub(prose)})
+        live.finish([prose])
 
         if reply.strip():
             CHAT["history"].append(scrub_obj({"role": "assistant", "content": reply.strip()}))
@@ -3456,8 +3588,7 @@ def _cli_turn(cli_id):
                 circles = circles or name
                 out = "not run: this is the same call with the same arguments as the ones just before it. Stop and tell the person what you are stuck on."
             else:
-                say("tool", _label(name, inp))
-                out = tool(name, inp)
+                out = run_tool(name, inp)
                 repeats.note(out)
             done[key] = out
             CHAT["history"].append({"role": "tool", "content": f"[{name}] {out}"})
@@ -3645,8 +3776,24 @@ def _friendly(e, label):
     return f"{label}: {provider_error(e)}"
 
 
-def send(text, view=None):
-    """Start one message. view: the DAW view the person is looking at ('arrange', 'session', 'mixer', 'review'): it
+def _same_message(content, text):
+    """Is this entry of the model's conversation the message shown as text? (notes of the app may stand before and after)"""
+    return str(text or "").strip() in content
+
+
+def turn_over(ok):
+    """A turn has ended and is saved: the chat is free again, or goes on with the next queued message."""
+    from hypnomix.app import chat_queue as Q
+    with LOCK:
+        nxt = Q.take_next(ok)
+        CHAT["busy"] = False
+        ping()
+    if nxt is not None:
+        Q.hand_over(nxt)
+
+
+def send(text, view=None, taken=None):
+    """Start one message. taken: it comes out of the queue (chat_queue.deliver). view: the DAW view the person is looking at ('arrange', 'session', 'mixer', 'review'): it
     decides which engine tools this request carries (see daw_assist.offered); None keeps the core."""
     p, d, model, base, key = active()
     if p == "cli":
@@ -3660,8 +3807,9 @@ def send(text, view=None):
             raise ValueError("choose a model in the settings (List models shows what your key can use)")
     session_map = _session_map_dynamic_note()             # read from the engine before the lock: it is I/O
     with LOCK:
-        if CHAT["busy"]:
+        if CHAT["busy"] or CHAT.get("next") is not taken:
             raise RuntimeError("the assistant is still working on the last message")
+        CHAT["next"] = None
         if CHAT["provider"] not in (None, p):   # the two formats can't share one history: a new conversation
             CHAT["history"] = []
             CHAT["usage"] = new_usage()
@@ -3674,18 +3822,23 @@ def send(text, view=None):
         text = scrub(text)
         deltas = list(CHAT.get("user_deltas") or [])
         CHAT["user_deltas"] = []
-        model_text = text
+        if CHAT.get("cut"):
+            CHAT["cut"] = False
+            model_text = "[app note: your last reply was cut off before it was finished (Stop, or a lost connection).]\n\n"
+        else:
+            model_text = ""
         if deltas:
-            delta_block = "[Manual session edits since last message:\n- " + "\n- ".join(deltas) + "]\n\n"
-            model_text = delta_block + text
+            model_text += "[Manual session edits since last message:\n- " + "\n- ".join(deltas) + "]\n\n"
+        model_text += text
         model_text = with_session_map(model_text, session_map, model, p)
         CHAT["history"].append({"role": "user", "content": model_text})
-        say("user", text)
+        say("user", text, **({"deltas": deltas} if deltas else {}))      # kept, so the message can be sent again as it was
         _say_notes_go_along(p, model)           # right under their message: the last thing on screen while they wait
         begin_message()
     _save()                                     # what the person said is kept at once, not only when the turn ends
 
     def go():
+        ok = False
         try:
             if d["kind"] == "anthropic":
                 _anthropic_turn(model, key)
@@ -3693,6 +3846,7 @@ def send(text, view=None):
                 _cli_turn(model)
             else:
                 _openai_turn(model, key, base)
+            ok = not CHAT["stop"]
         except Exception as e:                    # shown in the chat, never as a crash
             CHAT["error"] = scrub(_friendly(e, d["label"]))
             say("error", CHAT["error"])
@@ -3703,8 +3857,7 @@ def send(text, view=None):
                     _repair_in_place()          # backstop: every call answered, nothing empty, whatever ended the turn
                 _save()                         # before busy goes down, so whoever waits for idle sees a saved conversation
             finally:
-                with LOCK:
-                    CHAT["busy"] = False
+                turn_over(ok)
 
     threading.Thread(target=go, daemon=True).start()
 
@@ -3818,6 +3971,18 @@ def answer(pid, ok, choice=None, digest=None):
 
 
 def stop():
+    """The person's Stop: this answer, and nothing after it (the queue is held)."""
+    with LOCK:
+        CHAT["queue_go"] = ""
+        if CHAT.get("next") and not CHAT["busy"]:            # between two messages: the next one goes back into the queue
+            CHAT["queue"].insert(0, CHAT["next"])
+            CHAT["next"] = None
+        ping()
+    halt()
+
+
+def halt():
+    """End the answer under way."""
     CHAT["stop"] = True
     p = CHAT.get("pending")
     if p:
@@ -3835,10 +4000,17 @@ def _archive_current():
     try:
         from hypnomix.app import ai_memory as AM, server as S
         with LOCK:
-            snap = {k: CHAT.get(k) for k in ("id", "items", "history", "provider", "usage", "engine_mark")}
+            snap = {k: CHAT.get(k) for k in SAVED}
         AM.archive_chat(S.work(), snap, project=_current_project_name())
     except Exception:
         pass
+
+
+def _put_down_queue():
+    """The chat is being put away (LOCK is held): what was still waiting to be sent is kept in it as text."""
+    for q in CHAT["queue"]:
+        say("note", f"Not sent: {q['text']}")
+    CHAT["queue"] = []
 
 
 def reset():
@@ -3847,16 +4019,18 @@ def reset():
         while CHAT["busy"] and time.time() < deadline:
             time.sleep(0.05)
     with LOCK:
-        if CHAT["busy"]:
+        if CHAT["busy"] or CHAT.get("next"):
             raise RuntimeError("stop the assistant first")
+        _put_down_queue()
     _archive_current()                      # never lose a past conversation when starting a new one
     with LOCK:
         if CHAT["busy"]:                    # a message was sent while the old chat was being saved: keep it
             raise RuntimeError("stop the assistant first")
         CHAT.update(id=uuid.uuid4().hex[:8], items=[], history=[], provider=None, pending=None, error="", usage=new_usage(),
                     msg={}, elided_at=0, engine_mark=None, daw_groups=set(), daw_group_order=[], view=None, seen={}, clipped={},
-                    ui_actions=[], in_studio=False, turn_id="", user_deltas=[],
+                    ui_actions=[], in_studio=False, turn_id="", user_deltas=[], queue=[], queue_go="", next=None, cut=False,
                     last_turn={"turn_id": "", "changes": [], "user_edited_since": False, "undone": False})
+        ping()
     _save()
 
 
@@ -3864,10 +4038,11 @@ def switch_chat(chat_id):
     """Archive the current conversation and load an archived conversation by id."""
     from hypnomix.app import ai_memory as AM, server as S
     with LOCK:
-        if CHAT["busy"]:
+        if CHAT["busy"] or CHAT.get("next"):
             raise RuntimeError("stop the assistant first")
         if CHAT.get("id") == chat_id:
             return state()
+        _put_down_queue()
     _archive_current()
     raw = AM.load_archived_chat(S.work(), chat_id)
     cleaned = _clean_conversation(scrub_obj(raw))
@@ -3879,9 +4054,12 @@ def switch_chat(chat_id):
                     pending=None, error="", usage=cleaned.get("usage") or new_usage(),
                     msg={}, elided_at=0, engine_mark=cleaned.get("engine_mark"),
                     daw_groups=set(), daw_group_order=[], view=None, seen={}, clipped={},
-                    ui_actions=[], in_studio=False, turn_id="", user_deltas=[],
+                    ui_actions=[], in_studio=False, turn_id="", user_deltas=[], queue=cleaned.get("queue") or [],
+                    queue_go="", next=None, cut=False, rev=max(CHAT["rev"], cleaned.get("rev") or 0),
                     last_turn={"turn_id": "", "changes": [], "user_edited_since": False, "undone": False})
+        _settle(CHAT["items"])
         CHAT["history"], _ = repair_history(CHAT["history"])
+        ping()
     _save()
     return state()
 
@@ -3892,6 +4070,7 @@ def _store():
 
 
 SAVE_LOCK = threading.Lock()
+SAVED = ("id", "items", "history", "provider", "usage", "engine_mark", "rev", "queue")      # what a saved chat holds
 
 
 def _save():
@@ -3900,7 +4079,7 @@ def _save():
         with SAVE_LOCK:                         # the turn's thread and a request's thread both save
             f.parent.mkdir(parents=True, exist_ok=True)
             with LOCK:
-                body = scrub(json.dumps({k: CHAT.get(k) for k in ("id", "items", "history", "provider", "usage", "engine_mark")}, default=str))
+                body = scrub(json.dumps({k: CHAT.get(k) for k in SAVED}, default=str))
             tmp = f.with_suffix(".tmp")
             try:
                 fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)      # the conversation is yours alone
@@ -3936,6 +4115,11 @@ def _clean_conversation(d):
         out["provider"] = d["provider"]
     if isinstance(d.get("engine_mark"), str):
         out["engine_mark"] = d["engine_mark"]
+    if isinstance(d.get("rev"), int) and not isinstance(d["rev"], bool) and d["rev"] > 0:
+        out["rev"] = d["rev"]
+    out["queue"] = [dict(id=q["id"], text=q["text"], view=q.get("view"), own=q.get("own") is not False)
+                    for q in (d.get("queue") if isinstance(d.get("queue"), list) else [])
+                    if isinstance(q, dict) and isinstance(q.get("id"), str) and isinstance(q.get("text"), str) and q["text"].strip()]
     u = new_usage()
     for k, v in (d.get("usage") if isinstance(d.get("usage"), dict) else {}).items():     # older files lack newer counters
         if k not in u:
@@ -3945,6 +4129,23 @@ def _clean_conversation(d):
             u[k] = want(v)
     out["usage"] = u
     return out
+
+
+def _settle(items):
+    """A chat that was saved is opened: nothing in it is still under way, and no card in it can still be answered by a turn."""
+    from hypnomix.app import chat_cards as K
+    for it in items:
+        k = it.get("kind")
+        if k == "ask" and not it.get("answer"):                 # a card nobody answered before the app closed
+            it["answer"] = "expired"
+        elif k == "thinking" and not it.get("done"):
+            it["done"] = True
+        elif k == "tool" and it.get("state") == "run":
+            it.update(state="stopped", progress="")
+        elif k == "assistant" and it.pop("live", None):
+            it["stopped"] = True
+    K.on_load(items)
+    _adopt(items)
 
 
 def _load():
@@ -3972,28 +4173,68 @@ def _load():
             + ", so this one starts empty.")
         return
     CHAT.update(d)
-    for it in CHAT["items"]:                                     # a card nobody answered before the app closed
-        if it.get("kind") == "ask" and not it.get("answer"):
-            it["answer"] = "expired"
+    _settle(CHAT["items"])
     CHAT["history"], mended = repair_history(CHAT["history"])
     if mended:
         say("note", "The last message was interrupted when the app closed: its unfinished steps were closed as not run, "
                     "so you can carry on.")
 
 
-def state(since=0):
+def _pending_view():
+    p = CHAT["pending"]
+    return p and {k: p.get(k) for k in ("id", "command", "args", "what", "options", "digest")}
+
+
+def _changes(since, rev):
+    """What a page that holds the first `since` items as they were at `rev` does not know yet (LOCK is held)."""
+    items = CHAT["items"]
+    return dict(run=RUN, rev=CHAT["rev"], total=len(items), items=items[since:],
+                changed=[it for it in items[:since] if it["rev"] > rev])
+
+
+def _once(items, since):
+    """For a page that reads each item once and never again (the Max device, a page from before items had numbers): nothing
+    from the first item that is still being written on, and the kinds it does not know in one line."""
+    end = next((i for i, it in enumerate(items) if it.get("live") or (it.get("kind") == "thinking" and not it.get("done"))), len(items))
+    out = []
+    for it in items[since:end]:
+        if it.get("kind") == "thinking":
+            it = dict(it, text=f"Thought for {max(1, round((it.get('ms') or 0) / 1000))} s")
+        out.append(it)
+    return out, end
+
+
+def live_state(since, rev):
+    """The part of state() that moves while something is under way: what the live stream sends (chat_stream.serve)."""
+    from hypnomix.app import chat_jobs as J, chat_queue as Q
     with LOCK:
-        pend = CHAT["pending"]
-        return dict(id=CHAT["id"], busy=CHAT["busy"], items=CHAT["items"][since:], total=len(CHAT["items"]),
-                    pending=pend and {k: pend.get(k) for k in ("id", "command", "args", "what", "options", "digest")},
-                    # how every card ended, whatever the page has already drawn: the page's copy of a card is updated from this
-                    asks={it["id"]: {k: it.get(k) for k in ("answer", "error", "now") if it.get(k) is not None}
-                          for it in CHAT["items"] if it.get("kind") == "ask" and it.get("id")},
+        _adopt(CHAT["items"])
+        jobs, busy = J.running(), Q.working()
+        return dict(_changes(since, rev), id=CHAT["id"], busy=busy, pending=_pending_view(), queue=Q.view(), jobs=jobs,
+                    ui_actions=list(CHAT.get("ui_actions") or []), idle=not busy and not jobs)
+
+
+def state(since=0, rev=None):
+    """The chat. With rev: the items that are new or changed since then (the contract is in chat_cards.py). Without: each item
+    once, for the pages that work that way."""
+    from hypnomix.app import chat_jobs as J, chat_queue as Q
+    settings = settings_view()
+    with LOCK:
+        _adopt(CHAT["items"])
+        if rev is None:
+            items, total = _once(CHAT["items"], since)
+            first = dict(items=items, total=total,
+                         # how every card ended, whatever the page has already drawn: its copy of a card is updated from this
+                         asks={it["id"]: {k: it.get(k) for k in ("answer", "error", "now") if it.get(k) is not None}
+                               for it in CHAT["items"] if it.get("kind") == "ask" and it.get("id")})
+        else:
+            first = _changes(since, rev)
+        return dict(first, id=CHAT["id"], busy=Q.working(), pending=_pending_view(), queue=Q.view(), jobs=J.running(),
                     ui_actions=list(CHAT.get("ui_actions") or []),
                     last_turn=last_turn_view(),
                     user_deltas_count=len(CHAT.get("user_deltas") or []),
-                    preview=preview_state(), settings=settings_view(),
-                    clis=settings_view()["clis"],
+                    preview=preview_state(), settings=settings,
+                    clis=settings["clis"],
                     usage=dict(CHAT["usage"], cost_text=cost_text(CHAT["usage"], CHAT["provider"] or load_conf().get("provider"))))
 
 
@@ -4003,7 +4244,8 @@ _load()
 # ---------------------------------------------------------------- the server's routes for this tab
 def handle_get(path, q):
     if path == "/api/chat/state":
-        return 200, state(int(q.get("since", 0)))
+        rev = q.get("rev")
+        return 200, state(max(0, int(q.get("since", 0))), None if rev in (None, "") else max(0, int(rev)))
     if path == "/api/chat/memory":
         from hypnomix.app import ai_memory as AM
         return 200, dict(AM.tab_view(), taste_summary=AM._summarize_taste_files(AM._home_dir()),
@@ -4050,6 +4292,22 @@ def handle_post(path, body):
         from hypnomix.app import taste_signals as SIG
         SIG.said(body.get("text") or "", CHAT.get("id"), _current_project_name())     # their own words, not the model's
         return 200, {"ok": True}
+    if path == "/api/chat/queue":                    # messages written while it works; the last message, written again
+        from hypnomix.app import chat_queue as Q
+        try:
+            return 200, Q.post(body)
+        except ValueError as e:
+            return 400, {"error": str(e)}
+    if path == "/api/chat/card":                     # a press on a card: {id, action, value, rev}
+        from hypnomix.app import chat_cards as K
+        return 200, K.act(body.get("id"), body.get("action"), body.get("value"), body.get("rev"))
+    if path == "/api/chat/job":                      # pause, resume or cancel, from the chip above the box
+        from hypnomix.app import chat_jobs as J
+        try:
+            J.press(body.get("id"), body.get("action"))
+            return 200, {"ok": True, "jobs": J.running()}
+        except ValueError as e:
+            return 409, {"error": str(e), "jobs": J.running()}
     if path == "/api/chat/answer":
         answer(body["id"], body.get("ok"), body.get("choice"), body.get("digest"))
         return 200, {"ok": True}
