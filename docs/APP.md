@@ -793,8 +793,9 @@ cut). On the demo song, Review's findings are scripted.
 | `HYPNOMIX_MCP_URL` | the MCP address `chain master --ardour` talks to (default the same; `--mcp-url` for one run) |
 | `HYPNOMIX_DAW_UPLOADS` | where dropped audio waits for the engine (default `daw-uploads` in the app's work folder) |
 | `HYPNOMIX_NO_BUNDLE` | `1` disables in-memory JS/CSS bundling in HypnoMix Studio so individual files under `daw/js/` and `daw/css/` are served separately (useful when debugging front-end modules) |
-| `HYPNOMIX_COLLAB_SITE` | the bandmates (Share & Mobile Collab) site. A web address (`https://…`) is where Remote Bandmates links go in place of `https://hypnomix-collab.pages.dev`; a folder is a checkout of the site, whose `public/` holds the phone page (developers only, when the app has no copy of its own) |
+| `HYPNOMIX_COLLAB_SITE` | the bandmates (Share & Mobile Collab) site. A web address (`https://…`) is where Remote Bandmates links go in place of `https://hypnomix-collab.pages.dev`, and the panel then starts with Remote Bandmates instead of Studio Wi-Fi; a folder is a checkout of the site, whose `public/` holds the phone page (developers only, when the app has no copy of its own) |
 | `HYPNODAW_COLLAB_URL` | the web address for Remote Bandmates links; used before `HYPNOMIX_COLLAB_SITE` when both are set |
+| `HYPNODAW_COLLAB_ADMIN_KEY` | the host key of that collab site, so it need not be typed in the panel; HypnoDAW never writes it to a file. A collab site needs it to make a session |
 | `HYPNOMIX_STORE_ROOT` | puts every Store target (plug-ins, library, manifest, downloads) under that folder, for trying the Store out; it also lets the Store run on a system that is not a Mac |
 | `HYPNOMIX_STORE_NO_OPEN` | the Store does not open Apple's Installer for a `.pkg` item (for tests) |
 | `HYPNOMIX_GITHUB_TOKEN`, `GITHUB_TOKEN` | a GitHub token for the Store's release look-ups (a higher limit than the 60 an hour without one); only sent to GitHub |
@@ -803,6 +804,72 @@ cut). On the demo song, Review's findings are scripted.
 | `HYPNOMIX_DISKCARE` | `off` keeps Disk care's hourly look from starting (test and preview copies of the app) |
 | `HYPNOMIX_TEST_HOOKS` | tests only: `1` adds two routes that make a real crash on demand (`POST /api/test/crash`, `POST /api/test/jobcrash`, token as for every POST), to try the crash record and the page's notice. Not set in a normal run: the routes do not exist then |
 | `HYPNOMIX_HOME`, `HYPNOMIX_APP_HOME`, `HYPNOMIX_USER_HOME`, `HYPNOMIX_OUT` | where the settings, the app's work folder, the home folder Disk care measures and the default output folder are. A test run sets all four (and `HOME`) to folders that exist: `tests/_isolate.py` does it for the unit tests when they are unset |
+
+## Studio Link: a phone or tablet as a remote
+
+The HypnoMix app for iPhone, iPad and Mac can play, stop and mix the session that is open here, and show its meters.
+**It is off until you turn it on**, and with it off nothing on another device can reach HypnoMix.
+
+1. Open Preferences → Studio Link (`http://127.0.0.1:8791/studio-link`) and press **Turn on**. It stays on for the next start
+   too, until you press **Turn off**. For one run only, start with `hypnomix app --studio-link` (add one of this computer's own
+   private addresses to listen on only that one).
+2. Press **Show a pairing code**, then type the address and the code in the app. A code works once, for 5 minutes. After 5
+   wrong codes, that device has to wait a minute; other devices do not. **Show a new code** ends the wait.
+3. **Forget** next to a device ends its access at once.
+
+What it opens: a second, separate server (`hypnomix/app/studio_link.py`) on this computer's private network and Tailscale
+addresses, by name, never on `0.0.0.0` or a public address. It has six routes (`/api/link/v1/hello`, `pair`, `state`,
+`transport`, `track`, `unpair`), those of Remix Desk below `/api/link/v1/remix/` while that is on, and none of the app's own.
+All but the first two need the device's token; HypnoMix keeps only a SHA-256 of it, in `~/.hypnomix/studio-link.json` (mode
+`0600`). Requests from web pages are refused. A device cannot open, save, export or delete a session.
+
+**On ordinary Wi-Fi the connection is not encrypted**: someone on the same network could read the token and use it too. Use it on a network you trust, or with [Tailscale](https://tailscale.com), which encrypts it.
+
+A value that is not known is shown as not known: loudness without the engine's meter stream, or the bar during a tempo ramp.
+
+### Remix Desk: notes and orders for remixes
+
+With Studio Link on, the same page has two more switches. Both are off at first and can only be changed on this computer.
+
+**Remixes on paired devices** shows the songs of the renders folder (`~/Desktop/HypnoMix`, or `HYPNOMIX_RENDERS`): one
+sub-folder is one song. A paired device plays them, and sends notes with a time in the song, recordings, stars, approvals and
+orders. It cannot change or delete a sound file.
+
+- A `remixes.json` in a song's folder is its list: `{"song", "slug", "remixes": [{"letter", "name", "color", "blurb",
+  "versions": [{"version", "file", "created", "note", "review"}]}]}`, `file` relative to the folder, `"review": "pending"` for
+  a version that waits for approval. A list that makes no sense leaves the song out.
+- Without one, each sound file directly in the folder (mp3, m4a, wav, aif, flac) is a remix, version 1. The letters they get
+  are written down in HypnoMix's own folder, so they never change when files come and go.
+- Folders and files whose name starts with `.`, `_`, `~` or `$` are left out, and so are files changed in the last 10 seconds
+  and links that lead out of the song's folder.
+
+**Start an AI agent for orders** starts a thread in T3 Code for each order, in the project folder you choose. The folder has to
+be a project there. Without this switch an order waits, and any agent can pick it up with `hypnomix remix-desk jobs`.
+
+- **What that allows:** the agent has the rights you gave it in T3 Code. It can usually read and change files and run programs
+  as you, it may use up paid credit, and it reads what was written on the phone. A paired device cannot choose the program, the
+  folder or any setting, and its words reach the agent quoted, marked as feedback on the music. That lowers the risk of an
+  agent taking them for commands but does not remove it: pair only your own devices, and **Forget** one that is lost.
+- One order runs at a time. At most 3 may be open and 20 started in 24 hours.
+- If T3 Code cannot be started, the order goes back to waiting and is tried again after 1 minute, then 2, 5, 15, 30 and 60. The
+  page says why. An agent that reports nothing for 3 hours is taken for gone and its order is `failed`, so the next one can
+  start; a later report from it brings the order back.
+
+The agent reports with `hypnomix remix-desk`, which also works while the app is closed:
+
+| Command | |
+|---|---|
+| `feedback [--song SLUG]` | notes, stars and orders, the newest first |
+| `jobs` | the orders, and how far each one is |
+| `progress JOB "text"` | a short sentence that shows on the phone |
+| `add JOB FILE [--name "..."] [--note "..."]` | puts the finished file into the song's list, waiting for approval: the next version of the remix for a fix, the next letter for a new remix. A file from elsewhere is copied into the song's folder; a changed `remixes.json` keeps the old one as `remixes.json.bak` |
+| `done JOB [--note "..."]` | finished; refused until a file was added |
+| `fail JOB --note "why"` | it could not be done |
+
+**From outside your home:** install Tailscale on this computer and on the phone, sign in to the same account on both, and use
+the address on the page that starts with `100.`. Nothing has to be opened in your router.
+
+Notes, recordings, orders and the switches are kept in `~/.hypnomix/remix-desk/`, readable by you alone.
 
 ## The installed app (Mac and Windows)
 

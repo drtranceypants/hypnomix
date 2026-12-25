@@ -3,7 +3,7 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [2.3.0] - 2026-12-24
+## [2.3.0] - 2026-12-25
 
 ### Added
 - **The Human-First AI Studio:** you play and decide, and the AI backs you up. New parts, split stems and bandmates' takes
@@ -30,11 +30,40 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the terminal.
 - **Next-step suggestions in the Assistant:** up to three buttons picked from what is in your song, such as "Add bass to
   my groove" or "Save Time Travel milestone". Each opens a tool; none changes a take by itself.
-- **Share & Mobile Collab:** send a link or QR code, and bandmates open the song in the browser on an iPhone or Android
-  phone, with no app store and no account. They can mute parts to practise, pin notes to a moment, and record a take that
-  lands on its own new track. Recording on the phone needs a Remote Bandmates link; Studio Wi-Fi links are for listening
-  and notes.
+- **Share & Mobile Collab:** make a link and QR code, and bandmates on the same Wi-Fi hear the song in the browser on an
+  iPhone or Android phone, while HypnoDAW is open. HypnoDAW prepares one part per track, so they can mute parts to
+  practise, and they can pin notes to a moment. No app store, no account. Recording on the phone needs a Remote Bandmates
+  link instead: that one goes through a collab site that somebody runs, and you need its address and host key. Recorded
+  takes land on their own new tracks. The effects on your Master are not in the parts.
 - **Disk care finds identical audio in your projects** and lets the copies share the same disk space, where your disk can.
+- **Studio Link (off by default):** let the HypnoMix app on your phone or tablet play, stop and mix the session that is
+  open on this computer. Turn it on in Preferences → Studio Link (or for one run with `hypnomix app --studio-link`), show a
+  pairing code there and type it in the app. The app itself still listens on this computer only: Studio Link is a second,
+  separate server with six routes of its own, on your private network addresses only, and every device needs its own token.
+- **Remix Desk (off by default):** with Studio Link on, a paired phone can play the remixes in your renders folder, leave notes
+  at a second, stars and recordings, and order a fix or a new remix. A second switch lets an order start an AI agent (T3 Code)
+  in a project folder you choose on this computer. The agent reports with the new `hypnomix remix-desk` command, and its
+  version waits for your approval. No sound file is changed or deleted. See docs/APP.md.
+- **Taste Memory:** the app remembers what you say and do about the sound, on your computer: stars on remixes and on the
+  Assistant's changes, undos, what you approve or skip in Review, and what you say in the chat. The same thing twice, on
+  separate occasions, becomes a lesson, such as "less bass". The next remix, timing or tuning fix then starts there and says why,
+  with **Undo this lesson** beside it. A lesson never changes your song, and never answers a question of taste for you.
+- **Memory & Tastes shows all of it:** every lesson with how often you said it, what you said and did, and three switches.
+  You can edit or forget each entry, or export everything as one file. An undone lesson stays undone until you say it twice again.
+- **A note in the chat when your notes go along:** with a cloud AI, your notes and lessons are part of what is sent. That is
+  on by default, the Assistant says so once per conversation, and one switch turns it off.
+- **Connect my agent (Setup):** what to paste so that Claude Code, Codex, Gemini CLI, Antigravity or Cursor knows your taste
+  and can read your scan reports. It works over MCP without opening a port and can't change a song. What an agent suggests
+  waits for your OK, and never counts as your word. New commands: `hypnomix memory` and `hypnomix mcp`.
+- **The AI agent folder comes with the app:** instructions, skills and the MCP file for your AI program are in
+  `AI agent` inside your songs folder after the first start, and are brought up to date with the app. A file you changed is kept.
+
+### Fixed
+- **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took
+  about two seconds each time, and the page looked again every three.
+- **A music model you just added is noticed at once on Windows**, too.
+- **Escape closes the panel you are in.** While the offer of the first tour was on the screen, the key answered the offer
+  with "Not now" and the panel stayed open.
 
 ## [2.2.0] - 2026-12-21
 

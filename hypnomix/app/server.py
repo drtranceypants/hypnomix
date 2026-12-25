@@ -32,6 +32,9 @@ What you can do in it:
                 to the finding: the track is selected, the playhead and the loop brace move to the spot, and
                 the clip opens. The device also steps through the open questions from inside Live.
 
+  Studio Link   off unless the owner turns it on: a second, separate server lets a paired phone or tablet play, stop and
+                mix the open session (hypnomix/app/studio_link.py; switch and pairing code at /studio-link)
+
 It is a small web server on this computer only (127.0.0.1). Nothing is sent anywhere: a bug in the app writes a crash
 record on this computer (<HypnoMix home>/crashes), the page offers it quietly, and "Report a problem" shows exactly what a
 report would say; copying it, saving it or opening the issue page is always the person's own click. Songs you scan are kept
@@ -2705,6 +2708,20 @@ def make_handler(port):
                     AC.issue_unlock_code(port=port)
                     nonce = secrets.token_urlsafe(16)
                     return self.send(200, AC.unlock_page(u.path, nonce, port=port).encode(), "text/html; charset=utf-8", nonce=nonce)
+                if u.path == "/studio-link":                    # Studio Link's switch, pairing code and devices (studio_link.py)
+                    nonce = secrets.token_urlsafe(16)
+                    if AC.ask_code_enabled() and not AC.is_authorized(self.headers, TOKEN):
+                        AC.issue_unlock_code(port=port)
+                        return self.send(200, AC.unlock_page(u.path, nonce, port=port).encode(), "text/html; charset=utf-8", nonce=nonce)
+                    from hypnomix.app import studio_link as SL
+                    extra = None if AC.has_valid_cookie(self.headers) else {"Set-Cookie": AC.session_cookie_header(AC.new_session())}
+                    html = SL.PAGE.replace("__TOKEN__", TOKEN).replace("<script>", f'<script nonce="{nonce}">')
+                    return self.send(200, html.encode(), "text/html; charset=utf-8", extra=extra, nonce=nonce)
+                if u.path == "/api/studio-link":                # it shows the pairing code: only ever with the token or cookie
+                    if not AC.is_authorized(self.headers, TOKEN):
+                        return self.send(403, {"error": "open the app's own page to do this"})
+                    from hypnomix.app import studio_link as SL
+                    return self.send(200, SL.link(port, _READ_WATCHDOG).status())
                 if AC.ask_code_enabled() and AC.route_requires_token("GET", u.path) and not AC.is_authorized(self.headers, TOKEN):
                     return self.send(403, {"error": "open the app's own page to do this"})
                 if u.path in _M4L_EXACT and AC.ask_code_enabled() and not AC.is_authorized(self.headers, TOKEN):
@@ -2874,7 +2891,7 @@ def make_handler(port):
                     r = NP.handle_get(u.path, q)
                     if r:
                         return self.send(*r)
-                if u.path in ("/setup.js", "/api/setup/state", "/api/setup/extras", "/api/setup/engine"):    # the guided setup (first run, the Setup button)
+                if u.path in ("/setup.js", "/api/setup/state", "/api/setup/extras", "/api/setup/engine", "/api/setup/agent"):    # the guided setup (first run, the Setup button)
                     from hypnomix.app import setup as SU
                     r = SU.handle_get(u.path, q)
                     if r:
@@ -3190,6 +3207,8 @@ def make_handler(port):
                         keep = cur["amount"] if cur.get("scalable") and need(body, "decision") != "skip" else None
                         record_one(scan_dir(LIVE["dir"]), cur["id"], need(body, "decision"), "from the Live device",
                                    amount=keep)     # the amount chosen for it stays with the decision
+                        from hypnomix.app import taste_signals as SIG
+                        SIG.decided(scan_dir(LIVE["dir"]), cur["id"], body["decision"], "", keep)
                     return self.send(200, live_current())
                 if u.path == "/api/live/amount":         # {step: 1|-1} or {amount: 0-100} for the finding shown
                     cur = live_current()
@@ -3259,6 +3278,11 @@ def make_handler(port):
                     httpd = self.server
                     threading.Thread(target=httpd.shutdown, daemon=True).start()
                     return self.send(200, {"ok": True})
+                if u.path == "/api/studio-link" or u.path.startswith("/api/studio-link/"):   # the Studio Link page's buttons
+                    from hypnomix.app import studio_link as SL
+                    r = SL.handle_post(SL.link(port, _READ_WATCHDOG), u.path, body)
+                    if r:
+                        return self.send(*r)
                 if u.path.startswith("/api/wiki/"):        # the Wiki tab: edit, publish, live copy on or off
                     from hypnomix.app import wiki as WK
                     r = WK.handle_post(u.path, body)
@@ -3354,6 +3378,7 @@ def make_handler(port):
                 if u.path == "/api/pick":
                     return self.send(200, {"path": pick(need(body, "kind"))})
                 if u.path == "/api/decide":
+                    from hypnomix.app import taste_signals as SIG
                     # one finding: {id, decision, note?, amount?}; several in ONE request and ONE write: {ids: [...], decision, note?, amount?}
                     d = scan_dir(need(body, "dir"))
                     dec_ = need(body, "decision")
@@ -3362,10 +3387,12 @@ def make_handler(port):
                     if "ids" in body:
                         out = record_many(d, body["ids"], dec_, str(body.get("note") or ""), amount=amt, by=body.get("by") or None,
                                           via=str(body["via"])[:40] if body.get("via") else None)
+                        SIG.decided(d, body["ids"], dec_, str(body.get("note") or ""), amt)
                         return self.send(200, {"ids": list(out), "entries": out})
                     fid = need(body, "id")
                     e = record_one(d, fid, dec_, str(body.get("note") or ""), amount=None if amt is None else whole(amt, "amount", 0, 100),
                                    by=body.get("by") or None)
+                    SIG.decided(d, fid, dec_, str(body.get("note") or ""), amt)
                     return self.send(200, {"entry": e})
                 if u.path == "/api/decide-like":
                     # dry_run: list what it WOULD record (with a preview / played flag for each) and record nothing
@@ -3646,7 +3673,12 @@ def main():
                     help="DAW mode: open the DAW view first and start the HypnoMix Studio engine (or use a running HypnoMix Studio window); HypnoMix Studio is an add-on from Setup, for Apple-silicon Macs (and as a beta for Intel Macs and Windows), so this needs an engine that was added or one you already have")
     ap.add_argument("--no-daw", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--session", help="DAW mode: the session (.ardour, or its folder) to open in the engine")
+    ap.add_argument("--studio-link", nargs="?", const="auto", metavar="ADDRESS",
+                    help="let paired phones and tablets control the open session, for this run (off by default; the switch that stays is at /studio-link). ADDRESS: listen on only this one of the computer's private addresses")
     a = ap.parse_args()
+    from hypnomix.app import studio_link as SL
+    if a.studio_link not in (None, "auto") and not SL.shareable(a.studio_link):
+        ap.error("--studio-link takes one of this computer's own private (local network or Tailscale) addresses")
     if a.home:
         os.environ["HYPNOMIX_APP_HOME"] = a.home
     if a.port == 8791:                             # the devices this app makes (and the jobs it runs) talk to this port:
@@ -3678,6 +3710,12 @@ def main():
     atexit.register(AC.remove_token_file, None, TOKEN, a.port)  # only while the file is still ours (another copy may have written its own)
     atexit.register(stop_job)                                    # quitting the app stops any running job tree cleanly
     atexit.register(DW.ENGINE.shutdown)                          # quitting the app stops an engine it started (also one started later, from the Studio tab)
+    studio = SL.link(a.port, _READ_WATCHDOG)                     # does nothing until it is switched on
+    atexit.register(studio.stop)
+    if a.studio_link not in (None, "auto"):
+        studio.addresses = lambda: [a.studio_link]
+    if a.studio_link or studio.pairing.on:
+        studio.start()
     for sig in ("SIGTERM", "SIGHUP", "SIGBREAK"):                # (the Mac app quits with SIGTERM; Windows CTRL_BREAK_EVENT sends SIGBREAK)
         if hasattr(signal, sig):
             signal.signal(getattr(signal, sig), lambda *_: sys.exit(0))
@@ -3690,10 +3728,18 @@ def main():
     DW.resume_live_help_in_background()       # a 24-hour Live Help session still in date streams its logs again from boot
     url = f"http://127.0.0.1:{a.port}/" + ("daw/" if a.daw or a.session else "")
     print(f"HypnoMix app: {url}   (this computer only; Ctrl-C to stop)\nsongs are kept in {work()}", flush=True)
+    if studio.running:
+        st = studio.status()
+        print(f"Studio Link is on for paired devices: {', '.join(st['addresses']) or st['problem']}   "
+              f"(pair or turn off: http://127.0.0.1:{a.port}/studio-link)", flush=True)
     if AC.ask_code_enabled():
         AC.issue_unlock_code(port=a.port)
     if not a.no_open:
         threading.Timer(0.4, lambda: open_web(url)).start()
+    from hypnomix.app import agent_files as AF
+    folder = threading.Timer(5.0, AF.at_start)    # the AI agent folder, once the window is up
+    folder.daemon = True
+    folder.start()
     if a.daw or a.session:                    # Tune & Align's first analysis waits ~40 s on a cold librosa import:
         def _warm_librosa():                  # load it quietly once the window is up, not on the user's first click
             try:

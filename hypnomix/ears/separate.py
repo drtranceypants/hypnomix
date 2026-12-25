@@ -171,30 +171,6 @@ def _rename_stem_capitalized(wav_path: Path) -> Path:
         return wav_path
 
 
-def _stop_process(proc):
-    """End the splitter now, with everything it started, and wait until it is gone.
-
-    On Windows `terminate` ends that one process only. When the splitter was started through a wrapper (a .cmd file), the
-    program behind it would run on and keep the stem files open, so they could not be deleted: taskkill /T ends both. It
-    goes first, because it finds the children through the parent.
-    """
-    if proc.poll() is None and sys.platform == "win32":
-        try:
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=5, **tools.no_window_kwargs())
-            proc.wait(timeout=2.0)
-        except (OSError, subprocess.SubprocessError):
-            pass                        # no taskkill, or it did not end: the ordinary way below
-    for stop in (proc.terminate, proc.kill):
-        if proc.poll() is not None:
-            return
-        try:
-            stop()
-            proc.wait(timeout=2.0)
-        except (OSError, subprocess.SubprocessError):
-            pass
-
-
 def separate_to_native(src, dest, model="4stem", *, cancel_event=None, progress_cb=None):
     """Split one audio file into stems using the native `stems-split` (stems.cpp) binary."""
     bin_path = find_native_binary()
@@ -279,7 +255,7 @@ def separate_to_native(src, dest, model="4stem", *, cancel_event=None, progress_
                     break
                 time.sleep(0.1)
         finally:
-            _stop_process(proc)         # does nothing when it has ended by itself
+            tools.stop_process(proc)         # does nothing when it has ended by itself
             # Both pipes end when the last process that writes to them is gone, so its stem files are closed by then too
             for reader, pipe in ((t_err, proc.stderr), (t_out, proc.stdout)):
                 reader.join(timeout=2.0)

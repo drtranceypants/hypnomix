@@ -272,7 +272,7 @@ class CustomDeviceBuilderBrowserTests(unittest.TestCase):
             if ("/api/daw/custom-device/" in req.url or "/api/store/install" in req.url)
             else None
         ))
-        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));")
         page.goto(self.srv.base + "/daw/", wait_until="load", timeout=60000)
         page.wait_for_function("() => !!(window.HX && HX.customDeviceBuilder && document.getElementById('app'))", timeout=30000)
         page.wait_for_function("""() => {

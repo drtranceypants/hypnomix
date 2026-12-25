@@ -100,7 +100,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                 page.wait_for_function("() => window.HX && HX.emulator", timeout=15000)
                 page.evaluate("""() => {
                     localStorage.setItem('hx.tourPrompted', '1');
-                    localStorage.setItem('hx.tour', 'done');
+                    localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));
                     document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove());
                     if (HX.layoutMode) HX.layoutMode.set('advanced');
                     if (HX.mpe) {
@@ -311,7 +311,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
             try:
                 ctx = browser.new_context(viewport={"width": 1440, "height": 900})
                 page = ctx.new_page()
-                page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}")
                 page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
                 page.wait_for_function("() => window.HX && HX.emulator", timeout=15000)
                 page.evaluate("() => { if (HX.layoutMode) HX.layoutMode.set('advanced'); }")
@@ -414,7 +414,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
             browser = p.chromium.launch(headless=True)
         ctx = browser.new_context(viewport={"width": 1440, "height": 900})
         page = ctx.new_page()
-        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}")
         page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
         page.wait_for_function("() => window.HX && HX.emulator", timeout=15000)
         page.evaluate("() => { document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove()); if (HX.layoutMode) HX.layoutMode.set('advanced'); }")
@@ -793,7 +793,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                 try:
                     for vw, vh in APPBAR_VIEWPORTS:
                         ctx = browser.new_context(viewport={"width": vw, "height": vh})
-                        ctx.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                        ctx.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}")
                         page = ctx.new_page()
                         errors: list[str] = []
                         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -875,7 +875,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                         for emu in LAYOUTS:
                             label = f"{engine}|{mode}|{emu}"
                             ctx = browser.new_context(viewport={"width": 1280, "height": 800})
-                            ctx.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); localStorage.setItem('hx.view', 'arrange'); } catch (e) {}")
+                            ctx.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); localStorage.setItem('hx.view', 'arrange'); } catch (e) {}")
                             page = ctx.new_page()
                             self._boot(page, self.port)
                             page.evaluate("(m) => { HX.emulator.set('default', { silent: true }); HX.layoutMode.set(m, { silent: true, forcePanels: true }); }", mode)
@@ -952,7 +952,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
 
     def _new_page(self, browser, vw: int, vh: int, extra_init: str = ""):
         ctx = browser.new_context(viewport={"width": vw, "height": vh})
-        ctx.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); " + extra_init + " } catch (e) {}")
+        ctx.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); " + extra_init + " } catch (e) {}")
         page = ctx.new_page()
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -1182,7 +1182,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                 try:
                     ctx = browser.new_context(viewport={"width": 1280, "height": 800})
                     ctx.add_init_script(self._LEAK_INIT)
-                    ctx.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); localStorage.setItem('hx.view', 'arrange'); } catch (e) {}")
+                    ctx.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); localStorage.setItem('hx.view', 'arrange'); } catch (e) {}")
                     page = ctx.new_page()
                     errors: list[str] = []
                     page.on("pageerror", lambda e: errors.append(str(e)))

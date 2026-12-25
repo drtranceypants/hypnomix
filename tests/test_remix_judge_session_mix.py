@@ -171,6 +171,12 @@ class JudgeHearsTheSessionMix(unittest.TestCase):
         self.assertEqual(now["reference"], "session_mix")
         self.assertIn("at their faders, without their effects", now["reference_note"])
 
+    def test_an_approved_lesson_moves_where_the_judge_starts(self):
+        plain, _ = self.run_judge(host_audio_paths=[self.backing])
+        less, _ = self.run_judge(host_audio_paths=[self.backing], taste_fader_db={"pad": -2.0, "drums": 2.0})
+        self.assertAlmostEqual(less["fader_start_db"]["pad"] - plain["fader_start_db"]["pad"], -2.0, places=6)
+        self.assertNotIn("drums", less["fader_start_db"])
+
     def test_a_muted_track_is_left_out_of_the_song(self):
         loud = _write(self.d / "Loud Synth.wav", _band(6.0, 0.6, (440.0, 880.0)))
         base = [{"path": self.backing, "gain_db": 0.0}, {"path": self.vocal, "gain_db": 0.0, "vocal": True}]

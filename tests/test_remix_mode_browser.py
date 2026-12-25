@@ -110,7 +110,7 @@ class TestRemixModeBrowser(unittest.TestCase):
                 browser = p.chromium.launch(channel="chrome")
             ctx = browser.new_context(viewport={"width": 1440, "height": 900})
             page = ctx.new_page()
-            page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+            page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));")
             page_errors = []
             page.on("pageerror", lambda err: page_errors.append(str(err)))
 
@@ -500,7 +500,7 @@ class TestRemixModeTimeSignaturesBrowser(unittest.TestCase):
                 browser = p.chromium.launch(channel="chrome")
             ctx = browser.new_context(viewport={"width": 1440, "height": 900})
             page = ctx.new_page()
-            page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+            page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));")
             page_errors = []
             page.on("pageerror", lambda err: page_errors.append(str(err)))
             page.goto(self.url, wait_until="load")

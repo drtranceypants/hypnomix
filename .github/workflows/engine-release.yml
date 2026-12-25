@@ -32,6 +32,7 @@ permissions:
 jobs:
   build-darwin-arm64:
     runs-on: macos-14
+    timeout-minutes: 180      # most of it for Apple: a team's first notarisations can take hours (notarize.sh gives up after 2)
     env:
       PLATFORM: darwin-arm64
       HAS_MAC_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
@@ -39,6 +40,15 @@ jobs:
       HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check the signing secrets
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: packaging/mac/check_signing_secrets.sh
       - name: Checkout engine source (r29 mac-arm64)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -53,20 +63,15 @@ jobs:
       - name: Codesign macOS kit (placeholder until owner supplies secrets)
         if: ${{ env.HAS_MAC_CERT == 'true' }}
         env:
-          P12: ${{ secrets.MACOS_CERT_P12 }}
-          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-          SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
+          HYPNOMIX_SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
         run: |
-          kc="$RUNNER_TEMP/build.keychain"
-          security create-keychain -p ci "$kc"
-          security set-keychain-settings -lut 21600 "$kc"
-          security unlock-keychain -p ci "$kc"
-          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$kc"
-          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          packaging/mac/import_certificate.sh "$RUNNER_TEMP/build.keychain"
+          # the engine loads other makers' plug-ins and records: it needs the app's hardened-runtime exceptions
           find "$RUNNER_TEMP/kit" -type f \( -perm +111 -o -name '*.dylib' -o -name '*.so' \) -print0 | \
-            xargs -0 -I{} codesign --force --options runtime --timestamp --sign "$SIGN_ID" "{}"
+            xargs -0 -n 1 packaging/mac/codesign_retry.sh --options runtime --entitlements packaging/mac/entitlements.plist
       - name: Notarise macOS kit (placeholder until owner supplies secrets)
         if: ${{ env.HAS_MAC_CERT == 'true' && env.HAS_NOTARY == 'true' }}
         env:
@@ -74,9 +79,9 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
+          packaging/mac/save_notary_credentials.sh hypnomix "$RUNNER_TEMP/build.keychain"
           ditto -c -k --keepParent "$RUNNER_TEMP/kit" "$RUNNER_TEMP/kit.zip"
-          xcrun notarytool submit "$RUNNER_TEMP/kit.zip" --apple-id "$APPLE_ID" \
-            --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+          packaging/mac/notarize.sh "$RUNNER_TEMP/kit.zip" --keychain-profile hypnomix --keychain "$RUNNER_TEMP/build.keychain"
       - name: Pack and sign archive
         env:
           SIGN_KEY_PEM: ${{ secrets.ENGINE_SIGN_KEY_PEM }}
@@ -96,9 +101,21 @@ jobs:
           name: engine-darwin-arm64
           path: dist/HypnoMix-engine-*
           if-no-files-found: error
+      - name: Keep the kit of a failed job      # Apple may still accept it: see notarize.sh, HYPNOMIX_NOTARY_SUBMISSION
+        if: ${{ failure() && env.HAS_NOTARY == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: failed-kit-darwin-arm64      # not engine-*: the release job takes everything called that
+          path: ${{ runner.temp }}/kit.zip
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Remove the signing certificate
+        if: ${{ always() && env.HAS_MAC_CERT == 'true' }}
+        run: security delete-keychain "$RUNNER_TEMP/build.keychain" || true
 
   build-darwin-x86_64:
     runs-on: macos-13
+    timeout-minutes: 180
     env:
       PLATFORM: darwin-x86_64
       HAS_MAC_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
@@ -106,6 +123,15 @@ jobs:
       HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check the signing secrets
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: packaging/mac/check_signing_secrets.sh
       - name: Checkout engine source (r29 mac-intel)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -120,20 +146,15 @@ jobs:
       - name: Codesign macOS kit (placeholder until owner supplies secrets)
         if: ${{ env.HAS_MAC_CERT == 'true' }}
         env:
-          P12: ${{ secrets.MACOS_CERT_P12 }}
-          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-          SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
+          HYPNOMIX_SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
         run: |
-          kc="$RUNNER_TEMP/build.keychain"
-          security create-keychain -p ci "$kc"
-          security set-keychain-settings -lut 21600 "$kc"
-          security unlock-keychain -p ci "$kc"
-          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$kc"
-          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          packaging/mac/import_certificate.sh "$RUNNER_TEMP/build.keychain"
+          # the engine loads other makers' plug-ins and records: it needs the app's hardened-runtime exceptions
           find "$RUNNER_TEMP/kit" -type f \( -perm +111 -o -name '*.dylib' -o -name '*.so' \) -print0 | \
-            xargs -0 -I{} codesign --force --options runtime --timestamp --sign "$SIGN_ID" "{}"
+            xargs -0 -n 1 packaging/mac/codesign_retry.sh --options runtime --entitlements packaging/mac/entitlements.plist
       - name: Notarise macOS kit (placeholder until owner supplies secrets)
         if: ${{ env.HAS_MAC_CERT == 'true' && env.HAS_NOTARY == 'true' }}
         env:
@@ -141,9 +162,9 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
+          packaging/mac/save_notary_credentials.sh hypnomix "$RUNNER_TEMP/build.keychain"
           ditto -c -k --keepParent "$RUNNER_TEMP/kit" "$RUNNER_TEMP/kit.zip"
-          xcrun notarytool submit "$RUNNER_TEMP/kit.zip" --apple-id "$APPLE_ID" \
-            --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+          packaging/mac/notarize.sh "$RUNNER_TEMP/kit.zip" --keychain-profile hypnomix --keychain "$RUNNER_TEMP/build.keychain"
       - name: Pack and sign archive
         env:
           SIGN_KEY_PEM: ${{ secrets.ENGINE_SIGN_KEY_PEM }}
@@ -163,6 +184,17 @@ jobs:
           name: engine-darwin-x86_64
           path: dist/HypnoMix-engine-*
           if-no-files-found: error
+      - name: Keep the kit of a failed job      # Apple may still accept it: see notarize.sh, HYPNOMIX_NOTARY_SUBMISSION
+        if: ${{ failure() && env.HAS_NOTARY == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: failed-kit-darwin-x86_64      # not engine-*: the release job takes everything called that
+          path: ${{ runner.temp }}/kit.zip
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Remove the signing certificate
+        if: ${{ always() && env.HAS_MAC_CERT == 'true' }}
+        run: security delete-keychain "$RUNNER_TEMP/build.keychain" || true
 
   build-windows-x64:
     runs-on: windows-latest

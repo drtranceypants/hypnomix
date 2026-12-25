@@ -1,0 +1,61 @@
+<!--
+title: Taste Memory: the app learns what you like
+sub: rate a remix, undo a change or say "less bass" · said twice, the app starts there next time · you can undo it with one click
+group: How-to
+teaser: HypnoMix remembers what you say and do about the sound, on your computer. The same thing said twice becomes a lesson, and the next remix, timing or tuning fix starts there. It tells you when it does, you can undo it, and Claude Code, Codex, Gemini CLI and other AI programs can use the same memory.
+-->
+<div class="prose paper">
+  <p class="lead">You told the app the bass was too loud. Next week you tell it again. From then on, a new remix starts with less bass, says why, and gives you a button to undo that. New in 2.3.0.</p>
+</div>
+
+<h3 class="sub-h">Teach it</h3>
+<div class="prose paper">
+  <ul>
+    <li><b>Give stars.</b> There is a row of stars beside each remix in Remix mode, and below the Assistant's last changes. Add a few words, such as "drums too loud". The words are what the app learns from. Stars alone are only kept.</li>
+    <li><b>Say it in the chat.</b> "Less reverb", "the bass is too boomy", "I like the guitars louder".</li>
+    <li><b>Just work.</b> Undo a timing or tuning fix, or choose a smaller amount in Review, and the app takes that as "less of this".</li>
+  </ul>
+  <p><b>Once is a guess, twice is a lesson.</b> The two times have to be separate: saying it five times in one chat counts once. If you said "less bass" once and "more bass" once, the app uses neither.</p>
+</div>
+
+<h3 class="sub-h">What a lesson does</h3>
+<div class="prose paper">
+  <ul>
+    <li><b>Remix mode</b> starts the new bass, drums, pads, guitars, vocal chops or effects a little lower or higher (2 dB).</li>
+    <li><b>Timing and tuning fixes</b> start at a smaller or larger amount, for example 75% instead of 100%.</li>
+    <li><b>The Assistant</b> knows your lessons and notes and uses them as a starting point.</li>
+  </ul>
+  <p>The app says so in one line, such as <em>"Started with less bass, because you asked for that twice."</em>, with <b>Undo this lesson</b> beside it. A lesson never changes your song by itself, and the app still asks you about taste. What you ask for now always wins. If you said something about one song only, it stays with that song.</p>
+</div>
+
+<h3 class="sub-h">See it, undo it, switch it off</h3>
+<div class="prose paper">
+  <p>Open the Assistant and choose <b>Memory &amp; Tastes</b>. You see each lesson with how often you said it, your notes, and what you said and did. <b>Undo</b> stops a lesson, and it stays stopped until you say the same thing twice again. The × beside an entry removes it for good. <b>Export as one file</b> saves everything.</p>
+  <p>Three switches, all on until you turn them off:</p>
+  <ul>
+    <li><b>Remember what I do.</b> Off: nothing new is kept.</li>
+    <li><b>Use my notes with cloud AI.</b> Off: your notes and lessons go only to an AI that runs on this computer.</li>
+    <li><b>Use what you learn without asking me.</b> Off: every lesson waits for your OK.</li>
+  </ul>
+  <p>Everything is kept on your computer. If you use a cloud AI and the second switch is on, your notes and lessons are part of what is sent to it. The Assistant says so once in each conversation, with a button to the switches.</p>
+</div>
+
+<h3 class="sub-h">Use it with Claude Code, Codex, Gemini CLI and others</h3>
+<div class="prose paper">
+  <ol>
+    <li>Open <b>Setup</b>, choose <b>A desktop AI app</b> and go to <b>Connect my agent</b>.</li>
+    <li>Pick your program, copy the text, and put it where the page says.</li>
+    <li>Click <b>Test</b> to see what your agent will get, then start your AI program again.</li>
+  </ol>
+  <p>Your agent then reads your taste before it starts. It can suggest a note, but the note waits for your OK, and nothing an agent writes counts as your word. It can't change a song this way. The connection stays on your computer and opens no port; what your agent reads goes to the AI it runs on. If you use only an API key, the Assistant in the app does the same.</p>
+  <p>In a terminal: <code>hypnomix memory digest</code> (what is known), <code>hypnomix memory lessons</code>, <code>hypnomix memory search bass</code>, <code>hypnomix memory add "Dry vocals"</code> (waits for your OK) and <code>hypnomix memory forget</code> with an entry's id. AI programs start <code>hypnomix mcp</code> by themselves.</p>
+</div>
+
+<h3 class="sub-h">What it can't do</h3>
+<div class="prose paper">
+  <ul>
+    <li>It understands plain wishes about the parts and the sound (louder, quieter, more, less, too much). It does not understand every sentence, and what it doesn't understand makes no lesson. It reads English.</li>
+    <li>It does not train an AI model and does not listen to your songs. It only moves where the app starts.</li>
+    <li>It does not travel between your computers.</li>
+  </ul>
+</div>

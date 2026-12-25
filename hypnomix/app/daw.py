@@ -2559,8 +2559,24 @@ def post_json(url, payload, timeout=RPC_TIMEOUT):
         return e.code, e.read()
 
 
+def _listens(url, timeout=0.2):
+    """False when nothing on this computer listens at url. A program that does is connected to at once, however busy it is,
+    while Windows needs two seconds to say that nobody is there: every look for an engine's window took that long there,
+    with the engine's lock held, and the page's first screen came after four seconds."""
+    parsed = _parse_loopback_http(url)
+    if parsed is None:
+        return True                                      # not looked at here: whoever asks finds out by asking
+    try:
+        socket.create_connection(parsed[:2], timeout).close()
+        return True
+    except (OSError, ValueError, OverflowError):
+        return False
+
+
 def answers(url, timeout=1.5):
     """True when an MCP surface answers `initialize` at url."""
+    if not _listens(url):
+        return False
     try:
         code, raw = post_json(url, {"jsonrpc": "2.0", "id": 0, "method": "initialize",
                                     "params": {"protocolVersion": "2025-03-26", "capabilities": {},
@@ -2578,6 +2594,8 @@ def is_engine(url, timeout=1.5):
     """True when what answers at url is the engine: it calls itself by the engine's name and has its core tools. A window
     this app only attaches to listens on a fixed port that any program can take, so a listener that does not pass is
     not attached to (the name is no proof of who it is, but a stranger that is not even imitating it is turned away)."""
+    if not _listens(url):
+        return False
     try:
         code, raw = post_json(url, {"jsonrpc": "2.0", "id": 0, "method": "initialize",
                                     "params": {"protocolVersion": "2025-03-26", "capabilities": {},
@@ -5605,7 +5623,11 @@ def _human_first_post(path, body, headers, host_context, client_addr):
     payload = body if isinstance(body, dict) else {}
     if _under(path, "/api/daw/human-feel"):
         from hypnomix.store import human_profile as HP
-        return HP.handle_post(path, payload)
+        res = HP.handle_post(path, payload)
+        if path == "/api/daw/human-feel/feedback" and res[1].get("entry"):
+            from hypnomix.app import taste_signals as SIG
+            SIG.feedback(res[1]["entry"])
+        return res
     if path == "/api/daw/generate/selection":
         blocked = _generative_reaper_gate(payload)
         if blocked is not None:

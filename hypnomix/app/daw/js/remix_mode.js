@@ -1350,6 +1350,9 @@
       vocal_chops: -5.0,
       strings_swells: -8.5,
     };
+    Object.entries((remix && remix.taste && remix.taste.fader_db) || {}).forEach(([role, db]) => {   /* lessons in use */
+      if (roleFaderDb[role] !== undefined && Number.isFinite(db)) roleFaderDb[role] += db;
+    });
     /* the render's Release Gate judge settles each stem's fader (bounded critic moves, at most 3 dB from these) */
     const judged = (renderRes && renderRes.release_gate && renderRes.release_gate.fader_db) || {};
     const faderDbFor = (role) => {
@@ -1803,6 +1806,7 @@
         trackIds: Array.isArray(resultCounts.trackIds) ? resultCounts.trackIds : [],
         placementMode: state.prefs.placement_mode,
         techniquesCount: activeTechniqueIds().length,
+        rateId: 'v' + version + '-' + Date.now().toString(36),
       });
       state.nextVersion = version + 1;
 
@@ -1865,7 +1869,8 @@
           },
             h('span.rmx-sec-name', null, sec.name || sec.role),
             h('span.rmx-sec-bars', null, (sec.bars || 4) + ' bars'));
-        })));
+        })),
+      ...((state.lastRemix && state.lastRemix.taste && state.lastRemix.taste.notes) || []).map((n) => HX.tasteUsed && HX.tasteUsed(n)));
   }
 
   async function loadRemixVersionsAndClipboard() {
@@ -2093,7 +2098,8 @@
                           if (HX.setView) HX.setView('arrange');
                         },
                       }, 'Pad Kit')
-                    : null)))));
+                    : null),
+                HX.tasteRating ? HX.tasteRating({ what: 'remix', id: item.rateId, about: 'Remix #' + item.version + ' · ' + item.genreLabel }) : null))));
   }
 
   function render() {

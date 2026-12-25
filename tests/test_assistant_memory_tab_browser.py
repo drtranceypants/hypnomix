@@ -102,6 +102,8 @@ class TestAssistantMemoryTabBrowser(unittest.TestCase):
             prop = page.locator(".as-mem-prop", has_text="gain-stage")
             prop.wait_for(state="visible", timeout=10000)
             self.assertIn("Waiting for your OK", body.inner_text())
+            # it begins at its top, not where the conversation stood (2.3.0)
+            self.assertEqual(body.evaluate("(e) => e.parentElement.scrollTop"), 0)
 
             # 1. Remember turns the proposal into a saved note
             prop.get_by_role("button", name="Remember: Always gain-stage before compressing", exact=True).click()

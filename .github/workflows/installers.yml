@@ -139,8 +139,9 @@ jobs:
     # Defaults to GitHub's hosted Apple-silicon macOS 15 runner (less congested than macos-latest / macos-26);
     # set repo variable MAC_RUNNER (e.g. "self-hosted") to route builds to a local Apple-silicon Mac.
     runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
-    # a starved or stuck runner stops here instead of holding the release for GitHub's default 6 hours (builds take 27-42 min)
-    timeout-minutes: 75
+    # a starved or stuck runner stops here instead of holding the release for GitHub's default 6 hours. Builds take 27-42 min;
+    # the rest is for Apple, which can take hours over a team's first notarisations (notarize.sh gives up after 2).
+    timeout-minutes: 180
     env:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
       HAS_NOTARY: ${{ secrets.APPLE_APP_PASSWORD != '' }}
@@ -152,6 +153,15 @@ jobs:
         edition: [daw, standalone]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check the signing secrets
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: packaging/mac/check_signing_secrets.sh
       - name: Get the HypnoMix plug-ins built above
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -173,17 +183,10 @@ jobs:
       - name: Import the signing certificate
         if: ${{ env.HAS_CERT == 'true' }}
         env:
-          P12: ${{ secrets.MACOS_CERT_P12 }}
-          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-        run: |
-          kc="$RUNNER_TEMP/build.keychain"
-          security create-keychain -p ci "$kc"
-          security set-keychain-settings -lut 21600 "$kc"
-          security unlock-keychain -p ci "$kc"
-          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$kc"
-          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
+        run: packaging/mac/import_certificate.sh "$RUNNER_TEMP/build.keychain"
       - name: Save notarisation credentials
         if: ${{ env.HAS_NOTARY == 'true' }}
         env:
@@ -191,9 +194,9 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          xcrun notarytool store-credentials hypnomix --apple-id "$APPLE_ID" \
-            --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          packaging/mac/save_notary_credentials.sh hypnomix "$RUNNER_TEMP/build.keychain"
           echo "HYPNOMIX_NOTARY_PROFILE=hypnomix" >> "$GITHUB_ENV"
+          echo "HYPNOMIX_NOTARY_KEYCHAIN=$RUNNER_TEMP/build.keychain" >> "$GITHUB_ENV"
       - name: Build
         env:
           HYPNOMIX_SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
@@ -238,6 +241,17 @@ jobs:
           name: mac-${{ matrix.arch }}-${{ matrix.edition }}
           path: packaging/dist/*.dmg
           if-no-files-found: error
+      - name: Keep the disk image of a failed job      # Apple may still accept it: see notarize.sh, HYPNOMIX_NOTARY_SUBMISSION
+        if: ${{ failure() && env.HAS_NOTARY == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: failed-mac-${{ matrix.arch }}-${{ matrix.edition }}
+          path: packaging/dist/*.dmg
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Remove the signing certificate      # a self-hosted Mac keeps its disk between jobs
+        if: ${{ always() && env.HAS_CERT == 'true' }}
+        run: security delete-keychain "$RUNNER_TEMP/build.keychain" || true
 
   # TODO(windows): run tools/smoke_cli.py --quick --python <the built app's python.exe> once the installer layout of the
   # bundled Python is pinned down; until then the Windows build is covered by the tests workflow and the smoke in publish-release.

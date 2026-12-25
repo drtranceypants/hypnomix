@@ -11,6 +11,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 REQUIRED = os.environ.get("HX_BROWSER_JOB") == "1"
+# what the page itself saves when somebody says "Not now" to the tour (tour.js, KEY): anything else is not read
+NO_OFFER = "localStorage.setItem('hx.tour', JSON.stringify({ offered: 'declined' }));"
 
 
 def _real_home() -> Path:
@@ -79,7 +81,7 @@ class MasterAnalyzerBrowserTest(unittest.TestCase):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: m.type == "error" and errors.append(m.text))
-        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+        page.add_init_script(NO_OFFER)
 
         page.goto(self.srv.base + "/daw/", wait_until="load")
         page.wait_for_function("() => window.HX && HX.masterAnalyzer", timeout=30000)
@@ -127,6 +129,24 @@ class MasterAnalyzerBrowserTest(unittest.TestCase):
         page.wait_for_selector("#hxMasterAnalyzerDrawer:not([hidden])", state="visible", timeout=3000)
 
         self.assertEqual(errors, [], f"Console/page errors: {errors}")
+
+    def test_escape_in_the_panel_closes_the_panel_and_does_not_answer_the_tour_offer(self):
+        ctx = self.browser.new_context(viewport={"width": 1440, "height": 900})
+        self.addCleanup(ctx.close)
+        page = ctx.new_page()
+        page.goto(self.srv.base + "/daw/", wait_until="load")
+        page.wait_for_function("() => window.HX && HX.masterAnalyzer && HX.tour", timeout=30000)
+        page.evaluate("() => { if (HX.noEngineScreen && HX.noEngineScreen()) { const b = document.querySelector('#noEngDemo, #btnDemo'); if (b) b.click(); else HX.mode = 'demo'; } }")
+        page.evaluate("() => { const su = document.querySelector('#su'); if (su) su.remove(); HX.setupPending = false; if (!document.querySelector('.tour-offer')) HX.tour._core.showOffer(); }")
+        page.wait_for_selector(".tour-offer", timeout=5000)
+        page.evaluate("() => HX.masterAnalyzer.open()")
+        page.focus("#hxMaResetBtn")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#hxMasterAnalyzerDrawer", state="hidden", timeout=3000)
+        self.assertEqual(page.locator(".tour-offer").count(), 1, "Escape in the panel answered the offer of the tour")
+        page.evaluate("() => { if (document.activeElement) document.activeElement.blur(); }")
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".tour-offer", state="detached", timeout=3000)
 
 
 if __name__ == "__main__":

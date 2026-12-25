@@ -1,5 +1,5 @@
 /* HypnoDAW · Share with bandmates
-   A side panel that makes a link and QR code for phones, shows who is connected, brings takes in on new
+   A side panel that prepares the song's parts, makes a link and QR code for phones, shows who is connected, brings takes in on new
    tracks and lists comments. The fields are built once and only the changing parts are redrawn, so the
    regular refresh never wipes what you are typing or moves the keyboard focus. */
 (function () {
@@ -8,21 +8,22 @@
 
   const API = '/api/daw/collab';
   const REFRESH_MS = 6000;
+  const AUDIO_MS = 500;   // how often to ask how far the parts are
   const QR_PX = 132;   // room for the code inside its white box
 
   /* What each kind of link can really do. Phones only allow the microphone on a secure (HTTPS) page. */
   const MODES = {
+    lan: {
+      label: 'Studio Wi-Fi',
+      where: 'Same Wi-Fi',
+      caps: [['Listen and practice', true], ['Notes', true], ['Phone recording', false]],
+      note: "For phones on the same Wi-Fi, while HypnoDAW is open. Bandmates hear the song, mute parts to practise and leave notes. Phones can't record on this link.",
+    },
     remote: {
       label: 'Remote Bandmates',
       where: 'Anywhere',
-      caps: [['Listen and practice', true], ['Comments', true], ['Phone recording', true]],
-      note: 'A secure link that works anywhere, with microphone recording on iPhone and Android.',
-    },
-    lan: {
-      label: 'Studio Wi-Fi',
-      where: 'Same room',
-      caps: [['Listen and practice', true], ['Comments', true], ['Phone recording', false]],
-      note: "For phones on this Wi-Fi: practice, playback and comments, while HypnoDAW stays open. Phones can't use the microphone on this link; choose Remote Bandmates to record.",
+      caps: [['Listen and practice', true], ['Notes', true], ['Phone recording', true]],
+      note: 'For bandmates anywhere, with recording on the phone. It needs a collab site that somebody runs: type its address and its host key. You get both from the person who runs it.',
     },
   };
 
@@ -38,7 +39,7 @@
   let opener = null;
 
   const state = {
-    mode: 'remote', // 'remote' | 'lan'
+    mode: 'lan', // 'lan' | 'remote'; loadSetup() changes it when a collab site is set up on this computer
     sessionId: '',
     sharedMode: '',
     canRecord: false,
@@ -49,6 +50,10 @@
     qrSvg: '',
     watching: false,
     busy: false,
+    audio: null, // the parts being prepared or uploaded: {id, state, phase, message, progress}
+    offerSilent: false,
+    soundNotes: [],
+    soundParts: 0,
     polling: false,
     peers: [],
     comments: [],
@@ -146,10 +151,89 @@
     state.takes = session.takes || [];
   }
 
+  /* What this computer is set up for: once, before the first link. A choice the person made stays. */
+  let setup = null;
+  let modeChosen = false;
+  function loadSetup() {
+    if (!setup) {
+      setup = api('/status').then((s) => {
+        if (!modeChosen && MODES[s.defaultMode]) state.mode = s.defaultMode;
+        if (s.remoteReady && !ui.remoteUrl.value) ui.remoteUrl.value = s.remoteBaseUrl || '';
+        if (s.hasHostKey) ui.hostKey.placeholder = 'Already set on this computer';
+        render();
+      }).catch(() => { setup = null; });   // asked again next time
+    }
+    return setup;
+  }
+
+  const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+  /* The colours the tracks have here, so a part looks the same on the phone */
+  function trackColors() {
+    const out = {};
+    const all = (HX.allTracks ? HX.allTracks() : (HX.S && HX.S.tracks)) || [];
+    all.forEach((t) => { if (t && /^#[0-9a-f]{6}$/i.test(t.color || '')) out[t.id] = t.color; });
+    return out;
+  }
+
+  /* The song's parts, prepared by the app. Returns the finished job, or null when it was cancelled. */
+  async function prepareAudio(payload) {
+    const { mode, passcode, remoteUrl, adminKey } = payload;
+    let job = (await api('/audio', { mode, passcode, remoteUrl, adminKey, colors: trackColors() })).audio;
+    let misses = 0;
+    for (;;) {
+      state.audio = job;
+      render();
+      if (job.state === 'cancelled' || job.phase === 'cancelled') return null;
+      if (job.state === 'failed') {
+        state.offerSilent = true;
+        throw new Error(job.error);
+      }
+      if (job.state === 'done') return job;
+      await pause(AUDIO_MS);
+      try {
+        job = (await api(`/audio/${job.id}`)).audio;
+        misses = 0;
+      } catch (err) {
+        misses += 1;
+        if (misses > 5) throw err;
+      }
+    }
+  }
+
+  /* While the parts go up to a collab site, the same address says how far they are */
+  async function followUpload(id, sharing) {
+    let over = false;
+    const end = () => { over = true; };
+    sharing.then(end, end);
+    while (!over) {
+      await pause(AUDIO_MS);
+      if (over) return;
+      try {
+        const job = (await api(`/audio/${id}`)).audio;
+        if (over) return;
+        if (job.phase === 'uploading') { state.audio = job; render(); }
+      } catch (_) { /* the link is ready, or the next try tells */ }
+    }
+  }
+
+  async function cancelShare() {
+    const job = state.audio;
+    if (!job) return;
+    ui.cancel.disabled = true;
+    try {
+      const res = (await api(`/audio/${job.id}/cancel`, {})).audio;
+      if (job.phase !== 'uploading') state.audio = res;
+    } catch (_) { /* it has just finished */ }
+    render();
+  }
+
   async function shareNow(opts) {
     if (state.busy) return null;
     const o = opts || {};
     ensureDrawer();
+    if (!o.mode) await loadSetup();
+    if (state.busy) return null;
     const typed = (el) => el.value.trim();
     const mode = o.mode || state.mode;
     const info = currentSessionInfo();
@@ -167,9 +251,22 @@
     }
     state.busy = true;
     state.lastError = '';
+    state.offerSilent = false;
     render();
     try {
-      const data = await api('/share', payload);
+      if (o.withoutSound) {
+        payload.withoutSound = true;
+      } else {
+        const audio = await prepareAudio(payload);
+        if (!audio) {
+          notify('Stopped. No link was made.');
+          return null;
+        }
+        payload.audioId = audio.id;
+      }
+      const sharing = api('/share', payload);
+      if (payload.audioId && mode === 'remote') followUpload(payload.audioId, sharing);
+      const data = await sharing;
       Object.assign(state, {
         sessionId: data.id || '',
         mode: data.mode || mode,
@@ -181,6 +278,8 @@
         remoteUrl: data.remoteUrl || '',
         qrSvg: data.qrSvg || '',
         warning: data.warning || '',
+        soundNotes: data.soundNotes || [],
+        soundParts: ((data.session && data.session.stems) || []).length,
         watching: false,
         pending: {},
         peers: [],
@@ -197,6 +296,7 @@
       return null;
     } finally {
       state.busy = false;
+      state.audio = null;
       render();
     }
   }
@@ -295,8 +395,8 @@
     <div class="hx-collab-body">
       <div>
         <div class="hx-collab-mode-seg" role="group" aria-label="Who is this link for?">
-          <button type="button" class="hx-collab-seg-btn" data-collab-mode="remote"></button>
           <button type="button" class="hx-collab-seg-btn" data-collab-mode="lan"></button>
+          <button type="button" class="hx-collab-seg-btn" data-collab-mode="remote"></button>
         </div>
         <ul class="hx-collab-caps" id="hxCollabCaps" aria-label="What this link can do"></ul>
         <p class="hx-collab-mode-note" id="hxCollabModeNote" aria-live="polite"></p>
@@ -320,7 +420,7 @@
             <input id="hxCollabRemoteUrl" class="hx-collab-input" type="url" autocapitalize="off" spellcheck="false" placeholder="https://">
           </label>
           <label class="hx-collab-field">
-            <span>Host key (only if your site asks for one)</span>
+            <span>Host key of that site (not kept)</span>
             <input id="hxCollabHostKey" class="hx-collab-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
           </label>
         </div>
@@ -328,7 +428,17 @@
 
       <button type="button" class="hx-collab-primary" id="hxCollabGenerate"></button>
 
+      <div class="hx-collab-busy" id="hxCollabBusy" hidden>
+        <div class="hx-collab-busy-row">
+          <span id="hxCollabBusyText" role="status"></span>
+          <button type="button" class="hx-collab-btn" id="hxCollabCancel"></button>
+        </div>
+        <div class="hx-collab-bar" id="hxCollabBar" role="progressbar" aria-label="Making the link" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+        <p class="hx-collab-mode-note" id="hxCollabBusyNote"></p>
+      </div>
+
       <div class="hx-collab-err" id="hxCollabErr" role="alert" hidden></div>
+      <button type="button" class="hx-collab-btn" id="hxCollabSilent" hidden>Make the link without sound</button>
       <div id="hxCollabQr"></div>
 
       <div class="hx-collab-section">
@@ -377,6 +487,8 @@
       modeNote: $('hxCollabModeNote'), caps: $('hxCollabCaps'), generate: $('hxCollabGenerate'), err: $('hxCollabErr'), qr: $('hxCollabQr'),
       peers: $('hxCollabPeers'), peerCount: $('hxCollabPeerCount'), takes: $('hxCollabTakes'),
       comments: $('hxCollabComments'), commentCount: $('hxCollabCommentCount'),
+      busy: $('hxCollabBusy'), busyText: $('hxCollabBusyText'), busyNote: $('hxCollabBusyNote'), bar: $('hxCollabBar'),
+      cancel: $('hxCollabCancel'), silent: $('hxCollabSilent'),
       poll: $('hxCollabPoll'), watch: $('hxCollabWatch'),
       modes: Array.from(el.querySelectorAll('[data-collab-mode]')),
     };
@@ -386,7 +498,7 @@
       btn.append(make('span', '', m.label), ' ', make('small', '', m.where));
     });
     $('hxCollabClose').addEventListener('click', close);
-    ui.modes.forEach((btn) => btn.addEventListener('click', () => { state.mode = btn.dataset.collabMode; render(); }));
+    ui.modes.forEach((btn) => btn.addEventListener('click', () => { modeChosen = true; state.mode = btn.dataset.collabMode; render(); }));
     ui.passShow.addEventListener('click', () => {
       const show = ui.passcode.type === 'password';
       ui.passcode.type = show ? 'text' : 'password';
@@ -394,6 +506,8 @@
       ui.passShow.setAttribute('aria-pressed', String(show));
     });
     ui.generate.addEventListener('click', () => shareNow());
+    ui.silent.addEventListener('click', () => shareNow({ withoutSound: true }));
+    ui.cancel.addEventListener('click', () => cancelShare());
     ui.poll.addEventListener('click', () => pollNow());
     ui.watch.addEventListener('click', () => toggleWatch());
     // These parts are redrawn, so their buttons are handled here
@@ -525,11 +639,11 @@
   function qrEls() {
     if (!state.qrSvg) return [];
     const hint = state.canRecord
-      ? 'Scan with a phone camera to listen, comment and record.'
+      ? 'Scan with a phone camera to listen, leave notes and record.'
       : state.sharedMode === 'remote'
-        ? "Scan with a phone camera to listen and comment. Recording needs an https:// address."
-        : 'Scan with a phone on this Wi-Fi to listen and comment. Works while HypnoDAW is open. To record on a phone, use Remote Bandmates.';
-    const kind = (state.sharedMode === 'remote' ? 'Remote' : 'Wi-Fi') + (state.canRecord ? ' · recording on' : ' · listen and comment');
+        ? "Scan with a phone camera to listen and leave notes. Recording needs an https:// address."
+        : 'Scan with a phone on this Wi-Fi to listen and leave notes. Works while HypnoDAW is open.';
+    const kind = (state.sharedMode === 'remote' ? 'Remote' : 'Wi-Fi') + (state.canRecord ? ' · recording on' : ' · listen and leave notes');
     const url = make('div', 'hx-collab-url mono', state.mobileUrl);
     url.title = state.mobileUrl;
     const card = make('div', 'hx-collab-qr-card',
@@ -539,7 +653,9 @@
         make('div', 'hx-collab-qr-hint', hint),
         url,
         make('div', 'hx-collab-copy-row', copyButton('mobile', 'Copy phone link'), copyButton('desktop', 'Copy computer link'))));
-    return state.warning ? [make('div', 'hx-collab-err', state.warning), card] : [card];
+    const out = state.warning ? [make('div', 'hx-collab-err', state.warning), card] : [card];
+    if (state.soundParts) out.push(muted(['The parts are a copy of the song as it is now. When you change the song, make a new link.', ...state.soundNotes].join(' ')));
+    return out;
   }
 
   function render() {
@@ -554,11 +670,25 @@
     ui.remoteFields.hidden = state.mode !== 'remote';
 
     ui.generate.disabled = state.busy;
+    const job = state.busy ? state.audio : null;
+    ui.busy.hidden = !job;
+    if (job) {
+      const uploading = job.phase === 'uploading';
+      const pct = Math.round((job.progress || 0) * 100);
+      setText(ui.busyText, job.message || (job.phase === 'cancelled' ? 'Stopping…' : 'Making the link…'));
+      setText(ui.cancel, uploading ? 'Stop the upload' : 'Cancel');
+      ui.cancel.disabled = job.phase === 'cancelled';
+      setText(ui.busyNote, uploading ? 'You can go on working.'
+        : 'Preparing the parts. You can go on working, but the song can only play between two parts.');
+      ui.bar.setAttribute('aria-valuenow', String(pct));
+      ui.bar.firstElementChild.style.width = `${pct}%`;
+    }
+    ui.silent.hidden = !state.offerSilent || state.busy;
     setText(ui.generate, state.busy ? 'Making the link…' : state.sessionId ? 'Make a new link and QR code' : 'Make a link and QR code');
 
     ui.err.hidden = !state.lastError;
     setText(ui.err, state.lastError);
-    redraw(ui.qr, [state.qrSvg, state.warning, state.canRecord, state.sharedMode, state.mobileUrl], qrEls);
+    redraw(ui.qr, [state.qrSvg, state.warning, state.soundNotes, state.soundParts, state.canRecord, state.sharedMode, state.mobileUrl], qrEls);
     sizeQr();
 
     setText(ui.peerCount, String(state.peers.length));
@@ -596,6 +726,7 @@
     }
     d.hidden = false;
     render();
+    loadSetup();
     // The title: read out by a screen reader, Tab goes on from there, and Space still plays the song
     const title = d.querySelector('#hxCollabTitle');
     if (title) title.focus({ preventScroll: true });

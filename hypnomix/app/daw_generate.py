@@ -513,17 +513,14 @@ def _mtime_ns(path: Any) -> int:
         return 0
 
 
-def _folder_state(path: str) -> tuple[int, bool]:
-    """A folder's time and whether anything is in it. The time alone is not enough: Windows' clock can tick as slowly
-    as every 16 ms, so a file written right after its folder may leave the folder's time as it was."""
-    changed = _mtime_ns(path)
-    if not changed:
-        return 0, False
+def _folder_mark(path: str) -> tuple[int, int]:
+    """Changes when something is added or taken away. The time alone is not enough: Windows' clock ticks only every
+    15 ms or so, and a file written into a folder within the same tick leaves the folder's time as it was."""
+    at = _mtime_ns(path)
     try:
-        with os.scandir(path) as entries:
-            return changed, next(entries, None) is not None
-    except OSError:   # a plain file, or a folder that cannot be read
-        return changed, False
+        return at, len(os.listdir(path)) if at else 0
+    except OSError:
+        return at, 0
 
 
 def _model_signature() -> tuple[Any, ...]:
@@ -531,7 +528,7 @@ def _model_signature() -> tuple[Any, ...]:
     base = os.path.join(os.path.expanduser(home), "models")
     root = _mtime_ns(base)
     # No models folder means no model folders in it either
-    folders = tuple([_folder_state(os.path.join(base, n)) for n in _MODEL_FOLDERS]) if root else ()
+    folders = tuple([_folder_mark(os.path.join(base, n)) for n in _MODEL_FOLDERS]) if root else ()
     return (base, root, folders, tuple(map(_mtime_ns, sys.path)), importlib.util.find_spec, _detect_local_model)
 
 

@@ -988,7 +988,7 @@ class TestSimpleModeRealAppEveryEngine(unittest.TestCase):
         page.on("pageerror", lambda e: errors.append(f"page error: {str(e)[:300]}"))
         page.on("console", lambda m: errors.append(f"console.error: {m.text[:300]}") if m.type == "error" else None)
         page.add_init_script(
-            "try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}"
+            "try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}"
         )
         snap = lambda: page.evaluate(_MODE_SNAPSHOT_JS)  # noqa: E731
 

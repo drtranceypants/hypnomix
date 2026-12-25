@@ -24,6 +24,7 @@
 #   HYPNOMIX_SIGN_ID="Developer ID Application: Name (TEAMID)"   sign with your Developer ID
 #   HYPNOMIX_NOTARY_PROFILE=hypnomix                             then notarise and staple, using a profile saved
 #                                                               with: xcrun notarytool store-credentials hypnomix
+#   HYPNOMIX_NOTARY_KEYCHAIN=FILE                                the keychain that profile is in (default: the login keychain)
 set -euo pipefail
 arch="" appout="" edition="standalone" engine_kit="" engine_archive="" native_plugins_dir="${HYPNOMIX_NATIVE_PLUGINS_DIR:-}" hypnoamp_lib=""
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -49,7 +50,7 @@ while [ $# -gt 0 ]; do
     --bundle-native-plugins=*) native_plugins_dir="${1#--bundle-native-plugins=}"; shift ;;
     --hypnoamp-lib) hypnoamp_lib="${2:?--hypnoamp-lib needs a file}"; shift 2 ;;
     --hypnoamp-lib=*) hypnoamp_lib="${1#--hypnoamp-lib=}"; shift ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
     -*) echo "unknown option $1"; exit 1 ;;
     *) arch="$1"; shift ;;
   esac
@@ -307,16 +308,20 @@ machos() {
     sort -z -t $'\t' -k1,1nr | while IFS= read -r -d '' l; do printf '%s\0' "${l#*$'\t'}"; done
 }
 # each plug-in bundle is its own signed unit (the seal covers its resources), signed whole, before the app that holds it
-plugin_bundles() { [ -d "$res/plugins" ] && find "$res/plugins" -mindepth 2 -maxdepth 2 \( -name '*.clap' -o -name '*.vst3' -o -name '*.component' \) -print0; }
+plugin_bundles() {
+  if [ -d "$res/plugins" ]; then   # not `[ -d ] && find`: without plug-ins that returns 1, and pipefail ends the build with no message
+    find "$res/plugins" -mindepth 2 -maxdepth 2 \( -name '*.clap' -o -name '*.vst3' -o -name '*.component' \) -print0
+  fi
+}
 if [ -n "${HYPNOMIX_SIGN_ID:-}" ]; then
   ent="$here/entitlements.plist"
   machos | while IFS= read -r -d '' f; do
-    codesign --force --timestamp --options runtime --entitlements "$ent" --sign "$HYPNOMIX_SIGN_ID" "$f"
+    "$here/codesign_retry.sh" --options runtime --entitlements "$ent" "$f"
   done
   plugin_bundles | while IFS= read -r -d '' f; do
-    codesign --force --timestamp --options runtime --sign "$HYPNOMIX_SIGN_ID" "$f"
+    "$here/codesign_retry.sh" --options runtime "$f"
   done
-  codesign --force --timestamp --options runtime --entitlements "$ent" --sign "$HYPNOMIX_SIGN_ID" "$app"
+  "$here/codesign_retry.sh" --options runtime --entitlements "$ent" "$app"
 else
   n=0
   while IFS= read -r -d '' f; do codesign --force --sign - "$f" 2>/dev/null || { echo "could not sign $f"; exit 1; }; n=$((n + 1)); done < <(machos)
@@ -350,11 +355,11 @@ rm -f "$dmg"
 # ULFO (Apple LZFSE, supported since macOS 10.11; well below our macOS 12 minimum): ~3x faster and smaller than UDZO zlib-9
 hdiutil create -quiet -volname "$volname" -srcfolder "$stage" -fs HFS+ -format ULFO "$dmg"
 if [ -n "${HYPNOMIX_SIGN_ID:-}" ]; then
-  codesign --force --timestamp --sign "$HYPNOMIX_SIGN_ID" "$dmg"
+  "$here/codesign_retry.sh" "$dmg"
   if [ -n "${HYPNOMIX_NOTARY_PROFILE:-}" ]; then
-    echo "-- notarising (a few minutes)"
-    xcrun notarytool submit "$dmg" --keychain-profile "$HYPNOMIX_NOTARY_PROFILE" --wait
-    xcrun stapler staple "$dmg"
+    login=(--keychain-profile "$HYPNOMIX_NOTARY_PROFILE")
+    [ -z "${HYPNOMIX_NOTARY_KEYCHAIN:-}" ] || login+=(--keychain "$HYPNOMIX_NOTARY_KEYCHAIN")
+    "$here/notarize.sh" "$dmg" "${login[@]}"
   fi
 fi
 echo "built $dmg ($(du -h "$dmg" | cut -f1))"

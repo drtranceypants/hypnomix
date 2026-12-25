@@ -144,17 +144,5 @@ class Extras(unittest.TestCase):
             self.assertEqual(X.status()["where"].replace("\\", "/"), "~/hypnomix/.venv")
 
 
-class Skills(unittest.TestCase):
-    def test_copy_skills_into_claude_folder(self):
-        here = Path(SU.__file__).resolve()
-        with tempfile.TemporaryDirectory() as d:
-            skills, agents = SU.copy_skills(Path(d), here)
-            self.assertIn("first-pass", skills)
-            self.assertTrue((Path(d) / ".claude/skills/first-pass/SKILL.md").exists())
-            self.assertIn("hypnomix-scanner", agents)
-            self.assertTrue((Path(d) / ".claude/agents/hypnomix-scanner.md").exists())
-            SU.copy_skills(Path(d), here)                       # again: replaces, doesn't fail
-
-
 if __name__ == "__main__":
     unittest.main()

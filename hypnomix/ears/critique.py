@@ -12,7 +12,7 @@ stereo upload only costs time), plus, when given, HypnoMix's own measurements an
 ear covers arrangement, energy, balance, clarity and feel; its numbers do not (no LUFS, true peak, stereo width or
 air above 8 kHz by ear), so it is told to take those from HypnoMix's measurements.
 
-Usage: hypnomix critique song.wav [--scan SCANDIR] [--measure song.json] [--profile PROFILE.md]
+Usage: hypnomix critique song.wav [--scan SCANDIR] [--measure song.json] [--profile PROFILE.md] [--no-profile]
        [--question "is the vocal too far back in the chorus?"] [--provider gemini|openrouter] [--model M] [--out DIR]
        [--minutes N] [--again] [--yes] [--estimate]
 --profile and --measure take a plain .md, .json or .txt file (not a hidden file, not in a hidden folder, under 1 MB);
@@ -193,7 +193,8 @@ def estimate(path, provider, model, context="", question="", seconds_limit=None)
     text_tokens = (len(PROMPT) + len(question or "") + len(context or "")) // 4
     tin = int(secs * TOKENS_PER_SECOND) + text_tokens
     out = dict(seconds=round(secs, 1), full_seconds=round(full, 1), tokens_in=tin, tokens_out=NOTES_TOKENS,
-               tokens=tin + NOTES_TOKENS, context_tokens=text_tokens, cost=None, basis="")
+               tokens=tin + NOTES_TOKENS, context_tokens=text_tokens, cost=None, basis="",
+               own_profile=OWN_PROFILE in (context or ""))
     if provider == "openrouter":
         pr = openrouter_price(model)
         if pr:
@@ -213,7 +214,7 @@ def describe(est, provider, model, name, question=""):
     d = LISTENERS[provider]
     cost = f", roughly ${est['cost']:.3f} (an estimate: {est['basis']}; a thinking model can cost more)" \
         if est.get("cost") is not None else ", cost unknown (see the service's price list)"
-    ctx = f", with {est['context_tokens'] * 4:,} characters of HypnoMix's text (the prompt and the review)" \
+    ctx = f", with {est['context_tokens'] * 4:,} characters of HypnoMix's text (the prompt{', your saved style profile' if est.get('own_profile') else ''} and the review)" \
         if est.get("context_tokens") else ""
     cut = f" (the first {est['seconds'] / 60:.1f} of {est['full_seconds'] / 60:.1f} min)" \
         if est.get("full_seconds") and est["full_seconds"] - est["seconds"] > 1 else ""
@@ -321,12 +322,28 @@ def _scan_review(scan):
         return fh.read(10000)
 
 
-def context(scan=None, measure=None, profile=None):
+OWN_PROFILE = "The artist's own style profile, saved in HypnoMix (judge against THIS, not generic taste):\n"
+
+
+def own_profile(provider):
+    """The profile `hypnomix profile build` saved, for a listener. "" without one, and for a cloud service when the person
+    keeps their notes on this computer (Memory & Tastes). What is sent is always named first (describe)."""
+    from hypnomix.store import taste_memory as TM
+    try:
+        text = paths.PROFILE.with_suffix(".md").read_text(encoding="utf-8", errors="replace")[:6000].strip()
+    except OSError:
+        return ""
+    return text if LISTENERS.get(provider, {}).get("local") or TM.settings()["cloud"] else ""
+
+
+def context(scan=None, measure=None, profile=None, own=""):
     """HypnoMix's own numbers and review, as text the model can lean on for what it can't hear."""
     parts = []
     if profile:
         parts.append("The artist's own style profile (judge against THIS, not generic taste):\n"
                      + _context_file(profile, "--profile"))
+    elif own:
+        parts.append(OWN_PROFILE + own)
     if measure:
         parts.append("HypnoMix measurements of this file (JSON):\n" + _context_file(measure, "--measure"))
     if scan:
@@ -454,7 +471,9 @@ def main():
     ap.add_argument("file")
     ap.add_argument("--scan", help="a HypnoMix scan folder for this song: its review goes along as text")
     ap.add_argument("--measure", help="hypnomix measure JSON for this file")
-    ap.add_argument("--profile", help="your style profile (Markdown)")
+    ap.add_argument("--profile", help="your style profile (Markdown); default: the one "
+                    "`hypnomix profile build` saved, if there is one")
+    ap.add_argument("--no-profile", action="store_true", help="leave the saved style profile out")
     ap.add_argument("--question", default="", help="something specific to listen for")
     ap.add_argument("--provider", choices=list(LISTENERS), help="default: the app's Listening setting, else whichever key is set")
     ap.add_argument("--model", help="default: " + ", ".join(f"{d['model']} ({p})" for p, d in LISTENERS.items()))
@@ -470,7 +489,8 @@ def main():
         if a.minutes is not None and a.minutes <= 0:
             raise ValueError("--minutes must be more than 0")
         provider, _, model, _ = listener(a.provider, a.model)
-        notes = context(a.scan, a.measure, a.profile)                      # what goes along as text, checked first
+        own = "" if a.profile or a.no_profile else own_profile(provider)
+        notes = context(a.scan, a.measure, a.profile, own)                   # what goes along as text, checked first
         limit = a.minutes * 60 if a.minutes else None
         est = estimate(a.file, provider, model, notes, a.question, limit)
         name = Path(a.file).name

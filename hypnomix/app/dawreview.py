@@ -893,6 +893,8 @@ def findings(srv, d):
             f["handling_text"] += " · measured on a clipped file"
     fl = d / "fix-log.md"                          # only runs after this scan count (a rescan starts afresh)
     log = fl.read_text(encoding="utf-8") if fl.exists() and fl.stat().st_mtime >= (d / "findings.json").stat().st_mtime else ""
+    from hypnomix.store import taste_memory as TM
+    p["taste_notes"] = TM.start_notes(p["findings"])       # a lesson in use moved where these start: said, with its undo
     p.update(tempo=tempo, bpb=bpb, mix=meta.get("mix", ""), scanned=meta.get("when"), applied=applied_ids(log),
              clip_warning=clip_warn or meta.get("silent_warning") or "",   # the page's one warning line shows either
              silent_warning=meta.get("silent_warning") or "",
@@ -1437,13 +1439,16 @@ def _build_abc_preview(srv, d, fid):
 
 def handle_post(srv, path, body):
     """The POST routes (the server has checked the page's token); every field is checked before anything is done."""
+    from hypnomix.app import taste_signals as SIG
     if path.startswith("/api/dawreview/taste/"):
         from hypnomix.app import dawintake as IN
         try:
             if path == "/api/dawreview/taste/train":
                 return 200, IN.start_training(srv, body.get("files"))
             if path == "/api/dawreview/taste/keep":
-                return 200, IN.set_kept(body.get("kept"))
+                view = IN.set_kept(body.get("kept"))
+                SIG.kept_traits(body.get("kept"), view)
+                return 200, view
             if path == "/api/dawreview/taste/forget":
                 IN.forget_taste()
                 return 200, IN.taste_view()
@@ -1527,7 +1532,9 @@ def handle_post(srv, path, body):
             # a question is approved only with its answer (the chosen note or scale) in the note
             if decision == "approve" and (h_kind in ("blocked", "info") or (h_kind == "question" and not note.strip())):
                 raise ValueError(h_text)
-        return 200, srv.record_one(d, fid, decision, note[:2000], amount=amt, by=by, via="DAW view")
+        done = srv.record_one(d, fid, decision, note[:2000], amount=amt, by=by, via="DAW view")
+        SIG.decided(d, fid, decision, note, amt)
+        return 200, done
     if path == "/api/dawreview/decide_batch":
         from hypnomix.workflow import review as R
         from hypnomix.workflow import oversight as O
@@ -1608,6 +1615,8 @@ def handle_post(srv, path, body):
                 O.save_decisions(d, dec)
         updated_ids = list(dict.fromkeys(updated_ids))
         skipped_ids = list(dict.fromkeys(skipped_ids))
+        for how in dict.fromkeys(op[1:] for op in ops):
+            SIG.decided(d, [op[0] for op in ops if op[1:] == how and op[0] in updated_ids], *how)
         return 200, {"updated": updated_ids, "skipped_ids": skipped_ids,
                      "entries": {i: dec[i] for i in updated_ids if i in dec}}
     if path == "/api/dawreview/apply":
@@ -1853,14 +1862,18 @@ def handle_post(srv, path, body):
         if fid not in (spec.get("items") or {}) and not any(fid in (b.get("items") or {}) for b in (spec.get("builds") or {}).values()
                                                             if isinstance(b, dict)):
             raise ValueError("that finding is not in this scan's A/B session")
-        return 200, {"choices": AA.save_blind(d, fid, picked, was)}
+        got = AA.save_blind(d, fid, picked, was)
+        SIG.chose("fix", was, fid, Path(d).name)              # picked with the names hidden: this side, and not the other
+        return 200, {"choices": got}
     if path == "/api/dawreview/apply_live":
         return 200, apply_live(srv, body)
     if path == "/api/dawreview/apply_all_iterative":
         from hypnomix.app import dawreview_rounds as DRR
         return 200, DRR.apply_all_iterative(srv, body or {})
     if path == "/api/dawreview/undo_live":
-        return 200, undo_live(srv, body)
+        res = undo_live(srv, body)
+        SIG.undid_fix(res)
+        return 200, res
     return None
 
 
