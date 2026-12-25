@@ -94,6 +94,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Ten dubstep styles in Remix Mode and the Assistant:** choose from five **Bass only, keep my drums** styles (default) or opt into
   five **Whole new drop** styles with tempo-synced rhythmic automation, a 4-bar stacked riser, and a 1.5-beat pause before the drop —
   played strictly by HypnoBass and HypnoDAW's built-in drums, and discoverable via the new `dubstep_styles` MCP tool.
+- **Make a sampler instrument from slices (`daw_slice_sampler.py`, `slice_sampler.js`):** select any recorded audio clip or whole
+  audio track and click the Assistant suggestion chip (or type `/slice`) to cut at **Transients**, **Notes**, or **Beats** (or
+  let HypnoDAW suggest the best mode from your audio), audition every slice in an interactive chat `slices` card with 64-slice
+  bank paging, adjust fewer/more cuts, and confirm to build a playable **HypnoSampler** instrument (up to 64 zones saved and
+  reloaded intact with full start/end/root/range/gain fidelity). Enforces the human-first separated-stem guard and exposes
+  read-only `slice_sampler_plan` over MCP.
 
 ### Fixed
 - **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took
