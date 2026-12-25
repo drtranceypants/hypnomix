@@ -539,6 +539,7 @@ class ReviewRoundsCriticTests(unittest.TestCase):
                 "store_recommend_tools": {"prompt": "warm analog synth", "feature": "custom_instrument"},
                 "custom_device_plan": {"prompt": "warm analog synth", "quality_priority": "fast"},
                 "custom_device_build": {"prompt": "warm analog synth", "quality_priority": "fast", "save_to_library": False},
+                "custom_device_wtscript": {"prompt": "warm pad", "style": "analog_warm_pad"},
             }
             self.assertEqual(set(sample_params), all_actions)
 

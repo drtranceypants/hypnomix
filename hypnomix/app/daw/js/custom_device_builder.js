@@ -8,6 +8,8 @@
  *   4. Build it on HypnoDAW's engine (an instrument on a new MIDI track, an effect on the selected track), audition a
  *      2-bar riff, and refine with AI. "Built" is shown only when the engine says every device loaded and all 8 knobs
  *      are connected; a failed build shows the engine's plain reason and leaves nothing behind (the server removes it).
+ *   5. Save a wavetable script for the free synth Surge XT (1.4.0 or newer): a file in its own wavetable folder, written
+ *      only by the Save button. The page sends a style and a name, never Lua or a folder.
  *   Controller auto-mapping is NOT in this release: it never reached the engine's macros (review 2026-12-21, B3).
  *
  * Zero network calls at app start: only queries local /api/daw/custom-device/* when opened.
@@ -95,11 +97,16 @@
     builtResult: null,
     statusText: '',
     statusKind: '',
+    wtOpen: false,
+    wtBusy: false,
+    wtNote: '',
+    wtNoteKind: '',
   };
 
   let backdrop = null;
   let prevFocus = null;
   let onKey = null;
+  let lastFocusId = '';
 
   function apiPost(url, body) {
     if (HX.api && typeof HX.api.post === 'function') return HX.api.post(url, body);
@@ -155,6 +162,7 @@
   async function refreshPlan() {
     st.planning = true;
     st.builtResult = null;
+    st.wtNote = '';
     st.statusText = st.qualityPriority === 'fast'
       ? 'Designing custom patch with built-in tools…'
       : 'Designing custom patch & checking top-rated free Store tools…';
@@ -208,6 +216,89 @@
     }
     st.installingStoreId = '';
     render();
+  }
+
+  /* the Surge XT wavetable that goes with this patch: another style only redraws the preview, Save writes the file */
+  async function surgeScript(style, save) {
+    const plan = st.plan;
+    const wt = plan && plan.surge_wtscript;
+    if (!wt || st.wtBusy) return;
+    st.wtBusy = true;
+    st.wtNote = save ? 'Saving…' : '';
+    st.wtNoteKind = '';
+    render();
+    try {
+      const res = await apiPost('/api/daw/custom-device/wtscript', {
+        prompt: st.prompt, name: plan.name, style: style, save: save,
+      });
+      plan.surge_wtscript = Object.assign({}, wt, res);
+      if (save) {
+        st.wtNote = res.summary;
+        st.wtNoteKind = 'ok';
+        if (HX.toast) HX.toast('Saved ' + res.filename + ' for Surge XT', 3200);
+      }
+    } catch (e) {
+      const why = (e && e.body && e.body.surge) || null;
+      if (why) plan.surge_wtscript = Object.assign({}, wt, { surge: why });
+      st.wtNote = why ? '' : 'Nothing was saved: ' + ((e && e.message) || 'HypnoMix did not answer.');
+      st.wtNoteKind = 'err';
+      if (HX.toast) HX.toast((e && e.message) || 'HypnoMix did not answer.', 3200);
+    }
+    st.wtBusy = false;
+    render();
+  }
+
+  function surgeCard(wt) {
+    const surge = wt.surge || {};
+    const head = el('div.cdb-card-title', null,
+      el('span', null, 'Wavetable for Surge XT'),
+      surge.usable ? el('span.cdb-sub', null, wt.frames + ' frames of ' + wt.sample_count + ' samples') : null);
+    if (!surge.usable) {
+      return el('div.cdb-card', { id: 'cdbWtscriptCard' }, head,
+        el('div.cdb-wt-row', null,
+          el('p.cdb-sub.cdb-wt-grow', null, surge.note + (wt.store_install_supported
+            ? '' : ' It is free from its makers at surge-synthesizer.github.io.')),
+          wt.store_install_supported ? el('button.cdb-btn.primary', {
+            type: 'button',
+            id: 'cdbBtnWtStore',
+            disabled: !!st.installingStoreId,
+            onclick: () => installStoreOffer({ id: surge.store_id, name: 'Surge XT' }),
+          }, st.installingStoreId === surge.store_id ? 'Installing…'
+            : (surge.state === 'old' ? 'Update Surge XT' : 'Get Surge XT')) : null));
+    }
+    return el('div.cdb-card', { id: 'cdbWtscriptCard' }, head,
+      surge.note ? el('p.cdb-sub', null, surge.note) : null,
+      el('div.cdb-wt-row', null,
+        el('select.cdb-wt-select', {
+          id: 'cdbWtStyle',
+          'aria-label': 'Wavetable style',
+          'aria-describedby': 'cdbWtAbout',
+          disabled: st.wtBusy,
+          onchange: (e) => surgeScript(e.target.value, false),
+        }, ...(wt.styles || []).map((s) => el('option', { value: s.id, selected: s.id === wt.style }, s.name))),
+        el('p.cdb-sub.cdb-wt-grow', { id: 'cdbWtAbout' }, wt.description),
+        el('button.cdb-btn', {
+          type: 'button',
+          id: 'cdbBtnWtPreview',
+          'aria-expanded': String(st.wtOpen),
+          'aria-controls': 'cdbWtLuaPreview',
+          onclick: () => { st.wtOpen = !st.wtOpen; render(); },
+        }, st.wtOpen ? 'Hide Script' : 'Show Script'),
+        el('button.cdb-btn.primary', {
+          type: 'button',
+          id: 'cdbBtnWtSave',
+          title: 'Save the wavetable script in Surge XT’s own wavetable folder',
+          disabled: st.wtBusy || st.planning,
+          onclick: () => surgeScript(wt.style, true),
+        }, 'Save for Surge XT')),
+      el('p.cdb-status' + (st.wtNoteKind ? '.' + st.wtNoteKind : '') + '.cdb-wt-note', { id: 'cdbWtNote', hidden: !st.wtNote }, st.wtNote),
+      el('pre.cdb-wt-lua', {
+        id: 'cdbWtLuaPreview',
+        tabindex: '0',
+        role: 'region',
+        'aria-label': 'Lua script, read only',
+        hidden: !st.wtOpen,
+      }, wt.lua));
   }
 
   /* the engine id of the selected track, or '' (an effect is only ever built on a track the user picked) */
@@ -330,6 +421,12 @@
       });
       document.body.appendChild(backdrop);
     }
+    /* the window is drawn anew each time: keep the keyboard on the same control and the page at the same place */
+    const at = document.activeElement;
+    if (at && at.id && backdrop.contains(at)) lastFocusId = at.id;
+    const keepFocus = !at || at === document.body || backdrop.contains(at);
+    const oldBody = backdrop.querySelector('.cdb-body');
+    const scrolled = oldBody ? oldBody.scrollTop : 0;
     backdrop.innerHTML = '';
 
     const plan = st.plan || buildFallbackPlan();
@@ -470,6 +567,7 @@
                 oninput: (e) => { m.name = e.target.value; },
               }))))),
 
+        plan.surge_wtscript ? surgeCard(plan.surge_wtscript) : null,
       ),
 
       /* Footer */
@@ -495,6 +593,9 @@
     );
 
     backdrop.appendChild(dialog);
+    dialog.querySelector('.cdb-body').scrollTop = scrolled;
+    const again = keepFocus && lastFocusId ? document.getElementById(lastFocusId) : null;
+    if (again && !again.disabled) again.focus({ preventScroll: true });
   }
 
   function open(opts) {
@@ -513,7 +614,9 @@
     }
     st.storeDeclined = false;
     st.builtResult = null;
+    st.wtOpen = false;
     st.open = true;
+    lastFocusId = '';
     prevFocus = document.activeElement;
     onKey = (e) => { if (e.key === 'Escape') close(); };
     document.addEventListener('keydown', onKey);

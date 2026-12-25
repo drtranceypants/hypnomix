@@ -275,6 +275,7 @@ UNDO_TRANSPARENT_TOOLS = frozenset({
     "session_save", "session_save_as", "session_save_template", "session_quick_snapshot", "session_snapshot",
     "session_export_mix", "stems_export", "track_bounce", "plugin_rescan", "plugin_blocklist",
     "midi_virtual_note", "midi_virtual_panic", "midi_map_learn_cancel", "remix_copy_track", "remix_layout_mode",
+    "custom_device_wtscript",
 })
 
 
@@ -1614,6 +1615,10 @@ def _tool(name, inp):
             elif act == "plugin_add_hypno_chain":
                 ask_needed = should_ask_daw_approval(f"studio_control:{act}")
                 undo_kind, undo_text, undo_flag = "none", "Adds plug-ins on tracks (not an engine undo step).", False
+            elif act == "custom_device_wtscript":
+                ask_needed = should_ask_daw_approval(f"studio_control:{act}")
+                undo_kind, undo_text, undo_flag = "none", ("Writes one new wavetable file into Surge XT's own folder, "
+                                                           "never over another file. Your song is not touched."), False
             else:
                 ask_needed = should_ask_daw_approval(f"studio_control:{act}")
                 undo_kind, undo_text, undo_flag = "none", "Updates Studio state; not an engine undo step.", False
@@ -2657,7 +2662,10 @@ def _daw_note():
             "build immediately with built-in tools. Once ready, call studio_control(action='custom_device_build', ...) "
             "(an effect needs params.track_id; an instrument always gets a new MIDI track). It answers built:true only "
             "when every device loaded and all 8 knobs are connected; otherwise ok:false with the reason, and nothing "
-            "was kept. Tell the user exactly that, never that it was built." + _automation_note())
+            "was kept. Tell the user exactly that, never that it was built. For a Surge XT wavetable, call "
+            "studio_control(action='custom_device_wtscript', params={prompt, name, style}); styles: "
+            "dubstep_growl, trance_supersaw, glassy_bell, reese_morph, acid_sync, analog_warm_pad, vocal_formant, "
+            "ambient_drone. It takes no Lua and picks the folder itself." + _automation_note())
 
 
 def _studio_guide_note():
