@@ -147,7 +147,7 @@ GENRE_PROFILES: dict[str, dict[str, Any]] = {
                 "bpm": 140,
                 "half_time": True,
                 "description": (
-                    "Lush spread 7th/9th pads, ValhallaSupermassive washout-to-hard-cut, "
+                    "Lush spread 7th/9th pads, vast ambient reverb washout-to-hard-cut, "
                     "110 Hz split mono sub + smooth Reese/wobble, 80% original stem preservation."
                 ),
                 "preserve_default": 0.80,

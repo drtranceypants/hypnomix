@@ -512,7 +512,7 @@
       { name: 'Logic 16E Swing', cat: 'Swing', type: 'Groove', sub: '16th · Deep', foss: true },
 
       /* Hip-Hop, Trap & Bass */
-      { name: 'J Dilla Unquantized', cat: 'Hip-Hop & Trap', type: 'Groove', sub: 'Drunk Pocket', foss: true },
+      { name: 'Neo-Soul Unquantized', cat: 'Hip-Hop & Trap', type: 'Groove', sub: 'Drunk Pocket', foss: true },
       { name: 'Boom-Bap Dusty 92', cat: 'Hip-Hop & Trap', type: 'Groove', sub: 'Late Snare · 58%', foss: true },
       { name: 'Trap Triplet Bounce', cat: 'Hip-Hop & Trap', type: 'Groove', sub: '16th / Triplet', foss: true },
       { name: 'Half-Time Drag', cat: 'Hip-Hop & Trap', type: 'Groove', sub: 'Heavy Backbeat', foss: true },

@@ -834,7 +834,7 @@
         { name: 'Triplet Shuffle', cat: 'Triplet', type: 'Groove', sub: '8th Triplet' },
         { name: 'Laid-Back Pocket', cat: 'Human', type: 'Groove', sub: 'Behind Beat' },
         { name: 'Pushing Drive', cat: 'Human', type: 'Groove', sub: 'Ahead of Beat' },
-        { name: 'Dilla Feel', cat: 'Human', type: 'Groove', sub: 'Unquantized Swing' },
+        { name: 'Neo-Soul Feel', cat: 'Human', type: 'Groove', sub: 'Unquantized Swing' },
       ],
       clips: [
         { name: 'Chorus Lift · 8 Bars', cat: 'Transitions', type: 'Audio Clip', sub: 'Audio · 8 bars' },

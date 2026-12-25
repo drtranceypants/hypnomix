@@ -79,7 +79,7 @@ REQUIRED_GROOVES = [
     "Triplet Shuffle",
     "Laid-Back Pocket",
     "Pushing Drive",
-    "Dilla Feel",
+    "Neo-Soul Feel",
 ]
 
 CATEGORIZED_FOLDERS = ["afx", "inst", "drums", "sounds", "grooves", "clips", "samples"]
