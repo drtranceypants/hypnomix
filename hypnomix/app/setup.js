@@ -467,18 +467,43 @@ function connect() {
     <button class="act" data-su="test" ${busy || !(cur && cur.available) ? 'disabled' : ''}>${busy ? 'Saving…' : 'Save and use this CLI'}</button>${msgHtml()}
     <p class="small">All HypnoMix safety gates stay active: read-only checks run automatically, and any mutating change still waits for your click.</p>`;
   }
-  // desktop
+  return desktop();
+}
+// ---- "Connect my agent": the exact text for each AI program, and where it goes. Nothing is written into that program's settings here.
+let agents = null, agPick = 'claude', agSaid = '', agTest = null;      // agents: null while it loads, [] when this app has none
+function connectAgent() {
+  if (agents === null) { agents = []; _get('/api/setup/agent').then(r => { agents = _arr(_obj(r).programs).filter(p => p && p.id && p.text); if (agents.length && document.getElementById('su')) draw(); }, () => { agents = null; }); }
+  const p = _arr(agents).find(x => x.id === agPick) || _arr(agents)[0];
+  if (!p) return '';
+  const box = (text, i) => `<pre tabindex="0" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0">${_esc(text)}</pre><p><button type="button" data-su="agcopy${i}">Copy</button></p>`;
+  return `<h3 style="margin:18px 0 4px;font-size:1.1rem">Connect my agent</h3>
+  <p class="small">This gives your AI program your taste, your songs and the scan reports. It can suggest notes; they wait for your OK in Memory &amp; Tastes. It can't change a song this way.</p>
+  <div class="pills" role="group" aria-label="Your AI program">${agents.map(x => `<button type="button" data-agent="${_esc(x.id)}" class="${x.id === p.id ? 'sel' : ''}" aria-pressed="${x.id === p.id}">${_esc(x.name)}</button>`).join('')}</div>
+  <p style="margin-top:10px">${_esc(p.where)}</p>${box(p.text, 1)}
+  ${p.also ? `<p class="small">${_esc(p.also)}</p>` : ''}${p.more ? box(p.more, 2) : ''}
+  <button type="button" data-su="agtest" ${busy ? 'disabled' : ''}>${agTest === 'run' ? 'Testing…' : 'Test'}</button> <span class="small">Starts HypnoMix's side once and asks it for your taste.</span>
+  <div role="status">${agSaid ? `<p class="small">${_esc(agSaid)}</p>` : ''}${agTest && agTest !== 'run' ? `<div class="msg ${agTest.ok ? 'ok' : 'bad'}">${agTest.ok ? `It works: ${Number(agTest.tools) || 0} tools. Your agent gets this:<pre style="white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0">${_esc(String(agTest.text || '').replace(/^<file-data>\n|\n<\/file-data>$/g, ''))}</pre>` : 'The test did not work: ' + _esc(agTest.error || 'no answer') + '.'}</div>` : ''}</div>`;
+}
+async function copyText(text) {
+  try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; } } catch (_) { /* blocked: the old way */ }
+  const t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;opacity:0';
+  (document.getElementById('su') || document.body).appendChild(t); t.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch (_) { /* said below */ }
+  t.remove(); return ok;
+}
+function desktop() {
   const c = _obj(cliDone || U.cli), win = U.platform === 'windows';
   const folder = c.agent_dir;
   return `<h2>Let a desktop AI app drive HypnoMix</h2><p class="sub">Recommended to start ($20 / month): <b>Claude Code (Opus 5.5)</b> or <b>Google Antigravity (Neon 4)</b>. Codex, Cursor and other agents that read AGENTS.md work too.</p>
   <ol><li>Choose a desktop agent (both start at $20 / month): <b>Claude Code (Opus 5.5)</b> via ${ext('https://claude.com/download', 'claude.com/download')} / ${ext('https://claude.com/product/claude-code', 'claude.com/product/claude-code')}, or <b>Google Antigravity (Neon 4)</b> via ${ext('https://antigravity.google', 'antigravity.google')}.</li>
   <li>Click the button below: it makes a <code>hypnomix</code> command that runs this app's own copy, and an <b>AI agent</b> folder with the instructions (<code>CLAUDE.md</code> and <code>AGENTS.md</code>) the agent reads.</li></ol>
-  <button class="act" data-su="cli" ${busy ? 'disabled' : ''}>${c.agent_ready ? 'Make them again' : 'Make the command and folder'}</button>
-  ${c.agent_ready ? `<div class="msg ok">Ready. Command: <code>${_esc(c.command || c.shim)}</code><br>Folder: <code>${_esc(folder)}</code></div>
-  ${!c.on_path && !win ? `<p class="small">So that <code>hypnomix</code> works in Terminal, run this once, then open a new Terminal window:</p><pre>echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc</pre>` : ''}
+  <button class="act" data-su="cli" ${busy ? 'disabled' : ''}>${c.command && c.agent_ready ? 'Make them again' : 'Make the command and folder'}</button>
+  ${c.agent_ready ? `<div class="msg ok">${c.command ? `Ready. Command: <code>${_esc(c.command)}</code>` : 'The folder is ready. The command is made when you click the button.'}<br>Folder: <code>${_esc(folder)}</code></div>
+  ${c.command && !c.on_path && !win ? `<p class="small">So that <code>hypnomix</code> works in Terminal, run this once, then open a new Terminal window:</p><pre>echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc</pre>` : ''}
   <b>Then</b><ol><li><b>Claude Code (Opus 5.5)</b>: open the <b>Code</b> tab in the Claude desktop app (or run <code>cd "${_esc(folder)}" && claude</code>), choose the folder above, and say: <i>"Read CLAUDE.md, run hypnomix doctor, then scan my song: (drag the .als file in)"</i>.</li>
   <li><b>Google Antigravity (Neon 4)</b>: open the folder above as your workspace and say: <i>"Read AGENTS.md, run hypnomix doctor, then scan my song"</i>.</li>
   <li><b>Other agents (Codex, Cursor, etc.)</b>: open that folder in it; it reads <code>AGENTS.md</code>.</li></ol>` : ''}${msgHtml()}
+  ${connectAgent()}
   ${c.agent_ready && _arr(c.skills).length ? `<p class="small">Claude Code finds the HypnoMix skills in the folder on its own (${_arr(c.skills).map(x => _esc(x)).join(', ')}): for a new song, ask for a <b>first pass</b>.</p>` : ''}
   <p class="small">The app stays useful alongside: review findings with the A/B players while the agent works. The optional extras (reference matching, your own plug-ins, stem separation) are on the <b>Extras</b> step.</p>`;
 }
@@ -697,7 +722,7 @@ document.addEventListener('click', async e => {
   if (e.target === suEl) {
     return (U && U.done) ? close() : finish('skip');
   }
-  const t = e.target && e.target.closest ? e.target.closest('[data-su],[data-engine],[data-mode],[data-prov],[data-loc],[data-clipick],[data-extra],[data-daw],[data-teach]') : null; if (!t || !t.closest('#su')) return;
+  const t = e.target && e.target.closest ? e.target.closest('[data-su],[data-engine],[data-mode],[data-prov],[data-loc],[data-clipick],[data-extra],[data-daw],[data-teach],[data-agent]') : null; if (!t || !t.closest('#su')) return;
   keep();
   if (t.dataset.engine) {                       // the one place anything is fetched or removed: a click on its button; the request carries nothing
     if (t.disabled) return;
@@ -730,7 +755,19 @@ document.addEventListener('click', async e => {
   }
   if (t.dataset.loc) { loc = t.dataset.loc; model = ''; msg = null; tested = ''; return draw(); }
   if (t.dataset.clipick) { cliPick = t.dataset.clipick; msg = null; tested = ''; return draw(); }
+  if (t.dataset.agent) { agPick = t.dataset.agent; agSaid = ''; agTest = null; return draw(); }
   const a = t.dataset.su;
+  if (a === 'agcopy1' || a === 'agcopy2') {
+    const p = _arr(agents).find(x => x.id === agPick) || _obj(_arr(agents)[0]);
+    agSaid = await copyText(String((a === 'agcopy1' ? p.text : p.more) || '')) ? 'Copied.' : 'Could not copy. Select the text and copy it.';
+    return draw();
+  }
+  if (a === 'agtest') {
+    if (busy) return;
+    busy = true; agTest = 'run'; agSaid = ''; draw();
+    try { agTest = _obj(await _post('/api/setup/agent/test', {})); } catch (err) { agTest = { ok: false, error: (err && err.message) || String(err) }; }
+    busy = false; return draw();
+  }
   if (a === 'next') { step = nextStep(step); msg = null; return draw(); }
   if (a === 'back') { step = prevStep(step); msg = null; return draw(); }
   if (busy && (a === 'test' || a === 'cli' || a === 'reaper' || a === 'live')) return;    // the first click is still working
