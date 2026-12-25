@@ -264,7 +264,7 @@ class TestDawRemixModeBackend(unittest.TestCase):
             self.assertLessEqual(prof["estimated_bpm"], 185.0)
             self.assertIn("summary", prof)
 
-            # Fast live-performance build with keep_structure Play-Along + Reference Track
+            # Fast live-performance build with keep_structure Play-Along + Reference Track (explicitly replacing drums/bass so pockets cut)
             fast_remix = DR.build_remix({
                 "genre": "sample_flip",
                 "substyle": "psych_breakbeat",
@@ -272,6 +272,7 @@ class TestDawRemixModeBackend(unittest.TestCase):
                 "bpm": 106,
                 "bars": 16,
                 "structure_mode": "keep_structure",
+                "instrument_actions": {"drums": "replace", "bass": "replace"},
                 "reference_track_path": str(ref_wav),
                 "sections": [
                     {"name": "Verse", "role": "verse", "start_bar": 1, "end_bar": 4, "bars": 4, "energy": 0.65},

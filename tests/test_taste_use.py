@@ -23,7 +23,9 @@ class TestRemixStart(Home):
         return json.dumps(DR.build_remix(dict(BODY)))
 
     def today(self):
-        return json.dumps(DR._build_remix_plan(dict(BODY)))
+        with mock.patch.object(TM, "events_path", return_value=self.home / "_missing_events"), \
+                mock.patch.object(TM, "state_path", return_value=self.home / "_missing_state"):
+            return json.dumps(DR.build_remix(dict(BODY)))
 
     def test_with_the_switch_off_a_lesson_waits_and_the_plan_is_byte_for_byte_todays(self):
         TM.set_setting("auto", False)

@@ -72,7 +72,7 @@ class TestRecord(Home):
     def test_switches_that_cannot_be_read_are_all_off(self):
         TM.set_setting("cloud", False)
         TM.state_path().write_text("{cut", encoding="utf-8")
-        self.assertEqual(TM.settings(), {"remember": False, "cloud": False, "auto": False})
+        self.assertEqual(TM.settings(), {"remember": False, "cloud": False, "auto": False, "guide": False})
         with self.assertRaises(ValueError):
             TM.set_setting("cloud", "yes")
 

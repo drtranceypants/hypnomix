@@ -38,6 +38,11 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 - **Voice Convert (early feature):** your performance in another voice, on your own computer, with a free voice engine you install yourself.
 - **Share & Mobile Collab:** bandmates on your Wi-Fi scan a code and hear the song in their phone's browser, mute parts to practise, and leave notes, while HypnoDAW is open. Recording on the phone needs a Remote Bandmates link, through a collab site you have a host key for.
 - **Next-step suggestions:** the Assistant offers up to three things worth doing now, read from your song.
+- **Human-first starting taste & guided first sessions:** every new remix starts by keeping all of your song's own parts and
+  structure, adding light layers that follow your players' timing at or up to 3 dB under your parts (clear of the voice), with
+  no separated stems in the audio and few effects — while bold choices stay one click away. On your first three sessions of each
+  kind, the Assistant and Remix Mode ask one short question at a time with clickable options, then taper off. Switch any default
+  or guidance off under **Memory & Tastes**.
 - **Taste Memory:** rate a remix, undo a change or say "less bass". Said twice, it becomes a lesson, and the next remix or
   timing fix starts there. The app says so, and one click undoes it.
 - **Connect my agent:** Setup shows the exact line for Claude Code, Codex, Gemini CLI, Antigravity and Cursor, so your AI
