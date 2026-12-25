@@ -2768,6 +2768,13 @@ def make_handler(port):
                             return self.send(404, {"error": "that preview is gone: press Play again"})
                         return self.send(200, pv.read_bytes(), "audio/wav")
                     return self.send(*_v170_route("GET", u.path, dict(q) if isinstance(q, dict) else {}))
+                if u.path.startswith("/api/daw/slice-sampler/"):   # Slice-to-HypnoSampler preview audio & modes (page token)
+                    if not AC.is_authorized(self.headers, TOKEN):
+                        return self.send(403, {"error": "open the app's own page to do this"})
+                    from hypnomix.app import daw_slice_sampler as DSS
+                    r = DSS.handle_get(u.path, q)
+                    if r:
+                        return self.send(*r)
                 if u.path == "/api/daw/fx-chains":          # the FX chain / plug-in preset library (always the page's token)
                     if not AC.is_authorized(self.headers, TOKEN):
                         return self.send(403, {"error": "open the app's own page to do this"})
@@ -3338,6 +3345,11 @@ def make_handler(port):
                 r = _v170_route("POST", u.path, body)        # Tune & Align, Chord Track (token checked above)
                 if r:
                     return self.send(*r)
+                if u.path.startswith("/api/daw/slice-sampler/"):   # Slice-to-HypnoSampler preview/adjust/build (token checked above)
+                    from hypnomix.app import daw_slice_sampler as DSS
+                    r = DSS.handle_post(u.path, body)
+                    if r:
+                        return self.send(*r)
                 if u.path == "/api/daw/fx-chains" or u.path.startswith("/api/daw/fx-chains/"):   # FX chain library (token checked above)
                     from hypnomix.app import daw_chains as FXC
                     r = FXC.handle("POST", u.path, body)

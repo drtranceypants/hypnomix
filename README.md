@@ -41,8 +41,9 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
   reasoning summaries stream live across every view with plain-English tool rows, rich cards (choices, A/B, fix lists,
   background jobs, files, and slices), push-to-talk voice input (`⌥⇧V` / `Alt+Shift+V`) with hands-free A/B commands,
   drag-and-drop audio files and folders with local loudness/key analysis (copied into `assistant/attachments/`, originals
-  untouched), message queuing with **Send now**, `/` commands, 3–5 selection-aware suggestion chips per view, and a
-  floating or edge-snapping chat window (left, right, bottom, or floating—by drag, menu, or keyboard).
+  untouched), message queuing with **Send now**, `/` commands, 3–5 selection-aware suggestion chips per view (including
+  **Make a sampler instrument from slices** for clips or whole tracks, up to 64 HypnoSampler zones with slice auditioning
+  before build), and a floating or edge-snapping chat window (left, right, bottom, or floating—by drag, menu, or keyboard).
 - **Human-first starting taste & guided first sessions:** every new remix starts by keeping all of your song's own parts and
   structure, adding light layers that follow your players' timing at or up to 3 dB under your parts (clear of the voice), with
   no separated stems in the audio and few effects — while bold choices stay one click away. On your first three sessions of each

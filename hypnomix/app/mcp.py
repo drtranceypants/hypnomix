@@ -10,7 +10,8 @@ online, and nothing here writes a set, a project or a sound. Setup, "Connect my 
   memory_forget    take one entry out, by its id
   guide_next       the one taste question that fits this session right now, or none
   guide_answer     pass on the person's answer (or "decide" / "stop"); kept with mark agent
-  dubstep_styles   the ten built-in dubstep styles (HypnoBass and built-in drums; bass only first, full drop opt-in)
+  dubstep_styles     the ten built-in dubstep styles (HypnoBass and built-in drums; bass only first, full drop opt-in)
+  slice_sampler_plan inspect slicing modes or preview a human-first slice plan for HypnoSampler (read only)
   doctor, list_songs, scan_report    what is installed, the scanned songs, what a scan found (read only)
 
 Protocol: the Model Context Protocol, https://modelcontextprotocol.io/specification, versions 2026-07-28 (every request
@@ -88,6 +89,13 @@ TOOLS = [
            "style": _s("Optional style key to inspect with a sample rhythmic automation curve", maxLength=80),
            "bpm": dict(type="integer", minimum=60, maximum=220, description="Tempo in BPM for the rhythmic curve (default 140)"),
            "bars": dict(type="integer", minimum=4, maximum=64, description="Length in bars for the rhythmic curve (default 8)")}),
+    _tool("slice_sampler_plan", "Slice-to-HypnoSampler plan", "List slicing modes (transients, notes, beats) and human-first "
+          "rules for turning a clip or track into a HypnoSampler instrument (up to 64 zones), or preview cut points for an audio "
+          "file without modifying any session or writing any files.",
+          {"path": _s("Optional path to an audio file to inspect for slice points", maxLength=1000),
+           "mode": _s("Slicing mode", enum=["auto", "transients", "notes", "beats"]),
+           "bpm": dict(type="integer", minimum=40, maximum=240, description="Song tempo in BPM (default 120)"),
+           "max_slices": dict(type="integer", minimum=2, maximum=64, description="Maximum slice count (2 to 64, default 16)")}),
     _tool("doctor", "Check the installation", "What is installed and what is missing. Changes nothing."),
     _tool("list_songs", "Scanned songs", "The songs HypnoMix has scanned, newest first, with their folders."),
     _tool("scan_report", "What a scan found", "The findings of one scan, a page at a time.",
@@ -192,6 +200,16 @@ def _run(name, a):
                 return json.dumps(payload, ensure_ascii=False), False
             cat = (a.get("category") or "").strip() or None
             return json.dumps(DSS.dubstep_style_catalog(category=cat), ensure_ascii=False), False
+        if name == "slice_sampler_plan":
+            from hypnomix.app import daw_slice_sampler as SL
+            plan = SL.describe_slice_sampler_plan(
+                path=(a.get("path") or "").strip() or None,
+                mode=(a.get("mode") or "auto").strip() or "auto",
+                bpm=float(a.get("bpm", 120)),
+                max_slices=int(a.get("max_slices", 16)),
+                allow_separated_stems=False,
+            )
+            return CH.data(CH.scrub(json.dumps(plan, ensure_ascii=False))), False
         if name == "doctor":
             from hypnomix import install as I
             return CH.engine_text("\n".join(f"{m} {what}: {d}" for m, what, d in I.doctor_rows())), False
