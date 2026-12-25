@@ -4059,7 +4059,7 @@
       ],
       "macos_arm64": true,
       "homepage": "https://www.neuralampmodeler.com/",
-      "about": "An open-source neural amp, pedal and outboard tone modeler that loads community guitar, bass and preamp captures with built-in IR cabinet loading.",
+      "about": "Plays neural-network captures (.nam files) of guitar and bass amps, pedals and preamps, with a noise gate, tone knobs and a slot for a cabinet file (IR). It comes without captures: you load your own or the ones other people share.",
       "source": {
         "type": "github",
         "repo": "sdatkinson/NeuralAmpModelerPlugin",
@@ -4067,7 +4067,7 @@
       },
       "method": "pkg",
       "size": "11 MB",
-      "note": "Comes as a disk image containing the macOS installer package; Apple's Installer may ask for your password.",
+      "note": "A disk image with an installer that the maker has not signed, so macOS refuses it at first: approve it once in System Settings, Privacy and Security. It installs for all users, so Apple's Installer asks for your password.",
       "category": "effect",
       "tags": [
         "amp",
@@ -4083,9 +4083,7 @@
         "REAPER",
         "HypnoMix Studio"
       ],
-      "plugin_type": "Distortion & Saturation",
-      "rating": 4.8,
-      "popularity": 92
+      "plugin_type": "Distortion & Saturation"
     },
     {
       "id": "openhorn",
@@ -4101,7 +4099,7 @@
       ],
       "macos_arm64": true,
       "homepage": "https://github.com/gazillion101/openhorn",
-      "about": "A physical-modelling wind instrument synthesizer (saxophones and expressive breath/lip control) playable from wind controllers or standard keyboards.",
+      "about": "Wind instruments calculated from their air column, without samples: saxophones, clarinet, flutes, recorders, brass and a first try at bowed strings. Made for a MIDI wind controller; a keyboard works too.",
       "source": {
         "type": "github",
         "repo": "gazillion101/openhorn",
@@ -4109,7 +4107,7 @@
       },
       "method": "bundles",
       "size": "7 MB",
-      "note": "Apple Silicon (arm64) macOS plug-in bundle zip.",
+      "note": "For Macs with Apple silicon only. The maker calls it a research preview, not a finished product.",
       "category": "synth",
       "tags": [
         "synth",
@@ -4138,7 +4136,7 @@
       ],
       "macos_arm64": true,
       "homepage": "https://krateaudio.com/",
-      "about": "An evolving dark-ambient drone synthesizer with a partial cloud, noise organism, resonant feedback loops and twelve high-level concept macros.",
+      "about": "A synth for slow, dark, evolving drones: clouds of overtones, sub tones and a cavernous reverb, steered by twelve macro knobs, with 42 factory presets.",
       "source": {
         "type": "url",
         "url": "https://github.com/rolandzwaga/krate-audio/releases/download/vorago/v1.1.4/Vorago-1.1.4-macOS.pkg",
@@ -4147,7 +4145,7 @@
       },
       "method": "pkg",
       "size": "8 MB",
-      "note": "Installs for all users in the Mac's main Library, so Apple's Installer asks for your password. Pinned to version 1.1.4 with SHA-256 verification.",
+      "note": "The maker has not signed the installer, so macOS refuses it at first: approve it once in System Settings, Privacy and Security. It installs for all users, so Apple's Installer asks for your password. This entry is pinned to version 1.1.4 and checked against its fingerprint; it does not move to a newer release by itself.",
       "category": "synth",
       "tags": [
         "synth",
