@@ -78,8 +78,77 @@ def _writer(a, p):
     return out
 
 
-def write(a, p, pts, bpb, what):
-    """The tempo points into the engine or a new snapshot; 0 when written."""
+def write_tempo_and_meters_file(p, pts, meters):
+    """Write both `<Tempos>` and `<Meters>` into a HypnoMix Studio (7.0+) session snapshot (supports meter changes and x/8)."""
+    import xml.etree.ElementTree as ET
+    from hypnomix.project import ardour as AR
+    root = p.native
+    if AR.session_version(root) < 7000:
+        raise ValueError("this session was saved by an older HypnoMix Studio (before 7.0): open and save it in HypnoMix Studio first")
+    tm = root.find("TempoMap")
+    if tm is None:
+        raise ValueError("the session has no tempo map")
+    mt = tm.find("MusicTimes")
+    if mt is not None and len(mt):
+        raise ValueError("the session has BBT markers: write its tempo map by hand")
+    scps = int(AR.num(tm.get("superclocks-per-second"), 282240000)) or 282240000
+    tempos = tm.find("Tempos")
+    if tempos is None:
+        tempos = ET.SubElement(tm, "Tempos")
+    for old in list(tempos):
+        tempos.remove(old)
+    meters_list = list(meters) if meters else [dict(beat=0.0, bar=1, num=4, den=4)]
+    at = AA.seconds(pts, [x["beat"] for x in pts])
+
+    def bbt_at(q):
+        cur = meters_list[0]
+        for m in meters_list:
+            if m["beat"] <= q + 1e-6:
+                cur = m
+            else:
+                break
+        qpb = cur["num"] * 4.0 / cur["den"]
+        dq = max(0.0, q - cur["beat"])
+        bars_add = int(math.floor(dq / qpb + 1e-6))
+        rem_q = dq - bars_add * qpb
+        beat_in_bar = int(round(rem_q * cur["den"] / 4.0)) + 1
+        return f"{cur['bar'] + bars_add}|{beat_in_bar}|0"
+
+    for i, (x, sec) in enumerate(zip(pts, at)):
+        ramp = i + 1 < len(pts) and abs(x["bpm_end"] - x["bpm"]) > 1e-6
+        omega = 0.0
+        if ramp:
+            q = pts[i + 1]["beat"] - x["beat"]
+            s0, s1 = scps * 60.0 / x["bpm"], scps * 60.0 / x["bpm_end"]
+            omega = (1.0 / s1 - 1.0 / s0) / q if q > 0 else 0.0
+        q_whole = int(math.floor(x["beat"] + 1e-6))
+        q_ticks = int(round((x["beat"] - q_whole) * AA.TICKS))
+        ET.SubElement(tempos, "Tempo", {
+            "npm": f"{x['bpm']:.12g}", "enpm": f"{(x['bpm_end'] if ramp else x['bpm']):.12g}", "note-type": "4",
+            "type": "Ramped" if ramp else "Constant", "locked-to-meter": "0", "continuing": "0", "active": "1",
+            "sclock": str(int(round(sec * scps))), "quarters": f"{q_whole}:{q_ticks}", "bbt": bbt_at(x["beat"]),
+            "omega": repr(omega) if ramp else "0"})
+
+    ms_el = tm.find("Meters")
+    if ms_el is None:
+        ms_el = ET.SubElement(tm, "Meters")
+    for old in list(ms_el):
+        ms_el.remove(old)
+    m_secs = AA.seconds(pts, [m["beat"] for m in meters_list])
+    for m, sec in zip(meters_list, m_secs):
+        q_whole = int(math.floor(m["beat"] + 1e-6))
+        q_ticks = int(round((m["beat"] - q_whole) * AA.TICKS))
+        ET.SubElement(ms_el, "Meter", {
+            "note-value": str(int(m["den"])), "divisions-per-bar": str(int(m["num"])),
+            "sclock": str(int(round(sec * scps))), "quarters": f"{q_whole}:{q_ticks}",
+            "bbt": f"{int(m['bar'])}|1|0"})
+    p.tempo = pts[0]["bpm"]
+    p.tempo_changes = len(pts)
+    return len(pts)
+
+
+def write(a, p, pts, bpb, what, meters=None):
+    """The tempo points (and optional meter changes) into the engine or a new snapshot; 0 when written."""
     where = _writer(a, p)
     if where is None:
         print("\nnothing written: add --engine (the open session) or --apply \"NEW.ardour\".")
@@ -95,6 +164,7 @@ def write(a, p, pts, bpb, what):
     if fol:
         print(f"  note: {len(fol)} audio region(s) follow the tempo and stretch with the new map (heard at once; undo "
               f"puts them back exactly); {len(fixed)} keep their time")
+    has_meters = bool(meters and (len(meters) > 1 or (meters[0]["num"], meters[0]["den"]) != (bpb, 4)))
     if where == "engine":
         from hypnomix.project import ardour_groups as AG
         try:
@@ -103,6 +173,9 @@ def write(a, p, pts, bpb, what):
                 sys.exit(f"the engine at {eng.url} does not answer, or has no tempo map tools (an older HypnoMix "
                          f"engine); {AG.WHERE_URL}")
             AG.require_open(eng, p.path)
+            if has_meters and eng.has("tempo_set_meter"):
+                for m in meters:
+                    eng.call("tempo_set_meter", {"bar": int(m["bar"]), "divisions_per_bar": int(m["num"]), "note_value": int(m["den"])})
             r = AA.write_tempo_engine(eng, pts, bpb) or {}
             back = eng.call("tempo_get_map", {})
         except (AG.EngineError, ValueError) as e:
@@ -117,7 +190,10 @@ def write(a, p, pts, bpb, what):
         return 0
     from hypnomix.project import ardour_edit as AE
     try:
-        AA.write_tempo_file(p, pts, bpb)
+        if has_meters:
+            write_tempo_and_meters_file(p, pts, meters)
+        else:
+            AA.write_tempo_file(p, pts, bpb)
     except ValueError as e:
         sys.exit(f"nothing written: {e}")
     AE.save(p, where)
@@ -131,7 +207,8 @@ def write(a, p, pts, bpb, what):
             print(f"  {e}")
         return 1
     print(f"wrote {where}: {what}, {len(pts)} tempo point(s), "
-          f"{sum(1 for x in pts if abs(x['bpm_end'] - x['bpm']) > 1e-6)} ramp(s); structure check OK")
+          f"{sum(1 for x in pts if abs(x['bpm_end'] - x['bpm']) > 1e-6)} ramp(s)"
+          + (f", {len(meters)} meter(s)" if has_meters else "") + "; structure check OK")
     return 0
 
 
@@ -141,8 +218,11 @@ def follow(a, p, t, clip, m):
     if a.conform and a.follow:
         sys.exit("choose one of --conform and --follow")
     if a.conform:
+        if t is None or clip is None:
+            sys.exit("--conform on a HypnoMix Studio session needs --track NAME")
         return conform(a, p, t, clip, m)
-    if not a.follow:
+    want_write = bool(a.follow or a.apply or getattr(a, "engine", None) is not None)
+    if not want_write:
         print("\nnothing written. Add --follow with --engine or --apply NEW.ardour (see -h).")
         return 0
     if m["snapped"] < 0.5 and not a.anyway:
@@ -150,9 +230,60 @@ def follow(a, p, t, clip, m):
                  "--downbeat, or add --anyway if the click check really sounds right.")
     if p.tempo_changes > 1 and not a.replace_tempo:
         sys.exit("the session already has a tempo map with changes: add --replace-tempo to replace it")
-    if (clip.warp or {}).get("follow"):
+    if clip is not None and (clip.warp or {}).get("follow"):
         sys.exit(f"{t.name!r}: the take follows the tempo, so a map made from it would move it as it is written. Switch "
                  "Follow tempo off for it first (the clip detail in HypnoMix Studio, or the Assistant)")
+    res_map = m.get("map")
+    real_bars = [b for b in (res_map.get("bars") or []) if b.get("kind") == "bar"] if res_map else []
+    offset_s = (float(clip.start) - float(clip.take.offset)) if (clip is not None and clip.take is not None) else 0.0
+    if res_map and real_bars and res_map.get("steady") and len(res_map.get("meters") or []) <= 1:
+        bpm0 = round(float(res_map["bpm"]), 2)
+        num0, den0 = int(real_bars[0]["num"]), int(real_bars[0]["den"])
+        pts = [dict(beat=0, bpm=bpm0, bpm_end=bpm0)]
+        meters = [dict(beat=0.0, bar=1, num=num0, den=den0)]
+        who = t.name if t is not None else Path(p.path).stem
+        print(f"\nfollow: fixed grid — one tempo {bpm0:.2f} BPM ({num0}/{den0}); audio stays exactly as played")
+        return write(a, p, pts, num0, f"a steady tempo map ({bpm0:.2f} BPM) for {who}", meters=meters)
+
+    # Rich bar-by-bar map with meter changes when available
+    if res_map and len(real_bars) >= 2 and (len(res_map.get("meters") or []) > 1 or real_bars[0]["den"] != 4 or clip is None):
+        in_bars = [b for b in real_bars if clip is None or (clip.start - 0.02 <= b["start"] + offset_s <= clip.end + 0.02)]
+        if len(in_bars) >= 2:
+            num0, den0 = int(in_bars[0]["num"]), int(in_bars[0]["den"])
+            q_bar0 = num0 * 4.0 / den0
+            lead = float(in_bars[0]["start"] + offset_s)
+            bpm0 = float(np.clip(in_bars[0]["bpm"], 20.0, 400.0))
+            K = 0
+            if lead > 0.02:
+                K = max(1, int(round(lead / (q_bar0 * 60.0 / bpm0))))
+                while K > 1 and K * q_bar0 * 60.0 / lead > 400.0:
+                    K -= 1
+                bpm0 = K * q_bar0 * 60.0 / lead
+                while bpm0 < 20.0:
+                    K += 1
+                    bpm0 = K * q_bar0 * 60.0 / lead
+            q_cur = K * q_bar0
+            bar_cur = K + 1
+            pts = [dict(beat=0.0, bpm=round(bpm0, 4), bpm_end=round(bpm0, 4))] if K else []
+            meters = [dict(beat=0.0, bar=1, num=num0, den=den0)]
+            prev_m = (num0, den0)
+            for b in in_bars:
+                num, den = int(b["num"]), int(b["den"])
+                qb = num * 4.0 / den
+                dur_b = max(0.08, float(b["end"]) - float(b["start"]))
+                v = float(np.clip(qb * 60.0 / dur_b, 20.0, 400.0))
+                if (num, den) != prev_m:
+                    meters.append(dict(beat=round(q_cur, 4), bar=bar_cur, num=num, den=den))
+                    prev_m = (num, den)
+                if not pts or abs(pts[-1]["bpm"] - v) > 1e-4:
+                    pts.append(dict(beat=round(q_cur, 4), bpm=round(v, 4), bpm_end=round(v, 4)))
+                q_cur += qb
+                bar_cur += 1
+            who = t.name if t is not None else Path(p.path).stem
+            print(f"\nfollow: {len(in_bars)} bars ({len(pts)} tempo point(s), {len(meters)} meter(s)), "
+                  f"{K} bar(s) of lead-in; audio stays exactly as played")
+            return write(a, p, pts, num0, f"a tempo map that follows {who}", meters=meters)
+
     bpb = a.bpb
     beats = np.asarray(m["beats"], dtype=float)
     T = clip.start + (beats - clip.take.offset)                       # where each beat plays in the session
@@ -161,7 +292,7 @@ def follow(a, p, t, clip, m):
         sys.exit("fewer than one full bar of the take lies inside the region")
     d, e = inside[0], inside[-1]
     nbars = (e - d) // bpb
-    step = bpb if a.per == "bar" else 1
+    step = bpb if a.per != "beat" else 1
     idx = list(range(d, e + 1, step))
     tempos = [step * 60.0 / (T[j] - T[i]) for i, j in zip(idx[:-1], idx[1:])]
     if not all(20 <= v <= 400 for v in tempos):

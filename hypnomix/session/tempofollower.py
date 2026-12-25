@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-time / frame-by-frame onset-based Tempo Follower (Ableton Tempo Follower / BeatSeeker style).
+"""Real-time / frame-by-frame onset-based Tempo Follower.
 
   hypnomix tempofollower IN.wav [--min-bpm 60] [--max-bpm 180] [--smooth 0.35] [--json] [--out MAP.json]
 
@@ -313,7 +313,7 @@ def follow_file(
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="hypnomix tempofollower",
-        description="Real-time / frame-by-frame onset-based Tempo Follower (Ableton Tempo Follower / BeatSeeker style).",
+        description="Real-time / frame-by-frame onset-based Tempo Follower.",
     )
     ap.add_argument("audio", help="Input audio file (WAV/FLAC/AIFF)")
     ap.add_argument("--min-bpm", type=float, default=60.0, help="Minimum BPM (default: 60)")

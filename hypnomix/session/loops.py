@@ -91,11 +91,14 @@ def candidates(m, mono, sr, sizes, top):
         return [], lines
     lab = grooves(P)
     loud = level > (np.median(level) - 18)
+    free = [(float(f["start"]), float(f["end"])) for f in (m.get("map") or {}).get("free") or []]
     out = []
     for L in sizes:
         for i in range(0, n - L + 1):
             if not loud[i:i + L].all():
                 continue
+            if free and any(lines[i] < z - 0.1 and lines[i + L] > a + 0.1 for a, z in free):
+                continue                      # never offer a loop that crosses a free-time passage or silence
             k0 = m["down"] + i * bpb
             if m["on_hit"][k0: k0 + L * bpb].mean() < 0.6 or not m["on_hit"][k0]:
                 continue                      # beats that were filled in, not played: no evidence this is a loop
