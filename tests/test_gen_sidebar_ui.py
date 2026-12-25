@@ -1180,7 +1180,7 @@ async function runScenario() {
         self.assertEqual(res["defaultDeliveryMode"], "vst_stems")
         self.assertEqual([b["mode"] for b in res["deliveryBtns"]], ["vst_stems", "blended_stems", "local_ai_audio", "live_midi", "transform_existing_fx"])
         self.assertIn("Pro VST3 Stems", res["deliveryBtns"][0]["text"])
-        self.assertIn("Vital", res["hintText"])
+        self.assertIn("synth plug-in you have installed", res["hintText"])
 
         # Sub-bar harmonic fields forwarded from blueprint into /api/daw/remix/build
         bb = res["buildBody"]

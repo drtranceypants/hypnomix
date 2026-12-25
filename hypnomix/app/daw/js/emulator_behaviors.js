@@ -1883,7 +1883,7 @@
         return 'logic:toggle-piano-roll';
       }
       if (low === 'o') {
-        openBrowserTab(/loop|sample|audio/i, 'Apple Loops / Browser');
+        openBrowserTab(/loop|sample|audio/i, 'Loop Browser');
         return 'logic:toggle-loops';
       }
       if (low === 'f') {
@@ -2088,7 +2088,7 @@
         return 'gb:toggle-library';
       }
       if (low === 'o') {
-        openBrowserTab(/loop|sample|audio/i, 'Apple Loops');
+        openBrowserTab(/loop|sample|audio/i, 'Loop Browser');
         return 'gb:toggle-loops';
       }
       if (low === 'f') {
@@ -3075,7 +3075,7 @@
       { group: 'Transport', label: 'Record / Cycle / Metronome / Count-In', keys: 'R / C / K / ⇧K' },
       { group: 'Transport', label: 'Return to Bar 1 / Rewind / Forward', keys: '↩ / , / .' },
       { group: 'Views', label: 'Library / Smart Controls / Editors / Piano Roll', keys: 'Y / B / E / P' },
-      { group: 'Views', label: 'Apple Loops / Media Browser / Quick Help', keys: 'O / F / I' },
+      { group: 'Views', label: 'Loop Browser / Media Browser / Quick Help', keys: 'O / F / I' },
       { group: 'Automation', label: 'Toggle Automation', keys: 'A' },
       { group: 'Editing', label: 'Split / Repeat / Join / Loop Region', keys: '⌘T / ⌘R / ⌘J / L' },
       { group: 'Editing', label: 'Mute Region / Cycle by Selection / Musical Typing', keys: '⌃M / ⌘U / ⌘K' },

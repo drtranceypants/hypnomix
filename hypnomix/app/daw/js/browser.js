@@ -2286,7 +2286,7 @@
         ['inst', 'Synthesizer', 'inst'],
         ['inst', 'Keyboards & Piano', 'inst'],
         ['afx', 'Audio Effects', 'afx'],
-        ['samp', 'Apple Loops', 'samp'],
+        ['samp', 'Loops', 'samp'],
         ['plug', 'Plug-ins', 'plug'],
       ].forEach(([ic, lbl, cid]) => {
         if (cid === 'plug' && !pluginsFeatureEnabled()) return;
@@ -2308,7 +2308,7 @@
         ['afx', 'Audio FX', 'afx'],
         ['mfx', 'MIDI FX', 'mfx'],
         ['plug', 'Plug-ins', 'plug'],
-        ['samp', 'Apple Loops', 'samp'],
+        ['samp', 'Loops', 'samp'],
         ['proj', 'Project Audio', 'proj'],
       ].forEach(([ic, lbl, cid]) => {
         if (cid === 'plug' && !pluginsFeatureEnabled()) return;

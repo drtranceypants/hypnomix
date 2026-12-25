@@ -1,14 +1,14 @@
-"""HypnoMix Studio V5 · Headless Real VST3/AU Synth Renderer (Vital / Surge XT / OB-Xd + Starlight / Equator2 Catalog).
+"""HypnoMix Studio V5 · Headless Real VST3/AU Synth Renderer.
 
-Renders MIDI tracks offline through REAL installed VST3/AU synths via Spotify `pedalboard`
+Renders MIDI tracks offline through REAL installed VST3/AU synths via `pedalboard`
 (auto-bridging to a local `.venv` Python with `pedalboard` if the active bundled Python
-doesn't include it), applies real FX (`Starlight.component` / `ValhallaSupermassive.vst3`),
-and finishes every stem with `daw_render`'s LUFS auto-blending, STFT vocal unmasking,
-`<120 Hz` M/S Bass-Mono, and Sub-to-Host phase alignment.
+doesn't include it), applies real installed FX, and finishes every stem with `daw_render`'s
+LUFS auto-blending, STFT vocal unmasking, `<120 Hz` M/S Bass-Mono, and Sub-to-Host phase alignment.
 
-Also indexes the user's installed ROLI Equator2 `.equatorpreset` XML library
-(`/Users/Shared/ROLI/Equator2/Factory Library/Presets/`) by tag so live MPE Equator2
-tracks receive real curated preset recommendations from their own library.
+Also indexes the user's installed `.equatorpreset` XML library (`_EQUATOR2_PRESET_ROOTS`) by tag
+so live MPE tracks receive real curated preset recommendations from their own library.
+
+Which plug-ins it can drive is in `_VST3_FILENAMES` and `_VST3_CANDIDATES`: real file names, so detection works.
 """
 from __future__ import annotations
 
@@ -202,7 +202,7 @@ def _equator2_preset_index() -> list[dict[str, Any]]:
 
 
 def scan_equator2_presets(role: str = "pad", limit: int = 8) -> list[dict[str, Any]]:
-    """Scan installed ROLI Equator2 `.equatorpreset` XML files and return top tagged matches
+    """Scan installed `.equatorpreset` XML files and return top tagged matches
     for the given musical role (`pad`, `wobble_bass`, `sub_bass`, `fx`)."""
     role_tags: dict[str, tuple[str, ...]] = {
         "pad": ("pad", "ambient", "atmospheric", "cinematic", "evolving", "lush", "warm"),
@@ -268,7 +268,7 @@ def _dubstep_talking_wobble_stereo(
     """Pro modern dubstep bass processor:
       1. Cascaded 24 dB/oct resonant RBJ LPF sweep (110 Hz <-> 2400 Hz) for deep 'WUUUB' body.
       2. Parallel dual-formant vocal-tract bandpass sweep ('Oo' -> 'Ah' -> 'Yai': F1 300-820 Hz,
-         F2 850-2350 Hz) for realistic Seven Lions / Virtual Riot / Skrillex 'WUB-YOW' growl.
+         F2 850-2350 Hz) for a realistic vocal 'WUB-YOW' growl.
       3. Warm post-filter asymmetric saturation + >700 Hz stereo width enhancement.
     """
     n = stereo.shape[0]
@@ -402,7 +402,7 @@ def _encode_juce_b64(data: bytes) -> str:
 
 
 def _build_dubstep_wavetable_json(kind: str = "goldilocks_reese") -> dict[str, Any]:
-    """Synthesize a genuine 6-frame 2048-sample band-limited Vital Wave Source wavetable."""
+    """Synthesize a genuine 6-frame 2048-sample band-limited wavetable (`Wave Source` JSON)."""
     n_samp = 2048
     t = np.linspace(0.0, 2.0 * np.pi, n_samp, endpoint=False)
     positions = [0, 51, 102, 153, 204, 255]
@@ -459,9 +459,9 @@ def _build_dubstep_wavetable_json(kind: str = "goldilocks_reese") -> dict[str, A
 
 
 def _inject_vital_json_patch(inst: Any, patch_kind: str, bpm: float = 106.0) -> bool:
-    """Author and inject a 100% original `.vital` JSON patch with custom 6-frame band-limited
+    """Author and inject a 100% original JSON patch with custom 6-frame band-limited
     wavetables, strictly monophonic legato glide, snappy volume+filter LFO sculpting,
-    `env_2` pitch-drop transient punch, OTT multiband compression, and FX."""
+    `env_2` pitch-drop transient punch, multiband compression, and FX."""
     try:
         rs = inst.raw_state
         m = re.search(rb"<IComponent>([^<]+)</IComponent>", rs)
@@ -553,7 +553,7 @@ def _inject_vital_json_patch(inst: Any, patch_kind: str, bpm: float = 106.0) -> 
         })
 
         if patch_kind == "reese_call":
-            # Voice 1: Wide warm Seven Lions / Zeds Dead Reese-Wobble Call (92 Hz mid-bass sweet spot)
+            # Voice 1: Wide warm Reese-Wobble Call (92 Hz mid-bass sweet spot)
             s.update({
                 "osc_1_transpose": 0.0,
                 "osc_1_unison_voices": 7.0,
@@ -753,7 +753,7 @@ def _set_raw_safe(inst: Any, name: str, raw_val: float) -> None:
 
 
 def _configure_vital_for_role(inst: Any, role: str) -> None:
-    """Dial Vital.vst3's REAL pedalboard parameter names per musical role."""
+    """Dial the wavetable synth's REAL pedalboard parameter names per musical role."""
     if role == "sub_bass":
         _set_param_safe(inst, "oscillator_1_switch", True)
         _set_param_safe(inst, "oscillator_1_unison_voices", "1v")
@@ -768,8 +768,8 @@ def _configure_vital_for_role(inst: Any, role: str) -> None:
         _set_param_safe(inst, "chorus_switch", False)
         _set_param_safe(inst, "delay_switch", False)
     elif role == "wobble_bass":
-        # Modern pro dubstep growl/Reese in Vital:
-        # Osc 1 (5v detuned + Formant Scale spectral morph + FM from Osc 2) -> Sine Fold distortion -> OTT Multiband Comp!
+        # Modern pro dubstep growl/Reese:
+        # Osc 1 (5v detuned + Formant Scale spectral morph + FM from Osc 2) -> Sine Fold distortion -> Multiband Comp!
         _set_param_safe(inst, "oscillator_1_switch", True)
         _set_param_safe(inst, "oscillator_1_transpose", -12.0)
         _set_param_safe(inst, "oscillator_1_unison_voices", "5v")
@@ -791,7 +791,7 @@ def _configure_vital_for_role(inst: Any, role: str) -> None:
         _set_param_safe(inst, "distortion_switch", True)
         _set_param_safe(inst, "distortion_type", "Sine Fold")
         _set_param_safe(inst, "distortion_drive", 12.0)
-        # Vital's built-in OTT multiband compressor (55% mix for commercial dubstep punch)
+        # The synth's built-in multiband compressor (55% mix for commercial dubstep punch)
         _set_param_safe(inst, "compressor_switch", True)
         _set_param_safe(inst, "compressor_enabled_bands", "Multiband")
         _set_param_safe(inst, "compressor_mix", 0.55)
@@ -829,7 +829,7 @@ def _render_vst_role_inprocess(
     sr: int,
     genre: str = "dubstep",
 ) -> tuple[np.ndarray | None, str]:
-    """Render one MIDI role through Vital / OB-Xd / Surge XT in-process via `pedalboard`."""
+    """Render one MIDI role through the best installed synth in-process via `pedalboard`."""
     import pedalboard
 
     notes = [n for n in (notes or []) if isinstance(n, dict)]
@@ -858,7 +858,7 @@ def _render_vst_role_inprocess(
         return np.zeros((int(round(dur_sec * sr)), 2), dtype=np.float64), chosen_key
 
     if chosen_key == "vital" and role == "wobble_bass" and genre in ("dubstep", "dnb"):
-        # True Note-Level 3-Voice Call-and-Response inside Vital.vst3 (ZERO mid-note slicing!):
+        # True Note-Level 3-Voice Call-and-Response inside the wavetable synth (ZERO mid-note slicing!):
         #   - Voice 1 ('reese_call'): Wide warm 7-voice Reese-Wobble on sustained calls
         #   - Voice 2 ('triplet_wub'): Fast 1/8T bouncy liquid FM + Flanger + Ping-Pong fill
         #   - Voice 3 ('bright_turn'): +12st contrasting turnaround fill + Ping-Pong throw
@@ -895,7 +895,7 @@ def _render_vst_role_inprocess(
         if notes_turn:
             _render_voice(pedalboard.load_plugin(chosen_path), "bright_turn", notes_turn, 0.88)
 
-        # Optional commercial BassRift.vst3 multiband Tube Heat + Room + Demud + Maximizer polish!
+        # Optional commercial bass-splitter plug-in: multiband Tube Heat + Room + Demud + Maximizer polish!
         br_path = find_plugin_path("bass_rift")
         if br_path and os.path.exists(br_path):
             try:
@@ -985,7 +985,7 @@ def _render_vst_role_inprocess(
             sc = np.minimum(sc, 1.0 - 0.82 * np.exp(-dt / 0.11))
         stereo = stereo * sc[:, None]
     elif role == "pad":
-        # Open lush Vital shimmer pad (220 Hz HPF clears mud; 4.2 kHz LPF keeps airy shimmer without fizz)
+        # Open lush shimmer pad (220 Hz HPF clears mud; 4.2 kHz LPF keeps airy shimmer without fizz)
         sos_hp = signal.butter(2, 220.0 / nyq, btype="highpass", output="sos")
         sos_lp = signal.butter(2, 4200.0 / nyq, btype="lowpass", output="sos")
         for ch in range(2):
@@ -1065,9 +1065,8 @@ def render_vst_blended_stems(
     remix_blend_pct: float | None = None,
 ) -> dict[str, Any]:
     """Render melodic stems (`sub_bass`, `wobble_bass`, `pad`) through real installed VST3
-    synths (`Vital.vst3` / `Surge XT.vst3` / `OB-Xd.vst3` + `Starlight.component`), combine
-    with `daw_render` drums/FX, and finish with LUFS matching, STFT vocal unmasking,
-    `<120 Hz` M/S Bass-Mono, and Sub-to-Host phase alignment.
+    synths (see `_VST3_CANDIDATES`), combine with `daw_render` drums/FX, and finish with
+    LUFS matching, STFT vocal unmasking, `<120 Hz` M/S Bass-Mono, and Sub-to-Host phase alignment.
     """
     from hypnomix.app import daw_render
 
@@ -1097,7 +1096,7 @@ def render_vst_blended_stems(
     dur_sec = float(bars * 4) * 60.0 / bpm
     n_samples = max(int(round(dur_sec * sr)), sr)
 
-    # Render melodic wobble & atmospheric pad through real Vital/Surge/OB-Xd VST3;
+    # Render melodic wobble & atmospheric pad through a real installed VST3 synth;
     # use pure mono sine sub (`daw_render._synth_mono_sub_bass`) for clean, chest-rattling 35-90 Hz sub weight.
     vst_roles = ["wobble_bass", "pad"]
     raw_stems: dict[str, np.ndarray] = {}
@@ -1171,7 +1170,7 @@ def render_vst_blended_stems(
     )
     engines_used["sub_bass"] = "pure_mono_sub"
 
-    # Keep Vital's own 2-patch FM+Formant+Comb+OTT sound design clean (no redundant boxy post-filter!)
+    # Keep the synth's own 2-patch FM+Formant+Comb+multiband sound design clean (no redundant boxy post-filter!)
     # and apply tight kick sidechain pumping so drums punch right through!
     if "wobble_bass" in raw_stems and float(np.max(np.abs(raw_stems["wobble_bass"]))) > 1e-6:
         sc_wob = daw_render._sidechain_gain_curve(n_samples, sr, bpm, automation, kick_beats=kick_beats, depth_scale=0.65)
@@ -1190,7 +1189,7 @@ def render_vst_blended_stems(
                 * sc_wob[:, None]
             )
 
-    # Apply gentle kick sidechain breathing to the lush Vital shimmer pad
+    # Apply gentle kick sidechain breathing to the lush shimmer pad
     if "pad" in raw_stems and float(np.max(np.abs(raw_stems["pad"]))) > 1e-6:
         sc_pad = daw_render._sidechain_gain_curve(n_samples, sr, bpm, automation, kick_beats=kick_beats, depth_scale=0.65)
         raw_stems["pad"] = raw_stems["pad"] * sc_pad[:, None]

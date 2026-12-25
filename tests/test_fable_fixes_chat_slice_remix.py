@@ -2,12 +2,15 @@
 
 One class per finding (H3-H7, M2-M6, M9, M10 and the small ones). No network, no sound, temporary folders only.
 """
+import ast
+import io
 import json
 import os
 import re
 import tempfile
 import threading
 import time
+import tokenize
 import unittest
 import urllib.error
 import urllib.request
@@ -18,7 +21,7 @@ from unittest import mock
 import numpy as np
 
 from hypnomix.app import chat as CH, chat_attachments as CA, chat_cards as K, chat_queue as Q, daw as DW
-from hypnomix.app import daw_slice_sampler as SL, daw_stems as DS, guidance as GD
+from hypnomix.app import daw_palette as DP, daw_slice_sampler as SL, daw_stems as DS, daw_vst_render as VR, guidance as GD
 from hypnomix.session import dubstep_fx as DFX
 from hypnomix.store import taste_memory as TM
 from tests import _isolate
@@ -428,6 +431,58 @@ class NoOtherArtistsNames(unittest.TestCase):
                         ".concat([findPreset('toString') === null, !!findPreset('classic_wobble')])));")
         self.assertEqual(out, [True] * 7)
         self.assertIn("const p = findPreset(presetId);", src)
+
+
+class NoOtherBrandsInOurWords(unittest.TestCase):
+    """What the Studio pages and the remix renderer say in our own words. The names of real plug-ins stay where they find or show
+    what a person has installed: file names, scan patterns, catalogue entries and the matching code of the page."""
+    ARTISTS = NoOtherArtistsNames.NAMES + ["".join(p) for p in (("zeds", " dead"), ("j ", "dilla"))]
+    PAGES = ("gen_sidebar.js", "browser.js", "emulator.js", "emulator_behaviors.js")
+    MODULES = ("daw_vst_render.py", "daw_palette.py", "daw_ai_audio.py")
+    PLUGINS = re.compile(r"\b(?:" + "|".join("".join(w) for w in (
+        ("vi", "tal"), ("surge", " xt"), ("ob-", "xd"), ("equa", "tor2"), ("bass", " ?rift"), ("bass", " ?xxl"), ("val", r"halla\w*"),
+        ("star", "light"), ("ro", "li"), ("xf", "er"), ("o", "tt"))) + r")\b", re.I)
+
+    def test_no_artist_names(self):
+        for path in [DAW_JS / n for n in self.PAGES] + [APP / n for n in self.MODULES]:
+            text = path.read_text(encoding="utf-8").lower().replace("_", " ")
+            for n in self.ARTISTS:
+                self.assertFalse(n in text, f"{path.name} names {n!r}")
+
+    def test_the_loop_browser_has_its_own_name(self):
+        for n in self.PAGES:
+            self.assertNotIn("Apple" + " Loops", _js(n), n)
+        self.assertEqual(_js("browser.js").count("['samp', 'Loops', 'samp']"), 2)
+        for pattern in ("/loop|sample|audio/i", "/sample|loop|groove/i"):       # the layouts' buttons look the row up by its words
+            self.assertIn(pattern, _js("emulator.js", "emulator_behaviors.js"))
+
+    def test_the_sidebar_names_no_plugin_product(self):
+        for no, line in enumerate(_js("gen_sidebar.js").splitlines(), 1):
+            if "_findPluginFromPalette(" in line or "_findAvailablePlugin(" in line or "pickControlObj(" in line or ".test(" in line:
+                continue                                                        # matching what is installed
+            self.assertIsNone(self.PLUGINS.search(line), f"gen_sidebar.js:{no}: {line.strip()}")
+        src = (APP / "daw_ai_audio.py").read_text(encoding="utf-8")
+        self.assertIsNone(self.PLUGINS.search(src))
+
+    def test_renderer_docstrings_and_comments_name_no_plugin_product(self):
+        src = (APP / "daw_vst_render.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        said = [ast.get_docstring(n) or "" for n in ast.walk(tree)
+                if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))]
+        said += [t.string for t in tokenize.generate_tokens(io.StringIO(src).readline) if t.type == tokenize.COMMENT]
+        self.assertGreater(len(said), 40)
+        for text in said:
+            self.assertIsNone(self.PLUGINS.search(text), text)
+
+    def test_installed_plugins_are_still_found(self):
+        self.assertEqual(VR._VST3_FILENAMES, {
+            "vital": "Vital.vst3", "surge_xt": "Surge XT.vst3", "ob_xd": "OB-Xd.vst3", "starlight": "Starlight.vst3",
+            "supermassive": "ValhallaSupermassive.vst3", "bass_rift": "BassRift.vst3"})
+        specs = {s["key"]: s for s in DP._PLUGIN_SPECS}
+        for key, name, pattern in (("vital", "Vital", "vital"), ("bassrift", "BassRift", "bassrift"),
+                                   ("bass_xxl", "Bass XXL", "bass xxl"), ("ott", "OTT", "ott")):
+            self.assertEqual(specs[key]["name"], name)
+            self.assertIn(pattern, specs[key]["patterns"])
 
 
 # ── M2 ──
