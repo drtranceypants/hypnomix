@@ -12,6 +12,7 @@ was there before is kept next to it as "<name>.bak".
     load_json(path, default)        reads it; if the file is cut off, falls back to the .bak with a warning
     decisions_lock(folder)          one writer of a scan folder's decisions.json at a time, across programs
                                     (every read-then-write of that file happens inside it; it can be nested)
+    file_lock(path, timeout)        the same for any other small file, with a time-out instead of waiting for ever
 
     cache_root()                    where caches live: <HypnoMix home>/cache (HYPNOMIX_HOME decides the home)
 """
@@ -209,6 +210,80 @@ def decisions_lock(sd, name="decisions.json.lock"):
             depth[0] = 0
             if fh is not None:
                 fh.close()                            # closing the file releases the lock
+
+
+_FILE_LOCKS = {}            # lock file -> (RLock, [depth])
+
+
+def _try_lock(fh):
+    """Take the operating system's lock on an open file without waiting: True, or False when another program holds it.
+    Any other error (a disk that knows no locks) is raised."""
+    try:
+        import fcntl
+    except ImportError:                               # Windows
+        import msvcrt
+        fh.seek(0)
+        try:
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError as e:
+            if e.errno in (errno.EACCES, errno.EDEADLK, getattr(errno, "EDEADLOCK", errno.EDEADLK)):
+                return False
+            raise
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError as e:
+        if e.errno in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
+            return False
+        raise
+
+
+@contextlib.contextmanager
+def file_lock(path, timeout=5.0):
+    """One writer at a time, across threads and programs (the app, the command line, `hypnomix mcp`). `path` is the lock
+    file itself: it stays empty and is never deleted. The operating system holds the lock, so a program that dies lets go
+    of it. The thread that holds it may take it again. Not free within `timeout` seconds: TimeoutError (an OSError).
+    On a disk that knows no locks the threads of this program are still kept in line."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    key = str(p.parent.resolve() / p.name)
+    with _DEC_GUARD:
+        lock, depth = _FILE_LOCKS.setdefault(key, (threading.RLock(), [0]))
+    busy = f"{p.parent} is being written by another program; try again in a moment"
+    end = time.monotonic() + timeout
+    if not lock.acquire(timeout=max(0.0, timeout)):
+        raise TimeoutError(errno.ETIMEDOUT, busy)
+    try:
+        if depth[0]:
+            depth[0] += 1
+            try:
+                yield
+            finally:
+                depth[0] -= 1
+            return
+        fh = open(p, "a+", encoding="utf-8")
+        try:
+            delay = 0.005
+            while True:
+                try:
+                    if _try_lock(fh):
+                        break
+                except OSError:                       # no locks on this disk
+                    break
+                if time.monotonic() >= end:
+                    raise TimeoutError(errno.ETIMEDOUT, busy)
+                time.sleep(delay)
+                delay = min(delay * 1.5, 0.05)
+            depth[0] = 1
+            try:
+                yield
+            finally:
+                depth[0] = 0
+        finally:
+            fh.close()                                # closing the file releases the lock
+    finally:
+        lock.release()
 
 
 def cache_root():

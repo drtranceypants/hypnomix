@@ -686,6 +686,25 @@ def update_profile(
         return profile
 
 
+def forget_feedback(ids: set[str], base_dir: str | Path | None = None) -> int:
+    """Take feedback entries out of every saved profile by id (Memory & Tastes: Forget). Returns how many went."""
+    base = Path(base_dir) if base_dir is not None else _default_base_dir()
+    n = 0
+    for f in sorted((base / "human_profiles").glob("*/*.json")):
+        with _LOCK:
+            prof = HumanFeelProfile(artist_id=f.parent.name, project_id=f.stem, base_dir=base)
+            hits = sum(1 for e in prof.feedback_log if e.get("id") in ids)
+            if not hits:
+                continue
+            n += hits
+
+            def mutate(p: HumanFeelProfile) -> None:
+                p.feedback_log = [e for e in p.feedback_log if e.get("id") not in ids]
+
+            prof.update(mutate)
+    return n
+
+
 def _save_failed(exc: OSError) -> tuple[int, dict[str, Any]]:
     return 500, {"ok": False, "error": f"Could not save to disk: {exc.strerror or type(exc).__name__}"}
 
