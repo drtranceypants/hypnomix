@@ -630,8 +630,12 @@ def _free_ram_mb():
 def _entry(model_id):
     spec = REGISTRY[model_id]
     rt = _rt(model_id)
+    # The slow questions (the disk, and `ps` for the memory) come first: _S is also what a running job's progress and
+    # Cancel wait for.
+    installed = spec.is_installed()
+    offer = spec.native.offer(spec.install_dir()) if spec.native is not None else None
+    rss = _rss_mb(rt["proc"])
     with _S:
-        installed = spec.is_installed()
         if rt["installing"]:
             state = "installing"
         elif not installed:
@@ -640,10 +644,10 @@ def _entry(model_id):
             state = rt["state"]
         proc = rt["proc"]
         e = {"id": spec.id, "name": spec.name, "license": spec.license, "state": state, "installed": installed,
-             "port": rt["port"], "dit": rt["dit"], "rss_mb": _rss_mb(proc), "started_at": rt["started_at"],
+             "port": rt["port"], "dit": rt["dit"], "rss_mb": rss if proc is not None else 0, "started_at": rt["started_at"],
              "last_used_at": rt["last_used_at"], "error": rt["error"], "install_log_tail": list(rt["log"])}
         if spec.native is not None:
-            e["offer"] = spec.native.offer(spec.install_dir())
+            e["offer"] = offer
             e["download"] = rt.get("download")
     return e
 

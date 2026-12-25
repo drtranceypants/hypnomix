@@ -29,7 +29,9 @@
 #aiaPanel .aia-bar i { display: block; height: 100%; background: var(--acc); }
 #aiaPanel .aia-var { display: flex; gap: 4px; align-items: center; }
 #aiaPanel .aia-var-n { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#aiaPanel .aia-tabs, #aiaPanel .aia-model { flex-wrap: wrap; }
+#aiaPanel .aia-tabs { flex-wrap: wrap; }
+#aiaPanel .aia-form { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+#aiaPanel .aia-form > .btn { align-self: flex-start; }
 #aiaPanel .aia-more summary { cursor: pointer; color: var(--tx2); }
 #aiaPanel .aia-more .aia-card { margin-top: 6px; }
 #aiaPanel .aia-chip:disabled { opacity: .5; cursor: default; }
