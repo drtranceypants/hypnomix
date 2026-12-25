@@ -1311,6 +1311,9 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+.hx-ab-stale { color: var(--tx0); font-weight: 600; }
+.hx-ab-keep { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; }
+.hx-ab-picked { font-size: var(--fs-xs, 11px); color: var(--tx2); }
 .hx-ab-where {
   font-size: var(--fs-xs, 11px);
   color: var(--tx2);

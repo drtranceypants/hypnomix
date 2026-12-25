@@ -182,16 +182,23 @@ def cli_env():
     return env
 
 
-def popen_job(argv):
+def popen_job(argv, low=False):
     """A command of its own: in its own process group (POSIX session / Windows process group), so Stop can end
-    the command and everything it started."""
+    the command and everything it started. low: at a low priority, it and what it starts (never this app itself)."""
     kw = dict(cwd=str(work()), text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
               stderr=subprocess.STDOUT, env=cli_env())
     if os.name == "nt":
-        kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0) \
+            | (getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0) if low else 0)
     else:
         kw["start_new_session"] = True
-    return subprocess.Popen([sys.executable, "-u", "-m", "hypnomix.cli", *argv], **kw)
+    p = subprocess.Popen([sys.executable, "-u", "-m", "hypnomix.cli", *argv], **kw)
+    if low and os.name != "nt":
+        try:
+            os.setpriority(os.PRIO_PROCESS, p.pid, 10)     # what it starts later inherits this
+        except OSError:
+            pass
+    return p
 
 
 def kill_tree(p, wait=3.0):
@@ -2979,8 +2986,10 @@ def make_handler(port):
                             a, b = max(0, size - last), size - 1
                         else:
                             a = int(rng[1])
+                            if rng[2] != "" and int(rng[2]) < a:       # ends before it starts: not a range, so ignored
+                                return self.send(200, data, "audio/wav", {"Accept-Ranges": "bytes"})
                             b = min(int(rng[2]), size - 1) if rng[2] != "" else size - 1
-                            if a >= size or b < a:
+                            if a >= size:
                                 return self.send(416, b"", "audio/wav", {"Content-Range": f"bytes */{size}"})
                         return self.send(206, data[a:b + 1], "audio/wav",
                                          {"Content-Range": f"bytes {a}-{b}/{size}", "Accept-Ranges": "bytes"})
@@ -3770,6 +3779,8 @@ def main():
                  f"then open HypnoMix again.")
     from hypnomix.app import reporting as RP
     RP.install_hooks()                        # a thread that dies with an unhandled error leaves a crash record on this computer
+    from hypnomix.app import guided_review as GR
+    GR.settle_layout()                        # before this run's first scan: new here, or somebody who has used HypnoMix before
     start_probe_hub()
     warm_help_cache()
     from hypnomix.app import update as UP

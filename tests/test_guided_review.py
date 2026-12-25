@@ -418,11 +418,13 @@ class CliMcpAndHttpTests(GuidedReviewBase):
         st_start = json.loads(self._cli("start", str(sd), "--background", "--json"))
         jid = st_start["job"]
         self.assertTrue(jid)
-        with GR._LOCK:
-            jobj = (GR._JOBS_BY_ID.get(jid) or {}).get("job")
-        if jobj is not None:
-            jobj.ended.wait(timeout=10.0)
-        st_job = json.loads(self._cli("status", jid, "--json"))
+        self.assertNotIn(jid, GR._JOBS_BY_ID)                 # it runs in a program of its own
+        end = time.time() + 60
+        while True:
+            st_job = json.loads(self._cli("status", jid, "--json"))
+            if st_job["state"] not in ("run", "paused") or time.time() > end:
+                break
+            time.sleep(0.2)
         self.assertEqual(st_job["id"], jid)
         self.assertEqual(st_job["state"], "done")
 

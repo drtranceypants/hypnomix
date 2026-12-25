@@ -5418,6 +5418,7 @@ def page(token, nonce, no_color_mix=False):
     from hypnomix.app import update as UP
     html = (ROOT / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", token).replace("__VERSION__", UP.current())
     html = html.replace("<script>", f'<script nonce="{nonce}">')
+    html = html.replace("</head>", _review_layout_meta() + "</head>", 1)
     if os.environ.get("HYPNOMIX_NO_BUNDLE") != "1":
         html = _rewrite_html_for_bundles(html)
     if no_color_mix:
@@ -5427,6 +5428,16 @@ def page(token, nonce, no_color_mix=False):
     if _personal("personal.js"):
         html = html.replace("</body>", '<script src="personal/personal.js"></script>\n</body>', 1)
     return html.encode()
+
+
+def _review_layout_meta():
+    """Which layout Review opens in, known to the page before its first paint: it never shows one and then changes to the other."""
+    from html import escape
+    from hypnomix.app import guided_review as GR
+    try:
+        return f'<meta name="hx-review-layout" content="{escape(json.dumps(GR.get_layout_pref()), quote=True)}">\n'
+    except Exception:                                  # a damaged file never keeps the DAW view from opening
+        return ""
 
 
 PERSONAL = ("personal.css", "personal.js")

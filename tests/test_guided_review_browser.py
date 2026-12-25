@@ -2,12 +2,16 @@
 
 Verifies in real Google Chrome (`channel="chrome"`, headless):
 1. New user opens Review -> renders full-window Guided Review chat (`mode: 'full', view: 'review'`) by default.
-2. Quick Listen populates top 3 level-matched A/B cards + deep-scan progress chip (`Deep scan 40%…`) with Pause/Cancel.
+2. Quick Listen in the demo shows its example findings and says so: no progress chip, no "level-matched", no made-up reply.
 3. A/B card interaction: click A / B / Approve / Undo / Change it (with amount slider + text) updates shared state.
 4. Advanced layout toggle switches cleanly to Advanced layout preserving all decisions; switching back keeps them.
 5. Floating chat in Review reveals Advanced layout underneath.
 6. Existing user (legacy localStorage) stays in Advanced layout with one-time dismissible 'Try guided Review' banner.
 7. Visual QA screenshots & DOM geometry checks at 1440px, 960px, and 200% zoom: 0 horizontal overflow, 0 clipped buttons.
+8. With a real scan folder: the chip shows the job's own percentage, Pause turns into Resume and back, Cancel and the end of the
+   scan clear it; A/B clips play from a folder named "Me & You #2"; "I prefer B" reaches Taste Memory and playing does not.
+9. The layout is known before the first paint and does not change afterwards.
+10. A drag left over from a chat card never takes a file dropped on a clip slot.
 
 Run with:
   HX_BROWSER_JOB=1 PYTHONPATH=$PWD uv run --no-project --python 3.12 --with playwright --with numpy --with scipy --with soundfile python -m unittest tests.test_guided_review_browser
@@ -15,11 +19,14 @@ Run with:
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
+import wave
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
@@ -64,7 +71,7 @@ class GuidedReviewBrowserQA(unittest.TestCase):
         self.base = f"http://127.0.0.1:{self.port}"
 
         self.pw = sync_playwright().start()
-        self.browser = self.pw.chromium.launch(channel="chrome", headless=True)
+        self.browser = self.pw.chromium.launch(channel="chrome", headless=True, args=["--mute-audio"])
 
     def tearDown(self):
         try:
@@ -125,12 +132,17 @@ class GuidedReviewBrowserQA(unittest.TestCase):
             self.assertEqual(page.evaluate("() => HX.guidedReview.getLayout()"), "guided")
             self.assertTrue(page.locator("#grChatHost .hx-chat.mode-full").is_visible())
 
-            # 2. Click Quick Listen -> top 3 A/B cards + Deep scan progress chip
+            # 2. Click Quick Listen -> top 3 A/B cards, marked as the demo's examples; no scan is running, so nothing says one is
             page.locator("#grQuickListenBtn").click()
             page.wait_for_selector("#grChatHost .hx-card-ab", timeout=10000)
             self.assertGreaterEqual(page.locator("#grChatHost .hx-card-ab").count(), 1)
-            self.assertTrue(page.locator("#grDeepChip").is_visible())
-            self.assertIn("Deep scan", page.locator("#grDeepChip").inner_text())
+            page.wait_for_timeout(1200)
+            self.assertFalse(page.locator("#grDeepChip").is_visible())
+            said = page.locator("#grChatHost").inner_text()
+            self.assertIn("This is the demo", said)
+            self.assertIn("EXAMPLE", said.upper())
+            for made_up in ("level-matched", "scan + listener", "deep scan done", "quick listen finished"):
+                self.assertNotIn(made_up, said.lower())
 
             # 3. Interact with first A/B card: play A, play B, Approve -> Undo appears
             first_card = page.locator("#grChatHost .hx-card-ab").first
@@ -202,6 +214,145 @@ class GuidedReviewBrowserQA(unittest.TestCase):
             page.locator("#rvSwitchToGuided").click()
             page.wait_for_selector("#guidedReviewShell", timeout=10000)
             self.assertEqual(page.evaluate("() => HX.guidedReview.getLayout()"), "guided")
+        finally:
+            ctx.close()
+
+    # ------------------------------------------------ with a real scan folder
+    def _scan(self, name="Me & You #2"):
+        sd = self.work_dir / "scan" / name
+        (sd / "ab").mkdir(parents=True)
+        rows = [{"id": "f1", "tool": "clicks", "track": "Lead Vox", "at_s": 5.0, "severity": "high", "problem": "Click at 0:05", "fix": "Repair it"},
+                {"id": "f2", "tool": "deess", "track": "Lead Vox", "bar": 9, "severity": "low", "problem": "Harsh S sounds", "fix": "Gentle de-ess"}]
+        (sd / "findings.json").write_text(json.dumps({"song": name, "findings": rows}), encoding="utf-8")
+        (sd / "ab_manifest.json").write_text(json.dumps({"f1": {"a": "a&1.wav", "b": "b#1.wav", "matched_db": 0.8}}), encoding="utf-8")
+        for n in ("a&1.wav", "b#1.wav"):
+            with wave.open(str(sd / "ab" / n), "wb") as w:                       # silence
+                w.setnchannels(1), w.setsampwidth(2), w.setframerate(8000), w.writeframes(b"\0\0" * 16000)
+        return sd
+
+    def _open_scan(self, page, sd):
+        """Review as it is with this scan open (no engine runs here, so the page itself would show the demo song)."""
+        page.evaluate("""(dir) => {
+          const real = HX.guidedReview.renderInto;
+          HX.guidedReview.renderInto = (el, ctx) => real(el, Object.assign({}, ctx, { dir, songName: 'Me & You #2' }));
+          HX.guidedReview._state.layout = 'guided';
+          HX.setView('review');
+        }""", str(sd))
+
+    def _chip(self, page, what, timeout=8000):
+        page.wait_for_function("(re) => { const c = document.querySelector('#grDeepChip'); return c && !c.hidden && new RegExp(re).test(c.innerText); }", arg=what, timeout=timeout)
+
+    def test_the_chip_follows_the_real_scan(self):
+        from hypnomix.app import guided_hooks as GH, guided_review as GR
+        sd, at, end = self._scan(), [20], threading.Event()
+
+        def scan(_dir, _snap, job, mode="deep", hold=None):
+            while not end.is_set():
+                job.check()
+                job.progress(at[0], note="Checking the timing")
+                time.sleep(0.02)
+            return GH.Found([{"id": "n1", "tool": "timing", "track": "Drums", "bar": 30, "severity": "low", "problem": "Late snare", "fix": "Nudge it"}])
+        with mock.patch.object(GH, "deep_scan", scan), mock.patch.object(GH, "is_recording", return_value=False):
+            ctx, page = self._open_daw()
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            try:
+                self._open_scan(page, sd)
+                page.wait_for_selector("#grQuickListenBtn")
+                self.assertFalse(page.locator("#grDeepChip").is_visible())
+                page.locator("#grQuickListenBtn").click()
+                self._chip(page, "Deep scan 20%")
+                at[0] = 63
+                self._chip(page, "Deep scan 63%")
+                hold = page.locator("#grDeepPause")
+                for _ in range(2):
+                    self.assertEqual(hold.inner_text(), "Pause")
+                    hold.click()
+                    self._chip(page, r"\(paused\)[\s\S]*Resume")
+                    self.assertEqual(hold.get_attribute("aria-label"), "Resume deep scan")
+                    self.assertEqual(GR.job_status(GR.load_guided_session(sd)["deep_job_id"])["state"], "paused")
+                    hold.click()
+                    self._chip(page, r"63%…[\s\S]*Pause")
+                shots = os.environ.get("HX_GUIDED_SHOTS_DIR", "")
+                if shots:
+                    Path(shots).mkdir(parents=True, exist_ok=True)
+                    page.screenshot(path=str(Path(shots) / "guided_real_scan.png"))
+                self._assert_no_overflow_or_clipping(page, "real-scan")
+                page.locator("#grDeepCancel").click()
+                page.wait_for_function("() => document.querySelector('#grDeepChip').hidden", timeout=8000)
+                self.assertEqual(GR.load_guided_session(sd)["deep_state"], "cancelled")
+
+                at[0] = 40
+                page.locator("#grQuickListenBtn").click()
+                self._chip(page, "Deep scan 40%")
+                end.set()
+                page.wait_for_function("() => document.querySelector('#grDeepChip').hidden", timeout=8000)
+                page.wait_for_function("() => document.querySelector('#grChatHost').innerText.includes('Deep scan done: 1 new thing worth a look')", timeout=8000)
+                self.assertEqual(errors, [])
+            finally:
+                end.set()
+                ctx.close()
+
+    def test_clips_play_from_any_folder_and_only_a_choice_is_kept(self):
+        from hypnomix.store import taste_memory as TM
+        sd = self._scan()
+        ctx, page = self._open_daw()
+        try:
+            self._open_scan(page, sd)
+            page.evaluate("(dir) => HX.api.post('/api/review/guided/start', { dir, background_deep: false }).then(() => HX.chat.sync(false))", str(sd))
+            card = page.locator("#grChatHost .hx-card-ab").first
+            card.wait_for(timeout=10000)
+            self.assertIn("Click at 0:05", card.inner_text())
+            self.assertFalse(card.locator('[data-ab-pick="b"]').is_visible())
+            with page.expect_response(lambda r: "/audio?" in r.url) as got:
+                card.locator('[data-ab-side="b"]').click()
+            self.assertIn("Me%20%26%20You%20%232", got.value.url)
+            self.assertIn("b%231.wav", got.value.url)
+            self.assertIn(got.value.status, (200, 206))
+            page.wait_for_timeout(300)
+            self.assertEqual(TM.events(), [])
+            card.locator('[data-ab-pick="b"]').click()
+            page.wait_for_function("() => document.querySelector('.hx-ab-picked')?.textContent === 'Noted: you prefer B'", timeout=5000)
+            self.assertEqual([(e["kind"], e["source"]) for e in TM.events()], [("ab_choice", "person")])
+        finally:
+            ctx.close()
+
+    def test_the_layout_is_there_before_the_first_paint_and_stays(self):
+        self._scan()                                            # someone who scanned songs before, in a browser that remembers nothing
+        ctx, page = self._open_daw()
+        try:
+            page.route("**/api/review/guided/state*", lambda route: (time.sleep(0.5), route.continue_()))
+            page.evaluate("""() => {
+              window.__seen = [];
+              const look = () => window.__seen.push(document.getElementById('guidedReviewShell') ? 'guided' : 'advanced');
+              HX.setView('review'); look();
+              new MutationObserver(look).observe(document.getElementById('viewReview'), { childList: true, subtree: true });
+            }""")
+            self.assertEqual(page.evaluate("() => HX.guidedReview.getLayout()"), "advanced")
+            page.evaluate("() => HX.guidedReview.loadServerState('')")
+            page.wait_for_timeout(1200)
+            self.assertEqual(set(page.evaluate("() => window.__seen")), {"advanced"})
+        finally:
+            ctx.close()
+
+    def test_a_leftover_card_drag_does_not_take_a_file_dropped_on_a_slot(self):
+        ctx, page = self._open_daw()
+        try:
+            r = page.evaluate("""async () => {
+              const T = 'application/x-hypnomix-chat-card', out = {}, asked = [];
+              const dt = (types, data) => ({ types, files: [], items: [], getData: (t) => (data || {})[t] || '' });
+              const old = () => { HX._dragChatCard = { cardId: 'old', name: 'Old.wav', path: '/chat/Old.wav', seconds: 2 }; };
+              old(); out.finder = HX.chatCards.readDragPayload(dt(['Files']));
+              out.none = HX.chatCards.readDragPayload(null);
+              out.card = (HX.chatCards.readDragPayload(dt([T], { [T]: JSON.stringify({ name: 'New.wav', path: '/chat/New.wav' }) })) || {}).name;
+              const real = HX.chatCards.readDragPayload;
+              HX.chatCards.readDragPayload = (d) => { asked.push(d.types.join()); return null; };
+              old(); try { await HX.cueDrop(HX.S.session.tracks[0].id, 0, { dataTransfer: dt(['Files']), preventDefault() {}, stopPropagation() {} }); } catch (_) {}
+              HX.chatCards.readDragPayload = real;
+              out.asked = asked; out.left = HX._dragChatCard;
+              return out;
+            }""")
+            self.assertEqual(r, {"finder": None, "none": None, "card": "New.wav", "asked": [], "left": None})
         finally:
             ctx.close()
 

@@ -1,9 +1,10 @@
 /* HypnoDAW · Guided Review (2.3.0): full-window guided chat as the default Review experience,
-   with Quick Listen, background deep scan progress chip, step-by-step level-matched A/B cards,
-   and an Advanced layout toggle remembered per person.
+   with Quick Listen (reads and ranks the scan that was made), a chip with the real progress of the background scan,
+   step-by-step A/B cards, and an Advanced layout toggle remembered per person.
    - New users start in Guided Review (mode: 'full', view: 'review').
    - Existing users keep Advanced layout with a one-time dismissible "Try guided Review" note.
    - Floating the chat in Review reveals the Advanced layout underneath.
+   - Without a song (the demo) the cards show the demo's example findings, and nothing says a scan ran.
    - Both views share the exact same findings and decisions (never loses work on switch). */
 (function () {
   'use strict';
@@ -30,8 +31,8 @@
     abAudio: null,
     abPlaying: null,        /* { id, side } */
     localItems: null,       /* standalone demo items when engine/server scan is absent */
-    localJobs: [],
-    localDeepTimer: null,
+    pollTimer: null,
+    loadedDir: null,        /* the scan folder the state was last loaded for */
     lastCtx: null,
   };
 
@@ -56,6 +57,15 @@
     return false;
   }
 
+  /* The layout this person's settings say, written into the page by the server: known before the first paint */
+  function layoutFromPage() {
+    try {
+      const m = document.querySelector('meta[name="hx-review-layout"]');
+      const v = m ? JSON.parse(m.getAttribute('content') || 'null') : null;
+      return v && (v.layout === 'guided' || v.layout === 'advanced') ? v : null;
+    } catch (_) { return null; }
+  }
+
   function initLayoutLocal() {
     if (G.layout) return G.layout;
     const saved = lsGet(PREF_LAYOUT_KEY);
@@ -65,12 +75,18 @@
       G.showTryNote = false;
       return G.layout;
     }
-    const legacy = hasLegacyLocalState();
+    const kept = layoutFromPage();
+    if (kept && kept.explicit) {
+      G.layout = kept.layout;
+      G.explicit = true;
+      return G.layout;
+    }
+    const legacy = hasLegacyLocalState() || !!(kept && kept.layout === 'advanced');
     G.existingUser = legacy;
     if (legacy) {
       G.layout = 'advanced';
       G.explicit = false;
-      G.showTryNote = lsGet(PREF_TRY_DISMISSED_KEY) !== '1';
+      G.showTryNote = lsGet(PREF_TRY_DISMISSED_KEY) !== '1' && !(kept && kept.dismissed_try_note);
     } else {
       G.layout = 'guided';
       G.explicit = false;
@@ -191,40 +207,141 @@
     }
   }
 
+  /* The person says which side they keep. Playing a side is not a choice and never comes here. */
+  async function pickAB(side, card) {
+    const data = (card && card.data) || {};
+    const dir = data.scan_dir || G.activeDir || '';
+    if (!dir || !data.finding_id || !HX.api || typeof HX.api.post !== 'function') return null;
+    return HX.api.post('/api/review/guided/ab', {
+      dir, id: data.finding_id, side: String(side).toUpperCase(), pick: true, source: 'studio',
+    });
+  }
+
+  /* ── The background scan: what the server says, once a second while it runs ── */
+  function deepActive() {
+    return !!(G.deepJob && (G.deepJob.state === 'run' || G.deepJob.state === 'paused'));
+  }
+
+  function setDeepJob(j) {
+    G.deepJob = j || null;
+    updateBarChip();
+    if (deepActive()) {
+      if (!G.pollTimer) G.pollTimer = setTimeout(pollDeep, 1000);
+    } else if (G.pollTimer) {
+      clearTimeout(G.pollTimer);
+      G.pollTimer = null;
+    }
+  }
+
+  async function pollDeep() {
+    G.pollTimer = null;
+    const id = G.deepJob && G.deepJob.id;
+    if (!id) return;
+    let j = null;
+    try {
+      j = await HX.api.get('/api/review/guided/status?job=' + encodeURIComponent(id));
+    } catch (e) {
+      if (!G.deepJob || G.deepJob.id !== id) return;
+      if (e && e.status === 404) { setDeepJob(null); return; }
+      if (!G.pollTimer) G.pollTimer = setTimeout(pollDeep, 5000);     /* the app is not answering: keep what is known, ask later */
+      return;
+    }
+    if (!G.deepJob || G.deepJob.id !== id) return;                    /* another scan was started meanwhile */
+    setDeepJob(j && j.id ? j : null);
+    if (!deepActive()) deepEnded(j);
+  }
+
+  function deepEnded(j) {
+    if (j && j.line && j.controllable === false && HX.toast && j.state !== 'cancelled') HX.toast(j.line, 3200);
+    loadServerState(G.loadedDir || G.activeDir);
+    if (HX.chat && typeof HX.chat.sync === 'function') HX.chat.sync(false);
+    if (HX.realReview && typeof HX.realReview.refresh === 'function') HX.realReview.refresh(false);
+  }
+
   /* ── Sync backend state without blocking initial paint ── */
   async function loadServerState(dir) {
     if (!HX.api || typeof HX.api.get !== 'function') return;
+    G.loadedDir = dir || '';
     try {
       const q = [];
       if (dir) q.push('dir=' + encodeURIComponent(dir));
       if (hasLegacyLocalState()) q.push('has_legacy=1');
       const r = await HX.api.get('/api/review/guided/state' + (q.length ? '?' + q.join('&') : ''));
       if (!r || typeof r !== 'object') return;
+      if ((dir || '') !== G.loadedDir) return;       /* another song was opened meanwhile */
       G.serverLoaded = true;
-      if (r.layout_pref && !G.explicit) {
-        const lp = r.layout_pref;
-        if (lp.explicit && (lp.layout === 'guided' || lp.layout === 'advanced')) {
-          G.layout = lp.layout;
-          G.explicit = true;
-          lsSet(PREF_LAYOUT_KEY, lp.layout);
-        } else if (lp.existing_user && !lsGet(PREF_LAYOUT_KEY)) {
-          G.layout = 'advanced';
-          G.existingUser = true;
-          G.showTryNote = !!lp.show_try_note && lsGet(PREF_TRY_DISMISSED_KEY) !== '1';
-        }
-      }
+      /* The layout is not touched here: the page came with it, and it never changes under the person's eyes */
       if (r.listener) G.listener = r.listener;
-      if (r.session) {
-        G.session = r.session;
-        G.activeDir = r.session.dir || G.activeDir;
+      /* With no folder the server answers for the newest scan, which may be another song: only a named one is taken */
+      G.session = (dir && r.session) || null;
+      if (G.session) G.activeDir = G.session.dir || G.activeDir;
+      const pill = G.hostEl && G.hostEl.querySelector ? G.hostEl.querySelector('#grListenerPill') : null;
+      if (pill) {
+        pill.textContent = listenerLabel();
+        pill.title = (G.listener && G.listener.note) || '';
       }
-      G.deepJob = r.deep_job || null;
-      G.snapshotStale = !!r.snapshot_stale;
+      const job = dir ? r.deep_job : null;
+      setDeepJob(job && (job.state === 'run' || job.state === 'paused') ? job : null);
+      G.snapshotStale = !!(dir && r.snapshot_stale);
+      const again = G.hostEl && G.hostEl.querySelector ? G.hostEl.querySelector('#grDeeperBtn') : null;
+      if (again) again.hidden = !G.snapshotStale;
       syncDockVisibilityForReview();
-    } catch (_) {}
+    } catch (_) {
+      if ((dir || '') === G.loadedDir) G.loadedDir = null;      /* not answered: asked again the next time Review is drawn */
+    }
+  }
+
+  function listenerLabel() {
+    return (G.listener && G.listener.configured) ? ('Listener: ' + (G.listener.label || 'On')) : 'Local scan';
   }
 
   /* ── Demo / Offline local Guided Review flow (shares S.findings with Advanced layout!) ── */
+  function localCard(f, id, rev) {
+    const st = f.status || 'open';
+    const approved = st === 'approved' || st === 'applied';
+    const skipped = st === 'skipped';
+    const changed = st === 'changed';
+    const trkObj = f.track && HX.track ? HX.track(f.track) : null;
+    const trackLabel = (trkObj && trkObj.name) || (f.track === 'm' ? 'Master' : f.track) || 'Mix';
+    return {
+      id,
+      rev,
+      kind: 'card',
+      card: 'ab',
+      v: 1,
+      title: f.title || f.problem || f.id,
+      state: (skipped || changed) ? 'done' : 'open',
+      data: {
+        guided_review: true,
+        local_demo: true,
+        finding_id: f.id,
+        why: f.why || (f.fix && f.fix.label) || f.problem || '',
+        where: trackLabel + (f.where ? ' · ' + f.where : ''),
+        badge: 'Example',
+        amount: f.amount != null ? f.amount : 100,
+        decided: approved ? 'approve' : skipped ? 'skip' : changed ? 'change' : '',
+        a: { label: 'A · Now', note: trackLabel },
+        b: { label: 'B · With fix', note: (f.fix && f.fix.label) || f.title || 'Proposed fix' },
+        matched: '',
+      },
+      actions: approved
+        ? [{ id: 'undo', label: 'Undo', style: 'quiet' }]
+        : (skipped || changed)
+          ? []
+          : [
+              { id: 'approve', label: 'Approve', style: 'primary' },
+              { id: 'skip', label: 'Skip', style: 'quiet' },
+              { id: 'change', label: 'Change it', style: 'quiet' },
+            ],
+      result: approved ? 'Approved' : skipped ? 'Skipped' : changed ? 'Changed' : '',
+    };
+  }
+
+  const SEV_WEIGHT = { high: 3, med: 2, medium: 2, low: 1 };
+  function rankLocal(findings) {
+    return findings.slice().sort((a, b) => (SEV_WEIGHT[b.sev || b.severity] || 1) - (SEV_WEIGHT[a.sev || a.severity] || 1));
+  }
+
   function buildLocalCardsFromFindings() {
     const findings = (HX.S && Array.isArray(HX.S.findings)) ? HX.S.findings : [];
     const songName = (HX.S && HX.S.session && HX.S.session.name) || 'Current song';
@@ -236,19 +353,18 @@
         id: 'gr-welcome',
         rev: 1,
         kind: 'assistant',
-        text: 'Welcome to Guided Review for **' + songName + '**. Press **Quick Listen** to scan quickly, hear the top 3 fixes one by one with level-matched A/B cards, and run a deep scan in the background while we chat.\n\nWhat do you want this song to feel like, or what is bugging you most?',
+        text: 'Welcome to Guided Review for **' + songName + '**. Nothing has been scanned here yet. Open and scan a song of your own: **Quick Listen** then ranks what the scan found, shows the top 3 fixes one by one, and runs the checks the first scan left out in the background.',
       });
       return items;
     }
 
-    const sevW = { high: 3, med: 2, medium: 2, low: 1 };
-    const ranked = findings.slice().sort((a, b) => (sevW[b.sev || b.severity] || 1) - (sevW[a.sev || a.severity] || 1));
+    const ranked = rankLocal(findings);
     const top3 = ranked.slice(0, 3);
     items.push({
       id: 'gr-read',
       rev: 1,
       kind: 'assistant',
-      text: 'Quick Listen finished on **' + songName + '**: found **' + ranked.length + ' items**. Start with the top 3 below — audition A vs B and approve, skip, or adjust each one. Nothing changes without your click.',
+      text: 'This is the demo: **' + ranked.length + ' example findings** for **' + songName + '**, not a scan of your music. Start with the top 3 below — approve, skip, or adjust each one. Nothing changes without your click.',
     });
     if (!G.listener || !G.listener.configured) {
       items.push({
@@ -258,48 +374,7 @@
         text: (G.listener && G.listener.note) || 'Local scan only — no Listener is set up. Open Setup → Listener to add ear-based notes.',
       });
     }
-    top3.forEach((f, idx) => {
-      const st = f.status || 'open';
-      const approved = st === 'approved' || st === 'applied';
-      const skipped = st === 'skipped';
-      const changed = st === 'changed';
-      const decided = approved ? 'approve' : skipped ? 'skip' : changed ? 'change' : '';
-      const trkObj = f.track && HX.track ? HX.track(f.track) : null;
-      const trackLabel = (trkObj && trkObj.name) || (f.track === 'm' ? 'Master' : f.track) || 'Mix';
-      const actions = approved
-        ? [{ id: 'undo', label: 'Undo', style: 'quiet' }]
-        : (skipped || changed)
-          ? []
-          : [
-              { id: 'approve', label: 'Approve', style: 'primary' },
-              { id: 'skip', label: 'Skip', style: 'quiet' },
-              { id: 'change', label: 'Change it', style: 'quiet' },
-            ];
-      items.push({
-        id: 'gr-ab-' + f.id,
-        rev: idx + 3,
-        kind: 'card',
-        card: 'ab',
-        v: 1,
-        title: f.title || f.problem || ('Fix #' + (idx + 1)),
-        state: (skipped || changed) ? 'done' : 'open',
-        data: {
-          guided_review: true,
-          local_demo: true,
-          finding_id: f.id,
-          why: f.why || (f.fix && f.fix.label) || f.problem || 'Measured local finding.',
-          where: trackLabel + (f.where ? ' · ' + f.where : ''),
-          badge: f.badge || (idx === 0 ? 'Scan + Listener' : 'Measured'),
-          amount: f.amount != null ? f.amount : 100,
-          decided,
-          a: { label: 'A · Now', note: trackLabel },
-          b: { label: 'B · With fix', note: (f.fix && f.fix.label) || f.title || 'Proposed fix' },
-          matched: 'Level-matched',
-        },
-        actions,
-        result: approved ? 'Approved' : skipped ? 'Skipped' : changed ? 'Changed' : '',
-      });
-    });
+    top3.forEach((f, idx) => items.push(localCard(f, 'gr-ab-' + f.id, idx + 3)));
     if (ranked.length > 3) {
       items.push({
         id: 'gr-more',
@@ -380,6 +455,11 @@
       card.data.answer = picked;
       card.result = picked.label;
       card.rev = (card.rev || 1) + 1;
+      if (picked.id === 'next5' && Array.isArray(G.localItems)) {
+        const shown = new Set(G.localItems.map((it) => it.data && it.data.finding_id).filter(Boolean));
+        rankLocal(findings).filter((f) => !shown.has(f.id)).slice(0, 5)
+          .forEach((f, idx) => G.localItems.push(localCard(f, 'gr-ab-' + f.id, idx + 3)));
+      }
       if (picked.id === 'show_all' && Array.isArray(G.localItems)) {
         G.localItems.push({
           id: 'gr-fixlist-' + Date.now(),
@@ -410,31 +490,7 @@
     if (card.card === 'fixlist' && action === 'open' && data.local_demo) {
       const f = findings.find((x) => x && x.id === value);
       if (f && Array.isArray(G.localItems)) {
-        G.localItems.push({
-          id: 'gr-ab-open-' + f.id + '-' + Date.now(),
-          rev: 1,
-          kind: 'card',
-          card: 'ab',
-          v: 1,
-          title: f.title || f.problem || f.id,
-          state: 'open',
-          data: {
-            guided_review: true,
-            local_demo: true,
-            finding_id: f.id,
-            why: f.why || f.problem || 'Measured local finding.',
-            where: f.track || 'Mix',
-            a: { label: 'A · Now', note: f.track || 'Original' },
-            b: { label: 'B · With fix', note: (f.fix && f.fix.label) || f.title || 'Proposed fix' },
-            matched: 'Level-matched',
-          },
-          actions: [
-            { id: 'approve', label: 'Approve', style: 'primary' },
-            { id: 'skip', label: 'Skip', style: 'quiet' },
-            { id: 'change', label: 'Change it', style: 'quiet' },
-          ],
-          result: '',
-        });
+        G.localItems.push(localCard(f, 'gr-ab-open-' + f.id + '-' + Date.now(), 1));
         if (G.chatHandle && typeof G.chatHandle.refresh === 'function') G.chatHandle.refresh();
       }
       return Promise.resolve({ ok: true, card });
@@ -456,9 +512,10 @@
         });
         if (r && r.ok) {
           G.session = r.session || G.session;
-          if (r.deep) G.deepJob = { id: r.deep.job_id, label: r.deep.label, state: r.deep.state, pct: 10, pausable: true };
-          if (HX.chat && typeof HX.chat.sync === 'function') HX.chat.sync(false);
-          if (HX.toast) HX.toast('Quick Listen ready — deep scan running in background', 2400);
+          G.loadedDir = dir;
+          G.snapshotStale = false;
+          takeStarted(r.deep);
+          if (HX.toast) HX.toast(!r.deep ? 'Quick Listen ready' : 'Quick Listen ready — ' + (r.deep.already ? 'a background scan is already running' : 'background scan started'), 2400);
           redrawReview();
           return r;
         }
@@ -466,74 +523,71 @@
         if (HX.toast) HX.toast((e && e.message) || 'Could not start Quick Listen', 3200);
       }
     }
-    /* Demo / practice song fallback */
+    if (!isDemo()) {
+      if (HX.toast && !dir) HX.toast('Scan this song first: Quick Listen works from a finished scan', 3200);
+      return { ok: false };
+    }
+    /* The demo song: its example findings, and no pretend scan */
     if (HX.S && (!HX.S.findings || !HX.S.findings.length) && typeof HX.runScan === 'function') {
       HX.runScan(true);
     }
     G.localItems = buildLocalCardsFromFindings();
-    startLocalDeepProgress();
     redrawReview();
     return { ok: true, demo: true };
   }
 
-  function startLocalDeepProgress() {
-    if (G.localDeepTimer) { clearInterval(G.localDeepTimer); G.localDeepTimer = null; }
-    const job = { id: 'local-deep', label: 'Deep scan', state: 'run', pct: 40, left: 25, note: 'Analyzing snapshot…', pausable: true };
-    G.deepJob = job;
-    G.localJobs = [job];
-    let step = 40;
-    G.localDeepTimer = setInterval(() => {
-      if (!G.deepJob || G.deepJob.state !== 'run') return;
-      step = Math.min(100, step + 20);
-      G.deepJob.pct = step;
-      G.deepJob.left = Math.max(0, Math.round((100 - step) * 0.4));
-      if (step >= 100) {
-        G.deepJob.state = 'done';
-        G.deepJob.note = 'Deep scan done';
-        G.localJobs = [];
-        clearInterval(G.localDeepTimer);
-        G.localDeepTimer = null;
-        if (Array.isArray(G.localItems)) {
-          G.localItems.push({ id: 'gr-deep-done-' + Date.now(), rev: 1, kind: 'note', text: 'Deep scan done: snapshot verified with no stale edits.' });
-        }
-      }
-      if (G.chatHandle && typeof G.chatHandle.refresh === 'function') G.chatHandle.refresh();
-      updateBarChip();
-    }, 3500);
+  function isDemo() {
+    return !(HX.mcp && HX.mcp.connected) && !G.activeDir;
   }
 
-  function jobControl(action) {
+  /* A scan the server has just started (or that was running already): its real numbers come with the first answer */
+  function takeStarted(d) {
+    if (d) setDeepJob({ id: d.job_id, label: d.label, state: d.state, pct: null, note: '', pausable: false, controllable: false });
+    if (HX.chat && typeof HX.chat.sync === 'function') HX.chat.sync(false);
+    if (d) askNow();
+  }
+
+  function askNow() {
+    if (G.pollTimer) clearTimeout(G.pollTimer);
+    G.pollTimer = setTimeout(pollDeep, 0);
+  }
+
+  async function jobControl(action) {
     const j = G.deepJob;
-    if (!j) return;
-    if (j.id === 'local-deep') {
-      if (action === 'pause') j.state = 'paused';
-      else if (action === 'resume') j.state = 'run';
-      else if (action === 'cancel') {
-        j.state = 'cancelled';
-        G.localJobs = [];
-        if (G.localDeepTimer) { clearInterval(G.localDeepTimer); G.localDeepTimer = null; }
-      }
-      if (G.chatHandle && typeof G.chatHandle.refresh === 'function') G.chatHandle.refresh();
-      updateBarChip();
-      return;
+    if (!j || !HX.chat || typeof HX.chat.jobAct !== 'function') return;
+    try {
+      await HX.chat.jobAct(j.id, action);
+    } catch (e) {
+      if (HX.toast) HX.toast((e && e.message) || 'That did not work', 3200);
     }
-    if (HX.chat && typeof HX.chat.jobAct === 'function') {
-      HX.chat.jobAct(j.id, action);
-    }
+    askNow();
+  }
+
+  function chipLabel() {
+    const j = G.deepJob;
+    if (!j) return '';
+    const pct = j.pct != null ? (' ' + Math.round(j.pct) + '%') : '';
+    const waits = /^Waiting/.test(j.note || '');
+    return (j.label || 'Deep scan') + pct + (j.state === 'paused' ? ' (paused)' : waits ? ' (waiting)' : '…');
   }
 
   function updateBarChip() {
     const chip = G.hostEl && G.hostEl.querySelector ? G.hostEl.querySelector('#grDeepChip') : null;
-    if (!chip) return;
+    if (chip) paintChip(chip);
+  }
+
+  function paintChip(chip) {
     const j = G.deepJob;
-    if (!j || j.state === 'done' || j.state === 'cancelled') {
-      chip.hidden = true;
-      return;
-    }
-    chip.hidden = false;
-    const pct = j.pct != null ? (' ' + Math.round(j.pct) + '%') : '';
-    const lbl = chip.querySelector('.gr-chip-lbl');
-    if (lbl) lbl.textContent = (j.label || 'Deep scan') + pct + (j.state === 'paused' ? ' (paused)' : '…');
+    chip.hidden = !deepActive();
+    if (chip.hidden) return;
+    const paused = j.state === 'paused';
+    chip.title = j.note || '';
+    chip.querySelector('.gr-chip-lbl').textContent = chipLabel();
+    const hold = chip.querySelector('#grDeepPause');
+    hold.hidden = !(j.controllable && j.pausable);
+    hold.textContent = paused ? 'Resume' : 'Pause';
+    hold.setAttribute('aria-label', paused ? 'Resume deep scan' : 'Pause deep scan');
+    chip.querySelector('#grDeepCancel').hidden = !j.controllable;      /* a scan another program started is only shown */
   }
 
   function buildTryNoteBanner() {
@@ -541,7 +595,7 @@
     return h('div.gr-try-banner#rvTryGuidedBanner', { role: 'status', 'aria-live': 'polite' },
       h('span.gr-try-copy', null,
         h('b', null, 'Try guided Review'),
-        ' — Review now opens as a step-by-step chat with level-matched A/B cards and a background deep scan. Your decisions stay in sync.'),
+        ' — Review now opens as a step-by-step chat with A/B cards and a background deep scan. Your decisions stay in sync.'),
       h('div.gr-try-acts', null,
         h('button.btn.sm.primary#rvSwitchToGuided', { type: 'button', onclick: () => setLayout('guided') }, 'Try guided Review'),
         h('button.btn.sm.ghost#rvDismissTryGuided', { type: 'button', onclick: () => dismissTryNote() }, 'Keep Advanced')));
@@ -561,7 +615,11 @@
     G.lastCtx = ctx || G.lastCtx;
     G.hostEl = el;
     if (ctx && ctx.dir) G.activeDir = ctx.dir;
-    if (!G.serverLoaded) loadServerState(G.activeDir);
+    const want = (ctx && ctx.dir) || '';
+    if (G.loadedDir !== want) {
+      if (G.loadedDir !== null) { G.session = null; setDeepJob(null); G.activeDir = want; }      /* another song */
+      loadServerState(want);
+    }
     syncDockVisibilityForReview();
 
     const songName = (ctx && ctx.songName) || (G.session && G.session.project) || (HX.S && HX.S.session && HX.S.session.name) || 'Current song';
@@ -572,24 +630,23 @@
     el.innerHTML = '';
     const shell = h('div.gr-shell#guidedReviewShell', { 'data-review-layout': 'guided' });
 
-    const deepActive = G.deepJob && (G.deepJob.state === 'run' || G.deepJob.state === 'paused');
-    const deepChip = h('div.gr-chip#grDeepChip', { hidden: !deepActive, role: 'status', 'aria-live': 'polite' },
+    const deepChip = h('div.gr-chip#grDeepChip', { hidden: true, role: 'group', 'aria-label': 'Background scan' },
       h('span.gr-chip-dot', { 'aria-hidden': 'true' }),
-      h('span.gr-chip-lbl', null, deepActive ? ((G.deepJob.label || 'Deep scan') + (G.deepJob.pct != null ? ' ' + Math.round(G.deepJob.pct) + '%' : '') + '…') : ''),
-      h('button.btn.sm.quiet', {
+      h('span.gr-chip-lbl', null, ''),
+      h('button.btn.sm.quiet#grDeepPause', {
         type: 'button',
-        'aria-label': deepActive && G.deepJob.state === 'paused' ? 'Resume deep scan' : 'Pause deep scan',
         onclick: () => jobControl(G.deepJob && G.deepJob.state === 'paused' ? 'resume' : 'pause'),
-      }, deepActive && G.deepJob.state === 'paused' ? 'Resume' : 'Pause'),
-      h('button.btn.sm.quiet', {
+      }, 'Pause'),
+      h('button.btn.sm.quiet#grDeepCancel', {
         type: 'button',
         'aria-label': 'Cancel deep scan',
         onclick: () => jobControl('cancel'),
       }, 'Cancel'));
+    paintChip(deepChip);
 
-    const listenerPill = h('span.gr-meta-pill', {
+    const listenerPill = h('span.gr-meta-pill#grListenerPill', {
       title: (G.listener && G.listener.note) || 'Local scan only',
-    }, (G.listener && G.listener.configured) ? ('Listener: ' + (G.listener.label || 'On')) : 'Local scan');
+    }, listenerLabel());
 
     const topBar = h('div.gr-bar#grTopBar', { role: 'toolbar', 'aria-label': 'Guided Review controls' },
       h('div.gr-bar-left', null,
@@ -602,13 +659,14 @@
         h('button.btn.sm.primary#grQuickListenBtn', {
           type: 'button',
           onclick: () => startQuickListen({ dir: G.activeDir }),
-          'data-info': 'Run Quick Listen (fast scan + optional Listener excerpt) and start a background deep scan from a snapshot',
+          'data-info': 'Rank what the scan found, measure the bounce, and run the checks the scan left out in the background. No audio is sent without your click',
         }, '⚡ Quick Listen'),
-        G.snapshotStale ? h('button.btn.sm.quiet#grDeeperBtn', {
+        h('button.btn.sm.quiet#grDeeperBtn', {
           type: 'button',
+          hidden: !G.snapshotStale,
           onclick: () => runDeeper('quick_mix'),
-          'data-info': 'Session changed since snapshot — run a deeper scan to refresh findings',
-        }, 'Run a deeper scan') : null,
+          'data-info': 'The project was saved again since this review was started: check it as it is now',
+        }, 'Run a deeper scan'),
         h('button.btn.sm.quiet#grFloatChatBtn', {
           type: 'button',
           onclick: () => {
@@ -638,7 +696,7 @@
       G.chatHandle = null;
     }
 
-    const useLocalDemo = !(HX.mcp && HX.mcp.connected) && !G.activeDir;
+    const useLocalDemo = isDemo();
     if (useLocalDemo) {
       G.localItems = buildLocalCardsFromFindings();
     }
@@ -655,17 +713,15 @@
       };
       if (useLocalDemo) {
         mountOpts.localItems = G.localItems;
-        mountOpts.localJobs = G.localJobs;
         mountOpts.onCardAction = handleLocalCardAction;
-        mountOpts.onJobAction = (_jid, act) => jobControl(act);
         mountOpts.onSend = (txt) => {
           if (!Array.isArray(G.localItems)) G.localItems = [];
           G.localItems.push({ id: 'gr-u-' + Date.now(), rev: 1, kind: 'user', text: txt });
           G.localItems.push({
             id: 'gr-a-' + (Date.now() + 1),
             rev: 1,
-            kind: 'assistant',
-            text: 'Got it — I will prioritize fixes around **' + txt + '**. Audition the A/B cards above or click **Quick Listen** anytime.',
+            kind: 'note',
+            text: 'This is the demo: no assistant reads messages here. Open a song of your own to talk about it.',
           });
           if (G.chatHandle && typeof G.chatHandle.refresh === 'function') G.chatHandle.refresh();
         };
@@ -689,8 +745,8 @@
       try {
         const r = await HX.api.post('/api/review/guided/deeper', { dir: G.activeDir, mode: m, post_chat: true });
         if (r && r.ok) {
-          G.deepJob = { id: r.job_id, label: r.label || ('Deeper scan (' + m + ')'), state: r.state || 'run', pct: 10, pausable: true };
-          if (HX.chat && typeof HX.chat.sync === 'function') HX.chat.sync(false);
+          takeStarted(r);
+          if (r.already && HX.toast) HX.toast('A background scan of this song is already running', 2400);
           redrawReview();
           return r;
         }
@@ -698,9 +754,8 @@
         if (HX.toast) HX.toast((e && e.message) || 'Could not start deeper scan', 3200);
       }
     }
-    startLocalDeepProgress();
-    redrawReview();
-    return { ok: true, demo: true };
+    if (HX.toast && !G.activeDir) HX.toast(isDemo() ? 'This is the demo: there is no song here to scan' : 'Scan this song first', 2800);
+    return { ok: false, demo: isDemo() };
   }
 
   /* When chat floats or docks while in Review, re-render Review so Advanced shows underneath floating chat */
@@ -733,6 +788,7 @@
     runDeeper,
     playAB,
     stopAB,
+    pickAB,
     loadServerState,
     _state: G,
   };

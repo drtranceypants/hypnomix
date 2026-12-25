@@ -103,11 +103,11 @@ TOOLS = [
     _tool("scan_report", "What a scan found", "The findings of one scan, a page at a time.",
           {"dir": _s("The folder from list_songs", minLength=1), "page": dict(type="integer", minimum=1),
            "tool": _s("Only one kind of finding")}, ["dir"]),
-    _tool("review_quick", "Quick Listen ranked review", "Read-only merged and ranked findings (local scan + Listener, ordered by Taste Memory) for a scanned song.",
+    _tool("review_quick", "Quick Listen ranked review", "The findings of a song that was already scanned, ranked by impact and the person's taste. Starts no scan, sends no audio, changes nothing.",
           {"dir": _s("Optional scan folder from list_songs", maxLength=500), "project": PROJECT}),
-    _tool("review_status", "Guided Review scan status", "Read-only status of a background deep-scan job or the active Guided Review session.",
+    _tool("review_status", "Guided Review scan status", "How far a background scan is, or how the last one ended, also one started by the app or another command. Changes nothing.",
           {"job": _s("Optional background scan job id", maxLength=64), "dir": _s("Optional scan folder", maxLength=500)}),
-    _tool("review_findings", "Guided Review findings", "Read-only ranked findings with optional timestamp filter and snapshot staleness flags.",
+    _tool("review_findings", "Guided Review findings", "The ranked findings, those of a background scan included, each marked when its track changed and it was not measured again. Changes nothing.",
           {"dir": _s("Optional scan folder from list_songs", maxLength=500), "since": dict(type="integer", minimum=0, description="Optional unix timestamp to return findings added since")}),
 ]
 _BY_NAME = {t["name"]: t for t in TOOLS}
@@ -223,7 +223,7 @@ def _run(name, a):
             return CH.engine_text("\n".join(f"{m} {what}: {d}" for m, what, d in I.doctor_rows())), False
         if name == "review_quick":
             from hypnomix.app import guided_review as GR
-            sd = GR._resolve_scan_dir(a.get("dir") or None, strict=bool(a.get("dir")))
+            sd = GR._resolve_scan_dir(a.get("dir") or None)
             if not sd:
                 return "No scanned songs found yet. Run `hypnomix scan` first.", False
             sess = GR.preview_quick_listen(sd, project=project)
@@ -241,18 +241,18 @@ def _run(name, a):
                 if st is None:
                     return f"No guided review job {jid!r}.", True
                 return CH.data(CH.scrub(json.dumps(st, ensure_ascii=False))), False
-            sd = GR._resolve_scan_dir(a.get("dir") or None, strict=bool(a.get("dir")))
+            sd = GR._resolve_scan_dir(a.get("dir") or None)
             sess = GR.load_guided_session(sd) if sd else None
             st = (GR.job_status(sess["deep_job_id"]) if (sess and sess.get("deep_job_id")) else None) or {
                 "state": (sess or {}).get("deep_state", "idle"), "dir": str(sd) if sd else ""}
             return CH.data(CH.scrub(json.dumps(st, ensure_ascii=False))), False
         if name == "review_findings":
             from hypnomix.app import guided_review as GR
-            sd = GR._resolve_scan_dir(a.get("dir") or None, strict=bool(a.get("dir")))
+            sd = GR._resolve_scan_dir(a.get("dir") or None)
             if not sd:
                 return "No scanned songs found yet. Run `hypnomix scan` first.", False
             since = a.get("since")
-            out = GR.findings_since(sd, since=float(since) if since is not None else None, read_only=True)
+            out = GR.findings_since(sd, since=float(since) if since is not None else None)
             return CH.data(CH.scrub(json.dumps(out, ensure_ascii=False))), False
         out = CH.tool({"scan_report": "read_review"}.get(name, name), {k: v for k, v in a.items()})
         return out, out.startswith("error:")

@@ -545,7 +545,7 @@ class AttachmentsAreReadOnceAndStreamed(_Backend):
     def test_ranges(self):
         for header, want in (("", None), ("bytes=0-", (0, 99)), ("bytes=10-19", (10, 19)), ("bytes=90-500", (90, 99)),
                              ("bytes=-10", (90, 99)), ("bytes=-500", (0, 99)), ("bytes=100-", False), ("bytes=-0", False),
-                             ("bytes=9-3", False), ("bytes=-", None), ("bytes=0-1,5-6", None), ("junk", None)):
+                             ("bytes=9-3", None), ("bytes=5-2", None), ("bytes=-", None), ("bytes=0-1,5-6", None), ("junk", None)):
             self.assertEqual(CA.byte_range(header, 100), want, header)
 
     def test_over_http(self):
