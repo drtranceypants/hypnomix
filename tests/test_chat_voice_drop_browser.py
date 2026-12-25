@@ -105,6 +105,43 @@ class ChatVoiceDropBrowserTests(unittest.TestCase):
         page.wait_for_timeout(180)
         return ctx, page
 
+    def test_a_new_person_can_reach_the_chat_wherever_it_sits(self):
+        """2.3.0: the 'New here?' bubble covered the chat's Cancel / Send, the title was cut to 'Assista', and a chat
+        taken out of a side dock left an empty column where the hidden Library is."""
+        look = """() => {
+          const r = (e) => { const q = e.getBoundingClientRect(); return [q.left, q.top, q.right, q.bottom]; };
+          const off = document.querySelector('.tour-offer'), O = r(off);
+          const over = (q) => q[0] < O[2] - 1 && q[2] > O[0] + 1 && q[1] < O[3] - 1 && q[3] > O[1] + 1;
+          const keys = [...document.querySelectorAll('#assistant button, #assistant .as-input, .hx-chat-composer button, .hx-chat-composer input, .hx-chat-tray button')];
+          const covered = keys.filter((e) => {                       // on screen, and really what the bubble is on top of
+            const q = r(e); if (q[2] - q[0] < 2 || q[3] - q[1] < 2 || !over(q)) return false;
+            const box = e.closest('.as-body, .hx-chat-scroll'); return !box || over([Math.max(q[0], r(box)[0]), Math.max(q[1], r(box)[1]), Math.min(q[2], r(box)[2]), Math.min(q[3], r(box)[3])]);
+          }).map((e) => e.id || e.textContent || e.className);
+          const t = document.querySelector('.as-title-txt') || document.querySelector('.as-title-btn'), main = document.querySelector('#main, .main').getBoundingClientRect();
+          return { covered, inside: O[0] >= 0 && O[1] >= 0 && O[2] <= innerWidth && O[3] <= innerHeight,
+                   cut: t.offsetWidth > 0 && t.scrollWidth > t.clientWidth + 1, mainLeft: main.left };
+        }"""
+        for w, h in ((1440, 900), (1024, 720), (680, 800)):
+            ctx, page = self._open_daw((w, h))
+            try:
+                page.evaluate("() => { document.querySelectorAll('.tour-offer').forEach((e) => e.remove()); const o = document.createElement('section'); o.className = 'tour-offer';"
+                              " o.innerHTML = '<b>New here?</b><p>A short, optional tour points at the real controls of HypnoDAW, a step at a time. You can start it later from the Tour button.</p>"
+                              "<div class=row><button class=btn>Show me around</button></div>'; document.body.append(o); }")
+                for mode in ("bottom", "right", "float", "left", "float", "review"):
+                    if mode == "review":
+                        page.evaluate("() => { HX.chatDock.setMode('bottom'); HX.setView('review'); }")
+                    else:
+                        page.evaluate("([m, w, h]) => HX.chatDock.setMode(m, m === 'float' ? { rect: { x: w - 420, y: h - 470, w: 380, h: 420 } } : {})", [mode, w, h])
+                    page.wait_for_timeout(250)
+                    got = page.evaluate(look)
+                    self.assertEqual(got["covered"], [], f"{w}px, chat {mode}: the bubble is over the chat's buttons")
+                    self.assertTrue(got["inside"], f"{w}px, chat {mode}: the bubble leaves the window")
+                    self.assertFalse(got["cut"], f"{w}px, chat {mode}: the chat's title is cut")
+                    if mode == "float":
+                        self.assertLess(got["mainLeft"], 5, f"{w}px: an empty column is left beside the song")
+            finally:
+                ctx.close()
+
     def test_mic_and_drop_overlay_across_views_and_floating_window(self):
         ctx, page = self._open_daw((1440, 900))
         try:

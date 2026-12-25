@@ -4005,7 +4005,9 @@ button { cursor: default; }
 .demo-tag { font: 700 var(--fs-2xs)/14px var(--ui); letter-spacing: .1em; padding: 0 var(--s3); border-radius: 3px; border: 1px solid var(--ai); color: var(--ai); }
 .as-head .seg { margin-left: auto; }
 .as-head { min-width: 0; overflow: hidden; gap: 4px; }                   /* a narrow dock never widens the page: the tag gives way first */
-.as-head .t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as-head .t { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+.as-head .t svg { flex: none; }
+.as-head .as-title-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .as-head .seg, .as-head .tbtn { flex: none; }
 .as-head .tbtn { margin-left: 0; }
 .as-head .demo-tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -6259,6 +6261,9 @@ html .app.as-floating .sidecol > .browser {
   flex: 1 1 auto;
   max-height: none;
 }
+/* Library hidden and the chat in its own window: the side column is empty, so it takes no room. */
+html .app.as-floating.browser-min:not(.as-bottom-dock):not(.dock-min) { --browser-w: 0px !important; }
+html .app.as-floating.browser-min:not(.as-bottom-dock):not(.dock-min) .sidecol { display: none; }
 html .app.as-floating.as-bottom-dock .bottom-row > .devices {
   flex: 1 1 auto;
 }

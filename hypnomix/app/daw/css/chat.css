@@ -907,6 +907,7 @@
   .as-head .as-ptt-kbd { display: none; }
   .as-head .as-talk-cta { padding: 0 5px; }
   .as-head { gap: 3px; padding: 0 4px 0 6px; }
+  .as-head .t svg { display: none; }                                         /* the word before the star */
 }
 .as-head .as-ptt-kbd {
   font-size: 10.5px;
@@ -919,6 +920,10 @@
 .app.as-left-dock .as-head .as-ptt-kbd,
 .app.as-right-dock .as-head .as-ptt-kbd {
   display: none;
+}
+/* A small chat window: the name of the panel is worth more than the shortcut (which is in the button's hint). */
+@container (max-width: 440px) {
+  .as-head .as-ptt-kbd { display: none; }
 }
 @container (max-width: 320px) {
   .hx-ab-sides { flex-direction: column; }

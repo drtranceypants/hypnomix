@@ -124,7 +124,7 @@
         if (appEl && (appEl.classList.contains('as-floating') || appEl.classList.contains('as-left-dock') || appEl.classList.contains('as-right-dock'))) return;
         HX.toggleDock && HX.toggleDock();
       },
-    }, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant');
+    }, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), h('span.as-title-txt', null, 'Assistant'));
     titleBtnEl = titleBtn;
     expandBtn = h('button.as-float-btn.as-expand-btn#asExpandBtn', {
       type: 'button',
@@ -2067,6 +2067,7 @@
       const cliRow = h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
         h('button.btn.ghost#asQuickCliBtn', {
           type: 'button',
+          style: { maxWidth: '100%', height: 'auto', whiteSpace: 'normal', textAlign: 'left' },      // a narrow chat wraps it instead of cutting it
           disabled: quickAi.busy ? true : undefined,
           onclick: () => activateQuickCli(primaryCli),
         }, 'Or use installed ' + (primaryCli.name || primaryCli.id) + ' (no key needed)'));
