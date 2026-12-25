@@ -85,6 +85,20 @@ esac""")
                 self.assertIn("do not build again", r.stderr)
                 self.assertNotIn("stapler", self.calls)
 
+    def test_an_error_message_is_not_taken_for_an_answer(self):
+        # As plutil does it on macOS 15.
+        self.tool("plutil", """for last; do :; done
+[ -s "$last" ] || { echo "$last: Property List error: Cannot parse a NULL or zero-length data"; exit 1; }
+exec /usr/bin/plutil "$@" """)
+        self.notary("Accepted", submitted="")
+        r = self.notarize("a.dmg")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("did not start", r.stderr)
+        self.notary("")
+        r = self.notarize("a.dmg")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("do not build again", r.stderr)
+
     def test_an_earlier_submission_is_taken_up(self):
         self.notary("Accepted")
         r = self.notarize("a.dmg", HYPNOMIX_NOTARY_SUBMISSION="old-one")

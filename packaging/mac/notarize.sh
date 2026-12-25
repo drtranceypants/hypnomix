@@ -11,7 +11,8 @@ file="${1:?usage: notarize.sh FILE CREDENTIALS...}"; shift
 [ -f "$file" ] || { echo "notarize: no such file: $file" >&2; exit 1; }
 [ $# -gt 0 ] || { echo "notarize: no credentials given" >&2; exit 1; }
 answer="$(mktemp)"; trap 'rm -f "$answer"' EXIT
-field() { plutil -extract "$1" raw -o - "$answer" 2>/dev/null || true; }
+# On macOS 15 plutil writes what went wrong to the standard output: only what it says when it succeeds is the answer.
+field() { local value; if value="$(plutil -extract "$1" raw -o - "$answer" 2>/dev/null)"; then echo "$value"; fi; }
 
 id="${HYPNOMIX_NOTARY_SUBMISSION:-}"
 if [ -z "$id" ]; then
