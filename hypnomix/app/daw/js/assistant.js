@@ -281,12 +281,11 @@
       }
       if (parsed.cmd === 'louder' || parsed.cmd === 'softer') {
         const delta = Number(parsed.deltaDb) || (parsed.cmd === 'louder' ? 2 : -2);
-        if (S && S.session && S.session.master && typeof S.session.master.faderDb === 'number') {
-          const nextDb = Math.max(-60, Math.min(6, S.session.master.faderDb + delta));
-          if (typeof HX.edit === 'function') HX.edit({ trackId: S.session.master.id, param: 'fader' }, nextDb, 'Voice volume');
-          else S.session.master.faderDb = nextDb;
+        /* only what the chat plays: a word that was misheard must never move a fader of the song */
+        if (HX.chatCards && HX.chatCards.nudgePreviewVolume) {
+          const said = HX.chatCards.nudgePreviewVolume(delta);
+          HX.toast && HX.toast('Voice: ' + said, 2600);
         }
-        HX.toast && HX.toast('Voice: ' + parsed.label + ' (' + (delta > 0 ? '+' : '') + delta + ' dB)', 1800);
         return true;
       }
       return false;
@@ -3255,6 +3254,7 @@
               HX.importAudio([imp], { beat: HX.pos ? HX.pos() : 0 }).catch(() => {});
             }
             realPoll(false);
+            return res;                    /* the card goes on from its own answer (the slices card adds its track) */
           }),
         }));
       } else if (it.kind === 'ask') {

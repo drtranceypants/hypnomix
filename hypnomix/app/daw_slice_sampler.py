@@ -21,6 +21,7 @@ import json
 import math
 import os
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -50,7 +51,10 @@ MAX_ZONES = 64
 MIN_SLICES = 2
 DEFAULT_BASE_NOTE = 36  # C1 (Push / Drum Pad base)
 KEY_BASE_NOTE = 48      # C2 (melodic keyboard mapping)
-MAX_PREVIEW_SESSIONS = 32
+MAX_PREVIEW_SESSIONS = 8          # each one holds its audio in memory: 300 s of stereo is about 115 MB
+MAX_PREVIEW_BYTES = 384 << 20     # all previews together; the newest always stays
+PREVIEW_STALE_SECONDS = 24 * 3600  # preview folders an earlier run of the app left behind
+MAX_BUILT_STATES = 32
 MAX_AUDIO_SECONDS = 300.0
 DEFAULT_PEAKS_BINS = 180
 
@@ -60,17 +64,14 @@ SAMPLER_ZONES_URI = "urn:hypnomix:sampler:zones"
 
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
-# Patterns identifying AI-separated stems (Demucs / MDX / Deep Stem Splits).
-# Human-first rule: instruments are built from the song's own recordings, not separated stems,
-# unless the user explicitly overrides.
-_SEPARATED_PATH_RE = re.compile(
-    r"(?:^|[\\/._ -])(?:htdemucs(?:_ft|_6s)?|demucs|mdx(?:_extra)?|spleeter|deep[_-]?stems?|"
-    r"separated[_-]?stems?|stem[_-]?split|stems[_-]?out|no_vocals)(?:$|[\\/._ -])",
+# Human-first rule: instruments are built from the song's own recordings, not separated stems, unless the user explicitly
+# overrides. A FILE is known by what the split wrote (daw_stems.separated_stem_reason), a clip by its flag. A track or clip
+# name is the person's own text ("My Demucs-free take"), so only a name that is a separator's own label counts.
+_SEPARATED_NAME_RE = re.compile(
+    r"^\s*(?:(?:ht|hd)?demucs(?:_ft|_6s|_mmi)?|spleeter|mdx(?:_extra)?|separated)[\s_:·-]+"
+    r"(?:vocals?|drums?|bass|other|guitar|piano|instrumental|no_vocals|stems?)\s*$",
     re.I,
 )
-_SEPARATED_DIR_NAMES = frozenset({
-    "htdemucs", "htdemucs_ft", "htdemucs_6s", "demucs", "separated", "deep_stems", "stems_split",
-})
 _SEPARATED_SOURCE_KINDS = frozenset({
     "demucs", "demucs_stem", "separated_stem", "ai_stem", "deep_stem", "split_stem",
 })
@@ -114,30 +115,56 @@ def _atomic_write_text(path: Path, text: str) -> Path:
     return path
 
 
-def _preview_work_root() -> Path:
+def _preview_root_path() -> Path:
     env = os.environ.get("HYPNOMIX_APP_HOME") or os.environ.get("HYPNOMIX_HOME")
     if env:
-        root = Path(env).expanduser() / "slice_sampler_previews"
-    else:
-        root = Path(tempfile.gettempdir()) / "hypnodaw_slice_sampler_previews"
+        return Path(env).expanduser() / "slice_sampler_previews"
+    return Path(tempfile.gettempdir()) / "hypnodaw_slice_sampler_previews"
+
+
+def _preview_work_root() -> Path:
+    root = _preview_root_path()
     root.mkdir(parents=True, exist_ok=True)
     return root
 
 
+def _app_home() -> Path:
+    return Path(os.environ.get("HYPNOMIX_APP_HOME") or "~/Documents/Hypnomix").expanduser()
+
+
+def _active_session_dir() -> Path | None:
+    """The folder of the session that is open in the DAW right now, or None."""
+    from hypnomix.app import daw as DW, daw_stems as DS
+    try:
+        return DS._normalize_session_dir(engine=getattr(DW, "ENGINE", None))
+    except (ValueError, OSError):
+        return None
+
+
+def confined_dir(raw: str | Path, field: str) -> Path:
+    """A folder named in a request, as an absolute path without links. It must lie in the open session's folder or in the
+    app's own folder: a request never chooses another place on this computer to write to."""
+    text = str(raw or "").strip()
+    p = Path(text).expanduser() if text and "\x00" not in text else None
+    if p is None or not p.is_absolute() or ".." in p.parts:
+        raise ValueError(f"{field} must be a full folder path without '..'")
+    p = p.resolve()
+    if p.is_file():                                   # a session file stands for its folder
+        p = p.parent
+    for root in (_active_session_dir(), _app_home()):
+        if root is not None and p.is_relative_to(Path(root).resolve()):
+            return p
+    raise ValueError(f"{field} must be inside the open session's folder or the HypnoMix folder")
+
+
 def _instrument_work_root(session_dir: str | Path | None = None) -> Path:
-    if session_dir:
-        sp = Path(session_dir).expanduser()
-        base = sp.parent if sp.is_file() else sp
-        if base.is_dir():
-            out = base / "sampler_instruments"
-            out.mkdir(parents=True, exist_ok=True)
-            return out
-    env = os.environ.get("HYPNOMIX_APP_HOME")
-    if env:
-        out = Path(env).expanduser() / "sampler_instruments"
-        out.mkdir(parents=True, exist_ok=True)
-        return out
-    out = Path(tempfile.gettempdir()) / "hypnodaw_sampler_instruments"
+    base = confined_dir(session_dir, "session_dir") if session_dir else None
+    if base is not None and base.is_dir():
+        out = base / "sampler_instruments"
+    elif os.environ.get("HYPNOMIX_APP_HOME"):
+        out = _app_home() / "sampler_instruments"
+    else:
+        out = Path(tempfile.gettempdir()) / "hypnodaw_sampler_instruments"
     out.mkdir(parents=True, exist_ok=True)
     return out
 
@@ -163,17 +190,14 @@ def is_separated_stem(
         return True, f"source kind '{sk}' is an AI-separated stem"
 
     if path:
-        p_str = str(path)
-        parts = [seg.lower() for seg in Path(p_str).parts]
-        for seg in parts:
-            if seg in _SEPARATED_DIR_NAMES:
-                return True, f"the path is inside a separated-stems folder ('{seg}')"
-        if _SEPARATED_PATH_RE.search(p_str):
-            return True, "the file path looks like a Demucs or AI-separated stem"
+        from hypnomix.app import daw_stems as DS
+        why = DS.separated_stem_reason(path)
+        if why:
+            return True, why
 
     for label_kind, text in (("track", track_name), ("clip", clip_name)):
         t = str(text or "").strip()
-        if t and _SEPARATED_PATH_RE.search(t):
+        if _SEPARATED_NAME_RE.match(t):
             return True, f"the {label_kind} name ('{t}') looks like an AI-separated stem"
 
     return False, ""
@@ -212,6 +236,25 @@ def check_human_first_source(
 # Audio loading (single clip or whole track stitched non-destructively)
 # ---------------------------------------------------------------------------
 
+def _header_seconds(path: Path) -> float | None:
+    """How long a file is by its header alone, without reading its audio; None when that cannot be told."""
+    try:
+        import soundfile as sf
+        info = sf.info(str(path))
+        if info.samplerate > 0 and info.frames >= 0:
+            return info.frames / info.samplerate
+    except Exception:
+        pass
+    from hypnomix.core import tools
+    got = tools.media_info(path, timeout=15)["duration"]      # m4a and the like
+    return got if got is not None and math.isfinite(got) else None
+
+
+def _too_long(what: str) -> ValueError:
+    hint = "select a shorter section or clip" if what == "Track" else "trim or select a shorter region first"
+    return ValueError(f"{what} is longer than {int(MAX_AUDIO_SECONDS)} s; {hint}.")
+
+
 def load_source_audio(
     *,
     path: str | Path | None = None,
@@ -244,6 +287,13 @@ def load_source_audio(
             if not p.is_file():
                 raise FileNotFoundError(f"Track clip file not found: {p}")
 
+        # Refused by the files' headers, before any audio is read into memory
+        starts = [max(0.0, float(c.get("start_sec") or 0.0)) for c in clip_list]
+        lengths = [_header_seconds(p) or 0.0 for p in paths]
+        whole = max(a + n for a, n in zip(starts, lengths)) if any(starts) else sum(lengths)
+        if whole > MAX_AUDIO_SECONDS or max(lengths) > MAX_AUDIO_SECONDS:
+            raise _too_long("Track")
+
         target_sr = int(sr) if sr and int(sr) >= 8000 else None
         loaded: list[tuple[np.ndarray, int, float, float, str]] = []
         for c, p in zip(clip_list, paths):
@@ -262,7 +312,7 @@ def load_source_audio(
             end_samples = max(int(round(item[2] * target_sr)) + item[0].shape[0] for item in loaded)
             max_frames = int(MAX_AUDIO_SECONDS * target_sr)
             if end_samples > max_frames:
-                raise ValueError(f"Track is longer than {int(MAX_AUDIO_SECONDS)} s; select a shorter section or clip.")
+                raise _too_long("Track")
             buf = np.zeros((end_samples, 2), dtype=np.float32)
             for st, _, start_s, gain_db, _ in loaded:
                 pos = int(round(start_s * target_sr))
@@ -272,7 +322,7 @@ def load_source_audio(
             total_frames = sum(item[0].shape[0] for item in loaded)
             max_frames = int(MAX_AUDIO_SECONDS * target_sr)
             if total_frames > max_frames:
-                raise ValueError(f"Track is longer than {int(MAX_AUDIO_SECONDS)} s; select a shorter section or clip.")
+                raise _too_long("Track")
             parts = []
             for st, _, _, gain_db, _ in loaded:
                 gain = float(10.0 ** (gain_db / 20.0))
@@ -301,10 +351,12 @@ def load_source_audio(
         )
         if not p.is_file():
             raise FileNotFoundError(f"Audio clip not found: {p}")
+        if (_header_seconds(p) or 0.0) > MAX_AUDIO_SECONDS:
+            raise _too_long("Clip")
         y, file_sr = CA.load(p, sr=int(sr) if sr else None, dtype=np.float32)
         st = CA.as_stereo(y).astype(np.float32)
         if st.shape[0] > int(MAX_AUDIO_SECONDS * file_sr):
-            raise ValueError(f"Clip is longer than {int(MAX_AUDIO_SECONDS)} s; trim or select a shorter region first.")
+            raise _too_long("Clip")
         name = str(clip_name or track_name or p.stem).strip() or p.stem
         return st, int(file_sr), {
             "scope": "clip",
@@ -328,10 +380,12 @@ def load_source_audio(
             arr = arr[:, None]
         if arr.ndim != 2 or arr.shape[0] < 64:
             raise ValueError("Audio buffer is too short to slice (need at least 64 samples).")
-        st = CA.as_stereo(arr).astype(np.float32)
         rate = int(sr or 48000)
         if rate < 8000 or rate > 192000:
             raise ValueError("Sample rate must be between 8,000 and 192,000 Hz.")
+        if arr.shape[0] > int(MAX_AUDIO_SECONDS * rate):
+            raise _too_long("Clip")
+        st = CA.as_stereo(arr).astype(np.float32)
         name = str(clip_name or track_name or "Clip").strip() or "Clip"
         return st, rate, {
             "scope": "clip",
@@ -1205,7 +1259,7 @@ def build_sampler_instrument(
     }
     with _LOCK:
         _BUILT_STATES[result["id"]] = copy.deepcopy(result)
-        while len(_BUILT_STATES) > MAX_PREVIEW_SESSIONS:
+        while len(_BUILT_STATES) > MAX_BUILT_STATES:
             _BUILT_STATES.popitem(last=False)
     return result
 
@@ -1263,12 +1317,51 @@ def _card_data_for_session(sess: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _remove_preview_files(token: str) -> None:
+    """Delete one preview's own folder of audition WAVs (never a link, never anything else)."""
+    if re.fullmatch(r"slc_[0-9a-f]{10}", str(token)):
+        folder = _preview_root_path() / token
+        if folder.is_dir() and not folder.is_symlink():
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def drop_preview(token: str) -> None:
+    """Forget one preview: its audio in memory and its audition files."""
+    with _LOCK:
+        _PREVIEWS.pop(token, None)
+    _remove_preview_files(token)
+
+
+def _remove_stale_previews() -> None:
+    """Preview folders of an earlier run (a day old, and not one of this run's): nothing can play them any more."""
+    try:
+        folders = list(_preview_root_path().iterdir())
+    except OSError:
+        return
+    for folder in folders:
+        try:
+            old = time.time() - folder.stat().st_mtime > PREVIEW_STALE_SECONDS
+        except OSError:
+            continue
+        with _LOCK:
+            live = folder.name in _PREVIEWS
+        if old and not live:
+            _remove_preview_files(folder.name)
+
+
 def _store_preview(sess: dict[str, Any]) -> None:
+    gone = []
     with _LOCK:
         _PREVIEWS[sess["token"]] = sess
         _PREVIEWS.move_to_end(sess["token"])
-        while len(_PREVIEWS) > MAX_PREVIEW_SESSIONS:
-            _PREVIEWS.popitem(last=False)
+        held = sum(s["stereo"].nbytes for s in _PREVIEWS.values())
+        while len(_PREVIEWS) > 1 and (len(_PREVIEWS) > MAX_PREVIEW_SESSIONS or held > MAX_PREVIEW_BYTES):
+            token, old = _PREVIEWS.popitem(last=False)
+            held -= old["stereo"].nbytes
+            gone.append(token)
+    for token in gone:
+        _remove_preview_files(token)
+    _remove_stale_previews()
 
 
 def get_preview_session(token: str) -> dict[str, Any] | None:
@@ -1343,6 +1436,8 @@ def create_preview_session(
 ) -> dict[str, Any]:
     """Analyze a clip or whole track, create a preview session, and optionally emit a chat ``slices`` card."""
     ensure_card_registered()
+    if session_dir:
+        session_dir = confined_dir(session_dir, "session_dir")
     stereo, rate, src_info = load_source_audio(
         path=path,
         clips=clips,
@@ -1485,7 +1580,7 @@ def confirm_and_build_preview(
     if sess is None:
         raise FileNotFoundError("That slice preview has expired.")
 
-    root = Path(out_dir) if out_dir else _instrument_work_root(sess.get("session_dir") or None)
+    root = confined_dir(out_dir, "out_dir") if out_dir else _instrument_work_root(sess.get("session_dir") or None)
     built = build_sampler_instrument(
         sess["stereo"],
         sess["sr"],
@@ -1521,6 +1616,7 @@ def on_slices_card_action(card: dict[str, Any], action: str, value: Any = None) 
     token = str(data.get("preview_id") or "").strip()
 
     if action == "cancel":
+        drop_preview(token)
         return {"state": "expired", "result": "Cancelled without changing the session.", "actions": []}
 
     if not token:

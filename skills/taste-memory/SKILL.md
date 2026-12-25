@@ -52,7 +52,8 @@ discover what they like — then taper off:
 2. Ask **one question at a time**, never a bundle. Use clickable buttons where your program has them. Show 2 or 3 options with
    the recommended one first and one line on what each does to the sound, plus **You decide** and **Stop asking me**.
 3. Pass their reply to `hypnomix guide answer ID CHOICE` (or `guide_answer` over MCP). "You decide" (`decide`) uses the
-   recommended option and stores no signal. "Stop asking me" (`stop`) turns guidance off everywhere at once.
+   recommended option and stores no signal. "Stop asking me" (`stop`) ends the questions of this session; to
+   turn guidance off everywhere, the person switches **Guide me** off in Memory & Tastes.
 4. Never hold up the work: if they leave it open, start with the recommended default and say which one you used.
 5. After the first three sessions of a kind, ask only when the request touches a taste nobody knows yet or their earlier answers
    disagree.

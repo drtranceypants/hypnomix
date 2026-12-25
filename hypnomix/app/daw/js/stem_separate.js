@@ -247,6 +247,8 @@
       source: stemPath ? fileBaseName(stemPath) : (roleLabel + ' (Demo Stem)'),
       path: stemPath || undefined,
       stemRole: role,
+      isSeparatedStem: true,          /* the slice sampler builds from the person's own audio: it must know */
+      sourceKind: 'separated_stem',
       sourceTrackId: srcTrack ? srcTrack.id : null,
       sourceClipId: clip ? clip.id : null,
       sourceClipName: baseName,
@@ -260,6 +262,8 @@
       isBus: false,
       real: false,
       stemRole: role,
+      isSeparatedStem: true,
+      sourceKind: 'separated_stem',
       stemPath: stemPath || null,
       stemMode: (stemInfo && stemInfo.mode) || null,
       groupParentId: srcTrack ? srcTrack.id : null,

@@ -181,6 +181,7 @@ handle.handleVoiceTranscript('louder');
 var afterLouder = HX.S.session.master.faderDb;
 handle.handleVoiceTranscript('softer');
 var afterSofter = HX.S.session.master.faderDb;
+var previewAfterSofter = HX.chatCards.previewVolumeDb();
 handle.handleVoiceTranscript('stop');
 
 // 5. Voice "approve" highlights Approve button and NEVER auto-applies!
@@ -239,6 +240,7 @@ print(JSON.stringify({
   beforeVol: beforeVol,
   afterLouder: afterLouder,
   afterSofter: afterSofter,
+  previewAfterSofter: previewAfterSofter,
   cardActsBeforeApprove: cardActsBeforeApprove,
   cardActsAfterApprove: cardActsAfterApprove,
   approveHighlighted: approveHighlighted,
@@ -272,8 +274,10 @@ print(JSON.stringify({
         self.assertIn(["ab1", "a"], out["abCalls"])
         self.assertIn(["ab1", "b"], out["abCalls"])
         self.assertIn(["ab1", "stop"], out["abCalls"])
-        self.assertEqual(out["afterLouder"], out["beforeVol"] + 2)
+        # "Louder" and "softer" move what the chat plays, never a fader of the song
+        self.assertEqual(out["afterLouder"], out["beforeVol"])
         self.assertEqual(out["afterSofter"], out["beforeVol"])
+        self.assertEqual(out["previewAfterSofter"], -2)
         # Voice "approve" highlights ONLY and NEVER auto-applies
         self.assertEqual(out["cardActsBeforeApprove"], 0)
         self.assertEqual(out["cardActsAfterApprove"], 0)
@@ -409,11 +413,8 @@ class SpokenMemoryAndAttachmentsBackendTests(unittest.TestCase):
         # Sampler NOT offered when slice_to_sampler is unregistered
         self.assertNotIn("sampler", action_ids)
 
-        # Audio serving endpoint works cleanly
-        code, body, ctype = self.CA.handle_get("/api/chat/attachments/audio", {"id": att["id"]})
-        self.assertEqual(code, 200)
-        self.assertIn("audio", ctype)
-        self.assertEqual(body, orig_bytes)
+        # The copy that is played is the file that was dropped (served over HTTP: test_fable_fixes_chat_slice_remix.py)
+        self.assertEqual(Path(self.CA.audio_path(att["id"])).read_bytes(), orig_bytes)
 
         # Action: reference -> matches via ears/match.py & remembers song reference
         mix = _write_wav(self.user_home / "MyMix.wav", seconds=1.5, freqs=(110.0, 220.0, 440.0), amp=0.2)
@@ -505,8 +506,11 @@ class SpokenMemoryAndAttachmentsBackendTests(unittest.TestCase):
             r_ask = K.act(c2["id"], "listen", None, rev=c2["rev"])
             self.assertTrue(r_ask["card"]["data"].get("needs_listener_consent"))
             self.assertFalse(r_ask["card"]["data"].get("sent_to_listener"))
-            # With explicit consent -> marks sent and labels "sent to Listener"
-            r_ok = K.act(c2["id"], "listen", "consent_confirmed", rev=r_ask["card"]["rev"])
+            # With explicit consent -> chat.listen_tool sends it; only its answer marks the card "sent to Listener"
+            heard = self.CH.data("[Google Gemini gemini-4-carbon listened to Bounce.wav; it heard mono, reduced audio]\n\nWarm.")
+            with mock.patch.object(self.CH, "listen_tool", return_value=heard) as tool:
+                r_ok = K.act(c2["id"], "listen", "consent_confirmed", rev=r_ask["card"]["rev"])
+            tool.assert_called_once()
             self.assertTrue(r_ok["ok"])
             self.assertTrue(r_ok["card"]["data"]["sent_to_listener"])
             self.assertEqual(r_ok["card"]["data"]["listener_label"], "sent to Listener")

@@ -86,7 +86,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "ott": 0.32, "pump": 0.36, "dub_delay": 0.34, "delay_div": "3/16", "delay_fb": 0.58,
         "cavern": 0.20, "sub_weight": 0.56, "mix": 0.84, "auto_pump": False,
     },
-    "skrillex_growl": {
+    "yoi_growl": {
         **DEFAULT_PARAMS,
         "wobble": 0.72, "wobble_div": "1/8", "wobble_res": 0.58, "wobble_shape": "ramp_up",
         "formant": 0.92, "vowel": 0.68, "grit": 0.70, "grit_mode": "bitcrush",
@@ -111,7 +111,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "chop": 0.24, "chop_div": "1/16", "dub_delay": 0.12, "cavern": 0.06,
         "sub_weight": 0.50, "mix": 0.90, "auto_last_upbeat": 1.0,
     },
-    "melodic_seven_lions": {
+    "melodic_vocal_safe": {
         **DEFAULT_PARAMS,
         "wobble": 0.52, "wobble_div": "1/4", "wobble_res": 0.48, "wobble_shape": "sine",
         "formant": 0.36, "vowel": 0.58, "grit": 0.34, "grit_mode": "tube",
@@ -206,6 +206,12 @@ PRESETS: dict[str, dict[str, Any]] = {
         "dub_delay": 0.26, "delay_div": "3/16", "cavern": 0.28, "width": 0.55,
         "sub_weight": 0.56, "apply_to": "no_vocals", "mix": 0.80, "auto_last_upbeat": 0.82,
     },
+}
+
+# Old preset names, so anything saved under one still gets the same settings. Never shown.
+PRESET_ALIASES = {
+    "skrillex_growl": "yoi_growl",
+    "melodic_seven_lions": "melodic_vocal_safe",
 }
 
 
@@ -319,7 +325,7 @@ def process_dubstep(
     preset: str | None = None,
 ) -> np.ndarray:
     """Process stereo audio array (N, 2) float32/64 through the HypnoMix Dubstep FX chain."""
-    cfg = dict(PRESETS.get(preset, DEFAULT_PARAMS) if preset else DEFAULT_PARAMS)
+    cfg = dict(PRESETS.get(PRESET_ALIASES.get(preset, preset), DEFAULT_PARAMS) if preset else DEFAULT_PARAMS)
     if params:
         cfg.update(params)
 

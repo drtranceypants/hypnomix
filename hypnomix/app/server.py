@@ -2935,6 +2935,9 @@ def make_handler(port):
                 if u.path == "/api/chat/stream":          # the chat while it is being written, as Server-Sent Events
                     from hypnomix.app import chat_stream as CST
                     return CST.serve(self, q)
+                if u.path == "/api/chat/attachments/audio":   # a dropped file's stored copy, streamed (and in parts)
+                    from hypnomix.app import chat_attachments as CAT
+                    return CAT.serve_audio(self, q)
                 if u.path.startswith("/api/chat/") or u.path in ("/chat.js", "/voice.js"):   # the Assistant tab & Voice Mode
                     from hypnomix.app import chat as CH
                     r = CH.handle_get(u.path, q)

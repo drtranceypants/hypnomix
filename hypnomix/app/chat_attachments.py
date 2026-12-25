@@ -7,7 +7,8 @@ analysis (loudness, true peak, key) in the background, updating the `file` card 
 Privacy contract:
 - Local analysis only; no dropped audio leaves the computer during upload, analysis, or chat turns.
 - Cloud Listener sending is ONLY allowed when a Listener is configured and the person explicitly
-  confirms through the existing Listener consent path; the card then displays "sent to Listener".
+  confirms. The send itself is `chat.listen_tool` (its own card names the file, the service and the
+  cost), and the card says "sent to Listener" only after that tool reports a real listen.
 - The chat model receives only filenames and measured numbers, never audio bytes.
 - `critique` stays blocked in `chat.FORBIDDEN`.
 """
@@ -41,6 +42,12 @@ PRIMARY_FORMATS_TEXT = ".wav, .aiff, .flac, .mp3, .m4a, .ogg"
 MAX_DURATION_S = 3600.0        # 60 minutes per dropped audio file
 MAX_UPLOAD_BYTES = 1 << 30     # 1 GB max per dropped file
 PEAK_BINS = 96
+# One drop of files or folders: past any of these nothing is copied and the person is told which limit it was
+MAX_DROP_FILES = 100           # audio, set and video files together
+MAX_DROP_BYTES = 8 << 30       # 8 GB in total
+MAX_WALK_ENTRIES = 20000       # names looked at inside dropped folders
+MAX_WALK_SECONDS = 10.0        # a slow or sleeping drive must not hold the request
+AUDIO_CHUNK = 256 * 1024       # bytes per write when a stored copy is played
 
 _DRM_BOX_TOKENS = (b"drms", b"sinf", b"schm", b"enca", b"encv")
 _ASF_DRM_GUID = bytes.fromhex("fbb3112223bdd211b4b700a0c955fc6e")
@@ -387,11 +394,12 @@ def _estimate_key_fast(y: np.ndarray, sr: int) -> tuple[str | None, float | None
         return None, None
 
 
-def _run_local_analysis(att_id: str, card_id: str, path: Path) -> dict:
-    """Measure local loudness (LUFS), true peak, and key, then update manifest & file card."""
+def _run_local_analysis(att_id: str, card_id: str, path: Path, audio: tuple | None = None) -> dict:
+    """Measure local loudness (LUFS), true peak, and key, then update manifest & file card.
+    audio: (samples, sample rate) when the caller has just read the file, so that it is not read a second time."""
     out = {"analysis_state": "done", "lufs": None, "true_peak": None, "key": None, "key_confidence": None}
     try:
-        y, sr, _sec, _ch = _read_audio_fast(path)
+        y, sr = audio if audio is not None else _read_audio_fast(path)[:2]
         y2 = dsp.stereo(y.astype(np.float64))
         try:
             lufs_val = float(dsp.lufs(y2, sr))
@@ -633,12 +641,12 @@ def _ingest_copy(src_copy: Path, orig_name: str, *, note: str = "", song: str = 
     )
 
     if sync_analysis:
-        res = _run_local_analysis(att_id, card_id, play_path)
+        res = _run_local_analysis(att_id, card_id, play_path, (y, sr))
         record.update(res)
     else:
         threading.Thread(
             target=_run_local_analysis,
-            args=(att_id, card_id, play_path),
+            args=(att_id, card_id, play_path, (y, sr)),
             daemon=True,
             name=f"hypnomix-attach-{att_id}",
         ).start()
@@ -717,19 +725,52 @@ def extract_video_audio(video_id: str, *, sync_analysis: bool = False) -> dict:
     )
 
 
+def _remove_copy_dir(folder: Path) -> None:
+    """Delete one copy's own folder (`attachments/<song>/<id>/`), and never anything else."""
+    try:
+        root, real = attachments_root().resolve(), Path(folder).resolve()
+        if len(real.relative_to(root).parts) == 2:
+            shutil.rmtree(real, ignore_errors=True)
+    except (OSError, ValueError):
+        pass
+
+
+def _discard_partial(att_id: str, folder: Path) -> None:
+    """A copy failed half-way: its folder, its manifest row and its card go, so that nothing of it is left behind."""
+    card_id = ""
+    with _LOCK:
+        man = _load_manifest()
+        rec = man.pop(att_id, None)
+        if rec is not None:
+            card_id = str(rec.get("card_id") or "") if isinstance(rec, dict) else ""
+            _save_manifest(man)
+    _remove_copy_dir(folder)
+    if card_id:
+        from hypnomix.app import chat_cards as K
+        K.update(card_id, state="expired", actions=[], result="This file could not be attached.")
+
+
+def _failure_text(name: str, e: Exception) -> str:
+    """Why a file could not be attached, without the full path an OSError carries."""
+    if isinstance(e, ValueError):
+        return str(e)
+    why = (e.strerror or type(e).__name__) if isinstance(e, OSError) else type(e).__name__
+    return f"Could not attach '{name}' ({why}). The original file was not changed."
+
+
 def on_video_choice(card: dict, action: str, value) -> dict:
     """Handler for video audio extraction `choices` cards."""
     from hypnomix.app import chat_cards as K
     said = K.answer_of(card, action, value)
     vid_id = (card.get("data") or {}).get("video_id") or ""
     if said["id"] == "cancel":
-        rec = get_attachment(vid_id)
-        if rec and rec.get("path"):
-            shutil.rmtree(Path(rec["path"]).parent, ignore_errors=True)
-        with _LOCK:
+        with _LOCK:                                   # only a copy still waiting for this answer is thrown away
             man = _load_manifest()
-            man.pop(vid_id, None)
-            _save_manifest(man)
+            rec = man.get(vid_id)
+            if isinstance(rec, dict) and rec.get("video_pending"):
+                _remove_copy_dir(Path(str(rec.get("path") or "")).parent)
+                man.pop(vid_id, None)
+                _save_manifest(man)
         return {"state": "done", "data": {"answer": said}, "result": "Cancelled — original video untouched."}
     extracted = extract_video_audio(vid_id)
     return {
@@ -779,19 +820,67 @@ def save_uploaded_file(rfile, length: int, name: str, *, note: str = "", song: s
         shutil.rmtree(dest_dir, ignore_errors=True)
         raise
 
-    if kind == "video":
-        return _stage_video_offer(dest, cleaned, song=slug, sampler_available=sampler_available)
-
-    rec = _ingest_copy(
-        dest,
-        cleaned,
-        note=note,
-        song=slug,
-        sampler_available=sampler_available,
-        sync_analysis=sync_analysis,
-        batch_mode=batch_mode,
-    )
+    try:
+        if kind == "video":
+            return _stage_video_offer(dest, cleaned, song=slug, sampler_available=sampler_available)
+        rec = _ingest_copy(
+            dest,
+            cleaned,
+            note=note,
+            song=slug,
+            sampler_available=sampler_available,
+            sync_analysis=sync_analysis,
+            batch_mode=batch_mode,
+        )
+    except Exception as e:
+        _discard_partial(att_id, dest_dir)
+        raise ValueError(_failure_text(cleaned, e)) from e
     return {"ok": True, "kind": "audio", "attachment": rec}
+
+
+def _walk_dropped_folder(folder: Path, budget: dict) -> list[Path]:
+    """The audio and set files of a dropped folder in name order. Links to other folders and hidden folders are not
+    followed; `budget` is shared by every folder of one drop and stops a walk that would not end."""
+    found: list[Path] = []
+    for base, dirs, files in os.walk(folder, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        budget["entries"] += len(dirs) + len(files)
+        if budget["entries"] > MAX_WALK_ENTRIES:
+            raise ValueError(f"Folder '{folder.name or folder}' holds more than {MAX_WALK_ENTRIES:,} items. "
+                             "Drop the folder with just the audio you want; nothing was copied.")
+        if time.monotonic() > budget["until"]:
+            raise ValueError(f"Folder '{folder.name or folder}' takes too long to look through. "
+                             "Drop the audio files themselves; nothing was copied.")
+        for name in sorted(files):
+            if name.startswith(".") or classify_filename(name) not in ("audio", "set"):
+                continue
+            f = Path(base) / name
+            if f.is_file():
+                found.append(f)
+                if len(found) > MAX_DROP_FILES:
+                    raise ValueError(_too_many_message())
+    return sorted(found)
+
+
+def _too_many_message() -> str:
+    return f"That is more than {MAX_DROP_FILES} files at once. Drop them in smaller groups; nothing was copied."
+
+
+def _check_drop_size(files: list[Path]) -> None:
+    """Refuse a drop that is too large before the first byte is copied."""
+    if len(files) > MAX_DROP_FILES:
+        raise ValueError(_too_many_message())
+    total = 0
+    for f in files:
+        if classify_filename(f.name) not in ("audio", "video"):      # a set is only linked, never copied
+            continue
+        try:
+            total += f.stat().st_size
+        except OSError:
+            continue                                                 # the copy itself says what is wrong with this one
+        if total > MAX_DROP_BYTES:
+            raise ValueError(f"Those files are more than {MAX_DROP_BYTES >> 30} GB together. "
+                             "Drop them in smaller groups; nothing was copied.")
 
 
 def add_local_paths(paths: list[str], *, note: str = "", song: str = "",
@@ -803,31 +892,30 @@ def add_local_paths(paths: list[str], *, note: str = "", song: str = "",
     resolved_files: list[Path] = []
     sets: list[dict] = []
     errors: list[str] = []
+    budget = {"entries": 0, "until": time.monotonic() + MAX_WALK_SECONDS}
 
     for raw in paths:
-        p = Path(str(raw or "").strip()).expanduser()
+        text = str(raw or "").strip()
+        p = Path(text).expanduser() if text and "\x00" not in text else None
+        if p is None or not p.is_absolute():          # "" and "." would mean the folder the app runs in
+            errors.append("That drop did not say where the file is. Drop it again, or use the paperclip.")
+            continue
         if not p.exists():
-            errors.append(f"'{raw}' was not found on this computer.")
+            errors.append(f"'{p.name}' was not found on this computer.")
             continue
         if p.is_dir():
-            found_any = False
-            for child in sorted(p.rglob("*")):
-                if child.is_file() and not child.name.startswith("."):
-                    k = classify_filename(child.name)
-                    if k == "audio":
-                        resolved_files.append(child)
-                        found_any = True
-                    elif k == "set":
-                        sets.append({"name": child.name, "path": str(child), "action": "attach_set"})
-                        found_any = True
-            if not found_any:
+            inside = _walk_dropped_folder(p, budget)
+            if not inside:
                 errors.append(f"Folder '{p.name}' has no supported audio files ({PRIMARY_FORMATS_TEXT}).")
+            resolved_files.extend(inside)
         else:
             resolved_files.append(p)
+    _check_drop_size(resolved_files)
 
     # Separate sets, videos, audio, and invalid files
     audio_sources: list[Path] = []
     videos: list[dict] = []
+    slug = _song_slug(song)
     for p in resolved_files:
         k = classify_filename(p.name)
         if k == "set":
@@ -837,31 +925,34 @@ def add_local_paths(paths: list[str], *, note: str = "", song: str = "",
         elif k == "unsupported":
             errors.append(unsupported_message(p.name))
         elif k == "video":
-            slug = _song_slug(song)
             vid_id = "vid_" + secrets.token_hex(6)
             dest_dir = attachments_root() / "_video_pending" / vid_id
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            cleaned = safe_filename(p.name)
-            dest = dest_dir / cleaned
-            shutil.copy2(str(p), str(dest))
-            videos.append(_stage_video_offer(dest, cleaned, song=slug, sampler_available=sampler_available))
+            try:
+                cleaned = safe_filename(p.name)
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                dest = dest_dir / cleaned
+                shutil.copy2(str(p), str(dest))
+                videos.append(_stage_video_offer(dest, cleaned, song=slug, sampler_available=sampler_available))
+            except Exception as e:
+                _discard_partial(vid_id, dest_dir)
+                errors.append(_failure_text(p.name, e))
         else:
             audio_sources.append(p)
 
     for s in sets:
         _chat().say("note", f"Attached set: {s['name']}")
-        _chat().tell_model(f"The person dropped a project set file: '{s['path']}'. Treat this as Attach a set.")
+        _chat().tell_model(f"The person dropped a project set file: '{s['name']}' (in the folder "
+                           f"'{Path(s['path']).parent.name}'). Treat this as Attach a set.")
 
     batch_mode = len(audio_sources) > 1
     attachments: list[dict] = []
-    slug = _song_slug(song)
     for src in audio_sources:
-        cleaned = safe_filename(src.name)
         att_id = "att_" + secrets.token_hex(6)
         dest_dir = attachments_root() / slug / att_id
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = dest_dir / cleaned
         try:
+            cleaned = safe_filename(src.name)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = dest_dir / cleaned
             shutil.copy2(str(src), str(dest))
             rec = _ingest_copy(
                 dest,
@@ -873,9 +964,9 @@ def add_local_paths(paths: list[str], *, note: str = "", song: str = "",
                 batch_mode=batch_mode,
             )
             attachments.append(rec)
-        except ValueError as e:
-            shutil.rmtree(dest_dir, ignore_errors=True)
-            errors.append(str(e))
+        except Exception as e:                        # one bad file never costs the others, and leaves nothing behind
+            _discard_partial(att_id, dest_dir)
+            errors.append(_failure_text(src.name, e))
 
     batch_card_id = None
     if len(attachments) > 1:
@@ -927,6 +1018,54 @@ def create_batch_question(attachments: list[dict], *, note: str = "", sampler_av
     )
 
 
+def _listen_with_consent(att: dict, path: Path, prov_label: str, model: str) -> tuple[bool, str, dict]:
+    """Send this attachment to the Listener through `chat.listen_tool`, the one path that sends audio, as a short turn of
+    its own. "Sent" is said and stored only when that tool reports a listen that took place now."""
+    from hypnomix.app import chat_queue as Q
+    CH = _chat()
+    name = att["name"]
+    unsent = {"needs_listener_consent": False, "sent_to_listener": False}
+    with CH.LOCK:
+        if Q.working() or CH.CHAT.get("pending"):
+            return False, "Not sent: the assistant is still working. Try again when it is done.", unsent
+        CH.CHAT.update(busy=True, stop=False, error="", turn_id=secrets.token_hex(4))
+        CH.ping()
+    heard = False
+    try:
+        try:
+            out = str(CH.listen_tool({"audio": str(path)}) or "")
+        except Exception as e:
+            out = f"error: {type(e).__name__}"
+        text = out.replace(CH.DATA_OPEN, "").replace(CH.DATA_CLOSE, "").strip()
+        head, _, notes = text.partition("\n\n")
+        heard = out.startswith(CH.DATA_OPEN) and " listened to " in head
+        if not heard:
+            if text.startswith("The person chose not to send"):
+                return False, "Not sent: you declined, and the audio stayed on this computer.", unsent
+            why = text[len("error:"):].strip() if text.startswith("error:") else text
+            CH.tell_model(f"The Listener did not hear '{name}': nothing usable came back.")
+            return False, f"The Listener did not hear '{name}': {why[:300] or 'no answer came back.'}", unsent
+        sent_now = "these are the saved notes" not in head
+        label = "sent to Listener" if sent_now else ""
+        with _LOCK:
+            man = _load_manifest()
+            if sent_now and att["id"] in man:
+                man[att["id"]].update(sent_to_listener=True, listener_label=label)
+                _save_manifest(man)
+        if notes.strip():
+            CH.say("note", f"Listener notes on '{name}' ({prov_label} · {model}):\n\n{notes.strip()}")
+        if sent_now:
+            msg = f"Sent reduced mono copy of '{name}' to Listener ({prov_label} · {model})."
+            CH.tell_model(f"The person approved it and the Listener ({prov_label} · {model}) heard '{name}': {notes.strip()}")
+        else:
+            msg = f"Nothing was sent now: '{name}' was heard before, and its saved notes are in the chat."
+            CH.tell_model(f"Saved Listener notes on '{name}' (nothing was sent now): {notes.strip()}")
+        return True, msg, {"action_taken": "listen", "needs_listener_consent": False,
+                           "sent_to_listener": sent_now, "listener_label": label}
+    finally:
+        CH.turn_over(heard)
+
+
 def _apply_action_to_attachment(att: dict, action: str, *, mix_path: str = "", value=None) -> tuple[bool, str, dict]:
     """Run one suggested action (`reference|import|sampler|scan|remix|listen`) on an attachment copy."""
     from hypnomix.app import taste_signals as SIG
@@ -966,7 +1105,7 @@ def _apply_action_to_attachment(att: dict, action: str, *, mix_path: str = "", v
 
     if action == "import":
         SIG.dropped_audio_action("import", name=name, project=song_name, att_id=att["id"])
-        CH.tell_model(f"The person wants to import their own audio '{name}' (attachment {att['id']}, copy at '{path}') as a track/clip at the playhead.")
+        CH.tell_model(f"The person wants to import their own audio '{name}' (attachment {att['id']}) as a track/clip at the playhead.")
         return True, f"Ready to import '{name}' at the playhead (your own audio, original untouched).", {
             "action_taken": "import",
             "import_path": str(path),
@@ -1013,23 +1152,12 @@ def _apply_action_to_attachment(att: dict, action: str, *, mix_path: str = "", v
                 "Listener is off — your audio stays on this computer. "
                 "Turn on a Listener in Assistant settings first."
             ), {"sent_to_listener": False}
-        # Require explicit Listener consent (either already confirmed on this press or through chat.listen_tool)
+        # Nothing is even prepared before the person confirms on the card; chat.listen_tool then asks with path and cost
         if value != "consent_confirmed":
             return False, (
                 f"Confirm sending a reduced mono copy of '{name}' to {prov_label} ({model}) before uploading."
             ), {"needs_listener_consent": True, "sent_to_listener": False}
-        with _LOCK:
-            man = _load_manifest()
-            if att["id"] in man:
-                man[att["id"]]["sent_to_listener"] = True
-                man[att["id"]]["listener_label"] = "sent to Listener"
-                _save_manifest(man)
-        CH.tell_model(f"The person approved sending '{name}' to the Listener ({prov_label} · {model}).")
-        return True, f"Sent reduced mono copy of '{name}' to Listener ({prov_label} · {model}).", {
-            "action_taken": "listen",
-            "sent_to_listener": True,
-            "listener_label": "sent to Listener",
-        }
+        return _listen_with_consent(att, path, prov_label, model)
 
     return False, f"Unknown action '{action}'.", {}
 
@@ -1165,17 +1293,60 @@ def handle_get(path: str, q: dict):
             "reference": song_reference(song),
             "usual_action": usual_drop_action(),
         }
-    if path == "/api/chat/attachments/audio":
-        att_id = str(q.get("id") or "").strip()
-        p = audio_path(att_id)
-        if not p:
-            return 404, {"error": "Attachment audio not found."}
-        ctype = mimetypes.guess_type(p.name)[0] or "audio/wav"
-        try:
-            return 200, p.read_bytes(), ctype
-        except OSError:
-            return 404, {"error": "Could not read attachment audio."}
     return None
+
+
+def byte_range(header: str, size: int):
+    """One `Range` header (RFC 9110) against a file of `size` bytes -> (first, last), None for the whole file (no header,
+    or one that is not understood), or False when the range lies outside the file (416)."""
+    m = re.match(r"^bytes=(\d*)-(\d*)$", str(header or "").strip())
+    if m is None or not (m[1] or m[2]):
+        return None
+    if not m[1]:                                      # suffix range: the last N bytes
+        last = int(m[2])
+        return (max(0, size - last), size - 1) if last and size else False
+    a = int(m[1])
+    b = min(int(m[2]), size - 1) if m[2] else size - 1
+    return False if a >= size or b < a else (a, b)
+
+
+def serve_audio(handler, q: dict) -> None:
+    """GET /api/chat/attachments/audio?id=…: the stored copy from disk in pieces, whole or the part that was asked for."""
+    p = audio_path(str(q.get("id") or "").strip())
+    if not p:
+        return handler.send(404, {"error": "Attachment audio not found."})
+    ctype = mimetypes.guess_type(p.name)[0] or "audio/wav"
+    try:
+        fh = open(p, "rb")
+    except OSError:
+        return handler.send(404, {"error": "Could not read attachment audio."})
+    with fh:
+        size = os.fstat(fh.fileno()).st_size
+        part = byte_range(handler.headers.get("Range") or "", size)
+        if part is False:
+            return handler.send(416, b"", ctype, {"Content-Range": f"bytes */{size}"})
+        first, last = part or (0, size - 1)
+        left = last - first + 1
+        handler.send_response(206 if part else 200)
+        handler.send_header("Content-Type", ctype)
+        handler.send_header("Content-Length", str(left))
+        handler.send_header("Accept-Ranges", "bytes")
+        handler.send_header("Cache-Control", "no-store")
+        if part:
+            handler.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+        handler.end_headers()
+        fh.seek(first)
+        try:
+            while left > 0:
+                chunk = fh.read(min(AUDIO_CHUNK, left))
+                if not chunk:
+                    break
+                handler.wfile.write(chunk)
+                left -= len(chunk)
+        except OSError:                               # the player stopped listening, or the disk went away
+            pass
+        if left:                                      # fewer bytes than promised: this connection cannot go on
+            handler.close_connection = True
 
 
 def handle_post(path: str, body: dict):

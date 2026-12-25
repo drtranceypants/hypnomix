@@ -358,7 +358,7 @@ static inline float hx_dubstep_auto_cyc(double beat0, float vary) {
     if (b < 3.25f) return 0.3333f;
     return bar_in_phrase >= 4 ? 0.25f : 0.5f;
   }
-  if (pat == 2) { /* Skrillex Snare-Lead Escalation */
+  if (pat == 2) { /* Snare-Lead Escalation */
     if (b < 1.0f) return 2.0f;
     if (b < 1.5f) return 0.5f;
     if (b < 2.0f) return 0.25f;      /* accelerate into Beat 3 snare */
