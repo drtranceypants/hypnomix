@@ -82,7 +82,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **The AI agent folder comes with the app:** instructions, skills and the MCP file for your AI program are in
   `AI agent` inside your songs folder after the first start, and are brought up to date with the app. A file you changed is kept.
 - **More dubstep:** six new Dubstep Mode styles and four new bass effects in DJ Mode, where growl, drive and pump move
-  together, and twelve new HypnoBass sounds in a "Coupled-Mod Dubstep Lab" pack, with four automation clips and four DJ chains.
+  together, and eighteen new HypnoBass sounds in two packs ("Coupled-Mod Dubstep Lab" and "Sunburst FM Dubstep Lab"), with four
+  automation clips and four DJ chains.
 - **One Assistant chat in every view:** the same conversation follows you from Arrange to Review. Answers appear while they
   are written, long jobs show their progress and can be paused or cancelled, and you can queue, edit or resend a message.
   Dock the chat left, right or at the bottom, or let it float; HypnoDAW remembers the place for each view. Suggestions
