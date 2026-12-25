@@ -1,0 +1,324 @@
+"""The AI Arranger's jobs on the native engine, from the request to the saved files, with a stand-in for `ace-server`
+(tests/fixtures/fake_ace_server.py) run as a real process by the real model manager. No model and no program is needed."""
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+import soundfile as sf
+
+from hypnomix.app import ace_native as N
+from hypnomix.app import ai_arranger as A
+from hypnomix.app import ai_models as M
+from hypnomix.core import loopback
+
+FAKE = str(Path(__file__).parent / "fixtures" / "fake_ace_server.py")
+SR = 48000
+
+
+def wait_for(fn, timeout=30, step=0.05):
+    end = time.time() + timeout
+    while time.time() < end:
+        v = fn()
+        if v:
+            return v
+        time.sleep(step)
+    return fn()
+
+
+class Base(unittest.TestCase):
+    ram = 32.0
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        real = N.launch
+
+        def launch(spec, port, dit):
+            argv, cwd, env = real(spec, port, dit)
+            return [argv[0], "-B", FAKE] + argv[1:], cwd, env
+        self.have = {"native": True, "python": False}
+        native = M.ModelSpec(N.MODEL_ID, N.NAME, "MIT", "https://example.invalid", "0" * 40, default_dit=None, launch=launch,
+                             installed=lambda s: self.have["native"], native=N)
+        python = M.ModelSpec("ace-step-1.5", "ACE-Step 1.5", "MIT", "https://example.invalid", "0" * 40,
+                             installed=lambda s: self.have["python"])
+        for p in (mock.patch.object(M.paths, "HOME", self.home), mock.patch.dict(os.environ, {"HYPNOMIX_HOME": str(self.home)}),
+                  mock.patch.object(M, "REGISTRY", {N.MODEL_ID: native, "ace-step-1.5": python}),
+                  mock.patch.object(M, "KILL_AFTER_S", 3.0), mock.patch.object(M, "WATCHDOG_S", 0.2),
+                  mock.patch.object(N, "find_program", lambda: sys.executable), mock.patch.object(N, "POLL_S", 0.02),
+                  mock.patch.object(N, "installed_set", lambda folder: "full"),
+                  mock.patch.object(N, "total_ram_gb", lambda: self.ram)):
+            p.start()
+            self.addCleanup(p.stop)
+        native.install_dir().mkdir(parents=True, exist_ok=True)
+        M._RT.clear()
+        with M._S:
+            M._J.update(jobs=None, thread=None, runners={})
+        A.register()
+        self.addCleanup(self.quiet)
+        self.song = self.home / "Song"
+        self.src = self.wav("bass.wav", 8.0)
+
+    def quiet(self):
+        for j in M.jobs():
+            if j["state"] in ("queued", "running"):
+                M.cancel(j["id"])
+        M.shutdown()
+        M._RT.clear()
+        with M._S:
+            M._J.update(jobs=None, thread=None)
+            M._J["cv"].notify_all()
+
+    def wav(self, name, secs, hz=220.0, amp=0.4):
+        t = np.arange(int(secs * SR)) / SR
+        y = (amp * np.sin(2 * np.pi * hz * t)).astype("float32")
+        p = self.home / name
+        sf.write(str(p), np.stack([y, y], 1), SR, subtype="PCM_24")
+        return p
+
+    def source(self, at=0.0, secs=8.0):
+        return {"path": str(self.src), "position_s": at, "source_offset_s": 0.0, "length_s": secs, "gain_db": 0.0, "muted": False}
+
+    def run_job(self, kind, **params):
+        base = {"start_s": 2.0, "end_s": 6.0, "caption": "warm and simple", "bpm": 96, "key": "A minor", "timesignature": "4",
+                "count": 1, "seed": 7, "session_dir": str(self.song)}
+        j = M.submit(kind, dict(base, **params))
+        return wait_for(lambda: (lambda x: x if x["state"] in ("done", "failed", "cancelled") else None)(M.job(j["id"])))
+
+    def seen(self):
+        with loopback.urlopen("http://127.0.0.1:%d/seen" % M._rt(N.MODEL_ID)["port"], timeout=10) as r:
+            return json.loads(r.read().decode())
+
+    def check_file(self, v, secs):
+        y, sr = sf.read(v["path"], always_2d=True)
+        self.assertEqual((sr, y.shape), (SR, (int(round(secs * SR)), 2)))
+        self.assertEqual(sf.info(v["path"]).subtype, "PCM_24")
+        self.assertGreater(np.abs(y).max(), 0.01)
+        self.assertLess(np.abs(y).max(), 0.999)
+        self.assertEqual(Path(v["path"]).parent.name, "AI Parts")
+        return y
+
+
+class JobTests(Base):
+    def test_make_a_part(self):
+        before = hashlib.sha256(self.src.read_bytes()).hexdigest()
+        j = self.run_job("make_part", part="bass", count=3, sources=[self.source()])
+        self.assertEqual(j["state"], "done", j.get("error"))
+        vs = j["result"]["variants"]
+        self.assertEqual([v["name"] for v in vs], ["Bass (AI 1)", "Bass (AI 2)", "Bass (AI 3)"])
+        self.assertEqual([v["seed"] for v in vs], [7, 8, 9])
+        for v in vs:
+            self.check_file(v, 4.0)
+            self.assertEqual(v["position_s"], 2.0)
+        asked = self.seen()
+        self.assertEqual([a["request"]["synth_batch_size"] for a in asked], [2, 1])     # two at a time with 32 GB
+        r = asked[0]["request"]
+        self.assertEqual((r["task_type"], r["track"], r["bpm"], r["keyscale"], r["timesignature"], r["output_format"]),
+                         ("lego", "bass", 96, "A minor", "4", "wav32"))
+        self.assertIn("-base-", r["synth_model"])
+        self.assertEqual(asked[0]["parts"], ["audio", "request"])
+        self.assertEqual(asked[0]["frames"], 8 * SR)            # it hears the song around the four seconds too
+        self.assertEqual(hashlib.sha256(self.src.read_bytes()).hexdigest(), before)
+        self.assertFalse(list((self.home / "ai" / "work").glob("*")))
+
+    def test_make_a_part_with_no_track_ticked(self):
+        j = self.run_job("make_part", part="synth", sources=[])
+        self.assertEqual(j["state"], "done", j.get("error"))
+        self.check_file(j["result"]["variants"][0], 4.0)
+
+    def test_what_make_a_part_refuses(self):
+        self.assertIn("instruments", self.run_job("make_part", part="vocals")["error"])
+        self.assertIn("Describe", self.run_job("make_part", part="bass", caption="  ")["error"])
+        self.assertTrue(self.run_job("make_part", part="bass", count=5)["error"])
+
+    def test_silence_is_not_kept_but_tried_again(self):
+        j = self.run_job("make_part", part="bass", caption="ONCE-SILENT", sources=[self.source()])
+        self.assertEqual(j["state"], "done", j.get("error"))
+        self.assertEqual([d["reason"] for d in j["result"]["dropped"]], ["silent"])
+        self.assertEqual(j["result"]["retries"], 1)
+        self.assertEqual(self.run_job("make_part", part="bass", caption="SILENT", sources=[self.source()])["state"], "failed")
+
+    def test_add_a_part_and_redo_a_section_use_the_same_engine(self):
+        j = self.run_job("add_part", part="guitar", count=2, sources=[self.source()])
+        self.assertEqual(j["state"], "done", j.get("error"))
+        self.assertEqual(j["result"]["model"], N.MODEL_ID)
+        j = self.run_job("redo_section", count=2, source=self.source(), track_name="Gtr: L/R")
+        self.assertEqual(j["state"], "done", j.get("error"))
+        for v in j["result"]["variants"]:
+            self.check_file(v, 4.0)
+            self.assertNotRegex(Path(v["path"]).name, r'[<>:"/\\|?*]')
+        r = self.seen()[-1]["request"]
+        self.assertEqual((r["task_type"], r["repainting_start"], r["repainting_end"]), ("repaint", 2.0, 6.0))
+        self.assertIn("-turbo-", r["synth_model"])
+
+    def test_remix_every_strength(self):
+        before = hashlib.sha256(self.src.read_bytes()).hexdigest()
+        for s in A.REMIX_STRENGTHS:
+            j = self.run_job("remix_clip", strength=s, sources=[self.source()], track_name="Bass")
+            self.assertEqual(j["state"], "done", j.get("error"))
+            v = j["result"]["variants"][0]
+            self.assertEqual((v["name"], v["position_s"]), ("Bass (remix 1)", 2.0))
+            self.check_file(v, 4.0)
+            r = self.seen()[-1]["request"]
+            self.assertEqual(r["task_type"], A.REMIX_STRENGTHS[s]["task_type"])
+            self.assertIn("-turbo-", r["synth_model"])
+        self.assertEqual(hashlib.sha256(self.src.read_bytes()).hexdigest(), before)
+
+    def test_what_a_remix_refuses(self):
+        self.assertIn("style", self.run_job("remix_clip", caption="", sources=[self.source()])["error"])
+        self.assertIn("Select a clip", self.run_job("remix_clip", sources=[])["error"])
+        self.assertIn("how close", self.run_job("remix_clip", strength="11", sources=[self.source()])["error"])
+        self.assertIn("no sound", self.run_job("remix_clip", sources=[self.source(at=60.0)])["error"])
+
+    def test_cancel_stops_the_servers_work_and_the_next_job_runs(self):
+        j = M.submit("remix_clip", {"start_s": 0, "end_s": 4, "caption": "SLOW", "count": 1, "sources": [self.source()],
+                                    "session_dir": str(self.song)})
+        wait_for(lambda: (M.job(j["id"])["progress"] or 0) > 0.12)
+        port = M._rt(N.MODEL_ID)["port"]
+        M.cancel(j["id"])
+        self.assertEqual(wait_for(lambda: M.job(j["id"])["state"] == "cancelled" and "cancelled"), "cancelled")
+
+        def state():
+            with loopback.urlopen("http://127.0.0.1:%d/job?id=1" % port, timeout=10) as r:
+                return json.loads(r.read().decode())["status"]
+        self.assertEqual(wait_for(lambda: state() == "cancelled" and "cancelled"), "cancelled")
+        self.assertFalse(list(self.song.rglob("*.wav")))
+        k = self.run_job("remix_clip", sources=[self.source()])
+        self.assertEqual(k["state"], "done", k.get("error"))
+        self.assertEqual(M._rt(N.MODEL_ID)["port"], port)           # the same server, still well
+
+    def test_a_server_that_ignores_cancel_is_stopped(self):
+        with mock.patch.object(N, "CANCEL_GRACE_S", 0.3):
+            j = M.submit("remix_clip", {"start_s": 0, "end_s": 4, "caption": "STUCK", "count": 1, "sources": [self.source()]})
+            wait_for(lambda: (M.job(j["id"])["progress"] or 0) > 0.12)
+            proc = M._rt(N.MODEL_ID)["proc"]
+            M.cancel(j["id"])
+            self.assertIsNotNone(wait_for(lambda: proc.poll() is not None or None))
+
+    def test_errors_reach_the_person(self):
+        self.assertIn("out of memory", self.run_job("remix_clip", caption="BROKEN", sources=[self.source()])["error"])
+        self.assertIn("Invalid request", self.run_job("remix_clip", caption="REFUSE", sources=[self.source()])["error"])
+
+    def test_the_app_ends_the_server_when_it_quits(self):
+        self.run_job("make_part", part="bass")
+        proc = M._rt(N.MODEL_ID)["proc"]
+        self.assertIsNone(proc.poll())
+        self.assertIn(N.MODEL_ID, json.loads((self.home / "ai" / "servers.json").read_text(encoding="utf-8")))
+        M.shutdown()
+        self.assertIsNotNone(wait_for(lambda: proc.poll() is not None or None))
+        self.assertNotIn(N.MODEL_ID, json.loads((self.home / "ai" / "servers.json").read_text(encoding="utf-8")))
+
+
+class ChoiceTests(Base):
+    def test_which_engine_does_the_work(self):
+        self.assertEqual(A._ace(M).id, N.MODEL_ID)
+        self.have.update(python=True)
+        self.assertEqual(A._ace(M).id, N.MODEL_ID)
+        with mock.patch.object(N, "find_program", lambda: None):
+            self.assertEqual(A._ace(M).id, "ace-step-1.5")
+        self.have.update(native=False)
+        self.assertEqual(A._ace(M).id, "ace-step-1.5")
+        for kind, more in (("make_part", {"part": "bass"}), ("remix_clip", {"sources": [self.source()]})):
+            self.assertIn("native music model", self.run_job(kind, **more)["error"])
+
+    def test_a_short_part_hears_more_of_the_song(self):
+        src = [self.source(0.0, 60.0)]
+        lo, hi = A._window(30.0, 34.0, src, 24.0, 600.0)
+        self.assertAlmostEqual(hi - lo, 24.0)
+        self.assertTrue(lo <= 30.0 and hi >= 34.0)
+        self.assertEqual(A._window(0.0, 4.0, [], 24.0, 600.0), (0.0, 4.0))
+        lo, hi = A._window(0.0, 4.0, src, 24.0, 600.0)
+        self.assertEqual(lo, 0.0)
+        self.assertLessEqual(hi, 60.0)
+
+
+class SmallComputerTests(Base):
+    ram = 8.0
+
+    def test_length_and_batch(self):
+        j = self.run_job("make_part", part="bass", start_s=0, end_s=200)
+        self.assertIn("120 seconds", j["error"])
+        j = self.run_job("make_part", part="bass", count=2)
+        self.assertEqual(j["state"], "done", j.get("error"))
+        self.assertEqual([a["request"]["synth_batch_size"] for a in self.seen()], [1, 1])
+
+
+class InstallTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.have["native"] = False
+        self.stop = {"seen": False}
+
+    def test_download_cancel_and_remove_through_the_manager(self):
+        def slow(spec, choice, say, progress, cancelled):
+            say("File 1 of 4")
+            progress(5, 10)
+            while not cancelled():
+                time.sleep(0.01)
+            raise N.Cancelled()
+        with mock.patch.object(N, "download", slow), mock.patch.object(M, "_free_disk_gb", lambda: 100.0):
+            e = M.install(N.MODEL_ID, "small")
+            self.assertEqual(e["state"], "installing")
+            e = wait_for(lambda: (lambda m: m if (m["download"] or {}).get("done") == 5 else None)(M._entry(N.MODEL_ID)))
+            self.assertEqual(e["download"], {"done": 5, "total": 10, "choice": "small"})
+            with self.assertRaises(ValueError):
+                M.remove(N.MODEL_ID)
+            M.cancel_install(N.MODEL_ID)
+            self.assertTrue(wait_for(lambda: M._entry(N.MODEL_ID)["state"] != "installing"))
+            self.assertIsNone(M._entry(N.MODEL_ID)["error"])
+        folder = M.REGISTRY[N.MODEL_ID].install_dir()
+        (folder / "x.gguf.part").write_bytes(b"1")
+        M.remove(N.MODEL_ID)
+        self.assertFalse(folder.exists())
+
+    def test_no_download_without_room_or_memory_or_with_a_wrong_size(self):
+        with mock.patch.object(N, "download", side_effect=AssertionError("must not start")):
+            with mock.patch.object(M, "_free_disk_gb", lambda: 3.0):
+                self.assertIn("Not enough free disk", M.install(N.MODEL_ID)["error"])
+            with self.assertRaises(ValueError):
+                M.install(N.MODEL_ID, "huge")
+            self.ram = 4.0
+            self.assertIn("needs 8 GB", M.install(N.MODEL_ID)["error"])
+
+    def test_the_python_engine_keeps_its_own_rules(self):
+        for fn in (M.cancel_install, M.remove):
+            with self.assertRaises(ValueError):
+                fn("ace-step-1.5")
+
+
+class RegistryTests(unittest.TestCase):
+    def test_the_native_engine_is_offered_first(self):
+        self.assertEqual(list(M.REGISTRY), ["ace-step-native", "ace-step-1.5"])
+        self.assertIsNone(M.REGISTRY["ace-step-1.5"].native)
+        self.assertIs(M.REGISTRY["ace-step-native"].native, N)
+
+
+class LeftOverTests(Base):
+    def test_a_server_whose_app_was_killed_is_ended_by_the_next_start(self):
+        import subprocess
+        old = subprocess.Popen([sys.executable, "-B", FAKE, "--host", "127.0.0.1", "--port", "0"], stdout=subprocess.DEVNULL,
+                               start_new_session=sys.platform != "win32")
+        self.addCleanup(lambda: (old.kill(), old.wait()))
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        (self.home / "ai").mkdir(parents=True, exist_ok=True)
+        note = self.home / "ai" / "servers.json"
+        note.write_text(json.dumps({N.MODEL_ID: {"pid": old.pid, "app": gone.pid, "port": "9"}}), encoding="utf-8")
+        M._reap_left_over()
+        self.assertIsNone(old.poll())                   # another port: not the process that was written down
+        if not M._command_of(old.pid):
+            self.skipTest("SKIPPED: this computer does not tell a process's command line, so nothing is ended")
+        note.write_text(json.dumps({N.MODEL_ID: {"pid": old.pid, "app": gone.pid, "port": "0"}}), encoding="utf-8")
+        M._reap_left_over()
+        self.assertIsNotNone(wait_for(lambda: old.poll() is not None or None, 10))
+
+
+if __name__ == "__main__":
+    unittest.main()
