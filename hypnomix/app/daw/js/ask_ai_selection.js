@@ -805,7 +805,7 @@
               h('div.hx-aai-lane-info', null,
                 h('strong', null, lane.label || lane.lane_name),
                 h('span.hx-aai-lane-sub', null,
-                  (lane.note_count || 0) + ' notes' + (lane.companion_midi && lane.companion_midi.included ? ' · +MIDI' : ''))),
+                  (lane.note_count || 0) + (Number(lane.note_count) === 1 ? ' note' : ' notes') + (lane.companion_midi && lane.companion_midi.included ? ' · +MIDI' : ''))),
               h('button.btn.sm', {
                 type: 'button',
                 onclick: () => addTakeLaneNonDestructive(lane),

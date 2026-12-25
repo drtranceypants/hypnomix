@@ -249,6 +249,34 @@ class TestDeepStemSeparationCascade(unittest.TestCase):
                         self.assertEqual(res["stems"], [])
             self.assertFalse((sess / "stems").exists())      # not even an empty folder
 
+    def test_a_failed_split_leaves_no_stems_folder(self):
+        def _no_models(_s, _d, model="4stem", **_kw):
+            raise ImportError("no separation backend")
+
+        def _breaks(_s, dest, model="4stem", **_kw):
+            _write_wav(Path(dest) / "half.wav")
+            raise RuntimeError("the model broke")
+
+        def _nothing(_s, _d, model="4stem", **_kw):
+            return {}
+
+        for name, fake, missing in (("no models", _no_models, True), ("breaks", _breaks, False), ("no files", _nothing, False)):
+            for mode in ("4stem", "vocals", "vocal_split"):
+                with self.subTest(case=name, mode=mode), tempfile.TemporaryDirectory() as td:
+                    sess = Path(td) / "Song"
+                    src = _write_wav(sess / "audio" / "take.wav")
+                    before = sorted(p.relative_to(sess) for p in sess.rglob("*"))
+                    with _stage2_installed(), mock.patch.object(ears_separate, "separate_to", side_effect=fake):
+                        res = daw_stems.run_separation(src, mode=mode, session_dir=sess)
+                    self.assertFalse(res["ok"])
+                    self.assertEqual(res["missing_ml"], missing)
+                    self.assertEqual(sorted(p.relative_to(sess) for p in sess.rglob("*")), before)
+                    # a stems folder from before stays, empty or not
+                    (sess / "stems").mkdir()
+                    with _stage2_installed(), mock.patch.object(ears_separate, "separate_to", side_effect=fake):
+                        daw_stems.run_separation(src, mode=mode, session_dir=sess)
+                    self.assertEqual(list((sess / "stems").iterdir()), [])
+
     def test_only_the_part_a_trimmed_clip_plays_is_split(self):
         import soundfile as sf
 
@@ -1665,6 +1693,33 @@ __BODY__
         self.assertNotIn("tt-play-tt_no_prev", out["playActions"])
         self.assertIn("tt-play-tt_rel_prev", out["playActions"])
         self.assertIn("tt-play-tt_flag_prev", out["playActions"])
+
+    def test_restore_and_open_branch_hold_the_meter_stream_and_always_let_it_go(self):
+        out = self._live_page(r"""
+  let log = [], connectFails = false;
+  HX.refreshSnapshots = async () => [];
+  HX.liveEngine = { holdStream: () => log.push('hold ' + HX.reopening), resume: () => log.push('resume ' + HX.reopening) };
+  HX.connectEngine = async () => { log.push('connect ' + HX.reopening); if (connectFails) throw new Error('no engine'); HX.mcp.connected = true; };
+  HX.guardedPost = async (url, body, what, opts) => { opts.before(); log.push('open'); const r = reply('POST', url); if (r instanceof Error) throw r; return r; };
+  const go = async (what, r, fails) => {
+    log = []; connectFails = !!fails; HX.mcp.connected = true; reply = () => r;
+    if (what === 'restore') await HX.timeTravel.restore('tt_1');
+    else await HX.switchSnapshot({ name: 'Alt', file: '/songs/Song/Alt.ardour', current: false });
+    return log.concat(String(HX.reopening));
+  };
+  out.restore = await go('restore', { ok: true });
+  out.restoreFails = await go('restore', new Error('disk full'));
+  out.branch = await go('branch', { connected: true });
+  out.cancelled = await go('branch', null);
+  out.branchFails = await go('branch', new Error('HTTP 500'));
+  out.connectFails = await go('branch', { connected: true }, true);
+""")
+        self.assertEqual(out["restore"], ["hold true", "connect true", "resume false", "false"])
+        self.assertEqual(out["restoreFails"], ["hold true", "resume false", "false"])
+        self.assertEqual(out["branch"], ["hold true", "open", "connect true", "resume false", "false"])
+        for key in ("cancelled", "branchFails"):
+            self.assertEqual(out[key], ["hold true", "open", "resume false", "false"], key)
+        self.assertEqual(out["connectFails"], out["branch"])
 
     def test_timetravel_branch_toast_offers_one_click_open_branch(self):
         out = self._live_page(r"""

@@ -880,11 +880,11 @@
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('keydown', (e) => {
       if (HX.modalOpen && HX.modalOpen()) return;
-      if (HX.noEngineScreen && HX.noEngineScreen()) return;
-      if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyX') {
-        if (isTextEditable(document.activeElement)) return;
+      /* Escape and the Time Travel shortcut also work on the start screen, where the menu can open Time Travel */
+      if (e.key === 'Escape' && !e.defaultPrevented && state.open && !isTextEditable(document.activeElement)) {
+        if (HX.topMenuOpen && HX.topMenuOpen()) return;   /* the menu over this drawer closes first */
         e.preventDefault();
-        toggle();
+        close();
         return;
       }
       if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'Comma') {
@@ -893,10 +893,11 @@
         toggleTimeTravel();
         return;
       }
-      if (e.key === 'Escape' && !e.defaultPrevented && state.open && !isTextEditable(document.activeElement)) {
-        if (HX.topMenuOpen && HX.topMenuOpen()) return;   /* the menu over this drawer closes first */
+      if (HX.noEngineScreen && HX.noEngineScreen()) return;
+      if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyX') {
+        if (isTextEditable(document.activeElement)) return;
         e.preventDefault();
-        close();
+        toggle();
       }
     });
   }

@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+from tests import test_daw_state_refresh as state_refresh  # its stand-in page runs the whole of live.js
 from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 from tests._fixtures import FixtureCase, Patches, cases, new_folder
 
@@ -890,14 +891,101 @@ class NewcomerPolishRegressions(unittest.TestCase):
         self.assertNotIn("hear it first", pal_src)
         res = run_node(
             "globalThis.window = globalThis; globalThis.HX = HX;\n"
+            "const fx = { name: 'HypnoMix Genre FX', pluginId: 'genre-fx', type: 'LV2' };\n"
             + pal_src + "\n"
-            "const g1 = HX.commandPalette.search('genre');\n"
-            "const g2 = HX.commandPalette.search('genres');\n"
-            "console.log(JSON.stringify({ g1: g1.slice(0, 3).map(x => x.id), g2: g2.slice(0, 3).map(x => x.id) }));\n",
+            "const top = (q) => { const x = HX.commandPalette.search(q)[0]; return [x.id, x.title]; };\n"
+            "const ask = () => ['genre', 'genres', 'auto mix', 'auto-mix', 'hypnomix genre fx', 'add genre', 'add hypnomix genre fx'].map(top);\n"
+            "HX.browserDeviceItems = () => [{ k: 'hx', label: 'HypnoMix', item: fx }];\n"
+            "HX.liveEngine = { plugins: [fx] };\n"
+            "const both = ask();\n"
+            "HX.browserDeviceItems = () => [];\n"          # the engine's own list alone: category Plug-in, not Device
+            "console.log(JSON.stringify({ both, engineOnly: ask() }));\n",
             {},
         )
-        self.assertEqual(res["g1"][0], "act:automixGenres")
-        self.assertEqual(res["g2"][0], "act:automixGenres")
+        for which, got in res.items():
+            for query, (found, _title) in zip(("genre", "genres", "auto mix", "auto-mix"), got[:4]):
+                self.assertEqual(found, "act:automixGenres", (which, query))
+            for query, (_found, title) in zip(("hypnomix genre fx", "add genre", "add hypnomix genre fx"), got[4:]):
+                self.assertEqual(title, "Add HypnoMix Genre FX", (which, query))
+
+    def test_reopening_the_engine_on_purpose_pauses_polls_and_the_meter_stream(self):
+        """Time Travel's Restore and Open Branch restart the engine: no request, no socket and no "stopped answering"."""
+        res = state_refresh._run_node(
+            state_refresh.LivePollingReconnectAndStartingTests("_live_harness")._live_harness()
+            + r"""
+            (async () => {
+              const L = HX.liveEngine, count = () => [rpcCalls.length, wsInstances.length];
+              HX.engineState = { state: 'running' };
+              L.start(); await flush();
+              const first = wsInstances[0];
+              /* a poll is out when the restart begins, and fails with it */
+              runTimers((t) => t.ms <= 1000); await flush();
+              HX.reopening = true; L.holdStream();
+              rpcImpl = async () => { throw new Error('HTTP 503'); };
+              first.onclose && first.onclose();
+              const before = count();
+              for (let i = 0; i < 12; i++) { nowMs += 1000; runTimers(); await flush(); }
+              const during = count();
+              /* connected again while the flag is still up: waits, then starts at once when it is cleared */
+              rpcImpl = async () => ({ rolling: false, sample: 0 });
+              L.start(); await flush();
+              const reconnected = count();
+              HX.reopening = false; L.resume(); await flush();
+              const after = count();
+              /* a caller that never clears the flag cannot stop the meters for good */
+              HX.reopening = true; L.holdStream(); runTimers(); await flush();
+              const stuck = count();
+              nowMs += 200000; runTimers(); await flush();
+              console.log(JSON.stringify({ closed: first.closed, before, during, reconnected, after, stuck, late: count(),
+                lost: emitted.filter((e) => e[0] === 'engine' && e[1] === 'lost').length, toasts }));
+            })();
+            """
+        )
+        self.assertTrue(res["closed"])
+        self.assertEqual(res["during"], res["before"])
+        self.assertEqual(res["reconnected"], res["before"])
+        self.assertGreater(res["after"][0], res["before"][0])
+        self.assertEqual(res["after"][1], res["before"][1] + 1)
+        self.assertGreater(res["late"][0], res["stuck"][0])
+        self.assertEqual((res["lost"], res["toasts"]), (0, []))
+
+    def test_escape_and_the_time_travel_shortcut_work_on_the_start_screen(self):
+        src = text("js/mix_snapshots.js")
+        listener = re.search(r"(?ms)^    document\.addEventListener\('keydown', \(e\) => \{.*?^    \}\);$", src).group(0)
+        res = run_node(
+            "let onKey = null, splash = true, dialog = false, menu = false; const calls = [], state = { open: true };\n"
+            "const document = { activeElement: null, addEventListener: (n, fn) => { onKey = fn; } };\n"
+            "HX.noEngineScreen = () => splash; HX.modalOpen = () => dialog; HX.topMenuOpen = () => menu;\n"
+            "const close = () => { calls.push('close'); state.open = false; }, toggle = () => calls.push('mix');\n"
+            "const toggleTimeTravel = () => calls.push('timetravel');\n"
+            + js_function("js/mix_snapshots.js", "isTextEditable") + listener + "\n"
+            "const press = (key, code, alt) => { calls.length = 0; let stopped = false;\n"
+            "  onKey({ key, code, altKey: !!alt, shiftKey: !!alt, preventDefault() { stopped = true; } }); return [calls.slice(), stopped]; };\n"
+            "const out = { esc: press('Escape', 'Escape'), again: press('Escape', 'Escape'), comma: press('<', 'Comma', true), mix: press('X', 'KeyX', true) };\n"
+            "state.open = true; menu = true; out.menu = press('Escape', 'Escape'); menu = false;\n"
+            "dialog = true; out.dialog = press('Escape', 'Escape'); dialog = false;\n"
+            "document.activeElement = { tagName: 'INPUT', type: 'text' }; out.typing = press('Escape', 'Escape'); document.activeElement = null;\n"
+            "splash = false; out.song = press('X', 'KeyX', true); out.songEsc = press('Escape', 'Escape');\n"
+            "console.log(JSON.stringify(out));\n",
+            {},
+        )
+        self.assertEqual(res["esc"], [["close"], True])
+        self.assertEqual(res["comma"], [["timetravel"], True])
+        for quiet in ("again", "mix", "menu", "dialog", "typing"):
+            self.assertEqual(res[quiet], [[], False], quiet)
+        self.assertEqual(res["song"], [["mix"], True])
+        self.assertEqual(res["songEsc"], [["close"], True])
+
+    def test_one_note_is_not_one_notes(self):
+        ask, gen = code_only(text("js/ask_ai_selection.js")), code_only(text("js/gen_sidebar.js"))
+        lane = re.search(r"\(lane\.note_count \|\| 0\) \+ \(.*?' notes'\)", ask).group(0)
+        track = re.search(r"\(\(tr\.notes && tr\.notes\.length\) \|\| 0\) \+ \(.*?' notes'\)", gen).group(0)
+        res = run_node(
+            f"const a = (lane) => {lane}, b = (tr) => {track};\n"
+            "console.log(JSON.stringify([0, 1, 2].map((n) => [a({ note_count: n }), b({ notes: Array(n).fill(0) })]).concat([[a({}), b({})]])));\n",
+            {},
+        )
+        self.assertEqual(res, [["0 notes"] * 2, ["1 note"] * 2, ["2 notes"] * 2, ["0 notes"] * 2])
 
     def test_voice_convert_modal_uses_plain_english_and_collapsible_setup_details(self):
         app_src = code_only(text("js/app.js"))

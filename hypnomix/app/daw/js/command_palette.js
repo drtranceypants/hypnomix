@@ -504,13 +504,23 @@
     return items;
   }
 
+  /* The studio's own tools come before "Add <plug-in>" when both match a word ("genre"), unless the person typed "add …" */
   function fuzzyScore(item, q) {
+    const score = matchScore(item, q);
+    const quickAdd = item.cat === 'Device' || item.cat === 'Plug-in';
+    if (!q || !quickAdd || score <= 0 || score >= 1000 || q.startsWith('add ')) return score;
+    return Math.max(1, score - 30);
+  }
+
+  function matchScore(item, q) {
     if (!q) return 1;
     const title = String(item.title || '').toLowerCase();
+    const titleNorm = title.replace(/[-–—]/g, ' ');   /* "auto mix" finds "Auto-Mix"; same length, so positions agree */
     const hay = (title + ' ' + item.cat + ' ' + item.subtitle + ' ' + item.keywords).toLowerCase();
-    if (title === q) return 1000;
-    if (title.startsWith(q)) return 600;
-    const idxTitle = title.indexOf(q);
+    if (title === q || titleNorm === q) return 1000;
+    if (title.startsWith(q) || titleNorm.startsWith(q)) return 600;
+    const idxRaw = title.indexOf(q);
+    const idxTitle = idxRaw >= 0 ? idxRaw : titleNorm.indexOf(q);
     if (idxTitle >= 0) {
       const atWordStart = idxTitle === 0 || /[\s\-_/:&()]/.test(title[idxTitle - 1]);
       return (atWordStart ? 500 : 400) - idxTitle;
