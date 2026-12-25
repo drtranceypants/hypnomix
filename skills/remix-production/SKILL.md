@@ -58,6 +58,26 @@ Use this workflow when flipping a song into a remix, radio edit, or genre variat
 - **Echo and reverb throws** belong at the end of a phrase, a few times, not everywhere.
 - End cleanly: let the last chord ring or fade all tracks together, and never cut off a ringing note.
 
+## 3b. Dubstep Styles (HypnoBass & Built-In Drums)
+- When the person asks for a dubstep remix, call `dubstep_styles` over MCP (or read `dubstep_styles` from `/api/daw/remix/status`)
+  to see all ten built-in styles. Every style is played strictly by **HypnoBass** and **HypnoDAW's built-in drums** — never
+  third-party synths or external sample loops.
+- **Offer "Bass only, keep my drums" first** (the default human-first choice):
+  - `hypnobass_yoi_growl` — Yoi Vowel Growl
+  - `hypnobass_fm_call_response` — FM Call & Response
+  - `hypnobass_riddim_colour` — Riddim Colour Comb
+  - `hypnobass_deep_uk_reese` — Deep 140 Liquid Reese
+  - `hypnobass_neuro_reese_swell` — Neuro Reese Notch Swell
+- **Offer "Whole new drop (bass + built-in drums + riser)" as an explicit choice, never the default:**
+  - `drop_heavy_halftime_growl` — Heavy Half-Time Growl Drop
+  - `drop_hypnobass_filth_stomp` — Heavy Vowel Stomp Drop
+  - `drop_melodic_anthem_supersaw` — Melodic Anthem Drop
+  - `drop_deep_uk_riddim_hybrid` — Deep 140 / Riddim Hybrid Drop
+  - `drop_tearout_gun_stomp` — Tearout Rapid-Fire Drop
+  Each full-drop style adds a tempo-synced rhythmic automation curve, a 4-bar stacked riser with downbeat impact, a clean
+  1.5-beat pause before the drop, built-in half-time drums, and HypnoBass.
+- Pass `"genre": "dubstep"` and `"dubstep_style": "<key>"` to `/api/daw/remix/build` and `/api/daw/remix/render_stems`.
+
 ## 4. Fast Short-Section Iteration
 - Loop a representative 8–16 bar section (typically chorus or drop) and run `measure_mix` before rendering the full song.
 - Check true peak (keep below -1.0 dBTP pre-master), vocal clarity, and low-end balance on the short loop first.

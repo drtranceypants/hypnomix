@@ -2516,12 +2516,14 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
     palette_report = _build_palette_report(gid, daw_target)
     default_sub = GENRE_PROFILES[START_GENRE[0]]["substyles"][START_GENRE[1]]
     start = _start_settings()[0]
+    from hypnomix.session import dubstep_synth_styles as DSS
     return {
         "ok": True,
         "allowed": allowed,
         "active_daw": active_daw,
         "disabled_for_daw": None if allowed else "reaper",
         "genres": GENRE_PROFILES,
+        "dubstep_styles": DSS.dubstep_style_catalog(),
         "default_genre": START_GENRE[0],
         "default_substyle": START_GENRE[1],
         "start": remix_start(),
@@ -2547,6 +2549,8 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
         "defaults": {
             "genre": START_GENRE[0],
             "substyle": START_GENRE[1],
+            "dubstep_style": "",
+            "dubstep_style_category": DSS.DEFAULT_CATEGORY,
             "engine_mode": "daw_native",
             "speed_mode": "medium",
             "preserve_amount": default_sub["preserve_default"],
@@ -6258,18 +6262,39 @@ def remix_start(project: Any = None) -> dict[str, Any]:
 
 def _with_start(body: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The request with everything it does not say filled in from the start. What it does say always wins."""
+    from hypnomix.session import dubstep_synth_styles as DSS
+
     start, moved = _start_settings(body.get("project_name"))
     out = dict(body)
+    dub_spec = DSS.get_dubstep_style(body.get("dubstep_style"))
     raw_genre = str(body.get("genre") or "").strip()
     if not raw_genre:
-        out["genre"], sub = START_GENRE
-        out["substyle"] = body.get("substyle") or sub
+        if dub_spec is not None:
+            out["genre"] = "dubstep"
+            out["substyle"] = body.get("substyle") or "melodic_chill"
+            raw_genre = "dubstep"
+        else:
+            out["genre"], sub = START_GENRE
+            out["substyle"] = body.get("substyle") or sub
     asked = {str(k).lower(): str(v).lower() for k, v in body["instrument_actions"].items()} \
         if isinstance(body.get("instrument_actions"), dict) else {}
     kept = body.get("keep_stems") if isinstance(body.get("keep_stems"), dict) else {}
     for role in ("bass", "drums"):                        # the older way of asking for the same thing
         if role not in asked and kept.get(role) is False:
             asked[role] = "replace"
+    if dub_spec is not None:
+        if dub_spec.category == DSS.CATEGORY_BASS_ONLY:
+            # Human-first: bass only, keep user's own drums unless explicitly overridden
+            if "drums" not in asked:
+                asked["drums"] = "keep"
+            if "bass" not in asked:
+                asked["bass"] = "layer_overdub"
+        else:
+            # Explicit opt-in whole new drop: built-in half-time drums + HypnoBass + stacked riser
+            if "drums" not in asked:
+                asked["drums"] = "replace"
+            if "bass" not in asked:
+                asked["bass"] = "replace"
     actions = dict(start["instrument_actions"], **asked)
     out["instrument_actions"] = actions
     gone = ("replace", "replace_midi", "mute")
@@ -6277,10 +6302,19 @@ def _with_start(body: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, An
                               "drums": actions["drums"] not in gone}, **kept)
     if not isinstance(body.get("allowed_new_instruments"), list):
         allowed = list(start["allowed_new_instruments"])
-        if raw_genre and raw_genre.lower() not in ("sample_flip", "organic_indie"):
-            allowed += [x for x in _STYLE_PARTS if x not in allowed]
-        if actions["bass"] not in ("keep", "mute"):
-            allowed += [x for x in _BASS_PARTS if x not in allowed]
+        if dub_spec is not None:
+            if dub_spec.category == DSS.CATEGORY_BASS_ONLY:
+                allowed = [x for x in allowed if x != "drums"]
+                allowed += [x for x in _BASS_PARTS if x not in allowed]
+            else:
+                for x in ("drums", "sub_bass", "synth_bass", "fx_risers"):
+                    if x not in allowed:
+                        allowed.append(x)
+        else:
+            if raw_genre and raw_genre.lower() not in ("sample_flip", "organic_indie"):
+                allowed += [x for x in _STYLE_PARTS if x not in allowed]
+            if actions["bass"] not in ("keep", "mute"):
+                allowed += [x for x in _BASS_PARTS if x not in allowed]
         out["allowed_new_instruments"] = allowed
     if body.get("techniques") is None and str(out["genre"]).strip().lower() == "sample_flip":
         out["techniques"] = start["techniques"]
@@ -6512,10 +6546,16 @@ def _taste_faders(taste: Any) -> dict[str, float]:
 
 def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
     """Generate editable MIDI tracks, automation curves, synth chains, and AI plan."""
+    from hypnomix.session import dubstep_synth_styles as DSS
+
     body = body if isinstance(body, dict) else {}
+    dubstep_style_spec = DSS.get_dubstep_style(body.get("dubstep_style"))
     genre_id, genre_meta, sub_id, sub = _resolve_genre_substyle(
-        body.get("genre"), body.get("substyle")
+        body.get("genre") or ("dubstep" if dubstep_style_spec is not None else None),
+        body.get("substyle"),
     )
+    if dubstep_style_spec is not None and dubstep_style_spec.drum_kit:
+        sub = dict(sub, drum_feel=dubstep_style_spec.drum_kit)
 
     engine_mode = str(body.get("engine_mode") or "daw_native").strip().lower()
     if engine_mode not in ENGINE_MODES:
@@ -6605,7 +6645,12 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
             allowed_new_instruments = []
     else:
         allow_generative_midi = bool(body.get("allow_generative_midi", True))
-        add_new_drums = bool(body.get("add_new_drums", True))
+        default_add_drums = (
+            False
+            if (dubstep_style_spec is not None and dubstep_style_spec.category == DSS.CATEGORY_BASS_ONLY)
+            else True
+        )
+        add_new_drums = bool(body.get("add_new_drums", default_add_drums))
         if generation_policy == "hybrid" and "drums" not in allowed_new_instruments and "percussion" not in allowed_new_instruments:
             add_new_drums = False
 
@@ -6709,7 +6754,10 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
     )
     if "sidechain_pump" in (body.get("techniques") if isinstance(body.get("techniques"), dict) else {}) and not body["techniques"]["sidechain_pump"]:
         sidechain_pump = 0.0
-    wobble_rate = str(body.get("wobble_rate") or sub["wobble_rate_default"]).strip()
+    wobble_rate = str(
+        body.get("wobble_rate")
+        or (dubstep_style_spec.wobble_rate if dubstep_style_spec is not None else sub["wobble_rate_default"])
+    ).strip()
 
     daw_target_raw = str(body.get("daw_target") or "studio").strip().lower()
     daw_target = "ableton" if daw_target_raw in ("ableton", "live") else "studio"
@@ -7010,6 +7058,97 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
     grouped_alternatives = bool(body.get("grouped_alternatives", True))
     _attach_track_options(tracks, palette_report, grouped_alternatives)
 
+    # Strictly pin selected dubstep styles to HypnoBass + HypnoDAW built-in drums (zero third-party synths/loops)
+    if dubstep_style_spec is not None:
+        hb_hint = f"HypnoBass · {DSS.HYPNOBASS_PACK} · {dubstep_style_spec.hypnobass_preset}"
+        for tr in tracks:
+            role = tr.get("role")
+            if role == "sub_bass":
+                tr["devices"] = ["HypnoBass"]
+                tr["preset_hints"] = [hb_hint]
+                tr["options"] = [{
+                    "name": "HypnoBass",
+                    "uri": "vst3:717367CF5F4A6D5D998D97AE23DC353D",
+                    "label": f"Option 1 · HypnoBass ({dubstep_style_spec.hypnobass_preset})",
+                    "selected": True,
+                    "muted": False,
+                }]
+                tr["dubstep_style"] = dubstep_style_spec.key
+                tr["hypnobass_pack"] = DSS.HYPNOBASS_PACK
+                tr["hypnobass_preset"] = dubstep_style_spec.hypnobass_preset
+                tr["automation_clip"] = dubstep_style_spec.automation_clip
+            elif role == "wobble_bass":
+                tr["devices"] = ["HypnoBass", "HypnoMix Dubstep"]
+                tr["preset_hints"] = [hb_hint, f"HypnoMix Dubstep · {dubstep_style_spec.fx_preset}"]
+                tr["options"] = [{
+                    "name": "HypnoBass",
+                    "uri": "vst3:717367CF5F4A6D5D998D97AE23DC353D",
+                    "label": f"Option 1 · HypnoBass ({dubstep_style_spec.hypnobass_preset})",
+                    "selected": True,
+                    "muted": False,
+                }]
+                tr["dubstep_style"] = dubstep_style_spec.key
+                tr["hypnobass_pack"] = DSS.HYPNOBASS_PACK
+                tr["hypnobass_preset"] = dubstep_style_spec.hypnobass_preset
+                tr["automation_clip"] = dubstep_style_spec.automation_clip
+                tr["fx_preset"] = dubstep_style_spec.fx_preset
+            elif role == "drums":
+                kit = dubstep_style_spec.drum_kit or "half_time"
+                tr["devices"] = ["HypnoDAW Built-In Drums"]
+                tr["preset_hints"] = [f"HypnoDAW Built-In Drums · {kit}"]
+                tr["options"] = [{
+                    "name": "HypnoDAW Built-In Drums",
+                    "uri": f"gen:kit:{kit}",
+                    "label": f"Option 1 · HypnoDAW Built-In Drums ({kit})",
+                    "selected": True,
+                    "muted": False,
+                }]
+                tr["dubstep_style"] = dubstep_style_spec.key
+            elif role == "pad":
+                tr["devices"] = ["HypnoMix Synth"]
+                tr["preset_hints"] = ["HypnoMix Synth · soft chord pad"]
+                tr["options"] = [{
+                    "name": "HypnoMix Synth",
+                    "uri": "lv2:urn:hypnomix:synth",
+                    "label": "Option 1 · HypnoMix Synth (soft chord pad)",
+                    "selected": True,
+                    "muted": False,
+                }]
+                tr["dubstep_style"] = dubstep_style_spec.key
+            elif role == "fx":
+                tr["devices"] = ["HypnoDAW Built-In Riser & Impact"]
+                tr["preset_hints"] = [
+                    "4-bar stacked riser + 1.5-beat pause before the drop"
+                    if dubstep_style_spec.has_riser
+                    else "Built-in transition accents"
+                ]
+                tr["options"] = [{
+                    "name": "HypnoDAW Built-In Riser & Impact",
+                    "uri": "builtin:hypnodaw:riser",
+                    "label": "Option 1 · HypnoDAW Built-In Riser & Impact",
+                    "selected": True,
+                    "muted": False,
+                }]
+                tr["dubstep_style"] = dubstep_style_spec.key
+        devices_map = {
+            "Dubstep Drums": ["HypnoDAW Built-In Drums"],
+            "Mono Sub-Bass": ["HypnoBass"],
+            "Melodic Wobble Bass": ["HypnoBass", "HypnoMix Dubstep"],
+            "Atmospheric Pad": ["HypnoMix Synth"],
+            "Risers & FX": ["HypnoDAW Built-In Riser & Impact"],
+        }
+        hints_map = {
+            "Dubstep Drums": [f"HypnoDAW Built-In Drums · {dubstep_style_spec.drum_kit or 'half_time'}"],
+            "Mono Sub-Bass": [hb_hint],
+            "Melodic Wobble Bass": [hb_hint, f"HypnoMix Dubstep · {dubstep_style_spec.fx_preset}"],
+            "Atmospheric Pad": ["HypnoMix Synth · soft chord pad"],
+            "Risers & FX": [
+                "4-bar stacked riser + 1.5-beat pause before the drop"
+                if dubstep_style_spec.has_riser
+                else "Built-in transition accents"
+            ],
+        }
+
     automation = _gen_automation_curves(
         bars=bars,
         sections=sections,
@@ -7022,6 +7161,22 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
         drum_groove=drum_groove,
         drum_groove_mode=drum_groove_mode,
     )
+    if dubstep_style_spec is not None:
+        drop_bar_idx = DSS._find_drop_bar(sections, bars)
+        rhythm_pts = DSS.build_style_automation_curve(
+            dubstep_style_spec.key,
+            bpm=target_bpm,
+            n_bars=bars,
+            drop_bar=drop_bar_idx,
+        )
+        automation["dubstep_rhythm_curve"] = [
+            {
+                "time_sec": t_sec,
+                "beat": round(t_sec * target_bpm / 60.0, 4),
+                "value": val,
+            }
+            for t_sec, val in rhythm_pts
+        ]
 
     user_drum_align_plan: dict[str, Any] | None = None
     if drum_groove_mode == "ai_sets_groove":
@@ -7139,7 +7294,11 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "genre": genre_id,
         "genre_label": genre_meta["label"],
         "substyle": sub_id,
-        "substyle_label": sub["label"],
+        "substyle_label": dubstep_style_spec.label if dubstep_style_spec is not None else sub["label"],
+        "dubstep_style": dubstep_style_spec.key if dubstep_style_spec is not None else "",
+        "dubstep_style_spec": DSS.style_to_dict(dubstep_style_spec) if dubstep_style_spec is not None else None,
+        "predrop_pause_beats": dubstep_style_spec.predrop_pause_beats if dubstep_style_spec is not None else 0.0,
+        "sound_sources": list(dubstep_style_spec.sound_sources) if dubstep_style_spec is not None else [],
         "engine_mode": engine_mode,
         "speed_mode": speed_mode,
         "daw_target": daw_target,
@@ -7264,6 +7423,7 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "humanized_pitch_timing": humanized_pitch_timing,
             "companion_balance": companion_balance,
             "custom_prompt": custom_prompt,
+            "dubstep_style": dubstep_style_spec.key if dubstep_style_spec is not None else "",
         },
         "tracks": tracks,
         "automation": automation,
@@ -7606,7 +7766,7 @@ def export_ableton_als(body: dict[str, Any] | None = None) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 _RENDER_STEMS_TRIGGER_KEYS = (
-    "remix", "tracks", "genre", "substyle", "bpm", "target_bpm", "bars",
+    "remix", "tracks", "genre", "substyle", "dubstep_style", "bpm", "target_bpm", "bars",
     "root", "scale", "audio_path", "host_audio_path", "host_audio_paths",
     "harmonic_paths", "drum_paths", "vocal_paths", "session_dir", "out_dir", "output_dir",
 )
@@ -7852,8 +8012,14 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
         )
         return _apply_blend_to_local_ai_result(ai_res, remix_blend_pct_eff, render_mod, host_audio_path, host_audio_paths, sr)
 
+    from hypnomix.session import dubstep_synth_styles as DSS
+
+    dubstep_style_key = str(body.get("dubstep_style") or remix.get("dubstep_style") or "").strip()
+    dubstep_style_spec = DSS.get_dubstep_style(dubstep_style_key)
+
     res: dict[str, Any] | None = None
-    if render_engine in ("vst3", "vst", "vst3_pedalboard", "vst_stems"):
+    # Dubstep styles play strictly via HypnoBass + built-in app drums (never third-party VST3 synths)
+    if dubstep_style_spec is None and render_engine in ("vst3", "vst", "vst3_pedalboard", "vst_stems"):
         try:
             from hypnomix.app import daw_vst_render as DVR
 
@@ -8064,6 +8230,31 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             if isinstance(res.get("sample_flip_stems"), list):
                 kept_paths = {str(s.get("path") or "") for s in stems_list}
                 res["sample_flip_stems"] = [s for s in res["sample_flip_stems"] if str(s.get("path") or "") in kept_paths]
+
+    # Apply chosen dubstep synth style (HypnoBass FX + rhythmic automation curve, plus
+    # 4-bar stacked riser and 1.5-beat pre-drop pause for explicit opt-in full_drop styles)
+    if dubstep_style_spec is not None and stems_list:
+        bp_ds = remix.get("blueprint") if isinstance(remix.get("blueprint"), dict) else {}
+        root_name_ds = str(bp_ds.get("root") or body.get("root") or "A")
+        try:
+            _, root_pc_ds = DG._parse_root(root_name_ds)
+        except Exception:
+            root_pc_ds = 9
+        dubstep_applied = DSS.apply_dubstep_style_to_stems(
+            stems_list=stems_list,
+            style_key=dubstep_style_spec.key,
+            bpm=_remix_bpm(remix),
+            bars=max(1, _soft_int(remix.get("bars"), 0) or _soft_int(bp_ds.get("bars"), 0) or 16),
+            sr=sr,
+            sections=remix.get("sections") or bp_ds.get("sections"),
+            root_midi=36 + int(root_pc_ds),
+            out_dir=stem_out_dir,
+        )
+        if isinstance(res, dict):
+            res["stems"] = stems_list
+            res["dubstep_style"] = dubstep_style_spec.key
+            res["dubstep_style_applied"] = dubstep_applied
+            res["sound_sources"] = list(dubstep_style_spec.sound_sources)
 
     # Sample-flip stems join the combined guard: blend slider, then RMS / -1 dBFS peak ceiling over the final list.
     if isinstance(res, dict) and isinstance(res.get("sample_flip_stems"), list) and res["sample_flip_stems"]:

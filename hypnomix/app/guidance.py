@@ -65,6 +65,22 @@ QUESTIONS = (
         _o("split", "Split it into stems", "Stem separation gives you voice, drums, bass and the rest as tracks. It leaves traces: "
            "cymbals smear, and a voice can sound watery.", sets={"use_separated_stems": True})],
        best="whole", about=r"stems?|split|separat", said=r"no (?:separated |demucs )?stems|split it|separate it", only="one_file", weight=100),
+    _q("remix", "dubstep_scope", "dubstep style",
+       "For this dubstep remix, add HypnoBass only or build a whole new drop?",
+       [_o("bass_only", "Bass only, keep my drums",
+           "Adds one of the five HypnoBass styles (Yoi Vowel Growl, FM Call & Response, Riddim Colour Comb, Deep 140 Liquid Reese, "
+           "or Neuro Reese Notch Swell) while your own drums keep the groove.",
+           sets={"genre": "dubstep", "dubstep_style": "hypnobass_yoi_growl",
+                 "instrument_actions": {"drums": "keep", "bass": "layer_overdub"},
+                 "allow": ["sub_bass", "synth_bass"]}),
+        _o("full_drop", "Whole new drop (bass + built-in drums + riser)",
+           "Explicit opt-in: adds a 4-bar stacked riser, a 1.5-beat pause before the drop, built-in half-time drums, "
+           "and HypnoBass.",
+           sets={"genre": "dubstep", "dubstep_style": "drop_heavy_halftime_growl",
+                 "instrument_actions": {"drums": "replace", "bass": "replace"},
+                 "allow": ["drums", "sub_bass", "synth_bass", "fx_risers"]})],
+       best="bass_only", about=r"dubstep|wobble|growl|riddim|tearout|reese",
+       said=r"bass only|keep my drums|whole new drop|full drop|hypnobass_\w+|drop_\w+", only="dubstep", weight=90),
     _q("remix", "drums", "drums",
        "Keep the original drums, or play a new beat along with them?",
        [_o("along", "Keep them, with a light beat along", "You hear your drummer first. New hats and soft hits take their timing from "
@@ -400,12 +416,15 @@ def _known(q: dict, f: dict) -> str:
 def _context(context: dict | None) -> dict:
     c = context if isinstance(context, dict) else {}
     has = c.get("has")
-    return {"has": None if has is None else {str(x) for x in has}, "one_file": c.get("one_file") is True}
+    return {"has": None if has is None else {str(x) for x in has}, "one_file": c.get("one_file") is True,
+            "dubstep": c.get("dubstep") is True}
 
 
-def _fits(q: dict, c: dict) -> bool:
+def _fits(q: dict, c: dict, request: str = "") -> bool:
     if q["only"] == "one_file":
         return c["one_file"]
+    if q["only"] == "dubstep":
+        return bool(c["dubstep"] or (request and q["about"].search(request)))
     if c["one_file"] and q["has"]:
         return False                              # a part inside a finished mix can't be kept, changed or left out alone
     return not q["has"] or c["has"] is None or q["has"] in c["has"]
@@ -421,7 +440,7 @@ def _pick(kind: str, request: str, context: dict | None, g: dict, cur: dict, pro
     had = {str(x) for x in ((g.get("had") or {}).get(kind) or [])} if isinstance(g.get("had"), dict) else set()
     best = None
     for q in QUESTIONS:
-        if q["kind"] != kind or q["id"] in asked or not _fits(q, c):
+        if q["kind"] != kind or q["id"] in asked or not _fits(q, c, request):
             continue
         how, touched = _known(q, f), bool(request and q["about"].search(request))
         if how not in ("", "mixed"):

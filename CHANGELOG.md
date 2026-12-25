@@ -91,6 +91,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   (`solve(evidence, fixes)` where pins never move), writes REAPER `.rpp` tempo ramps and time-signature markers plus
   meter changes in Live `.als` and Studio `.ardour`, adds `--unsure-click` for ear checks on low-confidence spots only,
   and includes a causal live tempo-follower core (`tempo_follow.py`, `--live --feel tight|relaxed`).
+- **Ten dubstep styles in Remix Mode and the Assistant:** choose from five **Bass only, keep my drums** styles (default) or opt into
+  five **Whole new drop** styles with tempo-synced rhythmic automation, a 4-bar stacked riser, and a 1.5-beat pause before the drop —
+  played strictly by HypnoBass and HypnoDAW's built-in drums, and discoverable via the new `dubstep_styles` MCP tool.
 
 ### Fixed
 - **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took

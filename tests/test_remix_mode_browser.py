@@ -105,9 +105,9 @@ class TestRemixModeBrowser(unittest.TestCase):
 
         with sync_playwright() as p:
             try:
-                browser = p.chromium.launch()
-            except Exception:
                 browser = p.chromium.launch(channel="chrome")
+            except Exception:
+                browser = p.chromium.launch()
             ctx = browser.new_context(viewport={"width": 1440, "height": 900})
             page = ctx.new_page()
             page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));")
@@ -235,8 +235,53 @@ class TestRemixModeBrowser(unittest.TestCase):
             self.assertEqual(v1["version"], 1)
             self.assertGreater(v1["startBar"], 1)
 
-            # Change genre -> Dubstep, structure -> Re-Arrange, length -> Longer, then stack Remix #2!
+            # Change genre -> Dubstep, verify D3-f 10 dubstep styles ("Bass only, keep my drums" first, full drop opt-in only)
             page.click('.rmx-chip[data-genre="dubstep"]')
+            page.wait_for_selector("#rmxDubstepStyleBox", timeout=5000)
+
+            cat_labels = page.locator("#rmxDubstepCatTabs button").all_inner_texts()
+            self.assertEqual(len(cat_labels), 2)
+            self.assertEqual(cat_labels[0].strip(), "Bass only, keep my drums")
+            self.assertIn("Whole new drop", cat_labels[1])
+            self.assertEqual(
+                page.locator('#rmxDubstepCatTabs button[data-dubstep-cat="bass_only"]').get_attribute("aria-pressed"),
+                "true",
+            )
+            self.assertEqual(page.locator("#rmxDubstepStyleGrid button").count(), 5)
+            # Default selected style must be a bass_only style (never a full_drop)
+            self.assertEqual(
+                page.locator('#rmxDubstepStyleGrid button[aria-pressed="true"]').get_attribute("data-dubstep-cat"),
+                "bass_only",
+            )
+            self._geometry_audit(page, "1440x900-dubstep-bass-only")
+            page.screenshot(path=str(SHOT_DIR / "remix_1440x900_dubstep_bass_only.png"))
+
+            # Viewing Whole new drop tab shows all 5 drop styles without auto-opting in until clicked
+            page.click('#rmxDubstepCatTabs button[data-dubstep-cat="full_drop"]')
+            self.assertEqual(page.locator("#rmxDubstepStyleGrid button").count(), 5)
+            self.assertEqual(page.locator('#rmxDubstepStyleGrid button[aria-pressed="true"]').count(), 0)
+            # Explicitly opt in to a full-drop style, then switch back to Bass only
+            page.click('#rmxDubstepStyleGrid button[data-dubstep-style="drop_melodic_anthem_supersaw"]')
+            self.assertEqual(
+                page.locator('#rmxDubstepStyleGrid button[data-dubstep-style="drop_melodic_anthem_supersaw"]').get_attribute("aria-pressed"),
+                "true",
+            )
+            self._geometry_audit(page, "1440x900-dubstep-full-drop")
+            page.screenshot(path=str(SHOT_DIR / "remix_1440x900_dubstep_full_drop.png"))
+
+            # Narrow viewport (900x800) & 200%-zoom equivalent viewport (720x600) geometry audits + screenshots
+            page.set_viewport_size({"width": 900, "height": 800})
+            page.wait_for_timeout(120)
+            self._geometry_audit(page, "900x800-narrow-dubstep")
+            page.screenshot(path=str(SHOT_DIR / "remix_900x800_narrow_dubstep.png"))
+
+            page.set_viewport_size({"width": 720, "height": 600})
+            page.wait_for_timeout(120)
+            self._geometry_audit(page, "720x600-200pct-dubstep")
+            page.screenshot(path=str(SHOT_DIR / "remix_720x600_200pct_dubstep.png"))
+
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.click('#rmxDubstepCatTabs button[data-dubstep-cat="bass_only"]')
             page.click('#rmxStructureMode button[data-structure="rearrange_structure"]')
             page.click('#rmxLengthMode button[data-length="longer"]')
             page.click("#rmxBtnGenerate")
@@ -495,9 +540,9 @@ class TestRemixModeTimeSignaturesBrowser(unittest.TestCase):
 
         with sync_playwright() as p:
             try:
-                browser = p.chromium.launch()
-            except Exception:
                 browser = p.chromium.launch(channel="chrome")
+            except Exception:
+                browser = p.chromium.launch()
             ctx = browser.new_context(viewport={"width": 1440, "height": 900})
             page = ctx.new_page()
             page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));")

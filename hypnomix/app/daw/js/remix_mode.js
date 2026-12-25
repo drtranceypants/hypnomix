@@ -256,6 +256,150 @@
     { id: 'dramatic', label: 'Dramatic' },
   ];
 
+  const FALLBACK_DUBSTEP_STYLES = {
+    default_category: 'bass_only',
+    default_style: 'hypnobass_yoi_growl',
+    sound_sources: ['HypnoBass', 'HypnoDAW built-in drums'],
+    categories: [
+      {
+        id: 'bass_only',
+        label: 'Bass only, keep my drums',
+        default: true,
+        opt_in_only: false,
+        summary: 'Adds a HypnoBass dubstep synth line while your own drums keep the groove.',
+      },
+      {
+        id: 'full_drop',
+        label: 'Whole new drop (bass + built-in drums + riser)',
+        default: false,
+        opt_in_only: true,
+        summary: 'Explicit choice: adds a 4-bar stacked riser, a 1.5-beat pause before the drop, built-in half-time drums, and HypnoBass.',
+      },
+    ],
+    styles: [
+      {
+        key: 'hypnobass_yoi_growl',
+        label: 'Yoi Vowel Growl',
+        category: 'bass_only',
+        category_label: 'Bass only, keep my drums',
+        sound_sources: ['HypnoBass'],
+        hypnobass_preset: 'Coupled Yoi Growl',
+        has_riser: false,
+        predrop_pause_beats: 0,
+        opt_in_only: false,
+        description: 'Talking vowel growl on HypnoBass with coupled macro motion and 1/8 to 1/16 rate switches; your own drums stay in front.',
+      },
+      {
+        key: 'hypnobass_fm_call_response',
+        label: 'FM Call & Response',
+        category: 'bass_only',
+        category_label: 'Bass only, keep my drums',
+        sound_sources: ['HypnoBass'],
+        hypnobass_preset: 'FM Call-Response Growl',
+        has_riser: false,
+        predrop_pause_beats: 0,
+        opt_in_only: false,
+        description: 'FM growl call answered by a bright formant reply on HypnoBass with bar-4 triplet fills; your own drums stay untouched.',
+      },
+      {
+        key: 'hypnobass_riddim_colour',
+        label: 'Riddim Colour Comb',
+        category: 'bass_only',
+        category_label: 'Bass only, keep my drums',
+        sound_sources: ['HypnoBass'],
+        hypnobass_preset: 'Riddim Colour Comb',
+        has_riser: false,
+        predrop_pause_beats: 0,
+        opt_in_only: false,
+        description: 'Tuned metallic comb resonator and phase disperser on HypnoBass with quarter and triplet riddim bounce; your own drums keep the groove.',
+      },
+      {
+        key: 'hypnobass_deep_uk_reese',
+        label: 'Deep 140 Liquid Reese',
+        category: 'bass_only',
+        category_label: 'Bass only, keep my drums',
+        sound_sources: ['HypnoBass'],
+        hypnobass_preset: 'Deep UK 140 Liquid Reese',
+        has_riser: false,
+        predrop_pause_beats: 0,
+        opt_in_only: false,
+        description: 'Dark detuned 140 Reese bass on HypnoBass with smooth 1/4 to 1/8T filter movement and clean mono sub; your own drums stay untouched.',
+      },
+      {
+        key: 'hypnobass_neuro_reese_swell',
+        label: 'Neuro Reese Notch Swell',
+        category: 'bass_only',
+        category_label: 'Bass only, keep my drums',
+        sound_sources: ['HypnoBass'],
+        hypnobass_preset: 'Neuro Reese Notch Swell',
+        has_riser: false,
+        predrop_pause_beats: 0,
+        opt_in_only: false,
+        description: 'Detuned Neuro Reese on HypnoBass sweeping through a double notch filter with slow breathing swells; your own drums keep the pocket.',
+      },
+      {
+        key: 'drop_heavy_halftime_growl',
+        label: 'Heavy Half-Time Growl Drop',
+        category: 'full_drop',
+        category_label: 'Whole new drop (bass + built-in drums + riser)',
+        sound_sources: ['HypnoBass', 'HypnoDAW built-in drums'],
+        hypnobass_preset: 'FM Call-Response Growl',
+        has_riser: true,
+        predrop_pause_beats: 1.5,
+        opt_in_only: true,
+        description: '4-bar stacked riser and 1.5-beat pause before the drop into built-in half-time drums and HypnoBass FM call-and-response growl.',
+      },
+      {
+        key: 'drop_hypnobass_filth_stomp',
+        label: 'Heavy Vowel Stomp Drop',
+        category: 'full_drop',
+        category_label: 'Whole new drop (bass + built-in drums + riser)',
+        sound_sources: ['HypnoBass', 'HypnoDAW built-in drums'],
+        hypnobass_preset: 'Coupled Yoi Growl',
+        has_riser: true,
+        predrop_pause_beats: 1.5,
+        opt_in_only: true,
+        description: '4-bar stacked riser and 1.5-beat pause before the drop into punchy built-in stomp drums and HypnoBass yoi vowel growl.',
+      },
+      {
+        key: 'drop_melodic_anthem_supersaw',
+        label: 'Melodic Anthem Drop',
+        category: 'full_drop',
+        category_label: 'Whole new drop (bass + built-in drums + riser)',
+        sound_sources: ['HypnoBass', 'HypnoDAW built-in drums'],
+        hypnobass_preset: 'Melodic Anthem Supersaw',
+        has_riser: true,
+        predrop_pause_beats: 1.5,
+        opt_in_only: true,
+        description: '4-bar stacked riser and 1.5-beat pause before the drop into built-in melodic half-time drums and HypnoBass pumping supersaw chords.',
+      },
+      {
+        key: 'drop_deep_uk_riddim_hybrid',
+        label: 'Deep 140 / Riddim Hybrid Drop',
+        category: 'full_drop',
+        category_label: 'Whole new drop (bass + built-in drums + riser)',
+        sound_sources: ['HypnoBass', 'HypnoDAW built-in drums'],
+        hypnobass_preset: 'Riddim Colour Comb',
+        has_riser: true,
+        predrop_pause_beats: 1.5,
+        opt_in_only: true,
+        description: '4-bar stacked riser and 1.5-beat pause before the drop into built-in riddim half-time drums, clap echoes, and HypnoBass colour comb.',
+      },
+      {
+        key: 'drop_tearout_gun_stomp',
+        label: 'Tearout Rapid-Fire Drop',
+        category: 'full_drop',
+        category_label: 'Whole new drop (bass + built-in drums + riser)',
+        sound_sources: ['HypnoBass', 'HypnoDAW built-in drums'],
+        hypnobass_preset: 'Tearout Gun Stomp',
+        has_riser: true,
+        predrop_pause_beats: 1.5,
+        opt_in_only: true,
+        description: '4-bar stacked riser and 1.5-beat pause before the drop into heavy built-in half-time drums and HypnoBass 1/16 rapid-fire bursts.',
+      },
+    ],
+  };
+
   const VOCAL_RX = /(vox|vocal|voice|sing|harm|bgv|choir|backing|double|adlib|lead\s*v)/i;
   const DRUM_RX = /(drum|kick|snare|hat|kit|perc|beat|break|tom|cymbal)/i;
   const GENERIC_TRACK_RX = /^(audio|track|midi|rec|recording|untitled|bus|new track)[\s_-]*\d*$/i;
@@ -279,6 +423,8 @@
       },
       genre: 'sample_flip',
       substyle: 'psych_breakbeat',
+      dubstep_style: '',
+      dubstep_style_category: 'bass_only',
       drum_groove_mode: 'match_user_drums',
       structure_mode: 'keep_structure',
       length_mode: 'same',
@@ -403,6 +549,7 @@
     mounted: false,
     statusLoaded: false,
     genres: FALLBACK_GENRES,
+    dubstepCatalog: FALLBACK_DUBSTEP_STYLES,
     techniquesCatalog: DEFAULT_TECHNIQUES,
     prefs: defaultPrefs(),
     analysis: null,
@@ -479,9 +626,77 @@
       Object.assign(state.prefs.instrument_actions, sets.instrument_actions);
     }
     ['structure_mode', 'fx_sparsity', 'drum_groove_mode', 'humanized_pitch_timing', 'companion_balance',
-      'placement_mode', 'use_separated_stems'].forEach((k) => {
+      'placement_mode', 'use_separated_stems', 'genre'].forEach((k) => {
       if (sets[k] !== undefined) state.prefs[k] = sets[k];
     });
+    if (sets.dubstep_style) selectDubstepStyle(sets.dubstep_style);
+  }
+
+  function dubstepStylesList() {
+    const cat = state.dubstepCatalog || FALLBACK_DUBSTEP_STYLES;
+    return Array.isArray(cat.styles) && cat.styles.length ? cat.styles : FALLBACK_DUBSTEP_STYLES.styles;
+  }
+
+  function dubstepCategoriesList() {
+    const cat = state.dubstepCatalog || FALLBACK_DUBSTEP_STYLES;
+    return Array.isArray(cat.categories) && cat.categories.length ? cat.categories : FALLBACK_DUBSTEP_STYLES.categories;
+  }
+
+  function findDubstepStyle(key) {
+    if (!key) return null;
+    const norm = String(key).trim().toLowerCase();
+    return dubstepStylesList().find((s) => s && s.key === norm) || null;
+  }
+
+  function selectDubstepStyle(styleKey) {
+    const style = findDubstepStyle(styleKey);
+    if (!style) {
+      state.prefs.dubstep_style = '';
+      return;
+    }
+    state.prefs.genre = 'dubstep';
+    state.prefs.organic_only = false;
+    state.prefs.dubstep_style = style.key;
+    state.prefs.dubstep_style_category = style.category;
+    if (style.category === 'bass_only') {
+      state.prefs.instrument_actions.drums = 'keep';
+      state.prefs.add_new_drums = false;
+      state.prefs.allowed_new_instruments.drums = false;
+      state.prefs.allowed_new_instruments.sub_bass = true;
+      state.prefs.allowed_new_instruments.synth_bass = true;
+      if (state.prefs.instrument_actions.bass === 'keep') {
+        state.prefs.instrument_actions.bass = 'layer_overdub';
+      }
+    } else {
+      state.prefs.instrument_actions.drums = 'replace';
+      state.prefs.instrument_actions.bass = 'replace';
+      state.prefs.add_new_drums = true;
+      state.prefs.add_buildups = true;
+      state.prefs.allowed_new_instruments.drums = true;
+      state.prefs.allowed_new_instruments.sub_bass = true;
+      state.prefs.allowed_new_instruments.synth_bass = true;
+      state.prefs.allowed_new_instruments.fx_risers = true;
+    }
+  }
+
+  function enterGenre(genreId) {
+    state.prefs.genre = genreId;
+    state.prefs.organic_only = genreId === 'organic_indie';
+    const g = state.genres[genreId];
+    state.prefs.substyle = (g && g.default_substyle) || Object.keys((g && g.substyles) || {})[0] || '';
+    if (genreId === 'dubstep') {
+      // Human-first: always open on "Bass only, keep my drums"; a whole new drop is opt-in only
+      const existing = findDubstepStyle(state.prefs.dubstep_style);
+      if (!existing) {
+        state.prefs.dubstep_style_category = 'bass_only';
+        selectDubstepStyle((state.dubstepCatalog && state.dubstepCatalog.default_style) || 'hypnobass_yoi_growl');
+      } else {
+        state.prefs.dubstep_style_category = existing.category;
+      }
+    } else {
+      state.prefs.dubstep_style = '';
+      state.prefs.dubstep_style_category = 'bass_only';
+    }
   }
 
   async function loadGuideQuestion() {
@@ -1154,7 +1369,10 @@
       genre: state.prefs.genre,
       genre_label: gObj.label,
       substyle: state.prefs.substyle,
-      substyle_label: subObj.label,
+      substyle_label: (state.prefs.genre === 'dubstep' && findDubstepStyle(state.prefs.dubstep_style))
+        ? findDubstepStyle(state.prefs.dubstep_style).label
+        : subObj.label,
+      dubstep_style: state.prefs.genre === 'dubstep' ? (state.prefs.dubstep_style || '') : '',
       target_bpm: bpm,
       bars: baseBars,
       sections,
@@ -1188,6 +1406,7 @@
       track_overrides: Object.assign({}, state.prefs.track_overrides),
       genre: state.prefs.genre,
       substyle: state.prefs.substyle,
+      dubstep_style: (state.prefs.genre === 'dubstep' && state.prefs.dubstep_style) ? state.prefs.dubstep_style : undefined,
       bpm: sources.bpm,
       bars: computeSongBars(),
       harmonic_paths: sources.harmonic_paths,
@@ -1248,6 +1467,9 @@
       const st = await apiGet('/api/daw/remix/status');
       if (st && st.genres && typeof st.genres === 'object') {
         state.genres = st.genres;
+      }
+      if (st && st.dubstep_styles && Array.isArray(st.dubstep_styles.styles) && st.dubstep_styles.styles.length) {
+        state.dubstepCatalog = st.dubstep_styles;
       }
       if (st && Array.isArray(st.techniques) && st.techniques.length) {
         state.techniquesCatalog = st.techniques;
@@ -1895,6 +2117,7 @@
         const allHost = [].concat(sources.harmonic_paths, sources.drum_paths, sources.vocal_paths);
         const renderRes = await apiPost('/api/daw/remix/render_stems', {
           remix,
+          dubstep_style: (state.prefs.genre === 'dubstep' && state.prefs.dubstep_style) ? state.prefs.dubstep_style : undefined,
           render_engine: 'dsp',
           speed_mode: state.prefs.speed_mode,
           generation_policy: state.prefs.generation_policy,
@@ -2623,10 +2846,7 @@
                   'aria-pressed': state.prefs.genre === fg.id ? 'true' : 'false',
                   'data-genre': fg.id,
                   onclick: () => {
-                    state.prefs.genre = fg.id;
-                    state.prefs.organic_only = fg.id === 'organic_indie';
-                    const g = state.genres[fg.id];
-                    state.prefs.substyle = (g && g.default_substyle) || Object.keys((g && g.substyles) || {})[0] || '';
+                    enterGenre(fg.id);
                     render();
                   },
                 }, fg.label))),
@@ -2635,10 +2855,7 @@
                 h('span.rmx-label', null, 'All Genres'),
                 h('select.rmx-select#rmxGenre', {
                   onchange: (e) => {
-                    state.prefs.genre = e.target.value;
-                    state.prefs.organic_only = state.prefs.genre === 'organic_indie';
-                    const g = state.genres[state.prefs.genre];
-                    state.prefs.substyle = (g && g.default_substyle) || Object.keys((g && g.substyles) || {})[0] || '';
+                    enterGenre(e.target.value);
                     render();
                   },
                 },
@@ -2654,6 +2871,69 @@
                 },
                   ...Object.values(substyles).map((sub) =>
                     h('option', { value: sub.id, selected: sub.id === state.prefs.substyle }, sub.label || sub.id))))),
+            state.prefs.genre === 'dubstep'
+              ? (() => {
+                  const cats = dubstepCategoriesList();
+                  const viewCat = state.prefs.dubstep_style_category === 'full_drop' ? 'full_drop' : 'bass_only';
+                  const activeCatObj = cats.find((c) => c.id === viewCat) || cats[0];
+                  const shownStyles = dubstepStylesList().filter((s) => s.category === viewCat);
+                  const chosen = findDubstepStyle(state.prefs.dubstep_style);
+                  return h('div.rmx-dub-box#rmxDubstepStyleBox', null,
+                    h('div.rmx-dub-head', null,
+                      h('span.rmx-label', null, 'Dubstep Synth Styles (HypnoBass & Built-In Drums)'),
+                      h('span.rmx-meta-pill.rmx-dub-pill' + (chosen ? '.ok' : ''), null,
+                        chosen
+                          ? (chosen.category === 'full_drop'
+                            ? (chosen.label + ' · Whole new drop (opt-in)')
+                            : (chosen.label + ' · Bass only, keep my drums'))
+                          : 'Choose a style below')),
+                    h('div.rmx-dub-tabs#rmxDubstepCatTabs', { role: 'group', 'aria-label': 'Dubstep style scope' },
+                      ...cats.map((cat) => {
+                        const isCatOn = viewCat === cat.id;
+                        return h('button.rmx-dub-tab' + (isCatOn ? '.on' : ''), {
+                          type: 'button',
+                          'aria-pressed': isCatOn ? 'true' : 'false',
+                          'data-dubstep-cat': cat.id,
+                          onclick: () => {
+                            state.prefs.dubstep_style_category = cat.id;
+                            // Switching back to bass_only resets any full_drop choice to the default bass_only style;
+                            // viewing full_drop never auto-opts into a whole new drop until the user clicks one.
+                            if (cat.id === 'bass_only' && chosen && chosen.category === 'full_drop') {
+                              selectDubstepStyle((state.dubstepCatalog && state.dubstepCatalog.default_style) || 'hypnobass_yoi_growl');
+                            }
+                            render();
+                          },
+                        }, cat.label);
+                      })),
+                    h('p.rmx-card-sub.rmx-dub-summary', null,
+                      (activeCatObj && activeCatObj.summary) || '',
+                      viewCat === 'full_drop' && (!chosen || chosen.category !== 'full_drop')
+                        ? ' Click a drop style below to opt in.'
+                        : ''),
+                    h('div.rmx-dub-grid#rmxDubstepStyleGrid', { role: 'group', 'aria-label': (activeCatObj && activeCatObj.label) || 'Dubstep styles' },
+                      ...shownStyles.map((st) => {
+                        const isOn = chosen && chosen.key === st.key;
+                        const srcLine = st.has_riser
+                          ? ('HypnoBass · ' + st.hypnobass_preset + ' + Built-In Drums · 4-bar riser · 1.5-beat pause')
+                          : ('HypnoBass · ' + st.hypnobass_preset + ' · Your drums stay untouched');
+                        return h('button.rmx-dub-btn' + (isOn ? '.on' : ''), {
+                          type: 'button',
+                          'aria-pressed': isOn ? 'true' : 'false',
+                          'data-dubstep-style': st.key,
+                          'data-dubstep-cat': st.category,
+                          onclick: () => {
+                            selectDubstepStyle(st.key);
+                            render();
+                          },
+                        },
+                          h('span.rmx-dub-name', null,
+                            h('span.rmx-tech-dot', null),
+                            st.label),
+                          h('span.rmx-dub-src', null, srcLine),
+                          h('span.rmx-dub-desc', null, st.description));
+                      })));
+                })()
+              : null,
             h('div.rmx-ref-box', null,
               h('span.rmx-label', null, 'Custom Vibe / Style Direction (Optional)'),
               h('input.rmx-input#rmxCustomPrompt', {

@@ -10,6 +10,7 @@ online, and nothing here writes a set, a project or a sound. Setup, "Connect my 
   memory_forget    take one entry out, by its id
   guide_next       the one taste question that fits this session right now, or none
   guide_answer     pass on the person's answer (or "decide" / "stop"); kept with mark agent
+  dubstep_styles   the ten built-in dubstep styles (HypnoBass and built-in drums; bass only first, full drop opt-in)
   doctor, list_songs, scan_report    what is installed, the scanned songs, what a scan found (read only)
 
 Protocol: the Model Context Protocol, https://modelcontextprotocol.io/specification, versions 2026-07-28 (every request
@@ -79,6 +80,14 @@ TOOLS = [
            "choice": _s("Option id, 'decide', or 'stop'", minLength=1, maxLength=40),
            "session": _s("Session id", maxLength=120),
            "project": PROJECT}, ["id", "choice"], read=False),
+    _tool("dubstep_styles", "Dubstep remix styles", "List the ten built-in dubstep styles played by HypnoBass and HypnoDAW's "
+          "built-in drums: five 'Bass only, keep my drums' styles first, followed by five explicit opt-in 'Whole new drop' styles "
+          "with a 4-bar stacked riser and a 1.5-beat pause before the drop. Optionally inspect one style with its tempo-synced "
+          "rhythmic automation curve.",
+          {"category": _s("Optional category filter", enum=["bass_only", "full_drop"]),
+           "style": _s("Optional style key to inspect with a sample rhythmic automation curve", maxLength=80),
+           "bpm": dict(type="integer", minimum=60, maximum=220, description="Tempo in BPM for the rhythmic curve (default 140)"),
+           "bars": dict(type="integer", minimum=4, maximum=64, description="Length in bars for the rhythmic curve (default 8)")}),
     _tool("doctor", "Check the installation", "What is installed and what is missing. Changes nothing."),
     _tool("list_songs", "Scanned songs", "The songs HypnoMix has scanned, newest first, with their folders."),
     _tool("scan_report", "What a scan found", "The findings of one scan, a page at a time.",
@@ -160,6 +169,29 @@ def _run(name, a):
             res = GD.answer(a["id"], a["choice"], source="agent", project=project,
                             session=a.get("session", ""), where="mcp")
             return json.dumps(res, ensure_ascii=False), False
+        if name == "dubstep_styles":
+            from hypnomix.session import dubstep_synth_styles as DSS
+            style_key = (a.get("style") or "").strip()
+            if style_key:
+                spec = DSS.get_dubstep_style(style_key)
+                if spec is None:
+                    valid = ", ".join(DSS.DUBSTEP_STYLES)
+                    return f"Unknown dubstep style {style_key!r}. Choose one of: {valid}", True
+                bpm = int(a.get("bpm", 140))
+                bars = int(a.get("bars", 8))
+                drop_bar = min(4, max(1, bars // 2))
+                curve = DSS.build_style_automation_curve(spec.key, bpm=bpm, n_bars=bars, drop_bar=drop_bar)
+                payload = dict(DSS.style_to_dict(spec))
+                payload["rhythmic_automation"] = {
+                    "bpm": bpm,
+                    "bars": bars,
+                    "drop_bar": drop_bar,
+                    "points_count": len(curve),
+                    "sample_points": curve[:16],
+                }
+                return json.dumps(payload, ensure_ascii=False), False
+            cat = (a.get("category") or "").strip() or None
+            return json.dumps(DSS.dubstep_style_catalog(category=cat), ensure_ascii=False), False
         if name == "doctor":
             from hypnomix import install as I
             return CH.engine_text("\n".join(f"{m} {what}: {d}" for m, what, d in I.doctor_rows())), False
