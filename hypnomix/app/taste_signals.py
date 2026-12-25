@@ -43,6 +43,9 @@ def _hash(*parts: object) -> str:
 @quiet
 def said(text, chat_id="", project=""):
     """The person's own message to the Assistant. Kept only when it plainly says something about the sound."""
+    from hypnomix.app import guidance as GD
+    if GD.heard(text, str(chat_id or ""), project):
+        return
     if TM.read_words(text):
         AM.learn_words("note", str(text), where="chat", project=project, signal=f"chat:{chat_id}")
 
@@ -62,6 +65,25 @@ def own_change(summary, turn_id="", project=""):
     """The person changed something by hand after the Assistant's edit."""
     AM.learn("own_change", TM.role_subject(summary) or "session", where="session", project=project, about=str(summary),
              signal=f"turn:{turn_id}")
+
+
+_ROLE_TO_SUBJECT = {r: subj for subj, roles in REMIX_ROLES.items() for r in roles}
+_ROLE_TO_SUBJECT.update({"beat_shifted": "guitars", "keys": "keys", "bass": "bass", "guitars": "guitars", "vocals": "vocals"})
+
+
+@quiet
+def fader_moved(role, delta_db, track_name="", project="", signal="", home=None):
+    """The person moved an added part's fader after the app placed it: a move of at least 1.5 dB is a Taste Memory signal."""
+    d = float(delta_db)
+    if abs(d) < 1.5:
+        return
+    subject = _ROLE_TO_SUBJECT.get(str(role or "").lower()) or TM.role_subject(str(track_name or role or ""))
+    if not subject:
+        return
+    way = "more" if d > 0 else "less"
+    about = f"{track_name or role} ({d:+.1f} dB)".strip()
+    AM.learn("own_change", subject, way, home=home, where="fader", project=project, about=about,
+             signal=signal or f"fader:{_hash(project, track_name or role)}")
 
 
 def _findings(d):

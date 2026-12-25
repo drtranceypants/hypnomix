@@ -99,6 +99,7 @@ GROUPS = [
         ("order", "hypnomix.session.order", "put tracks in working order (drums, bass, keys/guitar/synth, vocals, other; low to high) and vocal-stack clips on the track for their pitch (a Live set: writes a new set; a HypnoMix Studio session: groups are written into the open engine only with --engine --ids)"),
         ("timing", "hypnomix.session.timing", "find hits out of time with the band; nudge only those with warp markers (--clips: also whole clips out of time or drifting, moved part of the way back; writes a new set)"),
         ("groove", "hypnomix.session.groove", "extract a 1- or 2-bar groove (timing offsets and velocity accents) from MIDI or audio and apply it gently to Live, REAPER or HypnoMix Studio"),
+        ("levels", "hypnomix.session.part_levels", "measure how far to turn an added part so it sits level with the song's own part or up to 3 dB under it (clear of the lead voice)"),
         ("tempomap", "hypnomix.session.tempomap", "map the tempo of a take played without a click; warp it to the grid, or make the grid follow it"),
         ("tempofollower", "hypnomix.session.tempofollower", "real-time onset-based Tempo Follower (Ableton Tempo Follower / BeatSeeker style): track human tempo drift and export a tempo map"),
         ("loops", "hypnomix.session.loops", "find the best loops in a free-played take; line them up in Session slots (Live) or cue slots (HypnoMix Studio, --cues) to try"),
@@ -149,6 +150,7 @@ GROUPS = [
     ("App: no terminal, no AI needed", [
         ("app", "hypnomix.app.server", "the first pass in a window: choose a song, hear each fix, approve, apply (this computer only)"),
         ("memory", "hypnomix.app.memory_cli", "what the app knows about your taste: read it, search it, suggest a note, forget one (add, list, search, forget, digest, lessons)"),
+        ("guide", "hypnomix.app.guidance", "guided first sessions: one short taste question at a time for a remix, mix, master, fix or new part (next, answer, finished, stop)"),
         ("mcp", "hypnomix.app.mcp", "Taste Memory for other AI programs (Claude Code, Codex, Gemini CLI, Cursor): they start it themselves, no port, read-only for your songs"),
         ("remix-desk", "hypnomix.app.remix_desk", "notes, stars and orders for remixes that came from a paired phone (Studio Link), and how an AI agent reports on an order and adds its new version to the song's list"),
         ("device", "hypnomix.app.device", "make the Max for Live device: review from inside Live, and jump Live to each finding"),

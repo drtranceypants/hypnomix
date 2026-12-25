@@ -654,6 +654,7 @@ def forget_events(ids: list | tuple = (), key: str = "", home: Path | None = Non
 
 def taste_view(home: Path | None = None) -> dict:
     """What the Memory & Tastes tab shows beside the notes."""
+    from hypnomix.store import human_first as HF
     evs = TM.events(home)
     keep = ("id", "t", "source", "where", "project", "kind", "subject", "about", "value", "words")
     return {
@@ -663,6 +664,7 @@ def taste_view(home: Path | None = None) -> dict:
                     for x in TM.lessons(home)],
         "events": [{k: e[k] for k in keep} for e in evs[-60:]][::-1], "event_count": len(evs),
         "settings": TM.settings(home),
+        "first": HF.view(home),
     }
 
 
@@ -687,16 +689,51 @@ def tab_post(act: str, body: dict, home: Path | None = None) -> dict | None:
         TM.set_setting(str(body.get("name") or ""), body["on"], home)
         sync_lessons(home)
         return {"ok": True}
+    if act == "first":
+        from hypnomix.store import human_first as HF
+        if not isinstance(body.get("on"), bool):
+            raise ValueError("on must be true or false")
+        return {"ok": True, "first": HF.switch(str(body.get("id") or ""), body["on"], home)}
+    if act == "guide_next":
+        from hypnomix.app import guidance as GD
+        q = GD.next_question(
+            str(body.get("kind") or "remix"), str(body.get("request") or ""), body.get("context"),
+            session=str(body.get("session") or ""), project=str(body.get("project") or ""),
+            mark=body.get("mark") is not False, home=home,
+        )
+        return {"ok": True, "question": q}
+    if act == "guide_answer":
+        from hypnomix.app import guidance as GD
+        res = GD.answer(
+            str(body.get("id") or ""), str(body.get("choice") or ""), source="person",
+            project=str(body.get("project") or ""), session=str(body.get("session") or ""),
+            where=str(body.get("where") or "app"), home=home,
+        )
+        return {"ok": True, "result": res}
+    if act == "guide_finished":
+        from hypnomix.app import guidance as GD
+        n = GD.finished(str(body.get("kind") or "remix"), str(body.get("session") or ""),
+                        body.get("has") or (), home=home)
+        return {"ok": True, "sessions": n}
+    if act == "guide_told":
+        from hypnomix.app import guidance as GD
+        GD.told(home)
+        return {"ok": True}
+    if act == "fader_moved":
+        from hypnomix.app import taste_signals as SIG
+        SIG.fader_moved(body.get("role") or "", body.get("delta_db"), body.get("track_name") or "",
+                        project=str(body.get("project") or ""), signal=str(body.get("signal") or ""), home=home)
+        return {"ok": True}
     if act == "export":
         return {"ok": True, "name": "HypnoMix - Memory and Tastes.md", "text": export_text(home)}
     return None
 
 
 def goes_along(home: Path | None = None) -> bool:
-    """There is something of the person's in memory_prompt_block: a note, a lesson in use or a saved taste."""
+    """There is something of the person's in memory_prompt_block: a note, a lesson in use, a starting rule switched off, or a saved taste."""
     h = Path(home) if home is not None else _home_dir()
     mem = load_memory(h)
-    return bool(mem["global"] or mem["projects"] or TM.used(home=h) or _summarize_taste_files(h))
+    return bool(mem["global"] or mem["projects"] or TM.used(home=h) or TM.first_off(h) or _summarize_taste_files(h))
 
 
 def edit_note(note_id: str, text: str, home: Path | None = None) -> dict:
@@ -849,6 +886,21 @@ def memory_prompt_block(project_name: str = "", home: Path | None = None) -> str
                  "ask about taste. When you start from one, say so in one short line; they can undo it in Memory & Tastes):")
         fits = _fit(learned, min(500, MAX_MEMORY_PROMPT_CHARS - len("\n".join(parts + head + tail)) - len(title) - 2))
         tail.extend([title] + fits if fits else [])
+
+    try:
+        from hypnomix.store import human_first as HF
+        off_line = HF.prompt_line(h)
+        if off_line:
+            tail.append(off_line)
+    except Exception:
+        pass
+    try:
+        from hypnomix.app import guidance as GD
+        g_line = GD.chat_line(proj, h)
+        if g_line:
+            tail.append(g_line)
+    except Exception:
+        pass
 
     # 140 for the global heading and its "older notes" line; the project heading and its line at their real length
     proj_head = f"Remembered notes for current project ({proj}):"

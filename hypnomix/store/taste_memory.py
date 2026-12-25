@@ -2,7 +2,8 @@
 
 Two small files in <HYPNOMIX_HOME>/memory, readable by this account only, never sent anywhere by this module:
   events.jsonl   one line per thing that happened (a rating, an undo, a sentence in the chat), oldest first
-  state.json     the switches, the lessons the person said yes or no to, and counts of events too old to keep
+  state.json     the switches, the lessons the person said yes or no to, and counts of events too old to keep; also which
+                 lines of the starting taste are off, and how many sessions of each kind are finished (app/guidance)
 
 An event says who it came from. Only "person" can teach the app. What the Assistant writes ("assistant") and what comes in
 through another program ("agent": `hypnomix memory`, `hypnomix mcp`) is kept as a record and counts for nothing.
@@ -37,7 +38,7 @@ LOCK_SECONDS = 5.0
 SOURCES = ("person", "assistant", "agent")
 KINDS = ("note", "rating", "choice", "accept", "reject", "undo", "own_change")
 DIRECTIONS = ("less", "more")
-SETTINGS = {"remember": True, "cloud": True, "auto": True}
+SETTINGS = {"remember": True, "cloud": True, "auto": True, "guide": True}
 
 _SECRET_RE = re.compile(
     r"(?:sk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{16,})"
@@ -98,7 +99,7 @@ def write_private(path: Path, text: str) -> None:
 # ---------------------------------------------------------------- switches, and the person's yes or no to a lesson
 def _load_state(home: Path | None = None) -> dict:
     out = {"schema_version": SCHEMA_VERSION, "settings": dict(SETTINGS), "approved": {}, "dismissed": {}, "rolled": {},
-           "starts": {}}
+           "starts": {}, "first_off": {}, "guide": {}}
     p = state_path(home)
     if not p.exists():
         return out
@@ -116,7 +117,7 @@ def _load_state(home: Path | None = None) -> dict:
         for k in SETTINGS:
             if isinstance(got.get(k), bool):
                 out["settings"][k] = got[k]
-    for k in ("approved", "dismissed", "rolled", "starts"):
+    for k in ("approved", "dismissed", "rolled", "starts", "first_off", "guide"):
         if isinstance(raw.get(k), dict):
             out[k] = {str(a): b for a, b in raw[k].items()}
     return out
@@ -137,6 +138,35 @@ def set_starts(table: dict, home: Path | None = None) -> None:
         st = _load_state(home)
         st["starts"] = table
         _save_state(st, home)
+
+
+def first_off(home: Path | None = None) -> set:
+    """The lines of the app's starting taste (store/human_first) the person switched off."""
+    return set(_load_state(home)["first_off"])
+
+
+def set_first(line: str, on: bool, home: Path | None = None) -> None:
+    with lock(home):
+        st = _load_state(home)
+        if on:
+            st["first_off"].pop(line, None)
+        else:
+            st["first_off"][line] = _now()
+        _save_state(st, home)
+
+
+def guide_state(home: Path | None = None) -> dict:
+    """What app/guidance keeps here: finished sessions per kind and what was asked in the open ones. Counts and ids only."""
+    return _load_state(home)["guide"]
+
+
+def change_guide(fn, home: Path | None = None) -> dict:
+    """fn(table) changes the table in place, under the lock."""
+    with lock(home):
+        st = _load_state(home)
+        fn(st["guide"])
+        _save_state(st, home)
+    return st["guide"]
 
 
 def settings(home: Path | None = None) -> dict:
