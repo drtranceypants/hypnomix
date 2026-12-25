@@ -347,7 +347,7 @@ class TestPartLevelsRenderedAudio(Home):
             env = dict(os.environ, PYTHONPATH=str(ROOT))
             r = subprocess.run(
                 [sys.executable, "-m", "hypnomix.cli", "levels", str(added), "--beside", str(yours), "--lead", str(voice), "--json"],
-                env=env, cwd=ROOT, capture_output=True, text=True, timeout=60,
+                env=env, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60,
             )
             self.assertEqual(r.returncode, 0, r.stderr)
             out = json.loads(r.stdout)
@@ -492,13 +492,13 @@ class TestGuidedFirstSessions(Home):
     def test_cli_and_mcp_guide_keep_agent_mark_and_only_the_person_stops_everywhere(self):
         env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8")
         r = subprocess.run([sys.executable, "-m", "hypnomix.cli", "guide", "next", "--kind", "remix", "--json"],
-                           env=env, cwd=ROOT, capture_output=True, text=True, timeout=60)
+                           env=env, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         q = json.loads(r.stdout)["question"]
         self.assertIsNotNone(q)
         opt_id = q["options"][0]["id"]
         r2 = subprocess.run([sys.executable, "-m", "hypnomix.cli", "guide", "answer", q["id"], opt_id, "--json"],
-                            env=env, cwd=ROOT, capture_output=True, text=True, timeout=60)
+                            env=env, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r2.returncode, 0, r2.stderr)
         evs = TM.events(self.home)
         self.assertEqual(len(evs), 1)
@@ -521,14 +521,14 @@ class TestGuidedFirstSessions(Home):
         self.assertFalse(json.loads(p2.stdout.decode("utf-8"))["result"]["isError"])
         self.assertTrue(TM.settings(self.home)["guide"])
         r4 = subprocess.run([sys.executable, "-m", "hypnomix.cli", "guide", "next", "--kind", "master", "--json"],
-                            env=env, cwd=ROOT, capture_output=True, text=True, timeout=60)
+                            env=env, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertIsNone(json.loads(r4.stdout)["question"])
         # The command that says it by name switches the questions off everywhere
         r5 = subprocess.run([sys.executable, "-m", "hypnomix.cli", "guide", "stop", "--json"],
-                            env=env, cwd=ROOT, capture_output=True, text=True, timeout=60)
+                            env=env, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r5.returncode, 0, r5.stderr)
         r3 = subprocess.run([sys.executable, "-m", "hypnomix.cli", "guide", "next", "--kind", "remix", "--json"],
-                            env=env, cwd=ROOT, capture_output=True, text=True, timeout=60)
+                            env=env, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertIsNone(json.loads(r3.stdout)["question"])
 
 

@@ -549,7 +549,7 @@ class RealScanTests(Base):
     def scanned(self, src, *flags):
         d = S.scan_slot(src)[0]
         r = subprocess.run([sys.executable, "-m", "hypnomix.cli", "scan", str(src), "--out", str(d), *flags], env=S.cli_env(),
-                           cwd=REPO, capture_output=True, text=True, timeout=240)
+                           cwd=REPO, capture_output=True, text=True, encoding="utf-8", timeout=240)
         self.assertEqual(r.returncode, 0, r.stdout[-800:] + r.stderr[-800:])
         return Path(d)
 
@@ -573,7 +573,7 @@ class RealScanTests(Base):
 
         def status():
             r = subprocess.run([sys.executable, "-m", "hypnomix.cli", "review", "status", first["job"], "--json"], env=env, cwd=REPO,
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, encoding="utf-8", timeout=60)
             self.assertEqual(r.returncode, 0, r.stderr[-500:])
             st = json.loads(r.stdout)
             return st if st["state"] not in ("run", "paused") else None
@@ -631,7 +631,7 @@ class WorkerAndInputValidationTests(GuidedReviewBase):
         )
         for args, label in cases:
             r = subprocess.run([sys.executable, "-m", "hypnomix.app.guided_hooks", *args],
-                               capture_output=True, text=True, env=env, timeout=30)
+                               capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
             self.assertNotEqual(r.returncode, 0, f"{label}: expected failure, got {r.stdout} {r.stderr}")
         self.assertEqual(list(outside.iterdir()), [], "worker must not write inside a non-scan directory")
 
