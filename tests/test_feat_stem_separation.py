@@ -6,6 +6,7 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -635,11 +636,13 @@ __STEM_SEPARATE_JS__
 
 class TestNativeStemsCppBackend(unittest.TestCase):
     def _make_fake_stems_bin(self, bin_path: Path, *, sleep_s: float = 0.0) -> Path:
+        """A stand-in for the stems-split program: a script this system can start. Returns the file to start."""
         script = f"""#!/usr/bin/env python3
 import os, sys, time, wave
 from pathlib import Path
 
 args = sys.argv[1:]
+Path({str(bin_path)!r} + ".pid").write_text(str(os.getpid()), encoding="utf-8")
 out_dir = Path(args[args.index("--out") + 1])
 out_dir.mkdir(parents=True, exist_ok=True)
 model_name = Path(args[args.index("--model") + 1]).name
@@ -647,7 +650,11 @@ model_name = Path(args[args.index("--model") + 1]).name
 sys.stderr.write("[stems] segment 1/2\\r")
 sys.stderr.flush()
 if {sleep_s!r} > 0:
+    half_written = open(out_dir / "drums.wav", "wb")       # Windows cannot delete it while this program runs
+    half_written.write(b"RIFF")
+    half_written.flush()
     time.sleep({sleep_s!r})
+    half_written.close()
 sys.stderr.write("[stems] segment 2/2\\n")
 sys.stderr.flush()
 
@@ -661,9 +668,26 @@ for name in stems:
         wf.writeframes(b"\\x00\\x00" * 4410)
     print(str(p))
 """
+        if os.name == "nt":                    # Windows starts no script by its first line: a .cmd file starts Python with it
+            py_path = bin_path.with_name(bin_path.name + "_impl.py")
+            py_path.write_text(script, encoding="utf-8")
+            cmd_path = bin_path.with_name(bin_path.name + ".cmd")
+            cmd_path.write_bytes(f'@echo off\r\n"{sys.executable}" "{py_path}" %*\r\n'.encode("utf-8"))
+            return cmd_path
         bin_path.write_text(script, encoding="utf-8")
         bin_path.chmod(0o755)
         return bin_path
+
+    def _is_running(self, pid: int) -> bool:
+        if os.name == "nt":
+            listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=60)
+            return f'"{pid}"' in listed.stdout
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
 
     def test_native_discovery_progress_and_daw_stems_integration(self):
         with tempfile.TemporaryDirectory() as td:
@@ -721,19 +745,64 @@ for name in stems:
                 "HYPNOMIX_STEMS_BACKEND": "native",
             }
             cancel = threading.Event()
-            timer = threading.Timer(0.35, cancel.set)
-            timer.start()
-            t0 = time.monotonic()
-            try:
-                with mock.patch.dict("os.environ", env, clear=False):
-                    res = daw_stems.run_separation(src, mode="4stem", cancel_event=cancel)
-            finally:
-                timer.cancel()
-            elapsed = time.monotonic() - t0
+            pid_file = td_p / "stems-split.pid"
+            t0 = [time.monotonic()]
+
+            def cancel_once_it_runs() -> None:
+                # A busy computer takes seconds to start Python: cancelling before that would test nothing
+                until = time.monotonic() + 60.0
+                while not list(td_p.rglob("drums.wav")) and time.monotonic() < until:
+                    time.sleep(0.02)
+                t0[0] = time.monotonic()
+                cancel.set()
+
+            canceller = threading.Thread(target=cancel_once_it_runs, daemon=True)
+            canceller.start()
+            with mock.patch.dict("os.environ", env, clear=False):
+                res = daw_stems.run_separation(src, mode="4stem", cancel_event=cancel)
+            elapsed = time.monotonic() - t0[0]
+            canceller.join(60.0)
             self.assertFalse(res["ok"])
             self.assertTrue(res.get("cancelled"), res)
             self.assertLess(elapsed, 4.0, f"cancel took too long: {elapsed:.2f}s")
             self.assertFalse(Path(res["output_dir"]).exists())
+            pid = int(pid_file.read_text(encoding="utf-8"))
+            self.assertFalse(self._is_running(pid), "the program behind the wrapper is still running")
+
+    def test_cancel_on_windows_ends_the_whole_process_tree_first(self):
+        steps: list[str] = []
+
+        class Wrapper:
+            pid, ended = 4321, False
+
+            def poll(self):
+                return 1 if self.ended else None
+
+            def wait(self, timeout=None):
+                if not self.ended:
+                    raise subprocess.TimeoutExpired("stems-split.cmd", timeout)
+
+            def terminate(self):
+                steps.append("terminate")
+                self.ended = True
+
+            def kill(self):
+                steps.append("kill")
+                self.ended = True
+
+        def taskkill(cmd, **_kw):
+            steps.append(" ".join(cmd))
+            proc.ended = works
+
+        for works, want in ((True, ["taskkill /F /T /PID 4321"]), (False, ["taskkill /F /T /PID 4321", "terminate"])):
+            with self.subTest(taskkill_works=works):
+                proc = Wrapper()
+                steps.clear()
+                with mock.patch.object(ears_separate.sys, "platform", "win32"), \
+                        mock.patch.object(ears_separate.subprocess, "run", taskkill):
+                    ears_separate._stop_process(proc)
+                    ears_separate._stop_process(proc)          # it has ended: nothing more is done
+                self.assertEqual(steps, want)
 
 
 if __name__ == "__main__":
