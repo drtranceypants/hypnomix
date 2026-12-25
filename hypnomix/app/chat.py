@@ -738,9 +738,9 @@ TOOLS = [
          description=("Read-only loudness and spectrum check: render a short mix excerpt (or read wav_path) and return "
                       "LUFS, true peak, crest factor, stereo correlation, DC offset, and 32-band spectrum."),
          params={
-             "start_sec": ("number", "Start time in seconds (0 for beginning)."),
-             "end_sec": ("number", "End time in seconds (0 for auto excerpt up to 30 s)."),
-             "wav_path": ("string", "Existing audio file path to measure, or '' to bounce the open session."),
+             "start_sec": ("number", "Start seconds (0=beginning)"),
+             "end_sec": ("number", "End seconds (0=auto <=30s)"),
+             "wav_path": ("string", "Audio file path, or '' to bounce open session"),
          }),
     ASK_TOOL,
     dict(name="studio_help",
@@ -755,7 +755,7 @@ TOOLS = [
          params={"action": ("string", "Action name"),
                  "params": ("string", "JSON params or '{}'")}),
     dict(name="memory",
-         description="Cross-session memory, /learn proposals, guided taste questions & chat recall (remember|forget|list|recall_chats|propose|approve_proposal|dismiss_proposal|proposals|guide).",
+         description="Cross-session memory, /learn proposals, guided taste questions & chat recall.",
          params={"action": ("string", "remember|forget|list|recall_chats|propose|approve_proposal|dismiss_proposal|proposals|guide"),
                  "arg": ("string", "Text, question id (for guide), or JSON {text,category,project,reason,id}")}),
     dict(name="knowledge",
