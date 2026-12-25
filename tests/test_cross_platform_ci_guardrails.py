@@ -2,10 +2,10 @@
 out the hard way, and the CI must really run their tests.
 
   modules     text is read and written with a named encoding; the syntax is one the oldest supported Python knows
-  suites      no path of somebody's own computer
+  suites      no path of somebody's own computer; `unittest` alone finds and runs every one, with no pytest installed
   scripts     every page script, the phone page's included, parses (node --check)
   phone page  the copy in hypnomix/app/daw/mobile is complete, sound, and the collab site's (scripts/sync_mobile_pwa.py)
-  workflows   every one parses, pins its actions, says what it may do; a suite only pytest can run is run by pytest
+  workflows   every one parses, pins its actions, says what it may do; the feature suites are run by name
 
 Files are read, nothing is started but Node.js, so it takes seconds and does not depend on the computer. Written for
 `unittest`, so both runners take it. In CI (CI=true) a missing tool fails instead of skipping: a skip says OK.
@@ -60,6 +60,34 @@ SUITES = FEATURE_SUITES + (
     "tests/test_cow_and_diskcare.py",
     "tests/test_custom_device_and_controllers.py",
 )
+# every test file 2.3.0 added or changed: each must hold tests that `unittest` finds
+RELEASE_SUITES = (
+    "tests/test_amp_modeler.py",
+    "tests/test_closing.py",
+    "tests/test_collab_and_mobile.py",
+    "tests/test_cow_and_diskcare.py",
+    "tests/test_cross_platform_ci_guardrails.py",
+    "tests/test_deep_stems_and_timetravel.py",
+    "tests/test_extras.py",
+    "tests/test_feat_hypnojam_studio.py",
+    "tests/test_feat_stem_separation.py",
+    "tests/test_human_first_ai_gen.py",
+    "tests/test_human_first_automix_and_mobile_polish.py",
+    "tests/test_repo_rules.py",
+    "tests/test_review_intake.py",
+    "tests/test_wave2_human_first_integration.py",
+)
+# Loads each suite the way the CI's runner does, with pytest out of reach, and says how many tests each holds
+COUNT_TESTS = """
+import json, sys, unittest
+sys.modules["pytest"] = sys.modules["_pytest"] = None
+out = {}
+for name in sys.argv[1:]:
+    loader = unittest.TestLoader()
+    found = loader.loadTestsFromName(name).countTestCases()
+    out[name] = [found, [e.strip().splitlines()[-1] for e in loader.errors]]
+print(json.dumps(out))
+"""
 
 
 def read(rel):
@@ -103,6 +131,28 @@ def pytest_only(text):
     return False
 
 
+def needs_pytest(text):
+    """The lines that import pytest whenever the file is loaded. An import inside a function, or in a `try` that catches
+    the ImportError, is fine."""
+    lines = []
+
+    def look(nodes):
+        for n in nodes:
+            if isinstance(n, ast.Import) and any(a.name.split(".")[0] == "pytest" for a in n.names):
+                lines.append(n.lineno)
+            elif isinstance(n, ast.ImportFrom) and not n.level and (n.module or "").split(".")[0] == "pytest":
+                lines.append(n.lineno)
+            elif isinstance(n, ast.Try):
+                caught = {x.id for h in n.handlers for x in ast.walk(h.type or ast.Name("ImportError")) if isinstance(x, ast.Name)}
+                if not caught & {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}:
+                    look(n.body)
+                look([x for h in n.handlers for x in h.body] + n.orelse + n.finalbody)
+            elif isinstance(n, (ast.If, ast.With, ast.For, ast.While, ast.ClassDef)):
+                look(n.body + getattr(n, "orelse", []))
+    look(ast.parse(text).body)
+    return sorted(lines)
+
+
 class NewModules(unittest.TestCase):
     def test_every_text_read_and_write_names_its_encoding(self):
         bad = [f"{rel}:{line} {what}" for rel in MODULES for line, what in text_calls_without_encoding(REPO / rel)]
@@ -134,6 +184,38 @@ class NewSuites(unittest.TestCase):
         for path in (f"/Users/{real}/x", f"C:\\Users\\{real}\\x", f"C:/Users/{real}/x", f"/home/{real}/x"):
             self.assertEqual(home_paths_in(path), [real], path)
         self.assertEqual(home_paths_in("/Users/you/x C:\\Users\\name\\x"), [])
+
+    def test_no_test_file_needs_pytest(self):
+        """The CI runs every file with `unittest`: it fails on a file whose tests only pytest can see."""
+        found = sorted((REPO / "tests").glob("test_*.py"))
+        self.assertGreater(len(found), 100, "the tests have moved")
+        bad = []
+        for p in found:
+            text = p.read_text(encoding="utf-8")
+            bad += [f"{p.name}:{line} imports pytest" for line in needs_pytest(text)]
+            if pytest_only(text) and not p.name.endswith("_browser.py"):
+                bad.append(f"{p.name} has tests outside a unittest.TestCase")
+        self.assertEqual(bad, [], "use a TestCase; tests/_fixtures.py has a folder, undoable changes and one test per row")
+
+    def test_unittest_finds_tests_in_every_suite_of_the_release(self):
+        names = [rel[:-len(".py")].replace("/", ".") for rel in RELEASE_SUITES]
+        r = subprocess.run([sys.executable, "-c", COUNT_TESTS, *names], cwd=str(REPO), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=_timeouts.scaled(180))
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        counts = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(sorted(counts), sorted(names))
+        self.assertEqual({n: errors for n, (_, errors) in counts.items() if errors}, {}, "these do not load without pytest")
+        self.assertEqual([n for n, (found, _) in counts.items() if found < 1], [], "`unittest` finds no test in these")
+
+    def test_the_pytest_checks_see_a_bad_file(self):
+        for text, want in (("import pytest\n", [1]), ("import os\nfrom pytest import raises\n", [2]),
+                           ("if True:\n    import pytest\n", [2]), ("try:\n    import pytest\nfinally:\n    pass\n", [2]),
+                           ("try:\n    import pytest\nexcept ImportError:\n    pytest = None\n", []),
+                           ("def f():\n    import pytest\n", []), ("import pytest_like\n", [])):
+            self.assertEqual(needs_pytest(text), want, text)
+        self.assertTrue(pytest_only("def test_x():\n    pass\n"))
+        self.assertTrue(pytest_only("class TestX:\n    def test_x(self):\n        pass\n"))
+        self.assertFalse(pytest_only("class X(unittest.TestCase):\n    def test_x(self):\n        pass\n"))
 
 
 class Scripts(unittest.TestCase):
@@ -318,14 +400,6 @@ class Workflows(unittest.TestCase):
         self.assertEqual([s for s in FEATURE_SUITES if s not in run], [])
         named = re.findall(r"tests/test_\w+\.py", run)
         self.assertEqual([s for s in named if not (REPO / s).is_file()], [], "the job names a file that is not there")
-
-    def test_a_suite_only_pytest_can_run_is_run_by_pytest(self):
-        """`unittest` finds no test in such a file and says OK, so a suite nobody added to a pytest job never runs."""
-        run = "\n".join(s.get("run", "") for j in parse_workflows(self)["tests.yml"]["jobs"].values() for s in j["steps"]
-                        if "pytest -q" in s.get("run", ""))
-        bad = [p.name for p in sorted((REPO / "tests").glob("test_*.py"))
-               if pytest_only(p.read_text(encoding="utf-8")) and f"tests/{p.name}" not in run]
-        self.assertEqual(bad, [], "add it to the feature-suites job in .github/workflows/tests.yml")
 
     def test_the_portability_job_runs_on_all_three_systems(self):
         job = parse_workflows(self)["cross-platform.yml"]["jobs"]["portability"]

@@ -17,13 +17,12 @@ import time
 import unittest
 from pathlib import Path
 
-import pytest
-
 from hypnomix.app import daw_generate as DG
 from hypnomix.app import daw_stems as DS
 from hypnomix.app import masterchain as MC
 from hypnomix.ears import separate as ES
 from hypnomix.store.human_profile import HumanFeelProfile
+from tests._fixtures import Patches
 
 REPO = Path(__file__).resolve().parent.parent
 MOBILE = REPO / "hypnomix" / "app" / "daw" / "mobile"
@@ -44,7 +43,7 @@ class OwnHome(unittest.TestCase):
         self.tmp = Path(folder.name)
         self.home = self.tmp / "home"
         self.home.mkdir()
-        self.mp = pytest.MonkeyPatch()
+        self.mp = Patches()
         self.addCleanup(self.forget)
         self.mp.setenv("HYPNOMIX_HOME", str(self.home))
         self.mp.setattr(MC, "home", lambda: self.home / "master-chains")
@@ -131,7 +130,7 @@ class GenrePresets(OwnHome):
         for name in ("rnb-neo-soul", "R&B & Neo-Soul", "RNB_neo soul", " rnb-neo-soul "):
             assert MC.resolve_automix_preset(name)["id"] == "rnb-neo-soul", name
         for name in ("polka", "", None, "../../etc", 5):
-            with pytest.raises(KeyError):
+            with self.assertRaises(KeyError):
                 MC.resolve_automix_preset(name)
 
     def test_each_answer_is_a_copy(self) -> None:
@@ -252,12 +251,12 @@ class NothingElseChanged(OwnHome):
         assert "Radio Pop" in firm and "Glue Compressor" in firm
         assert firm != said("show", "pop-radio", "--human", "1")
         assert said("list").startswith("HypnoMix stock   (built in)\n\nsaved templates")
-        with pytest.raises(SystemExit):
+        with self.assertRaises(SystemExit):
             said("show", "polka")
 
 
 # ---------------------------------------------------------------- status checks: quick, and never out of date
-def counted(mp: pytest.MonkeyPatch, module: object, name: str, answer: object) -> list:
+def counted(mp: Patches, module: object, name: str, answer: object) -> list:
     calls: list = []
     mp.setattr(module, name, lambda *a, **k: calls.append(a) or (answer(*a) if callable(answer) else answer))
     return calls

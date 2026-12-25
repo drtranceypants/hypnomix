@@ -16,6 +16,7 @@ Covers:
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -24,11 +25,10 @@ import subprocess
 import sys
 import threading
 import unicodedata
+import unittest
 import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-
-import pytest
 
 from hypnomix.app import daw_generate as DG
 from hypnomix.app import daw_hypnojam as DHJ
@@ -37,111 +37,12 @@ from hypnomix.core import tools
 from hypnomix.store import human_profile as HP
 from hypnomix.store.human_profile import HumanFeelProfile
 from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
+from tests._fixtures import FixtureCase, cases
 
 
 # ---------------------------------------------------------------------------
 # 1. HumanFeelProfile Persistence, Isolation & Feedback Adaptation
 # ---------------------------------------------------------------------------
-
-
-def test_human_profile_defaults_and_utf8_persistence(tmp_path: Path) -> None:
-    prof = HumanFeelProfile(artist_id="nick", project_id="willow_v5", base_dir=tmp_path)
-    assert prof.schema_version == 1
-    assert prof.human_feel_preserve == pytest.approx(0.85)
-    assert prof.ai_support_level == "bandmate"
-    assert prof.feedback_log == []
-
-    prof.update_preferences(human_feel_preserve=0.92, ai_support_level="whisper")
-    assert prof.storage_path.is_file()
-
-    raw = json.loads(prof.storage_path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == 1
-    assert raw["human_feel_preserve"] == pytest.approx(0.92)
-    assert raw["ai_support_level"] == "whisper"
-
-    reloaded = HumanFeelProfile(artist_id="nick", project_id="willow_v5", base_dir=tmp_path)
-    assert reloaded.schema_version == 1
-    assert reloaded.human_feel_preserve == pytest.approx(0.92)
-    assert reloaded.ai_support_level == "whisper"
-
-
-def test_human_profile_project_and_artist_isolation(tmp_path: Path) -> None:
-    p_a1 = HumanFeelProfile(artist_id="artist_a", project_id="song_one", base_dir=tmp_path)
-    p_a2 = HumanFeelProfile(artist_id="artist_a", project_id="song_two", base_dir=tmp_path)
-    p_b1 = HumanFeelProfile(artist_id="artist_b", project_id="song_one", base_dir=tmp_path)
-
-    p_a1.update_preferences(human_feel_preserve=0.40, ai_support_level="co-producer")
-    p_a1.record_feedback("selection_generate", "act_1", -1, ["too_busy", "too_robotic"], {"role": "drums"})
-
-    # Reload siblings and confirm zero cross-project or cross-artist bleed
-    p_a2.load()
-    p_b1.load()
-    assert p_a2.human_feel_preserve == pytest.approx(0.85)
-    assert p_a2.ai_support_level == "bandmate"
-    assert p_a2.feedback_log == []
-    assert p_b1.human_feel_preserve == pytest.approx(0.85)
-    assert p_b1.feedback_log == []
-
-    # Path traversal attempts stay safely contained inside tmp_path/human_profiles
-    tricky = HumanFeelProfile(artist_id="../../etc", project_id="../secret", base_dir=tmp_path)
-    tricky.save()
-    assert tmp_path.resolve() in tricky.storage_path.resolve().parents
-
-
-def test_human_profile_validation_rejects_bad_values(tmp_path: Path) -> None:
-    prof = HumanFeelProfile(artist_id="nick", project_id="validate", base_dir=tmp_path)
-    with pytest.raises(ValueError):
-        prof.update_preferences(ai_support_level="autopilot_replace_human")
-    with pytest.raises(ValueError):
-        prof.update_preferences(human_feel_preserve=float("nan"))
-    with pytest.raises(ValueError):
-        prof.update_preferences(human_feel_preserve=True)  # type: ignore[arg-type]
-
-
-def test_feedback_to_guidance_adaptation(tmp_path: Path) -> None:
-    prof = HumanFeelProfile(artist_id="nick", project_id="adapt_song", base_dir=tmp_path)
-    baseline = prof.compute_prompt_guidance(tool="selection_generate", role="drums")
-    base_dsp = baseline["dsp_params"]
-
-    # Record concrete negative/positive human-feel feedback
-    prof.record_feedback(
-        "selection_generate",
-        "act_drums_1",
-        -1,
-        ["too_robotic", "too_busy", "keep_my_timing"],
-        {"role": "drums"},
-    )
-    prof.record_feedback(
-        "selection_generate",
-        "act_drums_2",
-        -1,
-        ["too_busy", "warmer_tone", "more_space"],
-        {"role": "drums"},
-    )
-    prof.record_feedback(
-        "selection_generate",
-        "act_drums_3",
-        1,
-        ["loved_groove"],
-        {"role": "drums"},
-    )
-
-    adapted = prof.compute_prompt_guidance(tool="selection_generate", role="drums")
-    dsp = adapted["dsp_params"]
-
-    assert dsp["humanize_ms"] > base_dsp["humanize_ms"]
-    assert dsp["swing_amount"] > base_dsp["swing_amount"]
-    assert dsp["density_cap"] < base_dsp["density_cap"]
-    assert dsp["space_ratio"] > base_dsp["space_ratio"]
-    assert dsp["warmth_tilt_db"] > base_dsp["warmth_tilt_db"]
-    assert dsp["timing_drift_follow"] >= base_dsp["timing_drift_follow"]
-
-    mods = " ".join(adapted["prompt_modifiers"]).lower()
-    assert "quantization" in mods or "pocket" in mods
-    assert "simpler" in mods or "less busy" in mods
-    assert "warm" in mods
-    assert "non-destructive" in mods
-    assert any("looser pocket" in s.lower() for s in adapted["learned_summary"])
 
 
 NUANCE_FIELDS = ("keep_vibrato", "keep_breath", "human_timing_anchor")
@@ -155,135 +56,237 @@ def _post_profile(base: Path, **fields: object) -> tuple[int, dict]:
     return res
 
 
-def test_nuance_switches_persist_and_leave_the_rest_alone(tmp_path: Path) -> None:
-    prof = HumanFeelProfile("nick", "vox", tmp_path)
-    assert [getattr(prof, f) for f in NUANCE_FIELDS] == [True, True, True]
-    prof.update_preferences(human_feel_preserve=0.6, ai_support_level="whisper")
+class HumanProfile(FixtureCase):
+    def test_human_profile_defaults_and_utf8_persistence(self) -> None:
+        tmp_path = self.tmp_path
+        prof = HumanFeelProfile(artist_id="nick", project_id="willow_v5", base_dir=tmp_path)
+        assert prof.schema_version == 1
+        self.assertAlmostEqual(prof.human_feel_preserve, 0.85)
+        assert prof.ai_support_level == "bandmate"
+        assert prof.feedback_log == []
 
-    code, body = _post_profile(tmp_path, keep_vibrato=False, human_timing_anchor=False)
-    assert code == 200 and body["ok"] is True
-    assert [body["profile"][f] for f in NUANCE_FIELDS] == [False, True, False]
+        prof.update_preferences(human_feel_preserve=0.92, ai_support_level="whisper")
+        assert prof.storage_path.is_file()
 
-    disk = json.loads(prof.storage_path.read_text(encoding="utf-8"))
-    assert disk["schema_version"] == 1
-    assert [disk[f] for f in NUANCE_FIELDS] == [False, True, False]
-    assert (disk["human_feel_preserve"], disk["ai_support_level"]) == (0.6, "whisper")
+        raw = json.loads(prof.storage_path.read_text(encoding="utf-8"))
+        assert raw["schema_version"] == 1
+        self.assertAlmostEqual(raw["human_feel_preserve"], 0.92)
+        assert raw["ai_support_level"] == "whisper"
 
-    # A later save of something else keeps the switches, and another song never sees them
-    assert _post_profile(tmp_path, human_feel_preserve=0.7)[1]["profile"]["keep_vibrato"] is False
-    got = HP.handle_get("/api/daw/human-feel", {"artist_id": ["nick"], "project_id": ["vox"]}, base_dir=tmp_path)
-    assert got is not None and [got[1]["profile"][f] for f in NUANCE_FIELDS] == [False, True, False]
-    assert HumanFeelProfile("nick", "other song", tmp_path).keep_vibrato is True
+        reloaded = HumanFeelProfile(artist_id="nick", project_id="willow_v5", base_dir=tmp_path)
+        assert reloaded.schema_version == 1
+        self.assertAlmostEqual(reloaded.human_feel_preserve, 0.92)
+        assert reloaded.ai_support_level == "whisper"
 
+    def test_human_profile_project_and_artist_isolation(self) -> None:
+        tmp_path = self.tmp_path
+        p_a1 = HumanFeelProfile(artist_id="artist_a", project_id="song_one", base_dir=tmp_path)
+        p_a2 = HumanFeelProfile(artist_id="artist_a", project_id="song_two", base_dir=tmp_path)
+        p_b1 = HumanFeelProfile(artist_id="artist_b", project_id="song_one", base_dir=tmp_path)
 
-def test_profiles_saved_before_the_nuance_switches_still_load(tmp_path: Path) -> None:
-    path = HumanFeelProfile("nick", "vox", tmp_path).storage_path
-    path.parent.mkdir(parents=True)
-    old = {
-        "schema_version": 1, "human_feel_preserve": 0.4, "ai_support_level": "co-producer",
-        "feedback_log": [{"tool": "generate", "rating": 1, "tags": ["loved_groove"], "context": {}, "note": "größer 夜"}],
-    }
-    path.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
-    prof = HumanFeelProfile("nick", "vox", tmp_path)
-    assert [getattr(prof, f) for f in NUANCE_FIELDS] == [True, True, True]
-    prof.update_preferences(keep_breath=False)
-    again = HumanFeelProfile("nick", "vox", tmp_path)
-    assert (again.keep_breath, again.human_feel_preserve, again.ai_support_level) == (False, 0.4, "co-producer")
-    assert again.feedback_log == old["feedback_log"]
+        p_a1.update_preferences(human_feel_preserve=0.40, ai_support_level="co-producer")
+        p_a1.record_feedback("selection_generate", "act_1", -1, ["too_busy", "too_robotic"], {"role": "drums"})
 
-    # Damaged values on disk read as the default; they never crash or count as a choice
-    path.write_text(json.dumps({**old, "keep_vibrato": "false", "keep_breath": 0, "human_timing_anchor": None}), encoding="utf-8")
-    assert [getattr(HumanFeelProfile("nick", "vox", tmp_path), f) for f in NUANCE_FIELDS] == [True, True, True]
+        # Reload siblings and confirm zero cross-project or cross-artist bleed
+        p_a2.load()
+        p_b1.load()
+        self.assertAlmostEqual(p_a2.human_feel_preserve, 0.85)
+        assert p_a2.ai_support_level == "bandmate"
+        assert p_a2.feedback_log == []
+        self.assertAlmostEqual(p_b1.human_feel_preserve, 0.85)
+        assert p_b1.feedback_log == []
 
+        # Path traversal attempts stay safely contained inside tmp_path/human_profiles
+        tricky = HumanFeelProfile(artist_id="../../etc", project_id="../secret", base_dir=tmp_path)
+        tricky.save()
+        assert tmp_path.resolve() in tricky.storage_path.resolve().parents
 
-@pytest.mark.parametrize("field", NUANCE_FIELDS)
-@pytest.mark.parametrize("bad", ["false", "", 0, 1, 0.5, [], {}], ids=repr)
-def test_nuance_switches_refuse_anything_but_true_or_false(tmp_path: Path, field: str, bad: object) -> None:
-    code, body = _post_profile(tmp_path, human_feel_preserve=0.2, **{field: bad})
-    assert code == 400 and body["ok"] is False and field in body["error"]
-    prof = HumanFeelProfile("nick", "vox", tmp_path)
-    assert not prof.storage_path.exists()   # nothing in a refused request is saved
-    assert prof.human_feel_preserve == pytest.approx(0.85)
+    def test_human_profile_validation_rejects_bad_values(self) -> None:
+        tmp_path = self.tmp_path
+        prof = HumanFeelProfile(artist_id="nick", project_id="validate", base_dir=tmp_path)
+        with self.assertRaises(ValueError):
+            prof.update_preferences(ai_support_level="autopilot_replace_human")
+        with self.assertRaises(ValueError):
+            prof.update_preferences(human_feel_preserve=float("nan"))
+        with self.assertRaises(ValueError):
+            prof.update_preferences(human_feel_preserve=True)  # type: ignore[arg-type]
 
+    def test_feedback_to_guidance_adaptation(self) -> None:
+        tmp_path = self.tmp_path
+        prof = HumanFeelProfile(artist_id="nick", project_id="adapt_song", base_dir=tmp_path)
+        baseline = prof.compute_prompt_guidance(tool="selection_generate", role="drums")
+        base_dsp = baseline["dsp_params"]
 
-def test_parallel_nuance_saves_keep_each_other(tmp_path: Path) -> None:
-    with ThreadPoolExecutor(max_workers=12) as pool:
-        codes = list(pool.map(lambda f: _post_profile(tmp_path, **{f: False})[0], NUANCE_FIELDS * 8))
-    assert codes == [200] * 24
-    prof = HumanFeelProfile("nick", "vox", tmp_path)
-    assert [getattr(prof, f) for f in NUANCE_FIELDS] == [False, False, False]
+        # Record concrete negative/positive human-feel feedback
+        prof.record_feedback(
+            "selection_generate",
+            "act_drums_1",
+            -1,
+            ["too_robotic", "too_busy", "keep_my_timing"],
+            {"role": "drums"},
+        )
+        prof.record_feedback(
+            "selection_generate",
+            "act_drums_2",
+            -1,
+            ["too_busy", "warmer_tone", "more_space"],
+            {"role": "drums"},
+        )
+        prof.record_feedback(
+            "selection_generate",
+            "act_drums_3",
+            1,
+            ["loved_groove"],
+            {"role": "drums"},
+        )
 
+        adapted = prof.compute_prompt_guidance(tool="selection_generate", role="drums")
+        dsp = adapted["dsp_params"]
 
-def test_guidance_mentions_nuance_only_where_it_matters(tmp_path: Path) -> None:
-    prof = HumanFeelProfile("nick", "vox", tmp_path)
+        assert dsp["humanize_ms"] > base_dsp["humanize_ms"]
+        assert dsp["swing_amount"] > base_dsp["swing_amount"]
+        assert dsp["density_cap"] < base_dsp["density_cap"]
+        assert dsp["space_ratio"] > base_dsp["space_ratio"]
+        assert dsp["warmth_tilt_db"] > base_dsp["warmth_tilt_db"]
+        assert dsp["timing_drift_follow"] >= base_dsp["timing_drift_follow"]
 
-    def text(tool: str, role: str | None = None) -> str:
-        return prof.compute_prompt_guidance(tool, role)["prompt_suffix"]
+        mods = " ".join(adapted["prompt_modifiers"]).lower()
+        assert "quantization" in mods or "pocket" in mods
+        assert "simpler" in mods or "less busy" in mods
+        assert "warm" in mods
+        assert "non-destructive" in mods
+        assert any("looser pocket" in s.lower() for s in adapted["learned_summary"])
 
-    for tool, role in (("selection_generate", "lead_vocal"), ("voice_convert", None), ("automix", None), ("generate", "Harmony")):
-        assert "natural vibrato" in text(tool, role) and "natural breaths" in text(tool, role), (tool, role)
-    for tool, role in (("selection_generate", "drums"), ("generate", "bass"), ("processing", "synth")):
-        assert "vibrato" not in text(tool, role) and "breaths" not in text(tool, role), (tool, role)
-        assert "performer's own timing" in text(tool, role)
+    def test_nuance_switches_persist_and_leave_the_rest_alone(self) -> None:
+        tmp_path = self.tmp_path
+        prof = HumanFeelProfile("nick", "vox", tmp_path)
+        assert [getattr(prof, f) for f in NUANCE_FIELDS] == [True, True, True]
+        prof.update_preferences(human_feel_preserve=0.6, ai_support_level="whisper")
 
-    prof.update_preferences(keep_vibrato=False)
-    assert "vibrato" not in text("automix") and "natural breaths" in text("automix")
+        code, body = _post_profile(tmp_path, keep_vibrato=False, human_timing_anchor=False)
+        assert code == 200 and body["ok"] is True
+        assert [body["profile"][f] for f in NUANCE_FIELDS] == [False, True, False]
 
-    # Anchor off: nothing may still ask for the player's timing, whatever earlier feedback said
-    prof.record_feedback("generate", "a", -1, ["keep_my_timing", "too_robotic"])
-    prof.update_preferences(human_timing_anchor=False)
-    off = prof.compute_prompt_guidance("selection_generate", "drums")
-    assert "on the grid" in off["prompt_suffix"]
-    assert not re.search(r"own timing|micro-timing|rubato", off["prompt_suffix"])
-    assert off["dsp_params"]["timing_drift_follow"] == 0.0
-    assert [off[f] for f in NUANCE_FIELDS] == [False, True, False]
+        disk = json.loads(prof.storage_path.read_text(encoding="utf-8"))
+        assert disk["schema_version"] == 1
+        assert [disk[f] for f in NUANCE_FIELDS] == [False, True, False]
+        assert (disk["human_feel_preserve"], disk["ai_support_level"]) == (0.6, "whisper")
 
+        # A later save of something else keeps the switches, and another song never sees them
+        assert _post_profile(tmp_path, human_feel_preserve=0.7)[1]["profile"]["keep_vibrato"] is False
+        got = HP.handle_get("/api/daw/human-feel", {"artist_id": ["nick"], "project_id": ["vox"]}, base_dir=tmp_path)
+        assert got is not None and [got[1]["profile"][f] for f in NUANCE_FIELDS] == [False, True, False]
+        assert HumanFeelProfile("nick", "other song", tmp_path).keep_vibrato is True
 
-def test_human_profile_http_handlers(tmp_path: Path) -> None:
-    res_get = HP.handle_get(
-        "/api/daw/human-feel/profile",
-        {"artist_id": ["nick"], "project_id": ["demo"]},
-        base_dir=tmp_path,
-    )
-    assert res_get is not None
-    code, body = res_get
-    assert code == 200
-    assert body["ok"] is True
-    assert body["profile"]["human_feel_preserve"] == pytest.approx(0.85)
+    def test_profiles_saved_before_the_nuance_switches_still_load(self) -> None:
+        tmp_path = self.tmp_path
+        path = HumanFeelProfile("nick", "vox", tmp_path).storage_path
+        path.parent.mkdir(parents=True)
+        old = {
+            "schema_version": 1, "human_feel_preserve": 0.4, "ai_support_level": "co-producer",
+            "feedback_log": [{"tool": "generate", "rating": 1, "tags": ["loved_groove"], "context": {}, "note": "größer 夜"}],
+        }
+        path.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+        prof = HumanFeelProfile("nick", "vox", tmp_path)
+        assert [getattr(prof, f) for f in NUANCE_FIELDS] == [True, True, True]
+        prof.update_preferences(keep_breath=False)
+        again = HumanFeelProfile("nick", "vox", tmp_path)
+        assert (again.keep_breath, again.human_feel_preserve, again.ai_support_level) == (False, 0.4, "co-producer")
+        assert again.feedback_log == old["feedback_log"]
 
-    res_post = HP.handle_post(
-        "/api/daw/human-feel/profile",
-        {
-            "artist_id": "nick",
-            "project_id": "demo",
-            "human_feel_preserve": 0.95,
-            "ai_support_level": "whisper",
-        },
-        base_dir=tmp_path,
-    )
-    assert res_post is not None
-    code2, body2 = res_post
-    assert code2 == 200
-    assert body2["profile"]["ai_support_level"] == "whisper"
+        # Damaged values on disk read as the default; they never crash or count as a choice
+        path.write_text(json.dumps({**old, "keep_vibrato": "false", "keep_breath": 0, "human_timing_anchor": None}), encoding="utf-8")
+        assert [getattr(HumanFeelProfile("nick", "vox", tmp_path), f) for f in NUANCE_FIELDS] == [True, True, True]
 
-    res_fb = HP.handle_post(
-        "/api/daw/human-feel/feedback",
-        {
-            "artist_id": "nick",
-            "project_id": "demo",
-            "tool": "selection_generate",
-            "action_id": "act_99",
-            "rating": -1,
-            "tags": ["too_robotic", "too_busy"],
-            "context": {"role": "drums"},
-        },
-        base_dir=tmp_path,
-    )
-    assert res_fb is not None
-    code3, body3 = res_fb
-    assert code3 == 200
-    assert body3["entry"]["tool"] == "selection_generate"
-    assert body3["guidance"]["feedback_count"] == 1
+    @cases("field", NUANCE_FIELDS)
+    @cases("bad", ["false", "", 0, 1, 0.5, [], {}], ids=repr)
+    def test_nuance_switches_refuse_anything_but_true_or_false(self, field: str, bad: object) -> None:
+        tmp_path = self.tmp_path
+        code, body = _post_profile(tmp_path, human_feel_preserve=0.2, **{field: bad})
+        assert code == 400 and body["ok"] is False and field in body["error"]
+        prof = HumanFeelProfile("nick", "vox", tmp_path)
+        assert not prof.storage_path.exists()   # nothing in a refused request is saved
+        self.assertAlmostEqual(prof.human_feel_preserve, 0.85)
+
+    def test_parallel_nuance_saves_keep_each_other(self) -> None:
+        tmp_path = self.tmp_path
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            codes = list(pool.map(lambda f: _post_profile(tmp_path, **{f: False})[0], NUANCE_FIELDS * 8))
+        assert codes == [200] * 24
+        prof = HumanFeelProfile("nick", "vox", tmp_path)
+        assert [getattr(prof, f) for f in NUANCE_FIELDS] == [False, False, False]
+
+    def test_guidance_mentions_nuance_only_where_it_matters(self) -> None:
+        tmp_path = self.tmp_path
+        prof = HumanFeelProfile("nick", "vox", tmp_path)
+
+        def text(tool: str, role: str | None = None) -> str:
+            return prof.compute_prompt_guidance(tool, role)["prompt_suffix"]
+
+        for tool, role in (("selection_generate", "lead_vocal"), ("voice_convert", None), ("automix", None), ("generate", "Harmony")):
+            assert "natural vibrato" in text(tool, role) and "natural breaths" in text(tool, role), (tool, role)
+        for tool, role in (("selection_generate", "drums"), ("generate", "bass"), ("processing", "synth")):
+            assert "vibrato" not in text(tool, role) and "breaths" not in text(tool, role), (tool, role)
+            assert "performer's own timing" in text(tool, role)
+
+        prof.update_preferences(keep_vibrato=False)
+        assert "vibrato" not in text("automix") and "natural breaths" in text("automix")
+
+        # Anchor off: nothing may still ask for the player's timing, whatever earlier feedback said
+        prof.record_feedback("generate", "a", -1, ["keep_my_timing", "too_robotic"])
+        prof.update_preferences(human_timing_anchor=False)
+        off = prof.compute_prompt_guidance("selection_generate", "drums")
+        assert "on the grid" in off["prompt_suffix"]
+        assert not re.search(r"own timing|micro-timing|rubato", off["prompt_suffix"])
+        assert off["dsp_params"]["timing_drift_follow"] == 0.0
+        assert [off[f] for f in NUANCE_FIELDS] == [False, True, False]
+
+    def test_human_profile_http_handlers(self) -> None:
+        tmp_path = self.tmp_path
+        res_get = HP.handle_get(
+            "/api/daw/human-feel/profile",
+            {"artist_id": ["nick"], "project_id": ["demo"]},
+            base_dir=tmp_path,
+        )
+        assert res_get is not None
+        code, body = res_get
+        assert code == 200
+        assert body["ok"] is True
+        self.assertAlmostEqual(body["profile"]["human_feel_preserve"], 0.85)
+
+        res_post = HP.handle_post(
+            "/api/daw/human-feel/profile",
+            {
+                "artist_id": "nick",
+                "project_id": "demo",
+                "human_feel_preserve": 0.95,
+                "ai_support_level": "whisper",
+            },
+            base_dir=tmp_path,
+        )
+        assert res_post is not None
+        code2, body2 = res_post
+        assert code2 == 200
+        assert body2["profile"]["ai_support_level"] == "whisper"
+
+        res_fb = HP.handle_post(
+            "/api/daw/human-feel/feedback",
+            {
+                "artist_id": "nick",
+                "project_id": "demo",
+                "tool": "selection_generate",
+                "action_id": "act_99",
+                "rating": -1,
+                "tags": ["too_robotic", "too_busy"],
+                "context": {"role": "drums"},
+            },
+            base_dir=tmp_path,
+        )
+        assert res_fb is not None
+        code3, body3 = res_fb
+        assert code3 == 200
+        assert body3["entry"]["tool"] == "selection_generate"
+        assert body3["guidance"]["feedback_count"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -291,138 +294,138 @@ def test_human_profile_http_handlers(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "role_name",
-    ["Drums", "Bass", "Guitar", "Keys", "Synth", "Percussion", "Sample Loop", "One-Shot"],
-)
-def test_selection_generation_supports_all_roles_non_destructively(
-    tmp_path: Path, role_name: str
-) -> None:
-    res = DG.generate_selection_part({
-        "start_bar": 5,
-        "end_bar": 8,
-        "role": role_name,
-        "genre_preset": "indie",
-        "prompt": "organic studio pocket",
-        "num_takes": 3,
-        "follow_human_groove": True,
-        "include_midi": True,
-        "bpm": 102,
-        "root": "D",
-        "scale": "Minor",
-        "artist_id": "nick",
-        "project_id": "test_roles",
-    }, base_dir=tmp_path)
-    assert res["ok"] is True
-    assert res["non_destructive"] is True
-    assert res["overwrite_human_tracks"] is False
-    assert res["target_mode"] == "new_take_lane"
-    assert res["selection"]["start_bar"] == 5
-    assert res["selection"]["end_bar"] == 8
-    assert res["selection"]["bars"] == 4
-    assert res["selection"]["start_beat"] == pytest.approx(16.0)
-    assert res["selection"]["end_beat"] == pytest.approx(32.0)
-
-    lanes = res["take_lanes"]
-    assert len(lanes) == 3
-    for idx, lane in enumerate(lanes, start=1):
-        assert lane["lane_index"] == idx
-        assert lane["non_destructive"] is True
-        assert lane["overwrite_human_tracks"] is False
-        assert lane["target_mode"] == "new_take_lane"
-        assert lane["note_count"] >= 1
-        assert lane["companion_midi"]["included"] is True
-        assert lane["companion_midi"]["editable"] is True
-        midi = lane["companion_midi"]
-        assert midi["ready"] is True
-        assert midi["track_name"] == lane["lane_name"]
-        assert midi["notes"] == lane["track"]["notes"]
-        assert "transcription_hook" not in midi and "/api/" not in json.dumps(midi)
-        # Every note starts inside the selected bar window [16.0, 32.0)
-        for n in lane["track"]["notes"]:
-            assert 16.0 <= n["start"] < 32.0
-
-
-def test_selection_generation_respects_num_takes_and_include_midi_false(tmp_path: Path) -> None:
-    res = DG.generate_selection_part({
-        "start_bar": 1,
-        "end_bar": 2,
-        "role": "Bass",
-        "genre_preset": "lofi",
-        "num_takes": 1,
-        "follow_human_groove": False,
-        "include_midi": False,
-    }, base_dir=tmp_path)
-    assert len(res["take_lanes"]) == 1
-    assert res["take_lanes"][0]["companion_midi"]["included"] is False
-    assert res["take_lanes"][0]["companion_midi"]["ready"] is False
-    assert res["take_lanes"][0]["companion_midi"]["notes"] == []
-
-
-def test_selection_generation_injects_learned_human_profile_guidance(tmp_path: Path) -> None:
-    # Project A: neutral default profile
-    res_neutral = DG.generate_selection_part({
-        "start_bar": 1,
-        "end_bar": 8,
-        "role": "Drums",
-        "genre_preset": "funk",
-        "num_takes": 2,
-        "seed": "consistent_seed_1",
-        "artist_id": "nick",
-        "project_id": "proj_neutral",
-    }, base_dir=tmp_path)
-
-    # Project B: user repeatedly marked drums "too_busy" and "more_space" + Whisper support
-    prof_sparse = HumanFeelProfile(artist_id="nick", project_id="proj_sparse", base_dir=tmp_path)
-    prof_sparse.update_preferences(human_feel_preserve=0.95, ai_support_level="whisper")
-    for i in range(4):
-        prof_sparse.record_feedback(
-            "selection_generate",
-            f"act_{i}",
-            -1,
-            ["too_busy", "more_space", "too_robotic"],
-            {"role": "drums"},
-        )
-
-    res_sparse = DG.generate_selection_part({
-        "start_bar": 1,
-        "end_bar": 8,
-        "role": "Drums",
-        "genre_preset": "funk",
-        "num_takes": 2,
-        "seed": "consistent_seed_1",
-        "artist_id": "nick",
-        "project_id": "proj_sparse",
-    }, base_dir=tmp_path)
-
-    neutral_notes = sum(l["note_count"] for l in res_neutral["take_lanes"])
-    sparse_notes = sum(l["note_count"] for l in res_sparse["take_lanes"])
-    assert sparse_notes < neutral_notes
-    assert res_sparse["human_guidance"]["dsp_params"]["density_cap"] < res_neutral["human_guidance"]["dsp_params"]["density_cap"]
-    assert "simpler" in res_sparse["effective_prompt"].lower() or "less busy" in res_sparse["effective_prompt"].lower()
-
-
-def test_selection_generation_route_helpers(tmp_path: Path) -> None:
-    g = DG.handle_get("/api/daw/generate/selection/roles")
-    assert g is not None and g[0] == 200
-    assert len(g[1]["roles"]) == 8
-
-    p = DG.handle_post(
-        "/api/daw/generate/selection",
-        {
-            "start_bar": 2,
-            "end_bar": 5,
-            "role": "Keys",
-            "genre_preset": "neosoul",
-        },
-        base_dir=tmp_path,
+class SelectionGeneration(FixtureCase):
+    @cases(
+        "role_name",
+        ["Drums", "Bass", "Guitar", "Keys", "Synth", "Percussion", "Sample Loop", "One-Shot"],
     )
-    assert p is not None and p[0] == 200
-    assert p[1]["ok"] is True
+    def test_selection_generation_supports_all_roles_non_destructively(self, role_name: str) -> None:
+        tmp_path = self.tmp_path
+        res = DG.generate_selection_part({
+            "start_bar": 5,
+            "end_bar": 8,
+            "role": role_name,
+            "genre_preset": "indie",
+            "prompt": "organic studio pocket",
+            "num_takes": 3,
+            "follow_human_groove": True,
+            "include_midi": True,
+            "bpm": 102,
+            "root": "D",
+            "scale": "Minor",
+            "artist_id": "nick",
+            "project_id": "test_roles",
+        }, base_dir=tmp_path)
+        assert res["ok"] is True
+        assert res["non_destructive"] is True
+        assert res["overwrite_human_tracks"] is False
+        assert res["target_mode"] == "new_take_lane"
+        assert res["selection"]["start_bar"] == 5
+        assert res["selection"]["end_bar"] == 8
+        assert res["selection"]["bars"] == 4
+        self.assertAlmostEqual(res["selection"]["start_beat"], 16.0)
+        self.assertAlmostEqual(res["selection"]["end_beat"], 32.0)
 
-    bad = DG.handle_post("/api/daw/generate/selection", {"role": "unknown_alien_instrument"}, base_dir=tmp_path)
-    assert bad is not None and bad[0] == 400
-    assert bad[1]["ok"] is False
+        lanes = res["take_lanes"]
+        assert len(lanes) == 3
+        for idx, lane in enumerate(lanes, start=1):
+            assert lane["lane_index"] == idx
+            assert lane["non_destructive"] is True
+            assert lane["overwrite_human_tracks"] is False
+            assert lane["target_mode"] == "new_take_lane"
+            assert lane["note_count"] >= 1
+            assert lane["companion_midi"]["included"] is True
+            assert lane["companion_midi"]["editable"] is True
+            midi = lane["companion_midi"]
+            assert midi["ready"] is True
+            assert midi["track_name"] == lane["lane_name"]
+            assert midi["notes"] == lane["track"]["notes"]
+            assert "transcription_hook" not in midi and "/api/" not in json.dumps(midi)
+            # Every note starts inside the selected bar window [16.0, 32.0)
+            for n in lane["track"]["notes"]:
+                assert 16.0 <= n["start"] < 32.0
+
+    def test_selection_generation_respects_num_takes_and_include_midi_false(self) -> None:
+        tmp_path = self.tmp_path
+        res = DG.generate_selection_part({
+            "start_bar": 1,
+            "end_bar": 2,
+            "role": "Bass",
+            "genre_preset": "lofi",
+            "num_takes": 1,
+            "follow_human_groove": False,
+            "include_midi": False,
+        }, base_dir=tmp_path)
+        assert len(res["take_lanes"]) == 1
+        assert res["take_lanes"][0]["companion_midi"]["included"] is False
+        assert res["take_lanes"][0]["companion_midi"]["ready"] is False
+        assert res["take_lanes"][0]["companion_midi"]["notes"] == []
+
+    def test_selection_generation_injects_learned_human_profile_guidance(self) -> None:
+        tmp_path = self.tmp_path
+        # Project A: neutral default profile
+        res_neutral = DG.generate_selection_part({
+            "start_bar": 1,
+            "end_bar": 8,
+            "role": "Drums",
+            "genre_preset": "funk",
+            "num_takes": 2,
+            "seed": "consistent_seed_1",
+            "artist_id": "nick",
+            "project_id": "proj_neutral",
+        }, base_dir=tmp_path)
+
+        # Project B: user repeatedly marked drums "too_busy" and "more_space" + Whisper support
+        prof_sparse = HumanFeelProfile(artist_id="nick", project_id="proj_sparse", base_dir=tmp_path)
+        prof_sparse.update_preferences(human_feel_preserve=0.95, ai_support_level="whisper")
+        for i in range(4):
+            prof_sparse.record_feedback(
+                "selection_generate",
+                f"act_{i}",
+                -1,
+                ["too_busy", "more_space", "too_robotic"],
+                {"role": "drums"},
+            )
+
+        res_sparse = DG.generate_selection_part({
+            "start_bar": 1,
+            "end_bar": 8,
+            "role": "Drums",
+            "genre_preset": "funk",
+            "num_takes": 2,
+            "seed": "consistent_seed_1",
+            "artist_id": "nick",
+            "project_id": "proj_sparse",
+        }, base_dir=tmp_path)
+
+        neutral_notes = sum(l["note_count"] for l in res_neutral["take_lanes"])
+        sparse_notes = sum(l["note_count"] for l in res_sparse["take_lanes"])
+        assert sparse_notes < neutral_notes
+        assert res_sparse["human_guidance"]["dsp_params"]["density_cap"] < res_neutral["human_guidance"]["dsp_params"]["density_cap"]
+        assert "simpler" in res_sparse["effective_prompt"].lower() or "less busy" in res_sparse["effective_prompt"].lower()
+
+    def test_selection_generation_route_helpers(self) -> None:
+        tmp_path = self.tmp_path
+        g = DG.handle_get("/api/daw/generate/selection/roles")
+        assert g is not None and g[0] == 200
+        assert len(g[1]["roles"]) == 8
+
+        p = DG.handle_post(
+            "/api/daw/generate/selection",
+            {
+                "start_bar": 2,
+                "end_bar": 5,
+                "role": "Keys",
+                "genre_preset": "neosoul",
+            },
+            base_dir=tmp_path,
+        )
+        assert p is not None and p[0] == 200
+        assert p[1]["ok"] is True
+
+        bad = DG.handle_post("/api/daw/generate/selection", {"role": "unknown_alien_instrument"}, base_dir=tmp_path)
+        assert bad is not None and bad[0] == 400
+        assert bad[1]["ok"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -430,36 +433,38 @@ def test_selection_generation_route_helpers(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_hypnojam_human_profile_guidance_and_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    prof = HumanFeelProfile(artist_id="nick", project_id="jam_proj", base_dir=tmp_path)
-    prof.update_preferences(human_feel_preserve=0.95, ai_support_level="whisper")
-    prof.record_feedback("hypnojam", "jam_1", -1, ["keep_my_timing", "too_robotic"], {"role": "drums"})
+class HypnoJamProfileSync(FixtureCase):
+    def test_hypnojam_human_profile_guidance_and_sync(self) -> None:
+        tmp_path, monkeypatch = self.tmp_path, self.monkeypatch
+        prof = HumanFeelProfile(artist_id="nick", project_id="jam_proj", base_dir=tmp_path)
+        prof.update_preferences(human_feel_preserve=0.95, ai_support_level="whisper")
+        prof.record_feedback("hypnojam", "jam_1", -1, ["keep_my_timing", "too_robotic"], {"role": "drums"})
 
-    hf = DHJ.apply_human_profile_guidance(
-        artist_id="nick",
-        project_id="jam_proj",
-        role_slug="drums",
-        base_dir=tmp_path,
-    )
-    assert hf["ok"] is True
-    assert hf["recommended_config"]["audio_follow"] > 1.0
-    assert any("looser" in s.lower() or "pocket" in s.lower() for s in hf["learned_summary"])
+        hf = DHJ.apply_human_profile_guidance(
+            artist_id="nick",
+            project_id="jam_proj",
+            role_slug="drums",
+            base_dir=tmp_path,
+        )
+        assert hf["ok"] is True
+        assert hf["recommended_config"]["audio_follow"] > 1.0
+        assert any("looser" in s.lower() or "pocket" in s.lower() for s in hf["learned_summary"])
 
-    # Syncing writes the module-level config: give this test its own copy, restored afterwards
-    monkeypatch.setattr(DHJ, "_CONFIG", dict(DHJ.DEFAULT_CONFIG))
-    monkeypatch.setattr(DHJ, "_CONFIG_PENDING", False)
-    # Stub daemon HTTP so handle_post never touches a real daemon
-    monkeypatch.setattr(DHJ, "_forward_config_to_daemon", lambda patch: (0, {"ok": False, "error": "offline"}))
-    res = DHJ.handle_post(
-        "/api/daw/hypnojam/human-feel-sync",
-        {"artist_id": "nick", "project_id": "jam_proj"},
-        base_dir=tmp_path,
-    )
-    assert res is not None
-    code, payload = res
-    assert code == 200
-    assert payload["ok"] is True
-    assert payload["human_feel"]["ai_support_level"] == "whisper"
+        # Syncing writes the module-level config: give this test its own copy, restored afterwards
+        monkeypatch.setattr(DHJ, "_CONFIG", dict(DHJ.DEFAULT_CONFIG))
+        monkeypatch.setattr(DHJ, "_CONFIG_PENDING", False)
+        # Stub daemon HTTP so handle_post never touches a real daemon
+        monkeypatch.setattr(DHJ, "_forward_config_to_daemon", lambda patch: (0, {"ok": False, "error": "offline"}))
+        res = DHJ.handle_post(
+            "/api/daw/hypnojam/human-feel-sync",
+            {"artist_id": "nick", "project_id": "jam_proj"},
+            base_dir=tmp_path,
+        )
+        assert res is not None
+        code, payload = res
+        assert code == 200
+        assert payload["ok"] is True
+        assert payload["human_feel"]["ai_support_level"] == "whisper"
 
 
 # ---------------------------------------------------------------------------
@@ -467,137 +472,133 @@ def test_hypnojam_human_profile_guidance_and_sync(tmp_path: Path, monkeypatch: p
 # ---------------------------------------------------------------------------
 
 
-def test_voice_convert_honest_capability_detection_when_missing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Ensure isolated empty home & simulate missing optional ML modules
-    monkeypatch.delenv("HYPNOMIX_SEED_VC_DIR", raising=False)
-    monkeypatch.delenv("HYPNOMIX_RVC_V2_DIR", raising=False)
-    monkeypatch.setattr(DVC, "_has_module", lambda name: False)
+class VoiceConvert(FixtureCase):
+    def test_voice_convert_honest_capability_detection_when_missing(self) -> None:
+        tmp_path, monkeypatch = self.tmp_path, self.monkeypatch
+        # Ensure isolated empty home & simulate missing optional ML modules
+        monkeypatch.delenv("HYPNOMIX_SEED_VC_DIR", raising=False)
+        monkeypatch.delenv("HYPNOMIX_RVC_V2_DIR", raising=False)
+        monkeypatch.setattr(DVC, "_has_module", lambda name: False)
 
-    caps = DVC.detect_voice_convert_capabilities(base_dir=tmp_path)
-    assert caps["ok"] is True
-    assert caps["any_available"] is False
-    assert caps["recommended_backend"] is None
-    assert caps["human_preservation_defaults"]["keep_human_vibrato"] == pytest.approx(0.90)
-    assert caps["human_preservation_defaults"]["keep_human_breath"] == pytest.approx(0.85)
+        caps = DVC.detect_voice_convert_capabilities(base_dir=tmp_path)
+        assert caps["ok"] is True
+        assert caps["any_available"] is False
+        assert caps["recommended_backend"] is None
+        self.assertAlmostEqual(caps["human_preservation_defaults"]["keep_human_vibrato"], 0.90)
+        self.assertAlmostEqual(caps["human_preservation_defaults"]["keep_human_breath"], 0.85)
 
-    for backend_id in ("seed_vc", "rvc_v2"):
-        b = caps["backends"][backend_id]
-        assert b["available"] is False
-        assert len(b["missing_dependencies"]) >= 2
-        assert "install" in b["install_hint"].lower()
+        for backend_id in ("seed_vc", "rvc_v2"):
+            b = caps["backends"][backend_id]
+            assert b["available"] is False
+            assert len(b["missing_dependencies"]) >= 2
+            assert "install" in b["install_hint"].lower()
 
+    def test_voice_convert_dry_run_plans_and_human_preservation(self) -> None:
+        tmp_path, monkeypatch = self.tmp_path, self.monkeypatch
+        monkeypatch.delenv("HYPNOMIX_SEED_VC_DIR", raising=False)
+        monkeypatch.delenv("HYPNOMIX_RVC_V2_DIR", raising=False)
+        monkeypatch.setattr(DVC, "_has_module", lambda name: False)
 
-def test_voice_convert_dry_run_plans_and_human_preservation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("HYPNOMIX_SEED_VC_DIR", raising=False)
-    monkeypatch.delenv("HYPNOMIX_RVC_V2_DIR", raising=False)
-    monkeypatch.setattr(DVC, "_has_module", lambda name: False)
+        src_vox = tmp_path / "lead_vocal.wav"
+        ref_vox = tmp_path / "target_timbre.wav"
+        model_pth = tmp_path / "warm_singer.pth"
 
-    src_vox = tmp_path / "lead_vocal.wav"
-    ref_vox = tmp_path / "target_timbre.wav"
-    model_pth = tmp_path / "warm_singer.pth"
+        # Seed-VC dry-run plan (default vibrato=0.90, breath=0.85)
+        code_s, plan_s = DVC.convert_voice(
+            {
+                "backend": "seed_vc",
+                "source_audio_path": str(src_vox),
+                "reference_audio_path": str(ref_vox),
+                "dry_run": True,
+            },
+            base_dir=tmp_path,
+        )
+        assert code_s == 200
+        assert plan_s["ok"] is True
+        assert plan_s["dry_run"] is True
+        assert plan_s["non_destructive"] is True
+        assert plan_s["overwrite_human_tracks"] is False
+        assert plan_s["output_path"] != str(src_vox)
+        self.assertAlmostEqual(plan_s["human_preservation"]["keep_human_vibrato"], 0.90)
+        self.assertAlmostEqual(plan_s["human_preservation"]["keep_human_breath"], 0.85)
+        assert plan_s["backend_params"]["f0_condition"] is True
+        assert plan_s["backend_params"]["auto_f0_adjust"] is False
 
-    # Seed-VC dry-run plan (default vibrato=0.90, breath=0.85)
-    code_s, plan_s = DVC.convert_voice(
-        {
-            "backend": "seed_vc",
-            "source_audio_path": str(src_vox),
-            "reference_audio_path": str(ref_vox),
-            "dry_run": True,
-        },
-        base_dir=tmp_path,
-    )
-    assert code_s == 200
-    assert plan_s["ok"] is True
-    assert plan_s["dry_run"] is True
-    assert plan_s["non_destructive"] is True
-    assert plan_s["overwrite_human_tracks"] is False
-    assert plan_s["output_path"] != str(src_vox)
-    assert plan_s["human_preservation"]["keep_human_vibrato"] == pytest.approx(0.90)
-    assert plan_s["human_preservation"]["keep_human_breath"] == pytest.approx(0.85)
-    assert plan_s["backend_params"]["f0_condition"] is True
-    assert plan_s["backend_params"]["auto_f0_adjust"] is False
+        # RVC v2 dry-run plan with custom vibrato/breath settings
+        code_r, plan_r = DVC.convert_voice(
+            {
+                "backend": "rvc_v2",
+                "source_audio_path": str(src_vox),
+                "model_path": str(model_pth),
+                "keep_human_vibrato": 0.95,
+                "keep_human_breath": 0.92,
+                "pitch_shift_semitones": 2,
+                "dry_run": True,
+            },
+            base_dir=tmp_path,
+        )
+        assert code_r == 200
+        assert plan_r["backend"] == "rvc_v2"
+        assert plan_r["backend_params"]["f0_method"] == "rmvpe"
+        assert plan_r["backend_params"]["protect"] <= 0.15   # lower protects breaths more
+        assert plan_r["backend_params"]["f0_up_key"] == 2
+        assert plan_r["output_path"] != str(src_vox)
 
-    # RVC v2 dry-run plan with custom vibrato/breath settings
-    code_r, plan_r = DVC.convert_voice(
-        {
-            "backend": "rvc_v2",
-            "source_audio_path": str(src_vox),
-            "model_path": str(model_pth),
-            "keep_human_vibrato": 0.95,
-            "keep_human_breath": 0.92,
-            "pitch_shift_semitones": 2,
-            "dry_run": True,
-        },
-        base_dir=tmp_path,
-    )
-    assert code_r == 200
-    assert plan_r["backend"] == "rvc_v2"
-    assert plan_r["backend_params"]["f0_method"] == "rmvpe"
-    assert plan_r["backend_params"]["protect"] <= 0.15   # lower protects breaths more
-    assert plan_r["backend_params"]["f0_up_key"] == 2
-    assert plan_r["output_path"] != str(src_vox)
+    def test_voice_convert_refuses_overwrite_and_missing_runtime_execution(self) -> None:
+        tmp_path, monkeypatch = self.tmp_path, self.monkeypatch
+        monkeypatch.setattr(DVC, "_has_module", lambda name: False)
+        src_vox = tmp_path / "human_take.wav"
+        ref_vox = tmp_path / "ref.wav"
 
+        # Never allow overwriting original human vocal
+        code_ow, body_ow = DVC.convert_voice(
+            {
+                "backend": "seed_vc",
+                "source_audio_path": str(src_vox),
+                "reference_audio_path": str(ref_vox),
+                "output_path": str(src_vox),
+                "dry_run": True,
+            },
+            base_dir=tmp_path,
+        )
+        assert code_ow == 400
+        assert body_ow["ok"] is False
+        assert "never overwrites" in body_ow["error"].lower()
 
-def test_voice_convert_refuses_overwrite_and_missing_runtime_execution(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(DVC, "_has_module", lambda name: False)
-    src_vox = tmp_path / "human_take.wav"
-    ref_vox = tmp_path / "ref.wav"
+        # Non-dry-run with missing local backend honestly returns 503 + install_hint
+        code_run, body_run = DVC.convert_voice(
+            {
+                "backend": "seed_vc",
+                "source_audio_path": str(src_vox),
+                "reference_audio_path": str(ref_vox),
+                "dry_run": False,
+            },
+            base_dir=tmp_path,
+        )
+        assert code_run == 503
+        assert body_run["ok"] is False
+        assert body_run["executed"] is False
+        assert body_run["missing_dependencies"]
+        assert "install" in body_run["install_hint"].lower()
 
-    # Never allow overwriting original human vocal
-    code_ow, body_ow = DVC.convert_voice(
-        {
-            "backend": "seed_vc",
-            "source_audio_path": str(src_vox),
-            "reference_audio_path": str(ref_vox),
-            "output_path": str(src_vox),
-            "dry_run": True,
-        },
-        base_dir=tmp_path,
-    )
-    assert code_ow == 400
-    assert body_ow["ok"] is False
-    assert "never overwrites" in body_ow["error"].lower()
+    def test_voice_convert_http_handlers(self) -> None:
+        tmp_path, monkeypatch = self.tmp_path, self.monkeypatch
+        monkeypatch.setattr(DVC, "_has_module", lambda name: False)
+        g = DVC.handle_get("/api/daw/voice-convert/capabilities", base_dir=tmp_path)
+        assert g is not None and g[0] == 200
+        assert "seed_vc" in g[1]["backends"] and "rvc_v2" in g[1]["backends"]
 
-    # Non-dry-run with missing local backend honestly returns 503 + install_hint
-    code_run, body_run = DVC.convert_voice(
-        {
-            "backend": "seed_vc",
-            "source_audio_path": str(src_vox),
-            "reference_audio_path": str(ref_vox),
-            "dry_run": False,
-        },
-        base_dir=tmp_path,
-    )
-    assert code_run == 503
-    assert body_run["ok"] is False
-    assert body_run["executed"] is False
-    assert body_run["missing_dependencies"]
-    assert "install" in body_run["install_hint"].lower()
-
-
-def test_voice_convert_http_handlers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(DVC, "_has_module", lambda name: False)
-    g = DVC.handle_get("/api/daw/voice-convert/capabilities", base_dir=tmp_path)
-    assert g is not None and g[0] == 200
-    assert "seed_vc" in g[1]["backends"] and "rvc_v2" in g[1]["backends"]
-
-    p = DVC.handle_post(
-        "/api/daw/voice-convert/plan",
-        {
-            "backend": "seed_vc",
-            "source_audio_path": str(tmp_path / "vox.wav"),
-            "reference_audio_path": str(tmp_path / "ref.wav"),
-        },
-        base_dir=tmp_path,
-    )
-    assert p is not None and p[0] == 200
-    assert p[1]["dry_run"] is True
+        p = DVC.handle_post(
+            "/api/daw/voice-convert/plan",
+            {
+                "backend": "seed_vc",
+                "source_audio_path": str(tmp_path / "vox.wav"),
+                "reference_audio_path": str(tmp_path / "ref.wav"),
+            },
+            base_dir=tmp_path,
+        )
+        assert p is not None and p[0] == 200
+        assert p[1]["dry_run"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -605,159 +606,160 @@ def test_voice_convert_http_handlers(tmp_path: Path, monkeypatch: pytest.MonkeyP
 # ---------------------------------------------------------------------------
 
 
-def test_forty_concurrent_feedback_posts_all_persist(tmp_path: Path) -> None:
-    barrier = threading.Barrier(40)
+class ProfileRegressions(FixtureCase):
+    def test_forty_concurrent_feedback_posts_all_persist(self) -> None:
+        tmp_path = self.tmp_path
+        barrier = threading.Barrier(40)
 
-    def post(i: int) -> int:
-        barrier.wait(timeout=30)
+        def post(i: int) -> int:
+            barrier.wait(timeout=30)
+            res = HP.handle_post(
+                "/api/daw/human-feel/feedback",
+                {"artist_id": "nick", "project_id": "busy", "tool": "t", "action_id": f"act_{i}",
+                 "rating": 1, "tags": ["loved_groove"]},
+                base_dir=tmp_path,
+            )
+            assert res is not None
+            return res[0]
+
+        with ThreadPoolExecutor(max_workers=40) as pool:
+            codes = list(pool.map(post, range(40)))
+
+        assert codes == [200] * 40
+        on_disk = json.loads(
+            HumanFeelProfile("nick", "busy", base_dir=tmp_path).storage_path.read_text(encoding="utf-8")
+        )
+        assert {e["action_id"] for e in on_disk["feedback_log"]} == {f"act_{i}" for i in range(40)}
+
+    def test_stale_instance_does_not_erase_newer_feedback(self) -> None:
+        tmp_path = self.tmp_path
+        stale = HumanFeelProfile("nick", "song", base_dir=tmp_path)
+        HumanFeelProfile("nick", "song", base_dir=tmp_path).record_feedback("t", "first", 1, [], {})
+        stale.update_preferences(human_feel_preserve=0.5)
+        after = HumanFeelProfile("nick", "song", base_dir=tmp_path)
+        assert [e["action_id"] for e in after.feedback_log] == ["first"]
+        self.assertAlmostEqual(after.human_feel_preserve, 0.5)
+
+    @cases(
+        ("one", "other"),
+        [
+            ("夜の歌", "朝の歌"),
+            ("Song #1", "song_1"),
+            ("Song", "song"),
+            ("x" * 80 + "_verse", "x" * 80 + "_chorus"),
+            ("/srv/artist-a/Take One", "/srv/artist-b/Take One"),
+            ("CON", "con_"),
+        ],
+    )
+    def test_similar_ids_never_share_a_profile(self, one: str, other: str) -> None:
+        tmp_path = self.tmp_path
+        for as_ids in (lambda x: ("nick", x), lambda x: (x, "same_song")):
+            a = HumanFeelProfile(*as_ids(one), base_dir=tmp_path)
+            a.record_feedback("t", "mine", -1, ["too_busy"], {})
+            b = HumanFeelProfile(*as_ids(other), base_dir=tmp_path)
+            assert str(a.storage_path).lower() != str(b.storage_path).lower()   # also on case-blind disks
+            assert b.feedback_log == []
+
+    def test_slug_is_stable_ascii_and_safe_on_windows(self) -> None:
+        assert HP._safe_slug("夜の歌") == HP._safe_slug("夜の歌")
+        assert HP._safe_slug("Café") == HP._safe_slug(unicodedata.normalize("NFD", "Café"))
+        assert HP._safe_slug("") == HP._safe_slug(None) == HP._safe_slug("default") == "default"
+        for raw in ("CON", "nul", "COM1", "夜の歌", "Song #1", "../../etc", "C:\\Songs\\Aux", "y" * 300):
+            slug = HP._safe_slug(raw)
+            assert re.fullmatch(r"[a-z0-9_-]+_[0-9a-f]{8}", slug), slug
+            assert len(slug) <= 64
+            assert slug.rsplit("_", 1)[0] not in {"con", "nul", "com1", "aux"}
+        # A project path names the file after the project, not after the user's home folder
+        assert HP._safe_slug("/srv/someone/Music/Willow").startswith("willow_")
+
+    @cases("version", ['"abc"', "[1]", "1e999", "NaN", "null", "-3", "9" * 400])
+    def test_corrupt_schema_version_never_crashes(self, version: str) -> None:
+        tmp_path = self.tmp_path
+        prof = HumanFeelProfile("nick", "corrupt", base_dir=tmp_path)
+        prof.storage_path.parent.mkdir(parents=True, exist_ok=True)
+        prof.storage_path.write_text(
+            '{"schema_version": %s, "human_feel_preserve": 0.6, "feedback_log": []}' % version, encoding="utf-8"
+        )
+        loaded = HumanFeelProfile("nick", "corrupt", base_dir=tmp_path)
+        assert isinstance(loaded.schema_version, int)
+        self.assertAlmostEqual(loaded.human_feel_preserve, 0.6)
+        loaded.record_feedback("t", "after", 1, [], {})
+        assert len(HumanFeelProfile("nick", "corrupt", base_dir=tmp_path).feedback_log) == 1
+
+    def test_unreadable_profile_is_kept_aside_not_erased(self) -> None:
+        tmp_path = self.tmp_path
+        prof = HumanFeelProfile("nick", "broken", base_dir=tmp_path)
+        prof.storage_path.parent.mkdir(parents=True, exist_ok=True)
+        prof.storage_path.write_text("{not json", encoding="utf-8")
+        HumanFeelProfile("nick", "broken", base_dir=tmp_path).record_feedback("t", "a", 1, [], {})
+        kept = [p for p in prof.storage_path.parent.iterdir() if ".corrupt" in p.name]
+        assert [p.read_text(encoding="utf-8") for p in kept] == ["{not json"]
+
+    @cases(
+        ("rating", "expected"),
+        [(10**400, 1), (-(10**400), -1), (float("inf"), None), (float("nan"), None)],
+        ids=["huge", "huge negative", "inf", "nan"],
+    )
+    def test_extreme_ratings_never_crash(self, rating: object, expected: int | None) -> None:
+        tmp_path = self.tmp_path
         res = HP.handle_post(
             "/api/daw/human-feel/feedback",
-            {"artist_id": "nick", "project_id": "busy", "tool": "t", "action_id": f"act_{i}",
-             "rating": 1, "tags": ["loved_groove"]},
+            {"artist_id": "nick", "project_id": "big", "tool": "t", "action_id": "a", "rating": rating},
             base_dir=tmp_path,
         )
-        assert res is not None
-        return res[0]
+        assert res is not None and res[0] in (200, 400)
+        if expected is not None and res[0] == 200:
+            assert res[1]["entry"]["rating"] == expected
 
-    with ThreadPoolExecutor(max_workers=40) as pool:
-        codes = list(pool.map(post, range(40)))
-
-    assert codes == [200] * 40
-    on_disk = json.loads(
-        HumanFeelProfile("nick", "busy", base_dir=tmp_path).storage_path.read_text(encoding="utf-8")
-    )
-    assert {e["action_id"] for e in on_disk["feedback_log"]} == {f"act_{i}" for i in range(40)}
-
-
-def test_stale_instance_does_not_erase_newer_feedback(tmp_path: Path) -> None:
-    stale = HumanFeelProfile("nick", "song", base_dir=tmp_path)
-    HumanFeelProfile("nick", "song", base_dir=tmp_path).record_feedback("t", "first", 1, [], {})
-    stale.update_preferences(human_feel_preserve=0.5)
-    after = HumanFeelProfile("nick", "song", base_dir=tmp_path)
-    assert [e["action_id"] for e in after.feedback_log] == ["first"]
-    assert after.human_feel_preserve == pytest.approx(0.5)
-
-
-@pytest.mark.parametrize(
-    ("one", "other"),
-    [
-        ("夜の歌", "朝の歌"),
-        ("Song #1", "song_1"),
-        ("Song", "song"),
-        ("x" * 80 + "_verse", "x" * 80 + "_chorus"),
-        ("/srv/artist-a/Take One", "/srv/artist-b/Take One"),
-        ("CON", "con_"),
-    ],
-)
-def test_similar_ids_never_share_a_profile(tmp_path: Path, one: str, other: str) -> None:
-    for as_ids in (lambda x: ("nick", x), lambda x: (x, "same_song")):
-        a = HumanFeelProfile(*as_ids(one), base_dir=tmp_path)
-        a.record_feedback("t", "mine", -1, ["too_busy"], {})
-        b = HumanFeelProfile(*as_ids(other), base_dir=tmp_path)
-        assert str(a.storage_path).lower() != str(b.storage_path).lower()   # also on case-blind disks
-        assert b.feedback_log == []
-
-
-def test_slug_is_stable_ascii_and_safe_on_windows() -> None:
-    assert HP._safe_slug("夜の歌") == HP._safe_slug("夜の歌")
-    assert HP._safe_slug("Café") == HP._safe_slug(unicodedata.normalize("NFD", "Café"))
-    assert HP._safe_slug("") == HP._safe_slug(None) == HP._safe_slug("default") == "default"
-    for raw in ("CON", "nul", "COM1", "夜の歌", "Song #1", "../../etc", "C:\\Songs\\Aux", "y" * 300):
-        slug = HP._safe_slug(raw)
-        assert re.fullmatch(r"[a-z0-9_-]+_[0-9a-f]{8}", slug), slug
-        assert len(slug) <= 64
-        assert slug.rsplit("_", 1)[0] not in {"con", "nul", "com1", "aux"}
-    # A project path names the file after the project, not after the user's home folder
-    assert HP._safe_slug("/srv/someone/Music/Willow").startswith("willow_")
-
-
-@pytest.mark.parametrize("version", ['"abc"', "[1]", "1e999", "NaN", "null", "-3", "9" * 400])
-def test_corrupt_schema_version_never_crashes(tmp_path: Path, version: str) -> None:
-    prof = HumanFeelProfile("nick", "corrupt", base_dir=tmp_path)
-    prof.storage_path.parent.mkdir(parents=True, exist_ok=True)
-    prof.storage_path.write_text(
-        '{"schema_version": %s, "human_feel_preserve": 0.6, "feedback_log": []}' % version, encoding="utf-8"
-    )
-    loaded = HumanFeelProfile("nick", "corrupt", base_dir=tmp_path)
-    assert isinstance(loaded.schema_version, int)
-    assert loaded.human_feel_preserve == pytest.approx(0.6)
-    loaded.record_feedback("t", "after", 1, [], {})
-    assert len(HumanFeelProfile("nick", "corrupt", base_dir=tmp_path).feedback_log) == 1
-
-
-def test_unreadable_profile_is_kept_aside_not_erased(tmp_path: Path) -> None:
-    prof = HumanFeelProfile("nick", "broken", base_dir=tmp_path)
-    prof.storage_path.parent.mkdir(parents=True, exist_ok=True)
-    prof.storage_path.write_text("{not json", encoding="utf-8")
-    HumanFeelProfile("nick", "broken", base_dir=tmp_path).record_feedback("t", "a", 1, [], {})
-    kept = [p for p in prof.storage_path.parent.iterdir() if ".corrupt" in p.name]
-    assert [p.read_text(encoding="utf-8") for p in kept] == ["{not json"]
-
-
-@pytest.mark.parametrize(
-    ("rating", "expected"),
-    [(10**400, 1), (-(10**400), -1), (float("inf"), None), (float("nan"), None)],
-    ids=["huge", "huge negative", "inf", "nan"],
-)
-def test_extreme_ratings_never_crash(tmp_path: Path, rating: object, expected: int | None) -> None:
-    res = HP.handle_post(
-        "/api/daw/human-feel/feedback",
-        {"artist_id": "nick", "project_id": "big", "tool": "t", "action_id": "a", "rating": rating},
-        base_dir=tmp_path,
-    )
-    assert res is not None and res[0] in (200, 400)
-    if expected is not None and res[0] == 200:
-        assert res[1]["entry"]["rating"] == expected
-
-
-def test_failed_disk_write_is_reported_as_not_saved(tmp_path: Path) -> None:
-    blocked = tmp_path / "blocked"
-    blocked.write_text("a file where the folder should be", encoding="utf-8")
-    res = HP.handle_post(
-        "/api/daw/human-feel/feedback",
-        {"artist_id": "nick", "project_id": "x", "tool": "t", "action_id": "a", "rating": 1},
-        base_dir=blocked,
-    )
-    assert res is not None and res[0] == 500
-    assert res[1]["ok"] is False and res[1]["error"]
-
-
-def test_profile_base_dir_in_http_body_is_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    home, attacker = tmp_path / "home", tmp_path / "attacker"
-    monkeypatch.setenv("HYPNOMIX_HOME", str(home))
-    monkeypatch.setattr(DHJ, "_CONFIG", dict(DHJ.DEFAULT_CONFIG))
-    monkeypatch.setattr(DHJ, "_CONFIG_PENDING", False)
-    monkeypatch.setattr(DHJ, "_forward_config_to_daemon", lambda patch: (0, {"ok": False, "error": "offline"}))
-    ids = {"artist_id": "nick", "project_id": "p"}
-    # A readable profile at the attacker's path must not be used either
-    HumanFeelProfile("nick", "p", base_dir=attacker).update_preferences(ai_support_level="co-producer")
-    before = {p: p.read_bytes() for p in attacker.rglob("*") if p.is_file()}
-    evil = {**ids, "profile_base_dir": str(attacker), "base_dir": str(attacker)}
-
-    gen = DG.handle_post("/api/daw/generate/selection", {**evil, "role": "drums"})
-    sync = DHJ.handle_post("/api/daw/hypnojam/human-feel-sync", dict(evil))
-    pref = HP.handle_post("/api/daw/human-feel/profile", {**evil, "human_feel_preserve": 0.3})
-    fb = HP.handle_post(
-        "/api/daw/human-feel/feedback", {**evil, "tool": "t", "action_id": "a", "rating": 1, "tags": []}
-    )
-    for res in (gen, sync, pref, fb):
-        assert res is not None and res[0] == 200
-    assert gen[1]["human_guidance"]["ai_support_level"] == "bandmate"
-    assert sync[1]["human_feel"]["ai_support_level"] == "bandmate"
-    assert {p: p.read_bytes() for p in attacker.rglob("*") if p.is_file()} == before
-    assert len(HumanFeelProfile("nick", "p", base_dir=home).feedback_log) == 1
-
-
-def test_hypnojam_status_reads_the_requested_profile(tmp_path: Path) -> None:
-    HumanFeelProfile("nick", "夜の歌", base_dir=tmp_path).update_preferences(ai_support_level="whisper")
-    levels = {}
-    for song in ("夜の歌", "朝の歌"):
-        res = DHJ.handle_get(
-            "/api/daw/hypnojam/status", {"artist_id": ["nick"], "project_id": [song]}, base_dir=tmp_path
+    def test_failed_disk_write_is_reported_as_not_saved(self) -> None:
+        tmp_path = self.tmp_path
+        blocked = tmp_path / "blocked"
+        blocked.write_text("a file where the folder should be", encoding="utf-8")
+        res = HP.handle_post(
+            "/api/daw/human-feel/feedback",
+            {"artist_id": "nick", "project_id": "x", "tool": "t", "action_id": "a", "rating": 1},
+            base_dir=blocked,
         )
-        assert res is not None and res[0] == 200
-        levels[song] = res[1]["human_feel"]["ai_support_level"]
-    assert levels == {"夜の歌": "whisper", "朝の歌": "bandmate"}
+        assert res is not None and res[0] == 500
+        assert res[1]["ok"] is False and res[1]["error"]
+
+    def test_profile_base_dir_in_http_body_is_ignored(self) -> None:
+        tmp_path, monkeypatch = self.tmp_path, self.monkeypatch
+        home, attacker = tmp_path / "home", tmp_path / "attacker"
+        monkeypatch.setenv("HYPNOMIX_HOME", str(home))
+        monkeypatch.setattr(DHJ, "_CONFIG", dict(DHJ.DEFAULT_CONFIG))
+        monkeypatch.setattr(DHJ, "_CONFIG_PENDING", False)
+        monkeypatch.setattr(DHJ, "_forward_config_to_daemon", lambda patch: (0, {"ok": False, "error": "offline"}))
+        ids = {"artist_id": "nick", "project_id": "p"}
+        # A readable profile at the attacker's path must not be used either
+        HumanFeelProfile("nick", "p", base_dir=attacker).update_preferences(ai_support_level="co-producer")
+        before = {p: p.read_bytes() for p in attacker.rglob("*") if p.is_file()}
+        evil = {**ids, "profile_base_dir": str(attacker), "base_dir": str(attacker)}
+
+        gen = DG.handle_post("/api/daw/generate/selection", {**evil, "role": "drums"})
+        sync = DHJ.handle_post("/api/daw/hypnojam/human-feel-sync", dict(evil))
+        pref = HP.handle_post("/api/daw/human-feel/profile", {**evil, "human_feel_preserve": 0.3})
+        fb = HP.handle_post(
+            "/api/daw/human-feel/feedback", {**evil, "tool": "t", "action_id": "a", "rating": 1, "tags": []}
+        )
+        for res in (gen, sync, pref, fb):
+            assert res is not None and res[0] == 200
+        assert gen[1]["human_guidance"]["ai_support_level"] == "bandmate"
+        assert sync[1]["human_feel"]["ai_support_level"] == "bandmate"
+        assert {p: p.read_bytes() for p in attacker.rglob("*") if p.is_file()} == before
+        assert len(HumanFeelProfile("nick", "p", base_dir=home).feedback_log) == 1
+
+    def test_hypnojam_status_reads_the_requested_profile(self) -> None:
+        tmp_path = self.tmp_path
+        HumanFeelProfile("nick", "夜の歌", base_dir=tmp_path).update_preferences(ai_support_level="whisper")
+        levels = {}
+        for song in ("夜の歌", "朝の歌"):
+            res = DHJ.handle_get(
+                "/api/daw/hypnojam/status", {"artist_id": ["nick"], "project_id": [song]}, base_dir=tmp_path
+            )
+            assert res is not None and res[0] == 200
+            levels[song] = res[1]["human_feel"]["ai_support_level"]
+        assert levels == {"夜の歌": "whisper", "朝の歌": "bandmate"}
 
 
 # ---------------------------------------------------------------------------
@@ -765,28 +767,6 @@ def test_hypnojam_status_reads_the_requested_profile(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 ALL_ROLES = ["drums", "bass", "guitar", "keys", "synth", "percussion", "sample_loop", "one_shot"]
-
-
-@pytest.mark.parametrize("beats_per_bar", [3, 3.5, 4, 5, 6])
-@pytest.mark.parametrize("role", ALL_ROLES)
-def test_every_role_fills_every_bar_in_any_meter(tmp_path: Path, role: str, beats_per_bar: float) -> None:
-    bars = 4
-    res = DG.generate_selection_part(
-        {"start_bar": 3, "end_bar": 6, "role": role, "beats_per_bar": beats_per_bar, "num_takes": 3, "seed": "m"},
-        base_dir=tmp_path,
-    )
-    span = bars * beats_per_bar
-    assert res["selection"]["end_beat"] - res["selection"]["start_beat"] == pytest.approx(span)
-    for lane in res["take_lanes"]:
-        notes = lane["track"]["notes"]
-        assert lane["start_beat"] == pytest.approx(2 * beats_per_bar)
-        assert all(0 <= n["local_start"] < span and n["local_start"] + n["dur"] <= span + 1e-6 for n in notes)
-        # Every beat of the last bar is reached by a sounding note, so no meter leaves a silent tail
-        assert max(n["local_start"] + n["dur"] for n in notes) > span - 1.0
-        if role != "one_shot":   # a single hit has no notes in the later bars by definition
-            for bar in range(bars):
-                lo, hi = bar * beats_per_bar, (bar + 1) * beats_per_bar
-                assert any(n["local_start"] < hi and n["local_start"] + n["dur"] > lo for n in notes)
 
 
 def _lane_notes(prompt: str, base_dir: Path, role: str = "drums") -> list[dict]:
@@ -797,18 +777,42 @@ def _lane_notes(prompt: str, base_dir: Path, role: str = "drums") -> list[dict]:
     return res["take_lanes"][0]["track"]["notes"]
 
 
-def test_prompt_changes_the_part_with_the_same_seed(tmp_path: Path) -> None:
-    sparse = _lane_notes("sparse brushes", tmp_path)
-    blast = _lane_notes("blast beats", tmp_path)
+class MeterAndPrompt(FixtureCase):
+    @cases("beats_per_bar", [3, 3.5, 4, 5, 6])
+    @cases("role", ALL_ROLES)
+    def test_every_role_fills_every_bar_in_any_meter(self, role: str, beats_per_bar: float) -> None:
+        tmp_path = self.tmp_path
+        bars = 4
+        res = DG.generate_selection_part(
+            {"start_bar": 3, "end_bar": 6, "role": role, "beats_per_bar": beats_per_bar, "num_takes": 3, "seed": "m"},
+            base_dir=tmp_path,
+        )
+        span = bars * beats_per_bar
+        self.assertAlmostEqual(res["selection"]["end_beat"] - res["selection"]["start_beat"], span)
+        for lane in res["take_lanes"]:
+            notes = lane["track"]["notes"]
+            self.assertAlmostEqual(lane["start_beat"], 2 * beats_per_bar)
+            assert all(0 <= n["local_start"] < span and n["local_start"] + n["dur"] <= span + 1e-6 for n in notes)
+            # Every beat of the last bar is reached by a sounding note, so no meter leaves a silent tail
+            assert max(n["local_start"] + n["dur"] for n in notes) > span - 1.0
+            if role != "one_shot":   # a single hit has no notes in the later bars by definition
+                for bar in range(bars):
+                    lo, hi = bar * beats_per_bar, (bar + 1) * beats_per_bar
+                    assert any(n["local_start"] < hi and n["local_start"] + n["dur"] > lo for n in notes)
 
-    def mean_vel(notes: list[dict]) -> float:
-        return sum(n["vel"] for n in notes) / len(notes)
+    def test_prompt_changes_the_part_with_the_same_seed(self) -> None:
+        tmp_path = self.tmp_path
+        sparse = _lane_notes("sparse brushes", tmp_path)
+        blast = _lane_notes("blast beats", tmp_path)
 
-    assert len(blast) > 2 * len(sparse)
-    assert mean_vel(blast) > mean_vel(sparse) + 10
-    assert _lane_notes("sparse brushes", tmp_path) == sparse   # still repeatable
-    assert mean_vel(_lane_notes("bright aggressive", tmp_path)) > mean_vel(_lane_notes("warm mellow", tmp_path))
-    assert _lane_notes("syncopated funk", tmp_path) != _lane_notes("", tmp_path)
+        def mean_vel(notes: list[dict]) -> float:
+            return sum(n["vel"] for n in notes) / len(notes)
+
+        assert len(blast) > 2 * len(sparse)
+        assert mean_vel(blast) > mean_vel(sparse) + 10
+        assert _lane_notes("sparse brushes", tmp_path) == sparse   # still repeatable
+        assert mean_vel(_lane_notes("bright aggressive", tmp_path)) > mean_vel(_lane_notes("warm mellow", tmp_path))
+        assert _lane_notes("syncopated funk", tmp_path) != _lane_notes("", tmp_path)
 
 
 # ---------------------------------------------------------------------------
@@ -834,18 +838,20 @@ def render(path):
 """
 
 
-@pytest.fixture
-def vc_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A home with every optional dependency reported present; runtimes and weights are added per test."""
-    monkeypatch.delenv("HYPNOMIX_SEED_VC_DIR", raising=False)
-    monkeypatch.delenv("HYPNOMIX_RVC_V2_DIR", raising=False)
-    present = {"torch", "soundfile", "rvc_python"}
-    monkeypatch.setattr(DVC, "_has_module", lambda name: name in present)
-    monkeypatch.setattr(DVC.shutil, "which", lambda name, *a, **k: f"/usr/bin/{name}" if name == "ffmpeg" else None)
-    _write_wav(tmp_path / "take.wav")
-    _write_wav(tmp_path / "ref.wav")
-    (tmp_path / "voice.pth").write_bytes(b"weights")
-    return tmp_path
+class VoiceConvertCase(FixtureCase):
+    @functools.cached_property
+    def vc_home(self) -> Path:
+        """A home with every optional dependency reported present; runtimes and weights are added per test."""
+        tmp_path, monkeypatch = self.tmp_path, self.monkeypatch
+        monkeypatch.delenv("HYPNOMIX_SEED_VC_DIR", raising=False)
+        monkeypatch.delenv("HYPNOMIX_RVC_V2_DIR", raising=False)
+        present = {"torch", "soundfile", "rvc_python"}
+        monkeypatch.setattr(DVC, "_has_module", lambda name: name in present)
+        monkeypatch.setattr(DVC.shutil, "which", lambda name, *a, **k: f"/usr/bin/{name}" if name == "ffmpeg" else None)
+        _write_wav(tmp_path / "take.wav")
+        _write_wav(tmp_path / "ref.wav")
+        (tmp_path / "voice.pth").write_bytes(b"weights")
+        return tmp_path
 
 
 def _install_seed_vc(home: Path, inference_py: str) -> Path:
@@ -874,197 +880,197 @@ def _rvc_body(home: Path, **extra: object) -> dict:
     }
 
 
-def test_voice_convert_refuses_every_existing_output(vc_home: Path) -> None:
-    other = _write_wav(vc_home / "someone_elses_mix.wav")
-    hard = vc_home / "hard_link.wav"
-    os.link(vc_home / "take.wav", hard)
-    targets = [vc_home / "take.wav", vc_home / "ref.wav", other, hard]
-    model_wav = vc_home / "model.wav"   # a model path is protected even before the file exists
-    cases = [_seed_body(vc_home, output_path=str(p)) for p in targets]
-    cases.append(_rvc_body(vc_home, output_path=str(vc_home / "voice.pth")))
-    cases.append(_rvc_body(vc_home, model_path=str(model_wav), output_path=str(model_wav)))
-    before = {p: p.read_bytes() for p in vc_home.iterdir() if p.is_file()}
+class VoiceConvertRegressions(VoiceConvertCase):
+    def test_voice_convert_refuses_every_existing_output(self) -> None:
+        vc_home = self.vc_home
+        other = _write_wav(vc_home / "someone_elses_mix.wav")
+        hard = vc_home / "hard_link.wav"
+        os.link(vc_home / "take.wav", hard)
+        targets = [vc_home / "take.wav", vc_home / "ref.wav", other, hard]
+        model_wav = vc_home / "model.wav"   # a model path is protected even before the file exists
+        cases = [_seed_body(vc_home, output_path=str(p)) for p in targets]
+        cases.append(_rvc_body(vc_home, output_path=str(vc_home / "voice.pth")))
+        cases.append(_rvc_body(vc_home, model_path=str(model_wav), output_path=str(model_wav)))
+        before = {p: p.read_bytes() for p in vc_home.iterdir() if p.is_file()}
 
-    for body in cases:
-        for dry in (True, False):
-            code, res = DVC.convert_voice({**body, "dry_run": dry}, base_dir=vc_home)
-            assert code == 400, body["output_path"]
-            assert res["ok"] is False
-    assert {p: p.read_bytes() for p in vc_home.iterdir() if p.is_file()} == before
+        for body in cases:
+            for dry in (True, False):
+                code, res = DVC.convert_voice({**body, "dry_run": dry}, base_dir=vc_home)
+                assert code == 400, body["output_path"]
+                assert res["ok"] is False
+        assert {p: p.read_bytes() for p in vc_home.iterdir() if p.is_file()} == before
 
+    @unittest.skipIf(sys.platform not in ("darwin", "win32"), "case-blind file systems only")
+    def test_voice_convert_refuses_case_variant_of_the_source(self) -> None:
+        vc_home = self.vc_home
+        # Neither file exists yet, so only the folded comparison can catch it
+        code, res = DVC.convert_voice(
+            {
+                "backend": "seed_vc",
+                "source_audio_path": str(vc_home / "Lead.wav"),
+                "reference_audio_path": str(vc_home / "ref.wav"),
+                "output_path": str(vc_home / "LEAD.WAV"),
+                "dry_run": True,
+            },
+            base_dir=vc_home,
+        )
+        assert code == 400 and "never overwrites" in res["error"]
 
-@pytest.mark.skipif(sys.platform not in ("darwin", "win32"), reason="case-blind file systems only")
-def test_voice_convert_refuses_case_variant_of_the_source(vc_home: Path) -> None:
-    # Neither file exists yet, so only the folded comparison can catch it
-    code, res = DVC.convert_voice(
-        {
-            "backend": "seed_vc",
-            "source_audio_path": str(vc_home / "Lead.wav"),
-            "reference_audio_path": str(vc_home / "ref.wav"),
-            "output_path": str(vc_home / "LEAD.WAV"),
-            "dry_run": True,
-        },
-        base_dir=vc_home,
+    def test_default_output_names_never_repeat(self) -> None:
+        vc_home = self.vc_home
+        names = {DVC.build_voice_convert_plan(_seed_body(vc_home), base_dir=vc_home)["output_path"] for _ in range(50)}
+        assert len(names) == 50
+        assert not any(Path(n).exists() for n in names)
+
+    def test_voice_convert_defaults_come_from_the_songs_profile(self) -> None:
+        vc_home = self.vc_home
+        ids = {"artist_id": "nick", "project_id": "/Songs/夜の歌"}
+        HumanFeelProfile(**ids, base_dir=vc_home).update_preferences(keep_vibrato=False)
+
+        def kept(**extra: object) -> tuple[float, float]:
+            res = DVC.handle_post("/api/daw/voice-convert/plan", _seed_body(vc_home, **extra), base_dir=vc_home)
+            assert res is not None and res[0] == 200, res
+            human = res[1]["human_preservation"]
+            return human["keep_human_vibrato"], human["keep_human_breath"]
+
+        assert kept(**ids) == (0.5, 0.85)
+        assert kept(**ids, keep_human_vibrato=None) == (0.5, 0.85)
+        assert kept(**ids, keep_human_vibrato=1.0, keep_human_breath=0.0) == (1.0, 0.0)   # the request always wins
+        assert kept() == (0.9, 0.85)                                    # no song named
+        assert kept(artist_id="nick", project_id="another") == (0.9, 0.85)
+
+        # Switched off still never re-tunes the singer out of the song's key
+        plan = DVC.build_voice_convert_plan(_seed_body(vc_home, **ids), base_dir=vc_home)
+        assert plan["backend_params"]["f0_condition"] is True and plan["backend_params"]["auto_f0_adjust"] is False
+
+        # The dialog's starting values
+        for query, vibrato in (({k: [v] for k, v in ids.items()}, 0.5), (ids, 0.5), (None, 0.9)):
+            caps = DVC.handle_get("/api/daw/voice-convert/capabilities", query, base_dir=vc_home)
+            assert caps is not None
+            assert caps[1]["human_preservation_defaults"] == {"keep_human_vibrato": vibrato, "keep_human_breath": 0.85}
+
+    def test_voice_convert_survives_an_unreadable_profile(self) -> None:
+        vc_home = self.vc_home
+        path = HumanFeelProfile("nick", "vox", vc_home).storage_path
+        path.parent.mkdir(parents=True)
+        path.write_text("{ not json", encoding="utf-8")
+        plan = DVC.build_voice_convert_plan(_seed_body(vc_home, artist_id="nick", project_id="vox"), base_dir=vc_home)
+        assert plan["human_preservation"]["keep_human_vibrato"] == 0.9
+        assert path.read_text(encoding="utf-8") == "{ not json"
+
+    def test_rvc_protect_polarity(self) -> None:
+        vc_home = self.vc_home
+        def protect(breath: float) -> float:
+            plan = DVC.build_voice_convert_plan(_rvc_body(vc_home, keep_human_breath=breath), base_dir=vc_home)
+            cmd = plan["command_preview"]
+            assert float(cmd[cmd.index("-pr") + 1]) == plan["backend_params"]["protect"]
+            return plan["backend_params"]["protect"]
+
+        assert protect(1.0) <= 0.15
+        assert protect(0.0) >= 0.45
+        self.assertAlmostEqual(protect(0.85), 0.12, delta=0.01)
+        assert protect(1.0) < protect(0.5) < protect(0.0)
+
+    @cases(
+        ("accelerator", "device"), [("mps", "mps"), ("cuda", "cuda:0"), ("cpu", "cpu:0")]
     )
-    assert code == 400 and "never overwrites" in res["error"]
-
-
-def test_default_output_names_never_repeat(vc_home: Path) -> None:
-    names = {DVC.build_voice_convert_plan(_seed_body(vc_home), base_dir=vc_home)["output_path"] for _ in range(50)}
-    assert len(names) == 50
-    assert not any(Path(n).exists() for n in names)
-
-
-def test_voice_convert_defaults_come_from_the_songs_profile(vc_home: Path) -> None:
-    ids = {"artist_id": "nick", "project_id": "/Songs/夜の歌"}
-    HumanFeelProfile(**ids, base_dir=vc_home).update_preferences(keep_vibrato=False)
-
-    def kept(**extra: object) -> tuple[float, float]:
-        res = DVC.handle_post("/api/daw/voice-convert/plan", _seed_body(vc_home, **extra), base_dir=vc_home)
-        assert res is not None and res[0] == 200, res
-        human = res[1]["human_preservation"]
-        return human["keep_human_vibrato"], human["keep_human_breath"]
-
-    assert kept(**ids) == (0.5, 0.85)
-    assert kept(**ids, keep_human_vibrato=None) == (0.5, 0.85)
-    assert kept(**ids, keep_human_vibrato=1.0, keep_human_breath=0.0) == (1.0, 0.0)   # the request always wins
-    assert kept() == (0.9, 0.85)                                    # no song named
-    assert kept(artist_id="nick", project_id="another") == (0.9, 0.85)
-
-    # Switched off still never re-tunes the singer out of the song's key
-    plan = DVC.build_voice_convert_plan(_seed_body(vc_home, **ids), base_dir=vc_home)
-    assert plan["backend_params"]["f0_condition"] is True and plan["backend_params"]["auto_f0_adjust"] is False
-
-    # The dialog's starting values
-    for query, vibrato in (({k: [v] for k, v in ids.items()}, 0.5), (ids, 0.5), (None, 0.9)):
-        caps = DVC.handle_get("/api/daw/voice-convert/capabilities", query, base_dir=vc_home)
-        assert caps is not None
-        assert caps[1]["human_preservation_defaults"] == {"keep_human_vibrato": vibrato, "keep_human_breath": 0.85}
-
-
-def test_voice_convert_survives_an_unreadable_profile(vc_home: Path) -> None:
-    path = HumanFeelProfile("nick", "vox", vc_home).storage_path
-    path.parent.mkdir(parents=True)
-    path.write_text("{ not json", encoding="utf-8")
-    plan = DVC.build_voice_convert_plan(_seed_body(vc_home, artist_id="nick", project_id="vox"), base_dir=vc_home)
-    assert plan["human_preservation"]["keep_human_vibrato"] == 0.9
-    assert path.read_text(encoding="utf-8") == "{ not json"
-
-
-def test_rvc_protect_polarity(vc_home: Path) -> None:
-    def protect(breath: float) -> float:
-        plan = DVC.build_voice_convert_plan(_rvc_body(vc_home, keep_human_breath=breath), base_dir=vc_home)
+    def test_rvc_command_uses_the_real_cli(self, accelerator: str, device: str) -> None:
+        vc_home, monkeypatch = self.vc_home, self.monkeypatch
+        info = {**DVC._platform_info(), "accelerator": accelerator}
+        monkeypatch.setattr(DVC, "_platform_info", lambda: info)
+        plan = DVC.build_voice_convert_plan(_rvc_body(vc_home), base_dir=vc_home)
         cmd = plan["command_preview"]
-        assert float(cmd[cmd.index("-pr") + 1]) == plan["backend_params"]["protect"]
-        return plan["backend_params"]["protect"]
+        assert cmd[:4] == [sys.executable, "-m", "rvc_python", "cli"]
+        flags = dict(zip(cmd[4::2], cmd[5::2]))
+        assert flags["-i"] == str(vc_home / "take.wav")
+        assert flags["-o"] == plan["output_path"]
+        assert flags["-mp"] == str(vc_home / "voice.pth")
+        assert flags["-de"] == device
+        assert flags["-fr"] == str(plan["backend_params"]["filter_radius"])
 
-    assert protect(1.0) <= 0.15
-    assert protect(0.0) >= 0.45
-    assert protect(0.85) == pytest.approx(0.12, abs=0.01)
-    assert protect(1.0) < protect(0.5) < protect(0.0)
+    def test_seed_vc_run_creates_a_new_take_each_time(self) -> None:
+        vc_home = self.vc_home
+        script = _FAKE_RENDER + "import os\nout = sys.argv[sys.argv.index('--output') + 1]\n"
+        script += "assert os.path.isdir(out) and os.path.isfile('inference.py')\nrender(os.path.join(out, 'vc_take_ref.wav'))\n"
+        _install_seed_vc(vc_home, script)
+        source = (vc_home / "take.wav").read_bytes()
 
+        outputs = []
+        for _ in range(2):
+            code, res = DVC.convert_voice(_seed_body(vc_home), base_dir=vc_home)
+            assert code == 200, res.get("error")
+            assert res["ok"] is True and res["executed"] is True and res["output_created"] is True
+            outputs.append(Path(res["output_path"]))
+        assert outputs[0] != outputs[1]
+        for out in outputs:
+            with wave.open(str(out), "rb") as w:
+                assert w.getnframes() == 4410
+        assert (vc_home / "take.wav").read_bytes() == source
+        assert not list(vc_home.glob("hypnomix-work-*"))   # nothing temporary left beside the takes
 
-@pytest.mark.parametrize(
-    ("accelerator", "device"), [("mps", "mps"), ("cuda", "cuda:0"), ("cpu", "cpu:0")]
-)
-def test_rvc_command_uses_the_real_cli(
-    vc_home: Path, monkeypatch: pytest.MonkeyPatch, accelerator: str, device: str
-) -> None:
-    info = {**DVC._platform_info(), "accelerator": accelerator}
-    monkeypatch.setattr(DVC, "_platform_info", lambda: info)
-    plan = DVC.build_voice_convert_plan(_rvc_body(vc_home), base_dir=vc_home)
-    cmd = plan["command_preview"]
-    assert cmd[:4] == [sys.executable, "-m", "rvc_python", "cli"]
-    flags = dict(zip(cmd[4::2], cmd[5::2]))
-    assert flags["-i"] == str(vc_home / "take.wav")
-    assert flags["-o"] == plan["output_path"]
-    assert flags["-mp"] == str(vc_home / "voice.pth")
-    assert flags["-de"] == device
-    assert flags["-fr"] == str(plan["backend_params"]["filter_radius"])
-
-
-def test_seed_vc_run_creates_a_new_take_each_time(vc_home: Path) -> None:
-    script = _FAKE_RENDER + "import os\nout = sys.argv[sys.argv.index('--output') + 1]\n"
-    script += "assert os.path.isdir(out) and os.path.isfile('inference.py')\nrender(os.path.join(out, 'vc_take_ref.wav'))\n"
-    _install_seed_vc(vc_home, script)
-    source = (vc_home / "take.wav").read_bytes()
-
-    outputs = []
-    for _ in range(2):
-        code, res = DVC.convert_voice(_seed_body(vc_home), base_dir=vc_home)
-        assert code == 200, res.get("error")
-        assert res["ok"] is True and res["executed"] is True and res["output_created"] is True
-        outputs.append(Path(res["output_path"]))
-    assert outputs[0] != outputs[1]
-    for out in outputs:
-        with wave.open(str(out), "rb") as w:
-            assert w.getnframes() == 4410
-    assert (vc_home / "take.wav").read_bytes() == source
-    assert not list(vc_home.glob("hypnomix-work-*"))   # nothing temporary left beside the takes
-
-
-@pytest.mark.parametrize(
-    "inference_py",
-    [
-        "print('done')\n",
-        "import sys, os\nopen(os.path.join(sys.argv[sys.argv.index('--output') + 1], 'vc.wav'), 'wb').close()\n",
-        "import sys\nsys.exit('CUDA exploded')\n",
-    ],
-    ids=["writes nothing", "writes an empty file", "crashes"],
-)
-def test_seed_vc_run_without_audio_is_a_failure(vc_home: Path, inference_py: str) -> None:
-    _install_seed_vc(vc_home, inference_py)
-    code, res = DVC.convert_voice(_seed_body(vc_home), base_dir=vc_home)
-    assert code == 500
-    assert res["ok"] is False and res["output_created"] is False and res["error"]
-    assert not Path(res["output_path"]).exists()
-    assert not list(vc_home.glob("hypnomix-work-*"))
-
-
-def test_rvc_run_publishes_the_rendered_take(vc_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    pkg = vc_home / "fake_site" / "rvc_python"
-    pkg.mkdir(parents=True)
-    (pkg / "__init__.py").write_text("", encoding="utf-8")
-    (pkg / "__main__.py").write_text(
-        _FAKE_RENDER + "assert sys.argv[1] == 'cli'\nrender(sys.argv[sys.argv.index('-o') + 1])\n", encoding="utf-8"
+    @cases(
+        "inference_py",
+        [
+            "print('done')\n",
+            "import sys, os\nopen(os.path.join(sys.argv[sys.argv.index('--output') + 1], 'vc.wav'), 'wb').close()\n",
+            "import sys\nsys.exit('CUDA exploded')\n",
+        ],
+        ids=["writes nothing", "writes an empty file", "crashes"],
     )
-    monkeypatch.setenv("PYTHONPATH", str(pkg.parent))
-    code, res = DVC.convert_voice(_rvc_body(vc_home, output_path=str(vc_home / "new_take.wav")), base_dir=vc_home)
-    assert code == 200, res.get("error")
-    assert res["output_path"] == str(vc_home / "new_take.wav")
-    assert (vc_home / "new_take.wav").stat().st_size > 0
+    def test_seed_vc_run_without_audio_is_a_failure(self, inference_py: str) -> None:
+        vc_home = self.vc_home
+        _install_seed_vc(vc_home, inference_py)
+        code, res = DVC.convert_voice(_seed_body(vc_home), base_dir=vc_home)
+        assert code == 500
+        assert res["ok"] is False and res["output_created"] is False and res["error"]
+        assert not Path(res["output_path"]).exists()
+        assert not list(vc_home.glob("hypnomix-work-*"))
 
+    def test_rvc_run_publishes_the_rendered_take(self) -> None:
+        vc_home, monkeypatch = self.vc_home, self.monkeypatch
+        pkg = vc_home / "fake_site" / "rvc_python"
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "__main__.py").write_text(
+            _FAKE_RENDER + "assert sys.argv[1] == 'cli'\nrender(sys.argv[sys.argv.index('-o') + 1])\n", encoding="utf-8"
+        )
+        monkeypatch.setenv("PYTHONPATH", str(pkg.parent))
+        code, res = DVC.convert_voice(_rvc_body(vc_home, output_path=str(vc_home / "new_take.wav")), base_dir=vc_home)
+        assert code == 200, res.get("error")
+        assert res["output_path"] == str(vc_home / "new_take.wav")
+        assert (vc_home / "new_take.wav").stat().st_size > 0
 
-def test_a_file_that_appears_while_rendering_is_kept(vc_home: Path) -> None:
-    target = vc_home / "wanted.wav"
-    script = _FAKE_RENDER + "import os\nrender(os.path.join(sys.argv[sys.argv.index('--output') + 1], 'vc.wav'))\n"
-    script += f"open({str(target)!r}, 'wb').write(b'recorded meanwhile')\n"
-    _install_seed_vc(vc_home, script)
-    code, res = DVC.convert_voice(_seed_body(vc_home, output_path=str(target)), base_dir=vc_home)
-    assert code == 409 and res["ok"] is False
-    assert target.read_bytes() == b"recorded meanwhile"
+    def test_a_file_that_appears_while_rendering_is_kept(self) -> None:
+        vc_home = self.vc_home
+        target = vc_home / "wanted.wav"
+        script = _FAKE_RENDER + "import os\nrender(os.path.join(sys.argv[sys.argv.index('--output') + 1], 'vc.wav'))\n"
+        script += f"open({str(target)!r}, 'wb').write(b'recorded meanwhile')\n"
+        _install_seed_vc(vc_home, script)
+        code, res = DVC.convert_voice(_seed_body(vc_home, output_path=str(target)), base_dir=vc_home)
+        assert code == 409 and res["ok"] is False
+        assert target.read_bytes() == b"recorded meanwhile"
 
+    def test_capabilities_need_both_runtime_and_model(self) -> None:
+        vc_home, monkeypatch = self.vc_home, self.monkeypatch
+        def available(backend: str) -> bool:
+            return DVC.detect_voice_convert_capabilities(base_dir=vc_home)["backends"][backend]["available"]
 
-def test_capabilities_need_both_runtime_and_model(vc_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def available(backend: str) -> bool:
-        return DVC.detect_voice_convert_capabilities(base_dir=vc_home)["backends"][backend]["available"]
+        assert not available("rvc_v2")   # rvc_python importable, no voice model
+        models = vc_home / "models" / "rvc-v2"
+        models.mkdir(parents=True)
+        (models / "singer.pth").write_bytes(b"weights")
+        assert available("rvc_v2")
+        monkeypatch.setattr(DVC, "_has_module", lambda name: name in {"torch", "soundfile"})
+        assert not available("rvc_v2")   # a .pth alone cannot run
 
-    assert not available("rvc_v2")   # rvc_python importable, no voice model
-    models = vc_home / "models" / "rvc-v2"
-    models.mkdir(parents=True)
-    (models / "singer.pth").write_bytes(b"weights")
-    assert available("rvc_v2")
-    monkeypatch.setattr(DVC, "_has_module", lambda name: name in {"torch", "soundfile"})
-    assert not available("rvc_v2")   # a .pth alone cannot run
-
-    seed = vc_home / "models" / "seed-vc"
-    (seed / "checkpoints").mkdir(parents=True)
-    (seed / "checkpoints" / "model.pth").write_bytes(b"weights")
-    assert not available("seed_vc")   # weights without inference.py
-    (seed / "inference.py").write_text("", encoding="utf-8")
-    assert available("seed_vc")
-    (seed / "checkpoints" / "model.pth").unlink()
-    assert not available("seed_vc")   # inference.py without weights
+        seed = vc_home / "models" / "seed-vc"
+        (seed / "checkpoints").mkdir(parents=True)
+        (seed / "checkpoints" / "model.pth").write_bytes(b"weights")
+        assert not available("seed_vc")   # weights without inference.py
+        (seed / "inference.py").write_text("", encoding="utf-8")
+        assert available("seed_vc")
+        (seed / "checkpoints" / "model.pth").unlink()
+        assert not available("seed_vc")   # inference.py without weights
 
 
 # ---------------------------------------------------------------------------
@@ -1073,7 +1079,7 @@ def test_capabilities_need_both_runtime_and_model(vc_home: Path, monkeypatch: py
 
 JS_DIR = Path(DG.__file__).resolve().parent / "daw" / "js"
 NODE = shutil.which("node")
-needs_node = pytest.mark.skipif(NODE is None, reason="node is required for the browser script checks")
+needs_node = unittest.skipIf(NODE is None, "node is required for the browser script checks")
 
 _JS_HARNESS = r"""
 const fs = require('fs');
@@ -1168,60 +1174,6 @@ def _run_js(scenario: str) -> dict:
     return json.loads(proc.stdout.strip().splitlines()[-1])
 
 
-@needs_node
-@pytest.mark.parametrize("script", ["human_feel", "ask_ai_selection", "gen_sidebar", "hypnojam"])
-def test_browser_scripts_parse(script: str) -> None:
-    assert NODE is not None
-    proc = subprocess.run(
-        [NODE, "--check", str(JS_DIR / f"{script}.js")],
-        capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30), **tools.no_window_kwargs(),
-    )
-    assert proc.returncode == 0, proc.stderr
-
-
-@needs_node
-def test_human_feel_js_only_says_saved_after_the_app_confirms() -> None:
-    out = _run_js(r"""
-load('human_feel');
-await settle();
-const bar = HX.humanFeel.renderFeedbackBar('selection_generate', 'a1');
-const status = bar.all().find((k) => k.classList.contains('hx-hf-fb-status'));
-const out = { failures: [] };
-const failures = [
-  () => ({ status: 500, data: { ok: false, error: 'Could not save to disk' } }),
-  () => ({ status: 200, data: { ok: false, error: 'nope' } }),
-  () => ({ status: 404, data: null }),
-  () => null,
-];
-for (const f of failures) {
-  reply = f;
-  const res = await HX.humanFeel.recordFeedback('t', 'a1', 1, ['loved_groove']);
-  button(bar, 'Love').click();
-  const pending = status.textContent;
-  await settle();
-  const pref = await HX.humanFeel.setPreferences({ human_feel_preserve: 0.4 });
-  out.failures.push({
-    ok: res.ok, error: res.error, pending, shown: status.textContent, isError: status.classList.contains('is-error'),
-    count: HX.humanFeel.getState().feedback_count, prefOk: pref.ok, disabled: button(bar, 'Love').disabled,
-  });
-}
-reply = () => ({ status: 200, data: { ok: true, entry: {}, guidance: { feedback_count: 1 } } });
-button(bar, 'Love').click();
-await settle();
-out.success = { shown: status.textContent, isError: status.classList.contains('is-error'), count: HX.humanFeel.getState().feedback_count };
-console.log(JSON.stringify(out));
-""")
-    assert len(out["failures"]) == 4
-    for f in out["failures"]:
-        assert f["ok"] is False and f["error"]
-        assert "saved" not in f["pending"].lower() and "saved" not in f["shown"].lower()
-        assert f["shown"] == "Could not save feedback — retry" and f["isError"] is True
-        assert f["count"] == 0 and f["prefOk"] is False
-        assert f["disabled"] is False   # so the retry can be pressed
-    assert out["success"]["shown"].startswith("Saved") and out["success"]["isError"] is False
-    assert out["success"]["count"] == 1
-
-
 # A small stand-in for the profile store, so the switches are tested against real answers
 _JS_PROFILE_SERVER = r"""
 const FIELDS = ['keep_vibrato', 'keep_breath', 'human_timing_anchor'];
@@ -1242,240 +1194,6 @@ const note = () => body.all().find((k) => k.classList && k.classList.contains('h
 const shown = () => ({ text: note().textContent, error: note().classList.contains('is-error') });
 const cache = () => JSON.parse(store[Object.keys(store).find((k) => k.includes('Song'))]);
 """
-
-
-@needs_node
-def test_human_feel_js_restores_and_saves_the_nuance_switches() -> None:
-    out = _run_js(_JS_PROFILE_SERVER + r"""
-row('Song').keep_breath = false;
-load('human_feel');
-await settle();
-HX.humanFeel.open();
-await settle();
-const out = { restored: HX.humanFeel.getNuance(), breath: sw('breath').attrs['aria-pressed'], idle: shown(), emitted: emitted.slice(),
-  postsOnLoad: posts('human-feel').length };
-sw('vibrato').click();
-out.pending = shown();
-await settle();
-out.done = shown();
-out.posts = posts('human-feel/profile');
-out.db = Object.assign({}, row('Song'));
-out.unsaved = HX.humanFeel.getState().nuance_unsaved;
-console.log(JSON.stringify(out));
-""")
-    assert out["restored"] == {"vibrato": True, "breath": False, "timing": True}
-    assert out["breath"] == "false" and out["postsOnLoad"] == 0
-    assert out["emitted"][-1]["breath"] is False   # other panels hear about the restored switch
-    assert out["idle"]["text"].startswith("Saved with this song")
-    assert out["pending"]["text"].endswith("Saving…") and "Saved" not in out["pending"]["text"]
-    assert out["done"] == {"text": "Keep Vibrato is off: Ask AI gets no note about vibrato. Saved with this song.", "error": False}
-    assert out["posts"] == [{"artist_id": "default", "project_id": "Song", "keep_vibrato": False}]
-    assert out["db"] == {"keep_vibrato": False, "keep_breath": False, "human_timing_anchor": True}
-    assert out["unsaved"] == []
-
-
-@needs_node
-def test_human_feel_js_never_claims_an_unsaved_nuance_switch() -> None:
-    out = _run_js(_JS_PROFILE_SERVER + r"""
-load('human_feel');
-await settle();
-HX.humanFeel.open();
-await settle();
-const out = { failures: [] };
-for (const f of [
-  () => null,
-  () => ({ status: 500, data: { ok: false, error: 'Could not save to disk: No space left' } }),
-  () => ({ status: 404, data: null }),
-  () => ({ status: 200, data: { ok: true, profile: { human_feel_preserve: 0.85 } } }),   // an app that ignores the switch
-]) {
-  down = f;
-  const res = await HX.humanFeel.setNuance('timing', !HX.humanFeel.getNuance().timing);
-  out.failures.push(Object.assign({ ok: res.ok, reason: res.error, unsaved: res.nuance_unsaved, cached: cache().nuance_unsaved }, shown()));
-}
-await HX.humanFeel.setNuance('timing', false);
-down = null;
-HX.humanFeel.close();
-HX.humanFeel.open();   // tries again by itself
-await settle();
-out.retried = Object.assign({ db: row('Song').human_timing_anchor, unsaved: HX.humanFeel.getState().nuance_unsaved, on: HX.humanFeel.getNuance().timing }, shown());
-console.log(JSON.stringify(out));
-""")
-    assert len(out["failures"]) == 4
-    for f in out["failures"]:
-        assert f["ok"] is False and f["reason"] and f["error"] is True
-        assert f["text"].startswith("Not saved: Human Timing Anchor (") and "Saved with" not in f["text"]
-        assert f["unsaved"] == ["timing"] and f["cached"] == {"timing": True}
-    assert "No space left" in out["failures"][1]["text"]
-    retried = out["retried"]
-    assert (retried["db"], retried["on"], retried["unsaved"], retried["error"]) == (False, False, [], False)
-    assert retried["text"].startswith("Saved with this song")
-
-
-@needs_node
-def test_human_feel_js_quick_presses_and_late_answers_keep_the_last_choice() -> None:
-    out = _run_js(_JS_PROFILE_SERVER + r"""
-load('human_feel');
-await settle();
-const held = [];
-const plain = win.fetch;
-win.fetch = (url, o) => new Promise((go) => { const r = plain(url, o); held.push(() => go(r)); });
-const release = async () => { held.shift()(); await settle(); };
-const out = {};
-// Three presses while the first save is on its way: one request at a time, last press wins
-HX.humanFeel.setNuance('breath', false);
-HX.humanFeel.setNuance('breath', true);
-const last = HX.humanFeel.setNuance('breath', false);
-HX.humanFeel.setNuance('vibrato', false);
-await settle();
-out.atOnce = held.length;
-await release();
-while (held.length) await release();
-out.ok = (await last).ok;
-out.quick = { db: Object.assign({}, row('Song')), ui: HX.humanFeel.getNuance(), unsaved: HX.humanFeel.getState().nuance_unsaved };
-// A profile asked for before a press, and answered after its save, is out of date
-HX.humanFeel.refresh();
-await settle();
-HX.humanFeel.setNuance('vibrato', true);
-await settle();
-held.splice(1, 1)[0]();
-await settle();
-await release();
-out.late = { db: row('Song').keep_vibrato, ui: HX.humanFeel.getNuance().vibrato };
-// Another song opens while a save is on its way
-HX.humanFeel.setNuance('timing', false);
-await settle();
-HX.S.session.name = 'Second';
-HX.humanFeel.refresh();
-await settle();
-while (held.length) await release();
-out.second = { ui: HX.humanFeel.getNuance(), db: row('Second'), first: row('Song').human_timing_anchor };
-console.log(JSON.stringify(out));
-""")
-    assert out["atOnce"] == 1 and out["ok"] is True
-    assert out["quick"]["db"] == {"keep_vibrato": False, "keep_breath": False, "human_timing_anchor": True}
-    assert out["quick"]["ui"] == {"vibrato": False, "breath": False, "timing": True}
-    assert out["quick"]["unsaved"] == []
-    assert out["late"] == {"db": True, "ui": True}
-    assert out["second"]["ui"] == {"vibrato": True, "breath": True, "timing": True}
-    assert out["second"]["db"]["human_timing_anchor"] is True and out["second"]["first"] is False
-
-
-@needs_node
-def test_human_feel_js_moves_an_older_computer_only_choice_into_the_profile() -> None:
-    out = _run_js(_JS_PROFILE_SERVER + r"""
-store['hx_human_feel_profile_v1:' + JSON.stringify(['default', 'Song'])] = JSON.stringify({ vocal_nuance: { vibrato: true, breath: false, timing: true } });
-load('human_feel');
-await settle();
-console.log(JSON.stringify({ posts: posts('human-feel/profile'), db: row('Song'), ui: HX.humanFeel.getNuance() }));
-""")
-    assert out["posts"] == [{"artist_id": "default", "project_id": "Song", "keep_breath": False}]
-    assert out["db"]["keep_breath"] is False and out["ui"]["breath"] is False
-
-
-@needs_node
-@pytest.mark.parametrize("with_human_feel", [True, False], ids=["human_feel loaded", "human_feel absent"])
-def test_every_script_sends_the_same_ids_and_meter(with_human_feel: bool) -> None:
-    out = _run_js(("load('human_feel');\n" if with_human_feel else "") + r"""
-Object.assign(HX.S.session, { artist_id: 'nick', path: '/Songs/夜の歌', id: 's1', meter: [6, 8] });
-HX.getSongKey = () => ({ root: 2, scaleId: 'pent_minor' });
-load('hypnojam', 'ask_ai_selection', 'gen_sidebar');
-reply = (c) => ({ status: 200, data: { ok: true, config: {}, selection: { start_bar: 1, end_bar: 4 }, take_lanes: [] } });
-await HX.hypnoJam.refresh();
-await HX.syncHypnoJamHumanFeel();
-await HX.genSidebar.regenerateSelectionPart();
-HX.askAIForSelection({ kind: 'song' });
-button(body, 'Regenerate Selection').click();
-await settle();
-button(body, 'Too Busy').click();
-await settle();
-if (HX.humanFeel) await HX.humanFeel.setPreferences({ ai_support_level: 'whisper' });
-console.log(JSON.stringify({
-  ids: HX.humanFeel ? HX.humanFeel.getContextIds() : null,
-  sync: posts('human-feel-sync'), generate: posts('generate/selection'), feedback: posts('human-feel/feedback'),
-  profile: posts('human-feel/profile'), status: calls.filter((c) => c.url.includes('hypnojam/status')).map((c) => c.url).pop(),
-}));
-""")
-    expected = {"artist_id": "nick", "project_id": "/Songs/夜の歌"}
-    if with_human_feel:
-        assert out["ids"] == expected
-        assert len(out["profile"]) == 1
-    assert len(out["sync"]) == 1 and len(out["generate"]) == 2 and len(out["feedback"]) == 1
-    for body in out["sync"] + out["generate"] + out["feedback"] + out["profile"]:
-        assert {k: body[k] for k in expected} == expected
-    for body in out["generate"]:
-        assert body["beats_per_bar"] == 3   # 6/8 in quarter-note beats
-        assert (body["root"], body["scale"].lower()) == ("D", "pentatonic minor")
-    assert "artist_id=nick" in out["status"] and "project_id=%2FSongs%2F" in out["status"]
-
-
-@needs_node
-def test_fallback_feedback_rows_never_claim_an_unsaved_save() -> None:
-    out = _run_js(r"""
-load('ask_ai_selection', 'gen_sidebar');
-const result = { ok: true, action_id: 'a', selection: { start_bar: 1, end_bar: 4 }, take_lanes: [{ label: 'Take A', track: { notes: [] } }] };
-let feedback = null;
-reply = (c) => (c.url.includes('human-feel/feedback') ? feedback() : { status: 200, data: result });
-HX.askAIForSelection({ kind: 'song' });
-button(body, 'Regenerate Selection').click();
-await settle();
-const status = body.all().find((k) => k.classList.contains('hx-aai-fb-status'));
-const out = [];
-for (const f of [() => null, () => ({ status: 500, data: {} }), () => ({ status: 200, data: { ok: false } }), () => ({ status: 200, data: { ok: true } })]) {
-  feedback = f;
-  button(body, 'Love').click();
-  const pending = status.textContent;
-  await settle();
-  out.push({ pending, shown: status.textContent, isError: status.classList.contains('is-error') });
-}
-console.log(JSON.stringify({ out }));
-""")["out"]
-    assert [o["pending"] for o in out] == ["Saving…"] * 4
-    assert [o["shown"] for o in out] == ["Could not save feedback — retry"] * 3 + ["Saved (Love)"]
-    assert [o["isError"] for o in out] == [True, True, True, False]
-
-
-@needs_node
-def test_take_lanes_have_the_studio_track_shape_and_undo(tmp_path: Path) -> None:
-    lane = DG.generate_selection_part(
-        {"start_bar": 3, "end_bar": 4, "role": "drums", "beats_per_bar": 3, "num_takes": 1}, base_dir=tmp_path
-    )["take_lanes"][0]
-    out = _run_js("const lane = " + json.dumps(lane) + r""";
-HX.S.session.tracks.push({ id: 'human', name: 'Lead Vocal', clips: [] });
-const human = JSON.stringify(HX.S.session.tracks[0]);
-load('ask_ai_selection', 'gen_sidebar');
-const added = [HX.addAiTakeLane(lane), HX.genSidebar.applySelectionTakeLane(lane)];
-const s = HX.S.session;
-const out = {
-  added, tracks: JSON.parse(JSON.stringify(s.tracks)), length: s.lengthBeats, history: HX.S.history.length,
-  future: HX.S.future.length, humanSame: JSON.stringify(s.tracks[0]) === human,
-};
-HX.S.history[1].undo(); HX.S.history[0].undo();
-out.afterUndo = [s.tracks.length, s.lengthBeats];
-HX.S.history[0].redo();
-out.afterRedo = [s.tracks.length, s.lengthBeats];
-console.log(JSON.stringify(out));
-""")
-    assert out["added"] == [True, True] and out["humanSame"] is True
-    takes = out["tracks"][1:]
-    assert len(takes) == 2 and takes[0]["id"] != takes[1]["id"]
-    for t in takes:
-        assert t["kind"] == t["type"] == "midi"
-        assert t["meter"] == {"l": -60, "r": -60, "pk": -60, "clip": False}
-        assert [(x["index"], x["name"]) for x in t["sends"]] == [(0, "Hall"), (1, "Echo")]
-        assert t["slots"] == [] and t["height"] > 0 and t["drumRack"] is True
-        assert (t["pan"], t["mute"], t["solo"], t["arm"]) == (0, False, False, False)
-        clip = t["clips"][0]
-        assert (clip["start"], clip["len"]) == (6, 6)
-        assert len(clip["notes"]) == lane["note_count"]
-        assert len({n["id"] for n in clip["notes"]}) == len(clip["notes"])
-        for note, src in zip(clip["notes"], lane["track"]["notes"]):
-            # Relative to the clip, as the piano roll reads them, under both naming styles
-            assert note["t"] == note["start"] == src["local_start"]
-            assert note["len"] == note["dur"] == src["dur"]
-            assert note["vel"] == note["velocity"] == src["vel"]
-            assert note["noteId"] == note["id"] and note["pitch"] == src["pitch"]
-    assert out["length"] == 12 and out["history"] == 2 and out["future"] == 0
-    assert out["afterUndo"] == [1, 8] and out["afterRedo"] == [2, 12]
 
 
 # A stand-in for the engine: it owns its tracks, as the real one does, and can refuse one tool
@@ -1524,13 +1242,295 @@ const ids = () => HX.S.session.tracks.map((t) => t.id);
 """
 
 
-@needs_node
-@pytest.mark.parametrize("role,instrument", [("drums", "urn:kit-player"), ("bass", "surge")])
-def test_take_lane_is_made_in_the_connected_engine_with_sound_and_notes(tmp_path: Path, role: str, instrument: str) -> None:
-    lane = DG.generate_selection_part(
-        {"start_bar": 3, "end_bar": 4, "role": role, "beats_per_bar": 3, "num_takes": 1}, base_dir=tmp_path
-    )["take_lanes"][0]
-    out = _run_js(_JS_ENGINE + "const lane = " + json.dumps(lane) + r""";
+class BrowserScripts(FixtureCase):
+    @needs_node
+    @cases("script", ["human_feel", "ask_ai_selection", "gen_sidebar", "hypnojam"])
+    def test_browser_scripts_parse(self, script: str) -> None:
+        assert NODE is not None
+        proc = subprocess.run(
+            [NODE, "--check", str(JS_DIR / f"{script}.js")],
+            capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30), **tools.no_window_kwargs(),
+        )
+        assert proc.returncode == 0, proc.stderr
+
+    @needs_node
+    def test_human_feel_js_only_says_saved_after_the_app_confirms(self) -> None:
+        out = _run_js(r"""
+load('human_feel');
+await settle();
+const bar = HX.humanFeel.renderFeedbackBar('selection_generate', 'a1');
+const status = bar.all().find((k) => k.classList.contains('hx-hf-fb-status'));
+const out = { failures: [] };
+const failures = [
+  () => ({ status: 500, data: { ok: false, error: 'Could not save to disk' } }),
+  () => ({ status: 200, data: { ok: false, error: 'nope' } }),
+  () => ({ status: 404, data: null }),
+  () => null,
+];
+for (const f of failures) {
+  reply = f;
+  const res = await HX.humanFeel.recordFeedback('t', 'a1', 1, ['loved_groove']);
+  button(bar, 'Love').click();
+  const pending = status.textContent;
+  await settle();
+  const pref = await HX.humanFeel.setPreferences({ human_feel_preserve: 0.4 });
+  out.failures.push({
+    ok: res.ok, error: res.error, pending, shown: status.textContent, isError: status.classList.contains('is-error'),
+    count: HX.humanFeel.getState().feedback_count, prefOk: pref.ok, disabled: button(bar, 'Love').disabled,
+  });
+}
+reply = () => ({ status: 200, data: { ok: true, entry: {}, guidance: { feedback_count: 1 } } });
+button(bar, 'Love').click();
+await settle();
+out.success = { shown: status.textContent, isError: status.classList.contains('is-error'), count: HX.humanFeel.getState().feedback_count };
+console.log(JSON.stringify(out));
+""")
+        assert len(out["failures"]) == 4
+        for f in out["failures"]:
+            assert f["ok"] is False and f["error"]
+            assert "saved" not in f["pending"].lower() and "saved" not in f["shown"].lower()
+            assert f["shown"] == "Could not save feedback — retry" and f["isError"] is True
+            assert f["count"] == 0 and f["prefOk"] is False
+            assert f["disabled"] is False   # so the retry can be pressed
+        assert out["success"]["shown"].startswith("Saved") and out["success"]["isError"] is False
+        assert out["success"]["count"] == 1
+
+    @needs_node
+    def test_human_feel_js_restores_and_saves_the_nuance_switches(self) -> None:
+        out = _run_js(_JS_PROFILE_SERVER + r"""
+row('Song').keep_breath = false;
+load('human_feel');
+await settle();
+HX.humanFeel.open();
+await settle();
+const out = { restored: HX.humanFeel.getNuance(), breath: sw('breath').attrs['aria-pressed'], idle: shown(), emitted: emitted.slice(),
+  postsOnLoad: posts('human-feel').length };
+sw('vibrato').click();
+out.pending = shown();
+await settle();
+out.done = shown();
+out.posts = posts('human-feel/profile');
+out.db = Object.assign({}, row('Song'));
+out.unsaved = HX.humanFeel.getState().nuance_unsaved;
+console.log(JSON.stringify(out));
+""")
+        assert out["restored"] == {"vibrato": True, "breath": False, "timing": True}
+        assert out["breath"] == "false" and out["postsOnLoad"] == 0
+        assert out["emitted"][-1]["breath"] is False   # other panels hear about the restored switch
+        assert out["idle"]["text"].startswith("Saved with this song")
+        assert out["pending"]["text"].endswith("Saving…") and "Saved" not in out["pending"]["text"]
+        assert out["done"] == {"text": "Keep Vibrato is off: Ask AI gets no note about vibrato. Saved with this song.", "error": False}
+        assert out["posts"] == [{"artist_id": "default", "project_id": "Song", "keep_vibrato": False}]
+        assert out["db"] == {"keep_vibrato": False, "keep_breath": False, "human_timing_anchor": True}
+        assert out["unsaved"] == []
+
+    @needs_node
+    def test_human_feel_js_never_claims_an_unsaved_nuance_switch(self) -> None:
+        out = _run_js(_JS_PROFILE_SERVER + r"""
+load('human_feel');
+await settle();
+HX.humanFeel.open();
+await settle();
+const out = { failures: [] };
+for (const f of [
+  () => null,
+  () => ({ status: 500, data: { ok: false, error: 'Could not save to disk: No space left' } }),
+  () => ({ status: 404, data: null }),
+  () => ({ status: 200, data: { ok: true, profile: { human_feel_preserve: 0.85 } } }),   // an app that ignores the switch
+]) {
+  down = f;
+  const res = await HX.humanFeel.setNuance('timing', !HX.humanFeel.getNuance().timing);
+  out.failures.push(Object.assign({ ok: res.ok, reason: res.error, unsaved: res.nuance_unsaved, cached: cache().nuance_unsaved }, shown()));
+}
+await HX.humanFeel.setNuance('timing', false);
+down = null;
+HX.humanFeel.close();
+HX.humanFeel.open();   // tries again by itself
+await settle();
+out.retried = Object.assign({ db: row('Song').human_timing_anchor, unsaved: HX.humanFeel.getState().nuance_unsaved, on: HX.humanFeel.getNuance().timing }, shown());
+console.log(JSON.stringify(out));
+""")
+        assert len(out["failures"]) == 4
+        for f in out["failures"]:
+            assert f["ok"] is False and f["reason"] and f["error"] is True
+            assert f["text"].startswith("Not saved: Human Timing Anchor (") and "Saved with" not in f["text"]
+            assert f["unsaved"] == ["timing"] and f["cached"] == {"timing": True}
+        assert "No space left" in out["failures"][1]["text"]
+        retried = out["retried"]
+        assert (retried["db"], retried["on"], retried["unsaved"], retried["error"]) == (False, False, [], False)
+        assert retried["text"].startswith("Saved with this song")
+
+    @needs_node
+    def test_human_feel_js_quick_presses_and_late_answers_keep_the_last_choice(self) -> None:
+        out = _run_js(_JS_PROFILE_SERVER + r"""
+load('human_feel');
+await settle();
+const held = [];
+const plain = win.fetch;
+win.fetch = (url, o) => new Promise((go) => { const r = plain(url, o); held.push(() => go(r)); });
+const release = async () => { held.shift()(); await settle(); };
+const out = {};
+// Three presses while the first save is on its way: one request at a time, last press wins
+HX.humanFeel.setNuance('breath', false);
+HX.humanFeel.setNuance('breath', true);
+const last = HX.humanFeel.setNuance('breath', false);
+HX.humanFeel.setNuance('vibrato', false);
+await settle();
+out.atOnce = held.length;
+await release();
+while (held.length) await release();
+out.ok = (await last).ok;
+out.quick = { db: Object.assign({}, row('Song')), ui: HX.humanFeel.getNuance(), unsaved: HX.humanFeel.getState().nuance_unsaved };
+// A profile asked for before a press, and answered after its save, is out of date
+HX.humanFeel.refresh();
+await settle();
+HX.humanFeel.setNuance('vibrato', true);
+await settle();
+held.splice(1, 1)[0]();
+await settle();
+await release();
+out.late = { db: row('Song').keep_vibrato, ui: HX.humanFeel.getNuance().vibrato };
+// Another song opens while a save is on its way
+HX.humanFeel.setNuance('timing', false);
+await settle();
+HX.S.session.name = 'Second';
+HX.humanFeel.refresh();
+await settle();
+while (held.length) await release();
+out.second = { ui: HX.humanFeel.getNuance(), db: row('Second'), first: row('Song').human_timing_anchor };
+console.log(JSON.stringify(out));
+""")
+        assert out["atOnce"] == 1 and out["ok"] is True
+        assert out["quick"]["db"] == {"keep_vibrato": False, "keep_breath": False, "human_timing_anchor": True}
+        assert out["quick"]["ui"] == {"vibrato": False, "breath": False, "timing": True}
+        assert out["quick"]["unsaved"] == []
+        assert out["late"] == {"db": True, "ui": True}
+        assert out["second"]["ui"] == {"vibrato": True, "breath": True, "timing": True}
+        assert out["second"]["db"]["human_timing_anchor"] is True and out["second"]["first"] is False
+
+    @needs_node
+    def test_human_feel_js_moves_an_older_computer_only_choice_into_the_profile(self) -> None:
+        out = _run_js(_JS_PROFILE_SERVER + r"""
+store['hx_human_feel_profile_v1:' + JSON.stringify(['default', 'Song'])] = JSON.stringify({ vocal_nuance: { vibrato: true, breath: false, timing: true } });
+load('human_feel');
+await settle();
+console.log(JSON.stringify({ posts: posts('human-feel/profile'), db: row('Song'), ui: HX.humanFeel.getNuance() }));
+""")
+        assert out["posts"] == [{"artist_id": "default", "project_id": "Song", "keep_breath": False}]
+        assert out["db"]["keep_breath"] is False and out["ui"]["breath"] is False
+
+    @needs_node
+    @cases("with_human_feel", [True, False], ids=["human_feel loaded", "human_feel absent"])
+    def test_every_script_sends_the_same_ids_and_meter(self, with_human_feel: bool) -> None:
+        out = _run_js(("load('human_feel');\n" if with_human_feel else "") + r"""
+Object.assign(HX.S.session, { artist_id: 'nick', path: '/Songs/夜の歌', id: 's1', meter: [6, 8] });
+HX.getSongKey = () => ({ root: 2, scaleId: 'pent_minor' });
+load('hypnojam', 'ask_ai_selection', 'gen_sidebar');
+reply = (c) => ({ status: 200, data: { ok: true, config: {}, selection: { start_bar: 1, end_bar: 4 }, take_lanes: [] } });
+await HX.hypnoJam.refresh();
+await HX.syncHypnoJamHumanFeel();
+await HX.genSidebar.regenerateSelectionPart();
+HX.askAIForSelection({ kind: 'song' });
+button(body, 'Regenerate Selection').click();
+await settle();
+button(body, 'Too Busy').click();
+await settle();
+if (HX.humanFeel) await HX.humanFeel.setPreferences({ ai_support_level: 'whisper' });
+console.log(JSON.stringify({
+  ids: HX.humanFeel ? HX.humanFeel.getContextIds() : null,
+  sync: posts('human-feel-sync'), generate: posts('generate/selection'), feedback: posts('human-feel/feedback'),
+  profile: posts('human-feel/profile'), status: calls.filter((c) => c.url.includes('hypnojam/status')).map((c) => c.url).pop(),
+}));
+""")
+        expected = {"artist_id": "nick", "project_id": "/Songs/夜の歌"}
+        if with_human_feel:
+            assert out["ids"] == expected
+            assert len(out["profile"]) == 1
+        assert len(out["sync"]) == 1 and len(out["generate"]) == 2 and len(out["feedback"]) == 1
+        for body in out["sync"] + out["generate"] + out["feedback"] + out["profile"]:
+            assert {k: body[k] for k in expected} == expected
+        for body in out["generate"]:
+            assert body["beats_per_bar"] == 3   # 6/8 in quarter-note beats
+            assert (body["root"], body["scale"].lower()) == ("D", "pentatonic minor")
+        assert "artist_id=nick" in out["status"] and "project_id=%2FSongs%2F" in out["status"]
+
+    @needs_node
+    def test_fallback_feedback_rows_never_claim_an_unsaved_save(self) -> None:
+        out = _run_js(r"""
+load('ask_ai_selection', 'gen_sidebar');
+const result = { ok: true, action_id: 'a', selection: { start_bar: 1, end_bar: 4 }, take_lanes: [{ label: 'Take A', track: { notes: [] } }] };
+let feedback = null;
+reply = (c) => (c.url.includes('human-feel/feedback') ? feedback() : { status: 200, data: result });
+HX.askAIForSelection({ kind: 'song' });
+button(body, 'Regenerate Selection').click();
+await settle();
+const status = body.all().find((k) => k.classList.contains('hx-aai-fb-status'));
+const out = [];
+for (const f of [() => null, () => ({ status: 500, data: {} }), () => ({ status: 200, data: { ok: false } }), () => ({ status: 200, data: { ok: true } })]) {
+  feedback = f;
+  button(body, 'Love').click();
+  const pending = status.textContent;
+  await settle();
+  out.push({ pending, shown: status.textContent, isError: status.classList.contains('is-error') });
+}
+console.log(JSON.stringify({ out }));
+""")["out"]
+        assert [o["pending"] for o in out] == ["Saving…"] * 4
+        assert [o["shown"] for o in out] == ["Could not save feedback — retry"] * 3 + ["Saved (Love)"]
+        assert [o["isError"] for o in out] == [True, True, True, False]
+
+    @needs_node
+    def test_take_lanes_have_the_studio_track_shape_and_undo(self) -> None:
+        tmp_path = self.tmp_path
+        lane = DG.generate_selection_part(
+            {"start_bar": 3, "end_bar": 4, "role": "drums", "beats_per_bar": 3, "num_takes": 1}, base_dir=tmp_path
+        )["take_lanes"][0]
+        out = _run_js("const lane = " + json.dumps(lane) + r""";
+HX.S.session.tracks.push({ id: 'human', name: 'Lead Vocal', clips: [] });
+const human = JSON.stringify(HX.S.session.tracks[0]);
+load('ask_ai_selection', 'gen_sidebar');
+const added = [HX.addAiTakeLane(lane), HX.genSidebar.applySelectionTakeLane(lane)];
+const s = HX.S.session;
+const out = {
+  added, tracks: JSON.parse(JSON.stringify(s.tracks)), length: s.lengthBeats, history: HX.S.history.length,
+  future: HX.S.future.length, humanSame: JSON.stringify(s.tracks[0]) === human,
+};
+HX.S.history[1].undo(); HX.S.history[0].undo();
+out.afterUndo = [s.tracks.length, s.lengthBeats];
+HX.S.history[0].redo();
+out.afterRedo = [s.tracks.length, s.lengthBeats];
+console.log(JSON.stringify(out));
+""")
+        assert out["added"] == [True, True] and out["humanSame"] is True
+        takes = out["tracks"][1:]
+        assert len(takes) == 2 and takes[0]["id"] != takes[1]["id"]
+        for t in takes:
+            assert t["kind"] == t["type"] == "midi"
+            assert t["meter"] == {"l": -60, "r": -60, "pk": -60, "clip": False}
+            assert [(x["index"], x["name"]) for x in t["sends"]] == [(0, "Hall"), (1, "Echo")]
+            assert t["slots"] == [] and t["height"] > 0 and t["drumRack"] is True
+            assert (t["pan"], t["mute"], t["solo"], t["arm"]) == (0, False, False, False)
+            clip = t["clips"][0]
+            assert (clip["start"], clip["len"]) == (6, 6)
+            assert len(clip["notes"]) == lane["note_count"]
+            assert len({n["id"] for n in clip["notes"]}) == len(clip["notes"])
+            for note, src in zip(clip["notes"], lane["track"]["notes"]):
+                # Relative to the clip, as the piano roll reads them, under both naming styles
+                assert note["t"] == note["start"] == src["local_start"]
+                assert note["len"] == note["dur"] == src["dur"]
+                assert note["vel"] == note["velocity"] == src["vel"]
+                assert note["noteId"] == note["id"] and note["pitch"] == src["pitch"]
+        assert out["length"] == 12 and out["history"] == 2 and out["future"] == 0
+        assert out["afterUndo"] == [1, 8] and out["afterRedo"] == [2, 12]
+
+    @needs_node
+    @cases("role,instrument", [("drums", "urn:kit-player"), ("bass", "surge")])
+    def test_take_lane_is_made_in_the_connected_engine_with_sound_and_notes(self, role: str, instrument: str) -> None:
+        tmp_path = self.tmp_path
+        lane = DG.generate_selection_part(
+            {"start_bar": 3, "end_bar": 4, "role": role, "beats_per_bar": 3, "num_takes": 1}, base_dir=tmp_path
+        )["take_lanes"][0]
+        out = _run_js(_JS_ENGINE + "const lane = " + json.dumps(lane) + r""";
 load('ask_ai_selection');
 const out = { sync: HX.addAiTakeLane(lane), shownAtOnce: HX.S.session.tracks.length };
 await queue;
@@ -1542,32 +1542,32 @@ await HX.S.history[0].redo();
 out.redone = [ids(), eng.tracks.map((t) => [t.id, t.notes])];
 console.log(JSON.stringify(out));
 """)
-    assert out["sync"] is True and out["shownAtOnce"] == 1
-    assert [a["instrument"] for a in out["add"]] == [instrument]
-    if role == "drums":
-        assert out["kit"] == [{"track_id": "100", "processor_id": "100-p", "path": "/srv/kits/clean.sf2"}]
-    else:
-        assert out["kit"] == []
-    (midi,) = out["midi"]
-    assert (midi["trackId"], midi["startSample"], midi["endSample"]) == ("100", 6 * 28800, 12 * 28800)
-    events = midi["midi"]["midi_events"]
-    assert midi["midi"]["time_signature"] == "3/4" and len(events) == lane["note_count"]
-    assert {e["channel"] for e in events} == ({10} if role == "drums" else {1})
-    # bar and beat count from the start of the clip, in 3/4, and keep the human timing
-    got = sorted((round((e["bar"] - 1) * 3 + e["b"] - 1, 6), e["n"], e["v"]) for e in events)
-    assert got == sorted((round(n["local_start"], 6), n["pitch"], n["vel"]) for n in lane["track"]["notes"])
-    assert out["after"] == ["100"] and out["engine"][0]["notes"] == lane["note_count"]
-    assert "no sound" not in out["toast"]
-    assert out["undone"] == [[], 0]
-    assert out["redone"] == [["101"], [["101", lane["note_count"]]]]
+        assert out["sync"] is True and out["shownAtOnce"] == 1
+        assert [a["instrument"] for a in out["add"]] == [instrument]
+        if role == "drums":
+            assert out["kit"] == [{"track_id": "100", "processor_id": "100-p", "path": "/srv/kits/clean.sf2"}]
+        else:
+            assert out["kit"] == []
+        (midi,) = out["midi"]
+        assert (midi["trackId"], midi["startSample"], midi["endSample"]) == ("100", 6 * 28800, 12 * 28800)
+        events = midi["midi"]["midi_events"]
+        assert midi["midi"]["time_signature"] == "3/4" and len(events) == lane["note_count"]
+        assert {e["channel"] for e in events} == ({10} if role == "drums" else {1})
+        # bar and beat count from the start of the clip, in 3/4, and keep the human timing
+        got = sorted((round((e["bar"] - 1) * 3 + e["b"] - 1, 6), e["n"], e["v"]) for e in events)
+        assert got == sorted((round(n["local_start"], 6), n["pitch"], n["vel"]) for n in lane["track"]["notes"])
+        assert out["after"] == ["100"] and out["engine"][0]["notes"] == lane["note_count"]
+        assert "no sound" not in out["toast"]
+        assert out["undone"] == [[], 0]
+        assert out["redone"] == [["101"], [["101", lane["note_count"]]]]
 
-
-@needs_node
-def test_take_lane_never_leaves_half_a_track_in_the_engine(tmp_path: Path) -> None:
-    lane = DG.generate_selection_part(
-        {"start_bar": 1, "end_bar": 2, "role": "drums", "num_takes": 1}, base_dir=tmp_path
-    )["take_lanes"][0]
-    out = _run_js(_JS_ENGINE + "const lane = " + json.dumps(lane) + r""";
+    @needs_node
+    def test_take_lane_never_leaves_half_a_track_in_the_engine(self) -> None:
+        tmp_path = self.tmp_path
+        lane = DG.generate_selection_part(
+            {"start_bar": 1, "end_bar": 2, "role": "drums", "num_takes": 1}, base_dir=tmp_path
+        )["take_lanes"][0]
+        out = _run_js(_JS_ENGINE + "const lane = " + json.dumps(lane) + r""";
 load('ask_ai_selection');
 const out = {};
 eng.refuse = 'midi_note_import_json_to_new_region_samples';
@@ -1593,10 +1593,10 @@ HX.editBlocked = () => ''; HX.mcp.connected = false;
 out.offline = [HX.addAiTakeLane(lane), eng.calls.length - n, HX.S.session.tracks.length];
 console.log(JSON.stringify(out));
 """)
-    assert out["failed"][:2] == [1, 0] and "not saved" in out["failed"][2]
-    assert out["failedUndone"] == 0
-    assert out["silent"][0] == 1 and "no sound yet" in out["silent"][1]
-    assert out["two"][0] == out["two"][1] and len(out["two"][0]) == 1
-    assert "kept" in out["kept"] and out["keptTracks"] == 1
-    assert out["blocked"] == [False, 0, "Wait for the export"]
-    assert out["offline"] == [True, 0, 2]
+        assert out["failed"][:2] == [1, 0] and "not saved" in out["failed"][2]
+        assert out["failedUndone"] == 0
+        assert out["silent"][0] == 1 and "no sound yet" in out["silent"][1]
+        assert out["two"][0] == out["two"][1] and len(out["two"][0]) == 1
+        assert "kept" in out["kept"] and out["keptTracks"] == 1
+        assert out["blocked"] == [False, 0, "Wait for the export"]
+        assert out["offline"] == [True, 0, 2]

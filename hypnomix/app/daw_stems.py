@@ -1147,7 +1147,11 @@ def _cleanup_failed_dir(path: Path, created_here: bool) -> None:
     if not created_here:
         return
     try:
-        if path.is_dir() and not path.is_symlink():
+        for wait in (0.0, 0.1, 0.2, 0.4, 0.8):
+            time.sleep(wait)
+            if not path.is_dir() or path.is_symlink():
+                return
+            # Windows refuses while a program that was just stopped (or a virus scanner) still has a file open
             shutil.rmtree(path, ignore_errors=True)
     except OSError:
         pass

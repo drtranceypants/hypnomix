@@ -39,9 +39,9 @@
 # order (fasttest --shuffle, the seed is the run id and is printed), so a test that passes only after another one fails
 # there first. It runs on Windows: the Mac runners are the scarce ones, and this workflow never uses Linux (above).
 #
-# Suites written for pytest (test functions outside a unittest class): `unittest` finds nothing in them and still says OK, so
-# the `feature-suites` job runs them with pytest, by name. tests/test_cross_platform_ci_guardrails.py fails when a new one is
-# not in its list. pytest is installed for the sliced jobs as well, because those files import it.
+# Every test file holds unittest classes, so the sliced jobs run all of them without pytest (tests/_fixtures.py has what a
+# test would want from pytest). The `feature-suites` job runs the newest suites once more with pytest, by name.
+# tests/test_cross_platform_ci_guardrails.py fails when a file imports pytest or has tests that `unittest` does not see.
 #
 # Every run step says `shell: bash` (Git Bash on Windows), so one script serves both systems. The first step turns off
 # core.autocrlf before the checkout: the Windows image would otherwise write CRLF into the repository's shell scripts, and the
@@ -227,11 +227,11 @@ jobs:
         shell: bash
         run: |
           # one slice of the files (tools/fasttest.py --shard i/5), three parallel groups inside it, each with its own scratch home;
-          # it uses unittest here (the pytest-only files run in the feature-suites job). Locally, `python tools/fasttest.py` runs it all.
+          # it uses unittest here. Locally, `python tools/fasttest.py` runs it all.
           "$PY" tools/fasttest.py --runner unittest --jobs 3 --shard ${{ matrix.shard }}/5
 
   feature-suites:
-    # The suites `unittest` cannot run (header): Human Feel and AI parts, deep stems and Time Travel, Amp & Tone Studio, the
+    # The newest suites, with pytest (header): Human Feel and AI parts, deep stems and Time Travel, Amp & Tone Studio, the
     # phone companion and its bridge, custom devices, disk care, review rounds; and the cross-platform guardrails.
     # The tests that read the collab site's own source are skipped here (it is in another repository); -rs names each skip.
     needs: already-tested

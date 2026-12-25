@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import atexit
 import base64
 import ctypes
+import functools
 import json
 import os
 import random
@@ -11,13 +13,14 @@ import re
 import shutil
 import struct
 import subprocess
+import unittest
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from hypnomix.app import daw_amp_modeler as amp
 from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
+from tests._fixtures import FixtureCase, cases, new_folder
 
 DAW_DIR = Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw"
 
@@ -75,244 +78,243 @@ def _make_float32_wav(samples: np.ndarray, sr: int = 48000) -> bytes:
     return hdr + data_bytes
 
 
-def test_builtin_rigs_and_cabs_complete():
-    assert len(amp.BUILTIN_RIGS) == 6
-    expected_ids = {
-        "clean-twin",
-        "edge-tweed",
-        "british-crunch",
-        "modern-high-gain",
-        "warm-bass-di",
-        "acoustic-mic",
-    }
-    assert {r["id"] for r in amp.BUILTIN_RIGS} == expected_ids
-    cab_ids = {c["id"] for c in amp.BUILTIN_CABS}
-    for rig in amp.BUILTIN_RIGS:
-        assert rig["cab_id"] in cab_ids
-        for knob in ("gain", "bass", "mid", "treble", "presence", "master", "sag", "cab_mix"):
-            assert 0.0 <= rig["params"][knob] <= 1.0
+class RigsAndPreview(FixtureCase):
+    def test_builtin_rigs_and_cabs_complete(self):
+        assert len(amp.BUILTIN_RIGS) == 6
+        expected_ids = {
+            "clean-twin",
+            "edge-tweed",
+            "british-crunch",
+            "modern-high-gain",
+            "warm-bass-di",
+            "acoustic-mic",
+        }
+        assert {r["id"] for r in amp.BUILTIN_RIGS} == expected_ids
+        cab_ids = {c["id"] for c in amp.BUILTIN_CABS}
+        for rig in amp.BUILTIN_RIGS:
+            assert rig["cab_id"] in cab_ids
+            for knob in ("gain", "bass", "mid", "treble", "presence", "master", "sag", "cab_mix"):
+                assert 0.0 <= rig["params"][knob] <= 1.0
 
+    def test_scan_library_and_importers_utf8(self):
+        tmp_path, monkeypatch = self.tmp_path, self.monkeypatch
+        amps_dir = tmp_path / "amps"
+        t3k_dir = amps_dir / "tone3000"
+        irs_dir = amps_dir / "irs"
+        t3k_dir.mkdir(parents=True)
+        irs_dir.mkdir(parents=True)
 
-def test_scan_library_and_importers_utf8(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    amps_dir = tmp_path / "amps"
-    t3k_dir = amps_dir / "tone3000"
-    irs_dir = amps_dir / "irs"
-    t3k_dir.mkdir(parents=True)
-    irs_dir.mkdir(parents=True)
+        monkeypatch.setenv("HYPNOMIX_AMPS_DIR", str(amps_dir))
+        monkeypatch.setenv("HYPNOMIX_TONE3000_DIR", str(t3k_dir))
 
-    monkeypatch.setenv("HYPNOMIX_AMPS_DIR", str(amps_dir))
-    monkeypatch.setenv("HYPNOMIX_TONE3000_DIR", str(t3k_dir))
+        # Write a valid UTF-8 .nam with non-ASCII metadata and a corrupt .nam
+        (t3k_dir / "boutique_amp.nam").write_text(
+            _make_nam_json(name="Café Deluxe — Vintage"), encoding="utf-8"
+        )
+        (t3k_dir / "broken.nam").write_text("{not valid json", encoding="utf-8")
 
-    # Write a valid UTF-8 .nam with non-ASCII metadata and a corrupt .nam
-    (t3k_dir / "boutique_amp.nam").write_text(
-        _make_nam_json(name="Café Deluxe — Vintage"), encoding="utf-8"
-    )
-    (t3k_dir / "broken.nam").write_text("{not valid json", encoding="utf-8")
+        # Write a valid 32-bit float WAV IR and a 16-bit PCM WAV IR
+        ir = np.zeros(128, dtype=np.float32)
+        ir[0] = 0.8
+        ir[12] = -0.25
+        (irs_dir / "custom_1x12.wav").write_bytes(_make_float32_wav(ir, 48000))
+        (irs_dir / "pcm16_cab.wav").write_bytes(amp.encode_wav_pcm16(ir, 48000))
 
-    # Write a valid 32-bit float WAV IR and a 16-bit PCM WAV IR
-    ir = np.zeros(128, dtype=np.float32)
-    ir[0] = 0.8
-    ir[12] = -0.25
-    (irs_dir / "custom_1x12.wav").write_bytes(_make_float32_wav(ir, 48000))
-    (irs_dir / "pcm16_cab.wav").write_bytes(amp.encode_wav_pcm16(ir, 48000))
+        lib = amp.scan_library()
+        assert lib["ok"] is True
+        assert len(lib["nam_models"]) == 1
+        assert lib["nam_models"][0]["name"] == "Café Deluxe — Vintage"
+        assert lib["nam_models"][0]["architecture"] == "WaveNet"
+        assert lib["nam_models"][0]["weight_count"] == 6
+        assert len(lib["user_irs"]) == 2
+        assert len(lib["errors"]) == 1
+        assert lib["errors"][0]["file"] == "broken.nam"
 
-    lib = amp.scan_library()
-    assert lib["ok"] is True
-    assert len(lib["nam_models"]) == 1
-    assert lib["nam_models"][0]["name"] == "Café Deluxe — Vintage"
-    assert lib["nam_models"][0]["architecture"] == "WaveNet"
-    assert lib["nam_models"][0]["weight_count"] == 6
-    assert len(lib["user_irs"]) == 2
-    assert len(lib["errors"]) == 1
-    assert lib["errors"][0]["file"] == "broken.nam"
+        # Import via safe path traversal sanitization
+        imported = amp.import_nam("../../evil/My Plexi.nam", _make_nam_json(name="My Plexi", arch="LSTM"))
+        assert imported["filename"] == "My Plexi.nam"
+        assert Path(imported["path"]).parent == t3k_dir.resolve()
 
-    # Import via safe path traversal sanitization
-    imported = amp.import_nam("../../evil/My Plexi.nam", _make_nam_json(name="My Plexi", arch="LSTM"))
-    assert imported["filename"] == "My Plexi.nam"
-    assert Path(imported["path"]).parent == t3k_dir.resolve()
+        imported_ir = amp.import_ir("../cab/Studio V30.wav", amp.encode_wav_pcm16(ir, 48000))
+        assert imported_ir["filename"] == "Studio V30.wav"
+        assert Path(imported_ir["path"]).parent == irs_dir.resolve()
 
-    imported_ir = amp.import_ir("../cab/Studio V30.wav", amp.encode_wav_pcm16(ir, 48000))
-    assert imported_ir["filename"] == "Studio V30.wav"
-    assert Path(imported_ir["path"]).parent == irs_dir.resolve()
+    def test_nam_validation_rejects_bad_inputs(self):
+        for bad in [
+            "",
+            "[]",
+            json.dumps({"version": "0.5.4", "architecture": "WaveNet", "weights": []}),
+            json.dumps({"version": "0.5.4", "architecture": "UnknownNet", "weights": [0.1]}),
+            json.dumps({"version": "0.5.4", "architecture": "WaveNet"}),
+        ]:
+            with self.assertRaises(ValueError):
+                amp.parse_nam_json_text(bad)
 
+    def test_tone_match_bass_acoustic_and_high_gain(self):
+        tmp_path, monkeypatch = self.tmp_path, self.monkeypatch
+        monkeypatch.setenv("HYPNOMIX_AMPS_DIR", str(tmp_path / "empty_amps"))
+        sr = 48000
+        t = np.arange(sr, dtype=np.float64) / sr
 
-def test_nam_validation_rejects_bad_inputs():
-    for bad in [
-        "",
-        "[]",
-        json.dumps({"version": "0.5.4", "architecture": "WaveNet", "weights": []}),
-        json.dumps({"version": "0.5.4", "architecture": "UnknownNet", "weights": [0.1]}),
-        json.dumps({"version": "0.5.4", "architecture": "WaveNet"}),
-    ]:
-        with pytest.raises(ValueError):
-            amp.parse_nam_json_text(bad)
+        # 1. Deep bass reference (85 Hz fundamental + mild 2nd harmonic)
+        bass_sig = (0.75 * np.sin(2 * np.pi * 85.0 * t) + 0.20 * np.sin(2 * np.pi * 170.0 * t)).astype(np.float32)
+        res_bass = amp.tone_match_reference(samples=bass_sig, sample_rate=sr)
+        assert res_bass["ok"] is True
+        assert res_bass["recommended_rig"]["id"] == "warm-bass-di"
+        assert len(res_bass["post_eq"]) == 5
+        for b in res_bass["post_eq"]:
+            assert -4.5 <= b["gain_db"] <= 4.5
 
+        # 2. High-crest sparkling acoustic reference (plucky impulses with strong air/presence)
+        rng = np.random.default_rng(42)
+        env = np.zeros_like(t)
+        for onset in (0.05, 0.30, 0.55, 0.80):
+            idx = int(onset * sr)
+            tt = np.maximum(0.0, t - onset)
+            env += (t >= onset) * np.exp(-tt / 0.045)
+        ac_sig = env * (
+            0.35 * np.sin(2 * np.pi * 880.0 * t)
+            + 0.35 * np.sin(2 * np.pi * 3200.0 * t)
+            + 0.35 * np.sin(2 * np.pi * 7800.0 * t)
+            + 0.02 * rng.standard_normal(t.size)
+        )
+        res_ac = amp.tone_match_reference(samples=ac_sig.astype(np.float32), sample_rate=sr)
+        assert res_ac["recommended_rig"]["id"] in ("acoustic-mic", "clean-twin")
+        assert res_ac["analysis"]["crest_db"] >= 11.0
+        assert res_ac["suggested_params"]["gain"] <= 0.52  # Dynamics preserved!
 
-def test_tone_match_bass_acoustic_and_high_gain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("HYPNOMIX_AMPS_DIR", str(tmp_path / "empty_amps"))
-    sr = 48000
-    t = np.arange(sr, dtype=np.float64) / sr
+        # 3. Dense saturated high-gain reference (hard-clipped mids/presence -> low crest)
+        hg_raw = (
+            0.5 * np.sin(2 * np.pi * 900.0 * t)
+            + 0.5 * np.sin(2 * np.pi * 2800.0 * t)
+            + 0.3 * np.sin(2 * np.pi * 110.0 * t)
+        )
+        hg_sig = np.tanh(hg_raw * 6.0).astype(np.float32)
+        res_hg = amp.tone_match_reference(samples=hg_sig, sample_rate=sr)
+        assert res_hg["recommended_rig"]["id"] in ("modern-high-gain", "british-crunch")
+        assert res_hg["analysis"]["crest_db"] < 7.0
 
-    # 1. Deep bass reference (85 Hz fundamental + mild 2nd harmonic)
-    bass_sig = (0.75 * np.sin(2 * np.pi * 85.0 * t) + 0.20 * np.sin(2 * np.pi * 170.0 * t)).astype(np.float32)
-    res_bass = amp.tone_match_reference(samples=bass_sig, sample_rate=sr)
-    assert res_bass["ok"] is True
-    assert res_bass["recommended_rig"]["id"] == "warm-bass-di"
-    assert len(res_bass["post_eq"]) == 5
-    for b in res_bass["post_eq"]:
-        assert -4.5 <= b["gain_db"] <= 4.5
+    def test_offline_preview_renderer_and_non_destructive_guard(self):
+        tmp_path = self.tmp_path
+        # Render default synthetic dynamic phrase through Edge-of-Breakup Tweed
+        wet_res = amp.render_preview(rig_id="edge-tweed", duration_sec=1.2)
+        assert wet_res["ok"] is True
+        assert wet_res["sag_db"] < 0.0  # Measurable power-amp sag
+        assert wet_res["touch_clean"] < 1.0  # Soft notes cleaned up
+        decoded, sr = amp.decode_wav_bytes(base64.b64decode(wet_res["wav_base64"]))
+        assert sr == 48000
+        assert decoded.shape[0] == int(1.2 * 48000)
+        assert np.all(np.isfinite(decoded))
 
-    # 2. High-crest sparkling acoustic reference (plucky impulses with strong air/presence)
-    rng = np.random.default_rng(42)
-    env = np.zeros_like(t)
-    for onset in (0.05, 0.30, 0.55, 0.80):
-        idx = int(onset * sr)
-        tt = np.maximum(0.0, t - onset)
-        env += (t >= onset) * np.exp(-tt / 0.045)
-    ac_sig = env * (
-        0.35 * np.sin(2 * np.pi * 880.0 * t)
-        + 0.35 * np.sin(2 * np.pi * 3200.0 * t)
-        + 0.35 * np.sin(2 * np.pi * 7800.0 * t)
-        + 0.02 * rng.standard_normal(t.size)
-    )
-    res_ac = amp.tone_match_reference(samples=ac_sig.astype(np.float32), sample_rate=sr)
-    assert res_ac["recommended_rig"]["id"] in ("acoustic-mic", "clean-twin")
-    assert res_ac["analysis"]["crest_db"] >= 11.0
-    assert res_ac["suggested_params"]["gain"] <= 0.52  # Dynamics preserved!
+        # Bypass returns exact dry signal
+        sr_in = 48000
+        t = np.arange(sr_in // 4, dtype=np.float32) / sr_in
+        dry = (0.3 * np.sin(2 * np.pi * 220.0 * t)).astype(np.float32)
+        dry_path = tmp_path / "human_take.wav"
+        dry_path.write_bytes(amp.encode_wav_pcm16(dry, sr_in))
 
-    # 3. Dense saturated high-gain reference (hard-clipped mids/presence -> low crest)
-    hg_raw = (
-        0.5 * np.sin(2 * np.pi * 900.0 * t)
-        + 0.5 * np.sin(2 * np.pi * 2800.0 * t)
-        + 0.3 * np.sin(2 * np.pi * 110.0 * t)
-    )
-    hg_sig = np.tanh(hg_raw * 6.0).astype(np.float32)
-    res_hg = amp.tone_match_reference(samples=hg_sig, sample_rate=sr)
-    assert res_hg["recommended_rig"]["id"] in ("modern-high-gain", "british-crunch")
-    assert res_hg["analysis"]["crest_db"] < 7.0
+        byp_res = amp.render_preview(rig_id="modern-high-gain", bypass=True, input_path=str(dry_path))
+        byp_audio, _ = amp.decode_wav_bytes(base64.b64decode(byp_res["wav_base64"]))
+        assert np.max(np.abs(byp_audio[:, 0] - dry)) < 1e-3
 
+        # Non-destructive guard: refusing to overwrite source audio
+        with self.assertRaisesRegex(ValueError, "non-destructive"):
+            amp.render_preview(rig_id="clean-twin", input_path=str(dry_path), output_path=str(dry_path))
 
-def test_offline_preview_renderer_and_non_destructive_guard(tmp_path: Path):
-    # Render default synthetic dynamic phrase through Edge-of-Breakup Tweed
-    wet_res = amp.render_preview(rig_id="edge-tweed", duration_sec=1.2)
-    assert wet_res["ok"] is True
-    assert wet_res["sag_db"] < 0.0  # Measurable power-amp sag
-    assert wet_res["touch_clean"] < 1.0  # Soft notes cleaned up
-    decoded, sr = amp.decode_wav_bytes(base64.b64decode(wet_res["wav_base64"]))
-    assert sr == 48000
-    assert decoded.shape[0] == int(1.2 * 48000)
-    assert np.all(np.isfinite(decoded))
+        # Safe separate output path works cleanly
+        out_path = tmp_path / "amp_preview.wav"
+        saved = amp.render_preview(rig_id="british-crunch", input_path=str(dry_path), output_path=str(out_path))
+        assert out_path.is_file()
+        assert Path(saved["wav_path"]) == out_path.resolve()
 
-    # Bypass returns exact dry signal
-    sr_in = 48000
-    t = np.arange(sr_in // 4, dtype=np.float32) / sr_in
-    dry = (0.3 * np.sin(2 * np.pi * 220.0 * t)).astype(np.float32)
-    dry_path = tmp_path / "human_take.wav"
-    dry_path.write_bytes(amp.encode_wav_pcm16(dry, sr_in))
+    def test_rest_handler_routes(self):
+        tmp_path, monkeypatch = self.tmp_path, self.monkeypatch
+        monkeypatch.setenv("HYPNOMIX_AMPS_DIR", str(tmp_path / "amps"))
+        monkeypatch.setenv("HYPNOMIX_TONE3000_DIR", str(tmp_path / "amps" / "tone3000"))
 
-    byp_res = amp.render_preview(rig_id="modern-high-gain", bypass=True, input_path=str(dry_path))
-    byp_audio, _ = amp.decode_wav_bytes(base64.b64decode(byp_res["wav_base64"]))
-    assert np.max(np.abs(byp_audio[:, 0] - dry)) < 1e-3
+        # Unmatched route -> None
+        assert amp.handle("GET", "/api/daw/other", {}) is None
 
-    # Non-destructive guard: refusing to overwrite source audio
-    with pytest.raises(ValueError, match="non-destructive"):
-        amp.render_preview(rig_id="clean-twin", input_path=str(dry_path), output_path=str(dry_path))
+        # GET library
+        status, data = amp.handle("GET", "/api/daw/amp-modeler/library", {})
+        assert status == 200 and data["ok"] is True
+        assert len(data["presets"]) == 6
 
-    # Safe separate output path works cleanly
-    out_path = tmp_path / "amp_preview.wav"
-    saved = amp.render_preview(rig_id="british-crunch", input_path=str(dry_path), output_path=str(out_path))
-    assert out_path.is_file()
-    assert Path(saved["wav_path"]) == out_path.resolve()
+        # POST import-nam
+        status, data = amp.handle(
+            "POST",
+            "/api/daw/amp-modeler/import-nam",
+            {"filename": "test_rig.nam", "content": _make_nam_json(name="Test Rig")},
+        )
+        assert status == 200 and data["model"]["name"] == "Test Rig"
 
+        # POST import-ir
+        ir = np.zeros(64, dtype=np.float32)
+        ir[0] = 0.9
+        ir_b64 = base64.b64encode(amp.encode_wav_pcm16(ir, 48000)).decode("ascii")
+        status, data = amp.handle(
+            "POST",
+            "/api/daw/amp-modeler/import-ir",
+            {"filename": "my_cab.wav", "wav_base64": ir_b64},
+        )
+        assert status == 200 and data["ir"]["name"] == "my_cab"
 
-def test_rest_handler_routes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("HYPNOMIX_AMPS_DIR", str(tmp_path / "amps"))
-    monkeypatch.setenv("HYPNOMIX_TONE3000_DIR", str(tmp_path / "amps" / "tone3000"))
+        # POST scan sees both imported assets
+        status, data = amp.handle("POST", "/api/daw/amp-modeler/scan", {})
+        assert status == 200
+        assert len(data["nam_models"]) == 1
+        assert len(data["user_irs"]) == 1
 
-    # Unmatched route -> None
-    assert amp.handle("GET", "/api/daw/other", {}) is None
+        # POST tone-match via wav_base64
+        sr = 48000
+        t = np.arange(sr // 2, dtype=np.float32) / sr
+        ref_wav = amp.encode_wav_pcm16(0.5 * np.sin(2 * np.pi * 95.0 * t), sr)
+        status, data = amp.handle(
+            "POST",
+            "/api/daw/amp-modeler/tone-match",
+            {"wav_base64": base64.b64encode(ref_wav).decode("ascii")},
+        )
+        assert status == 200 and data["recommended_rig"]["id"] == "warm-bass-di"
 
-    # GET library
-    status, data = amp.handle("GET", "/api/daw/amp-modeler/library", {})
-    assert status == 200 and data["ok"] is True
-    assert len(data["presets"]) == 6
+        # POST preview
+        status, data = amp.handle(
+            "POST",
+            "/api/daw/amp-modeler/preview",
+            {"rig_id": "clean-twin", "duration_sec": 0.6},
+        )
+        assert status == 200 and data["ok"] is True and len(data["wav_base64"]) > 100
 
-    # POST import-nam
-    status, data = amp.handle(
-        "POST",
-        "/api/daw/amp-modeler/import-nam",
-        {"filename": "test_rig.nam", "content": _make_nam_json(name="Test Rig")},
-    )
-    assert status == 200 and data["model"]["name"] == "Test Rig"
+        # Bad import returns 400
+        status, data = amp.handle(
+            "POST",
+            "/api/daw/amp-modeler/import-nam",
+            {"filename": "bad.nam", "content": "{"},
+        )
+        assert status == 400 and data["ok"] is False
 
-    # POST import-ir
-    ir = np.zeros(64, dtype=np.float32)
-    ir[0] = 0.9
-    ir_b64 = base64.b64encode(amp.encode_wav_pcm16(ir, 48000)).decode("ascii")
-    status, data = amp.handle(
-        "POST",
-        "/api/daw/amp-modeler/import-ir",
-        {"filename": "my_cab.wav", "wav_base64": ir_b64},
-    )
-    assert status == 200 and data["ir"]["name"] == "my_cab"
+    def test_ui_assets_exist_and_have_accessibility_and_theme_hooks(self):
+        js_path = DAW_DIR / "js" / "amp_modeler.js"
+        css_path = DAW_DIR / "css" / "amp_modeler.css"
+        assert js_path.is_file()
+        assert css_path.is_file()
 
-    # POST scan sees both imported assets
-    status, data = amp.handle("POST", "/api/daw/amp-modeler/scan", {})
-    assert status == 200
-    assert len(data["nam_models"]) == 1
-    assert len(data["user_irs"]) == 1
+        js_text = js_path.read_text(encoding="utf-8")
+        css_text = css_path.read_text(encoding="utf-8")
 
-    # POST tone-match via wav_base64
-    sr = 48000
-    t = np.arange(sr // 2, dtype=np.float32) / sr
-    ref_wav = amp.encode_wav_pcm16(0.5 * np.sin(2 * np.pi * 95.0 * t), sr)
-    status, data = amp.handle(
-        "POST",
-        "/api/daw/amp-modeler/tone-match",
-        {"wav_base64": base64.b64encode(ref_wav).decode("ascii")},
-    )
-    assert status == 200 and data["recommended_rig"]["id"] == "warm-bass-di"
+        # Mount hooks, ARIA & explicit SVG dimensions (WebKit safety)
+        assert "HX.ampModeler" in js_text
+        assert "role: 'slider'" in js_text
+        assert "aria-label" in js_text
+        assert "svg.setAttribute('width', '58')" in js_text
+        assert "svg.setAttribute('height', '58')" in js_text
+        assert "tone3000.com" in js_text
 
-    # POST preview
-    status, data = amp.handle(
-        "POST",
-        "/api/daw/amp-modeler/preview",
-        {"rig_id": "clean-twin", "duration_sec": 0.6},
-    )
-    assert status == 200 and data["ok"] is True and len(data["wav_base64"]) > 100
-
-    # Bad import returns 400
-    status, data = amp.handle(
-        "POST",
-        "/api/daw/amp-modeler/import-nam",
-        {"filename": "bad.nam", "content": "{"},
-    )
-    assert status == 400 and data["ok"] is False
-
-
-def test_ui_assets_exist_and_have_accessibility_and_theme_hooks():
-    js_path = DAW_DIR / "js" / "amp_modeler.js"
-    css_path = DAW_DIR / "css" / "amp_modeler.css"
-    assert js_path.is_file()
-    assert css_path.is_file()
-
-    js_text = js_path.read_text(encoding="utf-8")
-    css_text = css_path.read_text(encoding="utf-8")
-
-    # Mount hooks, ARIA & explicit SVG dimensions (WebKit safety)
-    assert "HX.ampModeler" in js_text
-    assert "role: 'slider'" in js_text
-    assert "aria-label" in js_text
-    assert "svg.setAttribute('width', '58')" in js_text
-    assert "svg.setAttribute('height', '58')" in js_text
-    assert "tone3000.com" in js_text
-
-    # Light & Dark theme support + responsive layout
-    assert '[data-theme="light"]' in css_text
-    assert '[data-theme="paper"]' in css_text
-    assert '[data-theme="session-classic"]' in css_text
-    assert "var(--bg1)" in css_text
-    assert "@media" in css_text
+        # Light & Dark theme support + responsive layout
+        assert '[data-theme="light"]' in css_text
+        assert '[data-theme="paper"]' in css_text
+        assert '[data-theme="session-classic"]' in css_text
+        assert "var(--bg1)" in css_text
+        assert "@media" in css_text
 
 
 # ---------------------------------------------------------------- Shared set-up for the tests below
@@ -322,32 +324,39 @@ AMP_SOURCE = Path(
 )
 
 
-@pytest.fixture
-def library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """An empty amp library inside a pretend home folder."""
-    home = tmp_path / "home"
-    root = home / ".hypnomix" / "amps"
-    root.mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.setenv("HYPNOMIX_AMPS_DIR", str(root))
-    monkeypatch.setenv("HYPNOMIX_TONE3000_DIR", str(root / "tone3000"))
-    return root
-
-
-@pytest.fixture(scope="session")
-def native_engine(tmp_path_factory: pytest.TempPathFactory):
-    """The real C engine, built from the plug-in's source."""
+@functools.lru_cache(maxsize=None)
+def _build_native_engine():
+    """The real C engine, built once from the plug-in's source."""
     cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
     source = AMP_SOURCE / "src" / "hx_hypnoamp_core.c"
     if not cc or not source.is_file():
-        pytest.skip("needs a C compiler and the HypnoAmp source (set HYPNOAMP_SOURCE)")
-    out = tmp_path_factory.mktemp("hypnoamp") / "libhypnoamp.so"
+        raise unittest.SkipTest("needs a C compiler and the HypnoAmp source (set HYPNOAMP_SOURCE)")
+    folder = new_folder()
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    out = folder / "libhypnoamp.so"
     subprocess.run([cc, "-O2", "-std=c11", "-fPIC", "-shared", str(source), "-o", str(out), "-lm"],
                    check=True, capture_output=True, timeout=120)
     lib = amp._bind_native(str(out))
     assert lib is not None
     return lib
+
+
+class AmpCase(FixtureCase):
+    @functools.cached_property
+    def library(self) -> Path:
+        """An empty amp library inside a pretend home folder."""
+        home = self.tmp_path / "home"
+        root = home / ".hypnomix" / "amps"
+        root.mkdir(parents=True)
+        self.monkeypatch.setenv("HOME", str(home))
+        self.monkeypatch.setenv("USERPROFILE", str(home))
+        self.monkeypatch.setenv("HYPNOMIX_AMPS_DIR", str(root))
+        self.monkeypatch.setenv("HYPNOMIX_TONE3000_DIR", str(root / "tone3000"))
+        return root
+
+    @property
+    def native_engine(self):
+        return _build_native_engine()
 
 
 def _post(route: str, body, method: str = "POST"):
@@ -387,74 +396,84 @@ def _capture(arch: str, *, bad_count: bool = False, **over) -> str:
 
 
 # ---------------------------------------------------------------- #8 Previews never replace a file
-def test_preview_refuses_every_spelling_of_its_source_files(library: Path, tmp_path: Path):
-    take = tmp_path / "Human Take.wav"
-    take.write_bytes(amp.encode_wav_pcm16(_pluck(), 48000))
-    ir = tmp_path / "Cab.wav"
-    ir.write_bytes(_make_float32_wav(np.r_[1.0, np.zeros(63)]))
-    nam = tmp_path / "Rig.nam"
-    nam.write_text(_capture("Linear"), encoding="utf-8")
-    link = tmp_path / "link.wav"
-    os.link(take, link)
-    before = {p: p.read_bytes() for p in (take, ir, nam)}
-
-    sources = {"input_path": str(take), "ir_path": str(ir), "nam_path": str(nam)}
-    for target in (
-        take,
-        tmp_path / "HUMAN TAKE.WAV",  # the same file on a case-insensitive disk (APFS, NTFS)
-        tmp_path / "human take.wav",
-        ir,
-        tmp_path / "CAB.wav",
-        nam,
-        tmp_path / "x" / ".." / "Human Take.wav",
-        link,
-    ):
-        with pytest.raises(ValueError, match="non-destructive"):
-            amp.render_preview(output_path=str(target), duration_sec=0.5, **sources)
-    assert {p: p.read_bytes() for p in before} == before
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["Cab.wav", "Human Take.wav", "Rig.nam", "home", "link.wav"]
 
 
-def test_preview_refuses_any_existing_file_and_picks_free_names(library: Path, tmp_path: Path):
-    other = tmp_path / "someone elses mix.wav"
-    other.write_bytes(b"precious")
-    with pytest.raises(ValueError, match="non-destructive"):
-        amp.render_preview(output_path=str(other), duration_sec=0.5)
-    assert other.read_bytes() == b"precious"
+class PreviewsNeverReplaceAFile(AmpCase):
+    def test_preview_refuses_every_spelling_of_its_source_files(self):
+        self.library
+        tmp_path = self.tmp_path
+        take = tmp_path / "Human Take.wav"
+        take.write_bytes(amp.encode_wav_pcm16(_pluck(), 48000))
+        ir = tmp_path / "Cab.wav"
+        ir.write_bytes(_make_float32_wav(np.r_[1.0, np.zeros(63)]))
+        nam = tmp_path / "Rig.nam"
+        nam.write_text(_capture("Linear"), encoding="utf-8")
+        link = tmp_path / "link.wav"
+        os.link(take, link)
+        before = {p: p.read_bytes() for p in (take, ir, nam)}
 
-    saved = [amp.render_preview(rig_id="clean-twin", save=True, duration_sec=0.5)["wav_path"] for _ in range(3)]
-    assert len(set(saved)) == 3 and all(Path(p).is_file() for p in saved)
+        sources = {"input_path": str(take), "ir_path": str(ir), "nam_path": str(nam)}
+        for target in (
+            take,
+            tmp_path / "HUMAN TAKE.WAV",  # the same file on a case-insensitive disk (APFS, NTFS)
+            tmp_path / "human take.wav",
+            ir,
+            tmp_path / "CAB.wav",
+            nam,
+            tmp_path / "x" / ".." / "Human Take.wav",
+            link,
+        ):
+            with self.assertRaisesRegex(ValueError, "non-destructive"):
+                amp.render_preview(output_path=str(target), duration_sec=0.5, **sources)
+        assert {p: p.read_bytes() for p in before} == before
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["Cab.wav", "Human Take.wav", "Rig.nam", "home", "link.wav"]
+
+    def test_preview_refuses_any_existing_file_and_picks_free_names(self):
+        self.library
+        tmp_path = self.tmp_path
+        other = tmp_path / "someone elses mix.wav"
+        other.write_bytes(b"precious")
+        with self.assertRaisesRegex(ValueError, "non-destructive"):
+            amp.render_preview(output_path=str(other), duration_sec=0.5)
+        assert other.read_bytes() == b"precious"
+
+        saved = [amp.render_preview(rig_id="clean-twin", save=True, duration_sec=0.5)["wav_path"] for _ in range(3)]
+        assert len(set(saved)) == 3 and all(Path(p).is_file() for p in saved)
 
 
 # ---------------------------------------------------------------- #9 Imports
-def test_importing_the_same_name_twice_keeps_both_files(library: Path):
-    names = [amp.import_nam("Plexi.nam", _capture("Linear", metadata={"name": n}))["filename"] for n in "abc"]
-    assert names == ["Plexi.nam", "Plexi_2.nam", "Plexi_3.nam"]
-    texts = [(library / "tone3000" / n).read_text(encoding="utf-8") for n in names]
-    assert [json.loads(t)["metadata"]["name"] for t in texts] == ["a", "b", "c"]
-
-    wavs = [amp.encode_wav_pcm16(np.r_[level, np.zeros(63)], 48000) for level in (0.9, 0.5)]
-    irs = [amp.import_ir("Cab.wav", w)["filename"] for w in wavs]
-    assert irs == ["Cab.wav", "Cab_2.wav"]
-    assert [(library / "irs" / n).read_bytes() for n in irs] == wavs
-    # A differently-cased name is the same file on Mac and Windows disks: it must not replace it either
-    amp.import_ir("CAB.WAV", wavs[1])
-    assert (library / "irs" / "Cab.wav").read_bytes() == wavs[0]
 
 
-def test_import_names_survive_unicode_and_windows_device_names(library: Path):
-    text = _capture("Linear")
-    names = [amp.import_nam(n, text)["filename"] for n in ("naïve 日本.nam", "日本.nam", "東京.nam", "???.nam", "!!!.nam")]
-    assert len({n.casefold() for n in names}) == 5
-    assert "imported.nam" not in names
-    assert len(amp.scan_library()["nam_models"]) == 5
+class Imports(AmpCase):
+    def test_importing_the_same_name_twice_keeps_both_files(self):
+        library = self.library
+        names = [amp.import_nam("Plexi.nam", _capture("Linear", metadata={"name": n}))["filename"] for n in "abc"]
+        assert names == ["Plexi.nam", "Plexi_2.nam", "Plexi_3.nam"]
+        texts = [(library / "tone3000" / n).read_text(encoding="utf-8") for n in names]
+        assert [json.loads(t)["metadata"]["name"] for t in texts] == ["a", "b", "c"]
 
-    for reserved in ("CON", "prn", "AUX", "nul", "COM1", "com9", "LPT1", "lpt9", "CON.old"):
-        stem = amp.import_nam(reserved + ".nam", text)["filename"].split(".")[0].upper()
-        assert stem not in {"CON", "PRN", "AUX", "NUL"} and not re.fullmatch(r"(COM|LPT)\d", stem)
+        wavs = [amp.encode_wav_pcm16(np.r_[level, np.zeros(63)], 48000) for level in (0.9, 0.5)]
+        irs = [amp.import_ir("Cab.wav", w)["filename"] for w in wavs]
+        assert irs == ["Cab.wav", "Cab_2.wav"]
+        assert [(library / "irs" / n).read_bytes() for n in irs] == wavs
+        # A differently-cased name is the same file on Mac and Windows disks: it must not replace it either
+        amp.import_ir("CAB.WAV", wavs[1])
+        assert (library / "irs" / "Cab.wav").read_bytes() == wavs[0]
 
-    long_name = amp.import_nam("é" * 400 + ".nam", text)["filename"]
-    assert len(long_name.encode("utf-8")) <= 255 and long_name.endswith(".nam")
+    def test_import_names_survive_unicode_and_windows_device_names(self):
+        self.library
+        text = _capture("Linear")
+        names = [amp.import_nam(n, text)["filename"] for n in ("naïve 日本.nam", "日本.nam", "東京.nam", "???.nam", "!!!.nam")]
+        assert len({n.casefold() for n in names}) == 5
+        assert "imported.nam" not in names
+        assert len(amp.scan_library()["nam_models"]) == 5
+
+        for reserved in ("CON", "prn", "AUX", "nul", "COM1", "com9", "LPT1", "lpt9", "CON.old"):
+            stem = amp.import_nam(reserved + ".nam", text)["filename"].split(".")[0].upper()
+            assert stem not in {"CON", "PRN", "AUX", "NUL"} and not re.fullmatch(r"(COM|LPT)\d", stem)
+
+        long_name = amp.import_nam("é" * 400 + ".nam", text)["filename"]
+        assert len(long_name.encode("utf-8")) <= 255 and long_name.endswith(".nam")
 
 
 # ---------------------------------------------------------------- #10 Malformed requests
@@ -462,121 +481,120 @@ DEEP = "[" * 100_000 + "]" * 100_000
 INF = float("inf")
 
 
-@pytest.mark.parametrize(
-    "route, body",
-    [
-        ("/preview", {"post_eq": [{"gain_db": None}]}),
-        ("/preview", {"post_eq": [{"gain_db": INF}]}),
-        ("/preview", {"post_eq": [None]}),
-        ("/preview", {"post_eq": {"gain_db": 1}}),
-        ("/preview", {"post_eq": [{"gain_db": 1}] * 10_000}),
-        ("/preview", {"sample_rate": [1]}),
-        ("/preview", {"sample_rate": 4_000_000}),
-        ("/preview", {"sample_rate": 7999}),
-        ("/preview", {"sample_rate": 192_001}),
-        ("/preview", {"sample_rate": 10**400}),
-        ("/preview", {"sample_rate": True}),
-        ("/preview", {"sample_rate": "48000; rm"}),
-        ("/preview", {"samples": {}}),
-        ("/preview", {"samples": []}),
-        ("/preview", {"samples": [[1, 2], [3]]}),
-        ("/preview", {"samples": ["a", None]}),
-        ("/preview", {"params": [1]}),
-        ("/preview", {"params": {"gain": {}}}),
-        ("/preview", {"params": {"gain": 10**400}}),
-        ("/preview", {"bypass": "maybe"}),
-        ("/preview", {"duration_sec": []}),
-        ("/preview", {"rig_id": ["x"]}),
-        ("/preview", {"rig_id": "no-such-rig"}),
-        ("/preview", {"cab_id": 7}),
-        ("/preview", {"nam_id": {"a": 1}}),
-        ("/preview", {"wav_base64": "!!!"}),
-        ("/preview", {"wav_base64": 5}),
-        ("/preview", {"input_path": "a\0b.wav"}),
-        ("/tone-match", {"samples": {}}),
-        ("/tone-match", {"samples": [0.1] * 4000, "sample_rate": 4_000_000}),
-        ("/tone-match", {}),
-        ("/import-nam", {"filename": "x.nam", "content": DEEP}),
-        ("/import-nam", {"filename": "x.nam", "content": '{"config":' + DEEP + "}"}),
-        ("/import-nam", {"filename": "x.nam", "content": None}),
-        ("/import-nam", {"filename": "x.nam", "content": "\ud800"}),
-        ("/import-nam", {"filename": "x.nam", "content": _capture("LSTM").replace('"num_layers": 1', '"num_layers": Infinity')}),
-        ("/import-nam", {"filename": "x.nam", "content": _capture("Linear", weights=[[1.0]])}),
-        ("/import-ir", {"filename": "x.wav", "wav_base64": None}),
-        ("/import-ir", {"filename": "x.wav", "wav_base64": base64.b64encode(b"RIFF").decode()}),
-        ("/preview", [1, 2]),
-        ("/import-nam", None),
-    ],
-)
-def test_malformed_requests_get_a_clean_reply(library: Path, route: str, body):
-    status, data = _post(route, body)
-    if route == "/preview" and not isinstance(body, dict):
-        assert status == 200  # a body that is not an object counts as an empty one
-        return
-    assert status == 400 and data["ok"] is False
-    assert data["error"] and "Traceback" not in data["error"] and "/" not in data["error"].replace("w/", "")
-    assert not list(library.rglob("*.nam")) and not list(library.rglob("*.wav"))
+class MalformedRequests(AmpCase):
+    @cases(
+        "route, body",
+        [
+            ("/preview", {"post_eq": [{"gain_db": None}]}),
+            ("/preview", {"post_eq": [{"gain_db": INF}]}),
+            ("/preview", {"post_eq": [None]}),
+            ("/preview", {"post_eq": {"gain_db": 1}}),
+            ("/preview", {"post_eq": [{"gain_db": 1}] * 10_000}),
+            ("/preview", {"sample_rate": [1]}),
+            ("/preview", {"sample_rate": 4_000_000}),
+            ("/preview", {"sample_rate": 7999}),
+            ("/preview", {"sample_rate": 192_001}),
+            ("/preview", {"sample_rate": 10**400}),
+            ("/preview", {"sample_rate": True}),
+            ("/preview", {"sample_rate": "48000; rm"}),
+            ("/preview", {"samples": {}}),
+            ("/preview", {"samples": []}),
+            ("/preview", {"samples": [[1, 2], [3]]}),
+            ("/preview", {"samples": ["a", None]}),
+            ("/preview", {"params": [1]}),
+            ("/preview", {"params": {"gain": {}}}),
+            ("/preview", {"params": {"gain": 10**400}}),
+            ("/preview", {"bypass": "maybe"}),
+            ("/preview", {"duration_sec": []}),
+            ("/preview", {"rig_id": ["x"]}),
+            ("/preview", {"rig_id": "no-such-rig"}),
+            ("/preview", {"cab_id": 7}),
+            ("/preview", {"nam_id": {"a": 1}}),
+            ("/preview", {"wav_base64": "!!!"}),
+            ("/preview", {"wav_base64": 5}),
+            ("/preview", {"input_path": "a\0b.wav"}),
+            ("/tone-match", {"samples": {}}),
+            ("/tone-match", {"samples": [0.1] * 4000, "sample_rate": 4_000_000}),
+            ("/tone-match", {}),
+            ("/import-nam", {"filename": "x.nam", "content": DEEP}),
+            ("/import-nam", {"filename": "x.nam", "content": '{"config":' + DEEP + "}"}),
+            ("/import-nam", {"filename": "x.nam", "content": None}),
+            ("/import-nam", {"filename": "x.nam", "content": "\ud800"}),
+            ("/import-nam", {"filename": "x.nam", "content": _capture("LSTM").replace('"num_layers": 1', '"num_layers": Infinity')}),
+            ("/import-nam", {"filename": "x.nam", "content": _capture("Linear", weights=[[1.0]])}),
+            ("/import-ir", {"filename": "x.wav", "wav_base64": None}),
+            ("/import-ir", {"filename": "x.wav", "wav_base64": base64.b64encode(b"RIFF").decode()}),
+            ("/preview", [1, 2]),
+            ("/import-nam", None),
+        ],
+    )
+    def test_malformed_requests_get_a_clean_reply(self, route: str, body):
+        library = self.library
+        status, data = _post(route, body)
+        if route == "/preview" and not isinstance(body, dict):
+            assert status == 200  # a body that is not an object counts as an empty one
+            return
+        assert status == 400 and data["ok"] is False
+        assert data["error"] and "Traceback" not in data["error"] and "/" not in data["error"].replace("w/", "")
+        assert not list(library.rglob("*.nam")) and not list(library.rglob("*.wav"))
 
-
-def test_broken_sample_values_never_reach_the_output(library: Path):
-    status, data = _post("/preview", {"samples": [0.1, INF, float("nan"), -INF, 1e300] * 2000})
-    assert status == 200
-    audio, _ = amp.decode_wav_bytes(base64.b64decode(data["wav_base64"]))
-    assert np.all(np.isfinite(audio)) and np.max(np.abs(audio)) <= 1.0
+    def test_broken_sample_values_never_reach_the_output(self):
+        self.library
+        status, data = _post("/preview", {"samples": [0.1, INF, float("nan"), -INF, 1e300] * 2000})
+        assert status == 200
+        audio, _ = amp.decode_wav_bytes(base64.b64decode(data["wav_base64"]))
+        assert np.all(np.isfinite(audio)) and np.max(np.abs(audio)) <= 1.0
 
 
 # ---------------------------------------------------------------- #11 Confinement and size caps
-def test_requests_cannot_probe_or_open_files_outside_the_library(library: Path, tmp_path: Path):
-    secret = tmp_path / "secret.txt"
-    secret.write_text("key", encoding="utf-8")
-    not_audio = tmp_path / "fake.wav"
-    not_audio.write_text("key", encoding="utf-8")
-    paths = [secret, not_audio, tmp_path / "missing.wav", tmp_path, "/etc/passwd", "/dev/zero", "/dev/zero.wav"]
-    for route, key in (("/preview", "input_path"), ("/tone-match", "audio_path")):
-        replies = {json.dumps(_post(route, {key: str(p)})) for p in paths}
-        assert len(replies) == 1 and '"ok": false' in replies.pop()
-
-    real = tmp_path / "real.wav"
-    real.write_bytes(_make_float32_wav(np.r_[1.0, np.zeros(63)]))
-    capture = tmp_path / "real.nam"
-    capture.write_text(_capture("Linear"), encoding="utf-8")
-    for key, found, ext in (("ir_path", real, ".wav"), ("nam_path", capture, ".nam")):
-        replies = {json.dumps(_post("/preview", {key: str(p)})) for p in (found, tmp_path / f"gone{ext}", "/etc/passwd")}
-        assert len(replies) == 1 and '"ok": false' in replies.pop()
 
 
-def test_file_size_caps(library: Path, tmp_path: Path):
-    def sparse(name: str, size: int) -> str:
-        with open(tmp_path / name, "wb") as f:
-            f.truncate(size + 1)
-        return str(tmp_path / name)
+class ConfinementAndSizeCaps(AmpCase):
+    def test_requests_cannot_probe_or_open_files_outside_the_library(self):
+        self.library
+        tmp_path = self.tmp_path
+        secret = tmp_path / "secret.txt"
+        secret.write_text("key", encoding="utf-8")
+        not_audio = tmp_path / "fake.wav"
+        not_audio.write_text("key", encoding="utf-8")
+        paths = [secret, not_audio, tmp_path / "missing.wav", tmp_path, "/etc/passwd", "/dev/zero", "/dev/zero.wav"]
+        for route, key in (("/preview", "input_path"), ("/tone-match", "audio_path")):
+            replies = {json.dumps(_post(route, {key: str(p)})) for p in paths}
+            assert len(replies) == 1 and '"ok": false' in replies.pop()
 
-    for key, name, cap, mb in (
-        ("input_path", "big.wav", amp.MAX_AUDIO_BYTES, 50),
-        ("ir_path", "ir.wav", amp.MAX_IR_BYTES, 10),
-        ("nam_path", "big.nam", amp.MAX_NAM_BYTES, 25),
-    ):
-        assert cap == mb * 1024 * 1024
-        with pytest.raises(ValueError, match=f"larger than {mb} MB"):
-            amp.render_preview(duration_sec=0.5, **{key: sparse(name, cap)})
+        real = tmp_path / "real.wav"
+        real.write_bytes(_make_float32_wav(np.r_[1.0, np.zeros(63)]))
+        capture = tmp_path / "real.nam"
+        capture.write_text(_capture("Linear"), encoding="utf-8")
+        for key, found, ext in (("ir_path", real, ".wav"), ("nam_path", capture, ".nam")):
+            replies = {json.dumps(_post("/preview", {key: str(p)})) for p in (found, tmp_path / f"gone{ext}", "/etc/passwd")}
+            assert len(replies) == 1 and '"ok": false' in replies.pop()
 
+    def test_file_size_caps(self):
+        self.library
+        tmp_path = self.tmp_path
+        def sparse(name: str, size: int) -> str:
+            with open(tmp_path / name, "wb") as f:
+                f.truncate(size + 1)
+            return str(tmp_path / name)
 
-@pytest.mark.parametrize("rate", [8000, 192000])
-def test_sample_rate_limits_are_inclusive(library: Path, rate: int):
-    status, data = _post("/preview", {"sample_rate": rate, "duration_sec": 0.5})
-    assert status == 200 and data["sample_rate"] == rate
+        for key, name, cap, mb in (
+            ("input_path", "big.wav", amp.MAX_AUDIO_BYTES, 50),
+            ("ir_path", "ir.wav", amp.MAX_IR_BYTES, 10),
+            ("nam_path", "big.nam", amp.MAX_NAM_BYTES, 25),
+        ):
+            assert cap == mb * 1024 * 1024
+            with self.assertRaisesRegex(ValueError, f"larger than {mb} MB"):
+                amp.render_preview(duration_sec=0.5, **{key: sparse(name, cap)})
+
+    @cases("rate", [8000, 192000])
+    def test_sample_rate_limits_are_inclusive(self, rate: int):
+        self.library
+        status, data = _post("/preview", {"sample_rate": rate, "duration_sec": 0.5})
+        assert status == 200 and data["sample_rate"] == rate
 
 
 # ---------------------------------------------------------------- #17 BOM, #18 same rules as the engine
-def test_utf8_bom_capture(library: Path):
-    folder = library / "tone3000"
-    folder.mkdir()
-    (folder / "bom.nam").write_bytes(b"\xef\xbb\xbf" + _capture("Linear").encode("utf-8"))
-    lib = amp.scan_library()
-    assert [m["name"] for m in lib["nam_models"]] == ["Linear capture"] and lib["errors"] == []
-    status, data = _post("/preview", {"nam_id": lib["nam_models"][0]["id"], "duration_sec": 0.5})
-    assert status == 200 and data["nam_mode"] == "neural"
-    assert amp.import_nam("again.nam", "﻿" + _capture("Linear"))["name"] == "Linear capture"
 
 
 def _verdict(raw: bytes):
@@ -588,112 +606,132 @@ def _verdict(raw: bytes):
     return info["inference_mode"], info["mode_reason"]
 
 
-def test_python_and_c_accept_exactly_the_same_captures(native_engine):
-    def c_verdict(raw: bytes):
-        note = ctypes.create_string_buffer(128)
-        mode = native_engine.hx_nam_describe(raw, len(raw), note, 128)
-        return ({1: "neural", 2: "tone_profile"}[mode], note.value.decode("utf-8")) if mode > 0 else None
+class SameRulesAsTheEngine(AmpCase):
+    def test_utf8_bom_capture(self):
+        library = self.library
+        folder = library / "tone3000"
+        folder.mkdir()
+        (folder / "bom.nam").write_bytes(b"\xef\xbb\xbf" + _capture("Linear").encode("utf-8"))
+        lib = amp.scan_library()
+        assert [m["name"] for m in lib["nam_models"]] == ["Linear capture"] and lib["errors"] == []
+        status, data = _post("/preview", {"nam_id": lib["nam_models"][0]["id"], "duration_sec": 0.5})
+        assert status == 200 and data["nam_mode"] == "neural"
+        assert amp.import_nam("again.nam", "﻿" + _capture("Linear"))["name"] == "Linear capture"
 
-    good = [_capture(a) for a in ("Linear", "LSTM", "WaveNet")]
-    corpus = good + [_capture("LSTM", bad_count=True), _make_nam_json(), "", "[]", "{", "﻿" + good[0], good[0] + " x"]
-    for version in (5, None, "", "0.5.4", [], "9"):
-        corpus.append(_capture("Linear", version=version))
-    for weights in ([], [[1.0]], {"a": 1}, [True], ["1"], [None], "x"):
-        corpus.append(_capture("Linear", weights=weights))
-    for depth in (28, 29, 30, 31, 32, 33, 34, 500):
-        corpus.append(good[0][:-1] + ', "extra": ' + "[" * depth + "]" * depth + "}")
-    for number in ("1e300", "-1e300", "1e999", "NaN", "Infinity", "01", "1.", ".5", "+1", "0x10", "-0", "1E2", "1e-400"):
-        corpus.append(good[0].replace('"weights": [', f'"weights": [{number}, ', 1))
-        corpus.append(good[0].replace("48000", number, 1))
-        corpus.append(good[1].replace('"num_layers": 1', f'"num_layers": {number}'))
-        corpus.append(good[0].replace('"loudness": -18.0', f'"input_level_dbu": {number}'))
+    def test_python_and_c_accept_exactly_the_same_captures(self):
+        native_engine = self.native_engine
+        def c_verdict(raw: bytes):
+            note = ctypes.create_string_buffer(128)
+            mode = native_engine.hx_nam_describe(raw, len(raw), note, 128)
+            return ({1: "neural", 2: "tone_profile"}[mode], note.value.decode("utf-8")) if mode > 0 else None
 
-    # ...and a few thousand damaged copies
-    rng = random.Random(11)
-    bits = ['"', "{", "}", "[", "]", ",", ":", "\\", "\t", "\x01", "1", "-", ".", "e", "null", "true", "\\ud800", "é"]
-    for _ in range(3000):
-        text = rng.choice(good)
-        for _ in range(rng.randint(1, 3)):
-            i = rng.randrange(len(text))
-            text = text[:i] + rng.choice(bits) + text[i + rng.randint(0, 2):]
-        corpus.append(text)
+        good = [_capture(a) for a in ("Linear", "LSTM", "WaveNet")]
+        corpus = good + [_capture("LSTM", bad_count=True), _make_nam_json(), "", "[]", "{", "﻿" + good[0], good[0] + " x"]
+        for version in (5, None, "", "0.5.4", [], "9"):
+            corpus.append(_capture("Linear", version=version))
+        for weights in ([], [[1.0]], {"a": 1}, [True], ["1"], [None], "x"):
+            corpus.append(_capture("Linear", weights=weights))
+        for depth in (28, 29, 30, 31, 32, 33, 34, 500):
+            corpus.append(good[0][:-1] + ', "extra": ' + "[" * depth + "]" * depth + "}")
+        for number in ("1e300", "-1e300", "1e999", "NaN", "Infinity", "01", "1.", ".5", "+1", "0x10", "-0", "1E2", "1e-400"):
+            corpus.append(good[0].replace('"weights": [', f'"weights": [{number}, ', 1))
+            corpus.append(good[0].replace("48000", number, 1))
+            corpus.append(good[1].replace('"num_layers": 1', f'"num_layers": {number}'))
+            corpus.append(good[0].replace('"loudness": -18.0', f'"input_level_dbu": {number}'))
 
-    raws = [t.encode("utf-8") for t in corpus] + [good[0].encode().replace(b"Linear c", b"\xff\xfe c")]
-    verdicts = [(raw, _verdict(raw), c_verdict(raw)) for raw in raws]
-    assert [v for v in verdicts if v[1] != v[2]] == []
-    kinds = {v[1] and v[1][0] for v in verdicts}
-    assert kinds == {"neural", "tone_profile", None}  # the corpus really covers all three
+        # ...and a few thousand damaged copies
+        rng = random.Random(11)
+        bits = ['"', "{", "}", "[", "]", ",", ":", "\\", "\t", "\x01", "1", "-", ".", "e", "null", "true", "\\ud800", "é"]
+        for _ in range(3000):
+            text = rng.choice(good)
+            for _ in range(rng.randint(1, 3)):
+                i = rng.randrange(len(text))
+                text = text[:i] + rng.choice(bits) + text[i + rng.randint(0, 2):]
+            corpus.append(text)
+
+        raws = [t.encode("utf-8") for t in corpus] + [good[0].encode().replace(b"Linear c", b"\xff\xfe c")]
+        verdicts = [(raw, _verdict(raw), c_verdict(raw)) for raw in raws]
+        assert [v for v in verdicts if v[1] != v[2]] == []
+        kinds = {v[1] and v[1][0] for v in verdicts}
+        assert kinds == {"neural", "tone_profile", None}  # the corpus really covers all three
 
 
 # ---------------------------------------------------------------- #7, #19 Honest modes, one sound
-def test_only_a_network_that_really_runs_is_called_neural(library: Path):
-    for arch in ("Linear", "LSTM", "WaveNet"):
-        model = amp.import_nam(f"{arch}.nam", _capture(arch))
-        assert model["inference_mode"] == "neural" and not model["mode_reason"]
-        _, played = _post("/preview", {"nam_id": model["id"], "duration_sec": 0.5})
-        assert played["nam_mode"] == "neural"
-    for name, text in {"short": _capture("LSTM", bad_count=True), "layout": _make_nam_json()}.items():
-        model = amp.import_nam(f"{name}.nam", text)
-        assert model["inference_mode"] == "tone_profile" and model["mode_reason"]
-        _, played = _post("/preview", {"nam_id": model["id"], "duration_sec": 0.5})
-        assert played["nam_mode"] == "tone_profile" and played["nam_mode_reason"] == model["mode_reason"]
-    _, builtin = _post("/preview", {"duration_sec": 0.5})
-    assert builtin["nam_mode"] is None
 
 
-def test_linear_capture_preview_is_its_exact_filter():
-    nam = amp._parse_nam(_capture("Linear"), "x.nam")
-    x = np.random.default_rng(1).uniform(-0.5, 0.5, 2000)
-    h, bias = nam.weights[:-1], nam.weights[-1]
-    want = np.convolve(x, h)[: len(x)] + bias
-    assert np.max(np.abs(amp._run_linear(nam, x) - want)) < 1e-9
+class HonestModes(AmpCase):
+    def test_only_a_network_that_really_runs_is_called_neural(self):
+        self.library
+        for arch in ("Linear", "LSTM", "WaveNet"):
+            model = amp.import_nam(f"{arch}.nam", _capture(arch))
+            assert model["inference_mode"] == "neural" and not model["mode_reason"]
+            _, played = _post("/preview", {"nam_id": model["id"], "duration_sec": 0.5})
+            assert played["nam_mode"] == "neural"
+        for name, text in {"short": _capture("LSTM", bad_count=True), "layout": _make_nam_json()}.items():
+            model = amp.import_nam(f"{name}.nam", text)
+            assert model["inference_mode"] == "tone_profile" and model["mode_reason"]
+            _, played = _post("/preview", {"nam_id": model["id"], "duration_sec": 0.5})
+            assert played["nam_mode"] == "tone_profile" and played["nam_mode_reason"] == model["mode_reason"]
+        _, builtin = _post("/preview", {"duration_sec": 0.5})
+        assert builtin["nam_mode"] is None
 
+    def test_linear_capture_preview_is_its_exact_filter(self):
+        nam = amp._parse_nam(_capture("Linear"), "x.nam")
+        x = np.random.default_rng(1).uniform(-0.5, 0.5, 2000)
+        h, bias = nam.weights[:-1], nam.weights[-1]
+        want = np.convolve(x, h)[: len(x)] + bias
+        assert np.max(np.abs(amp._run_linear(nam, x) - want)) < 1e-9
 
-@pytest.mark.parametrize("rate", [44100, 48000, 96000])
-def test_fallback_preview_sounds_like_the_c_engine(library: Path, native_engine, monkeypatch: pytest.MonkeyPatch, rate: int):
-    ir = library / "irs" / "room.wav"
-    ir.parent.mkdir()
-    t = np.arange(900) / 44100
-    ir.write_bytes(_make_float32_wav(np.exp(-t * 300) * np.cos(2 * np.pi * 900 * t), 44100))
-    captures = {}
-    for arch in ("Linear", "LSTM", "WaveNet"):
-        captures[arch] = library / f"{arch}.nam"
-        captures[arch].write_text(_capture(arch), encoding="utf-8")
-    jobs = [{"rig_id": r["id"]} for r in amp.BUILTIN_RIGS]
-    jobs.append({"rig_id": "edge-tweed", "ir_path": str(ir)})
-    jobs += [{"nam_path": str(p)} for p in captures.values()]
+    @cases("rate", [44100, 48000, 96000])
+    def test_fallback_preview_sounds_like_the_c_engine(self, rate: int):
+        library, native_engine, monkeypatch = self.library, self.native_engine, self.monkeypatch
+        ir = library / "irs" / "room.wav"
+        ir.parent.mkdir()
+        t = np.arange(900) / 44100
+        ir.write_bytes(_make_float32_wav(np.exp(-t * 300) * np.cos(2 * np.pi * 900 * t), 44100))
+        captures = {}
+        for arch in ("Linear", "LSTM", "WaveNet"):
+            captures[arch] = library / f"{arch}.nam"
+            captures[arch].write_text(_capture(arch), encoding="utf-8")
+        jobs = [{"rig_id": r["id"]} for r in amp.BUILTIN_RIGS]
+        jobs.append({"rig_id": "edge-tweed", "ir_path": str(ir)})
+        jobs += [{"nam_path": str(p)} for p in captures.values()]
 
-    for job in jobs:
-        out = {}
-        for name, lib in (("hypnoamp-native", native_engine), ("hypnoamp-numpy", None)):
-            monkeypatch.setattr(amp, "_native_library", lambda lib=lib: lib)
-            res = amp.render_preview(sample_rate=rate, duration_sec=0.8, **job)
-            assert res["engine"] == name
-            out[name] = amp.decode_wav_bytes(base64.b64decode(res["wav_base64"]))[0], res
-        (a, ra), (b, rb) = out.values()
-        error_db = 10 * np.log10(np.mean((a - b) ** 2) / np.mean(a**2) + 1e-20)
-        assert error_db < -45.0, (job, error_db)
-        assert ra["nam_mode"] == rb["nam_mode"] and abs(ra["sag_db"] - rb["sag_db"]) < 0.05
+        for job in jobs:
+            out = {}
+            for name, lib in (("hypnoamp-native", native_engine), ("hypnoamp-numpy", None)):
+                monkeypatch.setattr(amp, "_native_library", lambda lib=lib: lib)
+                res = amp.render_preview(sample_rate=rate, duration_sec=0.8, **job)
+                assert res["engine"] == name
+                out[name] = amp.decode_wav_bytes(base64.b64decode(res["wav_base64"]))[0], res
+            (a, ra), (b, rb) = out.values()
+            error_db = 10 * np.log10(np.mean((a - b) ** 2) / np.mean(a**2) + 1e-20)
+            assert error_db < -45.0, (job, error_db)
+            assert ra["nam_mode"] == rb["nam_mode"] and abs(ra["sag_db"] - rb["sag_db"]) < 0.05
 
 
 # ---------------------------------------------------------------- #20 Privacy
-def test_no_reply_contains_the_home_folder(library: Path):
-    nam = _post("/import-nam", {"filename": "a.nam", "content": _capture("Linear")})[1]
-    wav = base64.b64encode(amp.encode_wav_pcm16(np.r_[0.9, np.zeros(63)], 48000)).decode("ascii")
-    ir = _post("/import-ir", {"filename": "b.wav", "wav_base64": wav})[1]
-    lib = _post("/library", {}, "GET")[1]
-    play = _post("/preview", {"nam_id": nam["model"]["id"], "ir_id": ir["ir"]["id"], "duration_sec": 0.5, "save": True})
-    assert play[0] == 200 and play[1]["cab_id"] == "custom-ir"
-    # The label a reply shows can be sent back
-    again = _post("/preview", {"nam_path": nam["model"]["path"], "ir_path": ir["ir"]["path"], "duration_sec": 0.5})
-    assert again[0] == 200
 
-    assert lib["directories"] == {"amps_dir": "~/.hypnomix/amps", "tone3000_dir": "~/.hypnomix/amps/tone3000"}
-    home = os.environ["HOME"]
-    for reply in (nam, ir, lib, play[1], again[1]):
-        text = json.dumps({k: v for k, v in reply.items() if k != "wav_base64"})
-        for private in (home, os.path.realpath(home), "/Users/"):
-            assert private not in text
+
+class Privacy(AmpCase):
+    def test_no_reply_contains_the_home_folder(self):
+        self.library
+        nam = _post("/import-nam", {"filename": "a.nam", "content": _capture("Linear")})[1]
+        wav = base64.b64encode(amp.encode_wav_pcm16(np.r_[0.9, np.zeros(63)], 48000)).decode("ascii")
+        ir = _post("/import-ir", {"filename": "b.wav", "wav_base64": wav})[1]
+        lib = _post("/library", {}, "GET")[1]
+        play = _post("/preview", {"nam_id": nam["model"]["id"], "ir_id": ir["ir"]["id"], "duration_sec": 0.5, "save": True})
+        assert play[0] == 200 and play[1]["cab_id"] == "custom-ir"
+        # The label a reply shows can be sent back
+        again = _post("/preview", {"nam_path": nam["model"]["path"], "ir_path": ir["ir"]["path"], "duration_sec": 0.5})
+        assert again[0] == 200
+
+        assert lib["directories"] == {"amps_dir": "~/.hypnomix/amps", "tone3000_dir": "~/.hypnomix/amps/tone3000"}
+        home = os.environ["HOME"]
+        for reply in (nam, ir, lib, play[1], again[1]):
+            text = json.dumps({k: v for k, v in reply.items() if k != "wav_base64"})
+            for private in (home, os.path.realpath(home), "/Users/"):
+                assert private not in text
 
 
 # ---------------------------------------------------------------- #12 The panel, run in Node
@@ -1009,49 +1047,49 @@ TESTS[process.argv[3]]().then(() => console.log('ok'), (e) => { console.error(e)
 NODE = shutil.which("node")
 
 
-def test_browser_upload_limit_fits_the_request_the_app_accepts():
-    """A file the panel lets through must never come back as a 413, base64 and JSON included."""
-    from hypnomix.app import server
+class Panel(FixtureCase):
+    def test_browser_upload_limit_fits_the_request_the_app_accepts(self):
+        """A file the panel lets through must never come back as a 413, base64 and JSON included."""
+        from hypnomix.app import server
 
-    text = (DAW_DIR / "js" / "amp_modeler.js").read_text(encoding="utf-8")
-    limits = {name: int(mb) * 1024 * 1024 for name, mb in re.findall(r"const (MAX_\w+_BYTES) = (\d+) \* 1024 \* 1024;", text)}
-    assert limits == {"MAX_UPLOAD_BYTES": 18 * 1024 * 1024, "MAX_IR_BYTES": amp.MAX_IR_BYTES}
-    base64_size = 4 * ((limits["MAX_UPLOAD_BYTES"] + 2) // 3)
-    assert base64_size + 4096 < server.AMP_MAX_BODY
-    assert limits["MAX_UPLOAD_BYTES"] <= min(amp.MAX_NAM_BYTES, amp.MAX_AUDIO_BYTES)
+        text = (DAW_DIR / "js" / "amp_modeler.js").read_text(encoding="utf-8")
+        limits = {name: int(mb) * 1024 * 1024 for name, mb in re.findall(r"const (MAX_\w+_BYTES) = (\d+) \* 1024 \* 1024;", text)}
+        assert limits == {"MAX_UPLOAD_BYTES": 18 * 1024 * 1024, "MAX_IR_BYTES": amp.MAX_IR_BYTES}
+        base64_size = 4 * ((limits["MAX_UPLOAD_BYTES"] + 2) // 3)
+        assert base64_size + 4096 < server.AMP_MAX_BODY
+        assert limits["MAX_UPLOAD_BYTES"] <= min(amp.MAX_NAM_BYTES, amp.MAX_AUDIO_BYTES)
 
+    @unittest.skipIf(NODE is None, "needs Node")
+    def test_js_syntax(self):
+        subprocess.run([NODE, "--check", str(DAW_DIR / "js" / "amp_modeler.js")], check=True, timeout=_timeouts.scaled(60))
 
-@pytest.mark.skipif(NODE is None, reason="needs Node")
-def test_js_syntax():
-    subprocess.run([NODE, "--check", str(DAW_DIR / "js" / "amp_modeler.js")], check=True, timeout=_timeouts.scaled(60))
+    @unittest.skipIf(NODE is None, "needs Node")
+    @cases(
+        "scenario",
+        ["drag", "keyboard", "cab_mix", "wheel_and_reset", "refresh_mid_drag", "honest_badge_and_ids", "upload_limits", "mounting"],
+    )
+    def test_panel_behaviour(self, scenario: str):
+        tmp_path = self.tmp_path
+        harness = tmp_path / "harness.js"
+        harness.write_text(DOM_HARNESS, encoding="utf-8")
+        script = os.environ.get("HYPNOMIX_AMP_PANEL_JS") or str(DAW_DIR / "js" / "amp_modeler.js")
+        done = subprocess.run([NODE, str(harness), script, scenario], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
+        assert done.returncode == 0, done.stderr
+        assert done.stdout.strip() == "ok"
 
+    def test_library_and_engine_follow_hypnomix_home(self) -> None:
+        tmp_path, monkeypatch = self.tmp_path, self.monkeypatch
+        from hypnomix.app import daw_amp_modeler as AM
 
-@pytest.mark.skipif(NODE is None, reason="needs Node")
-@pytest.mark.parametrize(
-    "scenario",
-    ["drag", "keyboard", "cab_mix", "wheel_and_reset", "refresh_mid_drag", "honest_badge_and_ids", "upload_limits", "mounting"],
-)
-def test_panel_behaviour(tmp_path: Path, scenario: str):
-    harness = tmp_path / "harness.js"
-    harness.write_text(DOM_HARNESS, encoding="utf-8")
-    script = os.environ.get("HYPNOMIX_AMP_PANEL_JS") or str(DAW_DIR / "js" / "amp_modeler.js")
-    done = subprocess.run([NODE, str(harness), script, scenario], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "ok"
-
-
-def test_library_and_engine_follow_hypnomix_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hypnomix.app import daw_amp_modeler as AM
-
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
-    monkeypatch.delenv("HYPNOMIX_AMPS_DIR", raising=False)
-    monkeypatch.setenv("HYPNOMIX_HOME", str(tmp_path / "other"))
-    assert AM.amps_root() == tmp_path / "other" / "amps"
-    assert str(tmp_path / "other" / "lib") in {str(Path(p).parent) for p in AM._native_candidates()}
-    assert not any(str(p).startswith(str(tmp_path / "home")) for p in AM._native_candidates())
-    monkeypatch.setenv("HYPNOMIX_AMPS_DIR", str(tmp_path / "mine"))
-    assert AM.amps_root() == tmp_path / "mine", "the library's own setting still wins"
-    monkeypatch.delenv("HYPNOMIX_AMPS_DIR")
-    monkeypatch.delenv("HYPNOMIX_HOME")
-    assert AM.amps_root() == tmp_path / "home" / ".hypnomix" / "amps"
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+        monkeypatch.delenv("HYPNOMIX_AMPS_DIR", raising=False)
+        monkeypatch.setenv("HYPNOMIX_HOME", str(tmp_path / "other"))
+        assert AM.amps_root() == tmp_path / "other" / "amps"
+        assert str(tmp_path / "other" / "lib") in {str(Path(p).parent) for p in AM._native_candidates()}
+        assert not any(str(p).startswith(str(tmp_path / "home")) for p in AM._native_candidates())
+        monkeypatch.setenv("HYPNOMIX_AMPS_DIR", str(tmp_path / "mine"))
+        assert AM.amps_root() == tmp_path / "mine", "the library's own setting still wins"
+        monkeypatch.delenv("HYPNOMIX_AMPS_DIR")
+        monkeypatch.delenv("HYPNOMIX_HOME")
+        assert AM.amps_root() == tmp_path / "home" / ".hypnomix" / "amps"
