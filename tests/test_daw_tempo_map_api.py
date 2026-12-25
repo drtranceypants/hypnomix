@@ -7,10 +7,14 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -285,6 +289,146 @@ class TempoMapBackendAPI(unittest.TestCase):
         self.assertFalse(st5["active"])
 
 
+class PreviewFiles(unittest.TestCase):
+    """HTTP Range on the click previews, and what an earlier run left in the temp folder."""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory(prefix="hx-tempo-previews-")
+        self.addCleanup(t.cleanup)
+        self.tmp = Path(t.name).resolve()
+        p = mock.patch.object(tempfile, "tempdir", str(self.tmp))
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(DTM, "_PREVIEW_DIRS", [])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _folder(self, name, *files, age=0.0):
+        d = self.tmp / name
+        d.mkdir()
+        for f in files:
+            (d / f).write_bytes(bytes(range(100)))
+        os.utime(d, (time.time() - age,) * 2)
+        return d
+
+    def test_range_whole_part_nothing_and_unknown(self):
+        f = str(self._folder(DTM._PREVIEW_PREFIX + "a", "click.wav") / "click.wav")
+        whole = bytes(range(100))
+        for header, status, body, cr in (
+                (None, 200, whole, None), ("bytes=0-9", 206, whole[:10], "bytes 0-9/100"),
+                ("bytes=90-", 206, whole[90:], "bytes 90-99/100"), ("bytes=-5", 206, whole[95:], "bytes 95-99/100"),
+                ("bytes=-500", 206, whole, "bytes 0-99/100"), ("bytes=50-9999", 206, whole[50:], "bytes 50-99/100"),
+                ("bytes=100-", 416, b"", "bytes */100"), ("bytes=-0", 416, b"", "bytes */100"),
+                # not one well-formed byte range: ignored, the whole file is right (RFC 9110, 14.2)
+                ("bytes=9-3", 200, whole, None), ("bytes=0-1,5-6", 200, whole, None), ("items=0-1", 200, whole, None),
+                ("bytes=-", 200, whole, None), ("nonsense", 200, whole, None)):
+            with self.subTest(header):
+                st, got, ctype, hd = DTM.preview_audio_response(f, header)
+                self.assertEqual((st, got, ctype, hd.get("Content-Range")), (status, body, "audio/wav", cr))
+                self.assertEqual(hd["Accept-Ranges"], "bytes")
+        for bad in (None, "", "/etc/passwd", f.replace("click.wav", "other.wav")):
+            st, got, _ct, hd = DTM.preview_audio_response(bad, "bytes=0-1")
+            self.assertEqual((st, hd), (404, {}))
+            self.assertIn("error", got)
+
+    def test_only_old_preview_folders_of_our_own_are_swept(self):
+        day = 2 * 24 * 3600
+        pre = DTM._PREVIEW_PREFIX
+        old = self._folder(pre + "old", "click.wav", "dry.wav", age=day)
+        empty = self._folder(pre + "empty", age=day)
+        kept = [self._folder(pre + "new", "click.wav"), self._folder(pre + "notes", "click.wav", "mine.txt", age=day),
+                self._folder("somebody-else", "click.wav", age=day), self._folder(pre + "ours", "click.wav", age=day)]
+        DTM._PREVIEW_DIRS.append(kept[-1])
+        elsewhere = self._folder("target", "click.wav", age=day)
+        link = self.tmp / (pre + "link")
+        link.symlink_to(elsewhere)
+        with mock.patch.object(DTM, "_SWEPT", False):
+            DTM.handle("GET", "/api/daw/tempo-map/live/state", {})     # the first request of a run clears them
+            self.assertFalse(old.exists() or empty.exists())
+            self.assertTrue(all(d.exists() for d in kept + [elsewhere, link]))
+            later = self._folder(pre + "later", age=day)
+            DTM.handle("GET", "/api/daw/tempo-map/live/state", {})     # only the first one
+            self.assertTrue(later.exists())
+        DTM._prune_preview_dirs()                                      # and whenever a preview is made
+        self.assertFalse(later.exists())
+
+
+class LiveFollowerRequests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(DTM.handle_live_stop, {})
+        t = tempfile.TemporaryDirectory(prefix="hx-tempo-live-")
+        self.addCleanup(t.cleanup)
+        self.wav = Path(t.name) / "beats.wav"
+        _synth_beats_wav(self.wav, lambda t, b: 120.0, dur_s=6.0, sr=22050)
+
+    def test_start_refuses_values_that_make_no_sense(self):
+        DTM.handle_live_start({"sr": 22050})
+        follower = DTM._LIVE["follower"]
+        for bad in ({"sr": 0}, {"sr": -44100}, {"sr": 7999}, {"sr": 10 ** 12}, {"sr": "abc"}, {"sr": math.nan}, {"sr": True},
+                    {"sr": [44100]}, {"min_bpm": 0}, {"min_bpm": -5}, {"max_bpm": 1e9}, {"max_bpm": math.inf},
+                    {"min_bpm": "x"}, {"min_bpm": 180, "max_bpm": 90}, {"min_bpm": 120, "max_bpm": 120}):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                DTM.handle_live_start(bad)
+        self.assertIs(DTM._LIVE["follower"], follower)                 # a refused start leaves the running one alone
+        for good in ({}, {"sr": 8000}, {"sr": 192000}, {"min_bpm": 20, "max_bpm": 400}, {"sr": "48000", "min_bpm": None}):
+            with self.subTest(good):
+                self.assertTrue(DTM.handle_live_start(good)["active"])
+        DTM.handle_live_stop({})
+        with self.assertRaises(ValueError):
+            DTM.handle_live_feed({"samples": [0.0] * 64, "sr": 1})     # a feed that starts the follower checks it too
+        self.assertFalse(DTM._LIVE["active"])
+
+    def test_the_live_state_answers_while_a_file_is_read_and_fed(self):
+        DTM.handle_live_start({"sr": 22050, "recording": True})
+        reading, fed, go_on = threading.Event(), threading.Event(), threading.Event()
+        real_read, real_block, blocks = DTM.sf.read, DTM._feed_block, []
+
+        def slow_read(*a, **k):
+            reading.set()
+            self.assertTrue(go_on.wait(30))
+            return real_read(*a, **k)
+
+        def block(f, b):
+            blocks.append(len(b))
+            if len(blocks) == 20:
+                go_on.clear()
+                fed.set()
+                self.assertTrue(go_on.wait(30))
+            return real_block(f, b)
+
+        out = {}
+        with mock.patch.object(DTM.sf, "read", slow_read), mock.patch.object(DTM, "_feed_block", block):
+            t = threading.Thread(target=lambda: out.update(DTM.handle_live_feed({"path": str(self.wav)})), daemon=True)
+            t.start()
+            try:
+                self.assertTrue(reading.wait(30))
+                self.assertTrue(DTM._LIVE_LOCK.acquire(timeout=5), "the lock is held while the file is read")
+                DTM._LIVE_LOCK.release()
+                go_on.set()
+                self.assertTrue(fed.wait(30))
+                self.assertTrue(DTM._LIVE_LOCK.acquire(timeout=5), "the lock is held between two blocks")
+                DTM._LIVE_LOCK.release()
+                self.assertFalse(DTM.handle_live_stop({})["active"])    # Stop works in the middle of a file
+            finally:
+                go_on.set()
+                t.join(30)
+        self.assertFalse(t.is_alive())
+        self.assertFalse(out["active"])
+        self.assertEqual(len(blocks), 20)                              # and the rest of the file is not fed
+
+    def test_a_whole_file_still_gives_the_same_follower_as_before(self):
+        DTM.handle_live_start({"sr": 22050, "recording": True})
+        got = DTM.handle_live_feed({"path": str(self.wav)})
+        y, sr = DTM.sf.read(str(self.wav), always_2d=True, dtype="float32")
+        f = DTM.TF.CausalFollower(sr=sr, min_bpm=60.0, max_bpm=185.0, feel="tight")
+        mono = y.mean(axis=1)
+        for a in range(0, len(mono), 512):
+            f.process(mono[a:a + 512])
+        self.assertEqual(got["beats_count"], len(f.beats))
+        self.assertEqual(DTM._LIVE["recorded_beats"], [round(float(t), 4) for t in f.beats])
+        self.assertEqual(DTM._LIVE["recorded_curve"], [[round(float(t), 4), round(float(b), 3)] for t, b in f.tempo_curve])
+
+
 class ArrangeDropAndTempoMapNodeLogic(unittest.TestCase):
     """Node-based unit tests verifying D3-c and D3-d frontend state logic deterministically."""
 
@@ -309,6 +453,7 @@ var localStorage = { getItem: function(){ return null; }, setItem: function(){},
 var _toasts = [];
 var _mcpCalls = [];
 var _apiCalls = [];
+var _engineUndo = [];
 var _trackSeq = 10;
 var _clipSeq = 100;
 
@@ -378,6 +523,7 @@ window.HX = {
           targetTrack.clips.push({ id: cid, name: cname, source: p.split('/').pop(), kind: 'audio', real: true, start: (pos / sr) * (HX.S.session.tempo / 60), len: durS * (HX.S.session.tempo / 60), lenS: lenSamples, warped: false, followTempo: false });
           imp.push({ regionId: cid, path: p, lengthSamples: lenSamples, positionSamples: pos });
         });
+        _engineUndo.push('insert file');
         return Promise.resolve({ imported: imp, failed: [] });
       }
       if (name === 'track_reorder') {
@@ -390,12 +536,14 @@ window.HX = {
         HX.S.session.tracks = HX.S.session.tracks.filter(function (t) { return t.id !== args.track_id; });
         return Promise.resolve({ ok: true });
       }
+      if (name === 'tempo_set_points' || name === 'tempo_set_meter') _engineUndo.push(name === 'tempo_set_points' ? 'set tempo map' : 'set meter');
       if (name === 'session_undo') {
-        // Simulate engine removing the last imported clip(s) while keeping the created empty track
-        for (var i = HX.S.session.tracks.length - 1; i >= 0; i--) {
+        // The engine's own undo list: one named step at a time. Taking an import back removes its clip and leaves the track.
+        var before = _engineUndo.length, step = _engineUndo.pop() || '';
+        for (var i = HX.S.session.tracks.length - 1; step === 'insert file' && i >= 0; i--) {
           if (HX.S.session.tracks[i].clips.length) { HX.S.session.tracks[i].clips.pop(); break; }
         }
-        return Promise.resolve({ undoDepthBefore: 2, undoDepthAfter: 1, nextRedo: 'insert file' });
+        return Promise.resolve({ undoDepthBefore: before, undoDepthAfter: _engineUndo.length, nextRedo: step });
       }
       return Promise.resolve({ ok: true });
     },

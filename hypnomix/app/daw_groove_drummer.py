@@ -303,8 +303,9 @@ def apply_song_to_engine(
     track_name = f"Groove Drummer ({kit_label})"[:48]
     notes_log: list[str] = []
 
+    tempo_set = False
     if sync_tempo and "tempo_set_points" in avail_tools:
-        _engine_call(eng, "tempo_set_points", {"mode": "replace-all", "points": [{"bar": 1, "beat": 1.0, "bpm": song["bpm"]}]})
+        tempo_set, _ = _engine_call(eng, "tempo_set_points", {"mode": "replace-all", "points": [{"bar": 1, "beat": 1.0, "bpm": song["bpm"]}]})
 
     track_id = str(target_track_id or "").strip() if kit_mode == "current_kit" else ""
     proc_id = None
@@ -337,7 +338,7 @@ def apply_song_to_engine(
             _engine_call(eng, "route_set_output_auto", {"id": track_id})
 
         if not track_id:
-            return {"applied": False, "reason": "could not create MIDI track in engine"}
+            return {"applied": False, "reason": "could not create MIDI track in engine", "tempo_set": tempo_set}
 
         if "track_rename" in avail_tools:
             _engine_call(eng, "track_rename", {"id": track_id, "newName": track_name})
@@ -457,6 +458,7 @@ def apply_song_to_engine(
     placed = regions_created > 0 or not song.get("clips")
     out = {
         "applied": placed,
+        "tempo_set": tempo_set,                       # the page keeps it: a file dropped later never replaces it
         "track_id": track_id,
         "track_name": track_name,
         "kit_mode": kit_mode,

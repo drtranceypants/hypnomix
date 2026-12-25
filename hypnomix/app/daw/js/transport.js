@@ -1035,6 +1035,9 @@
         return false;
       }
       if (busy()) { applyLocalBpm(before); return false; }
+      /* chosen from the moment it is typed: an automatic tempo still on its way (js/regions.js) must not replace it */
+      const chosen = S.session, wasChosen = !!chosen._userSetTempo;
+      if (!fromEmptyDrop) chosen._userSetTempo = true;
       try {
         let pts = [];
         if (HX.mcp.has('tempo_get_map')) {
@@ -1077,6 +1080,7 @@
         if (HX.auto && HX.auto.tempo && HX.auto.tempo.shown) HX.auto.loadTempo().catch(() => {});
         return true;
       } catch (e) {
+        chosen._userSetTempo = wasChosen;
         applyLocalBpm(before);
         HX.toast('Could not set tempo: ' + e.message, 4000);
         return false;
@@ -1106,6 +1110,8 @@
       }
       if (busy()) return false;
       const before = (S.session.meter || [4, 4]).slice();
+      const chosen = S.session, wasChosen = !!chosen._userSetMeter;
+      if (!fromEmptyDrop) chosen._userSetMeter = true;
       try {
         await HX.mcp.call('tempo_set_meter', { bar, divisions_per_bar: num, note_value: den });
         if (bar === 1) applyLocalMeter(num, den);
@@ -1114,6 +1120,7 @@
         if (bar > 1) HX.toast('Time signature set to ' + num + ' / ' + den + ' at bar ' + bar, 3000);
         return true;
       } catch (e) {
+        chosen._userSetMeter = wasChosen;
         applyLocalMeter(before[0], before[1]);
         HX.toast('Could not set time signature: ' + e.message, 4000);
         return false;

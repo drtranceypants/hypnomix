@@ -2589,14 +2589,14 @@
     done: (op) => A.loadLane(op.trackId, op.key).then(A.refreshHeaders).catch(() => {}),
   };
   H.tempoPoints = {
-    undo: 'tempo map',
+    undo: 'set tempo map',
     tracks: () => [],
     get: () => normTempoPoints(A.tempo.points),
     apply(op, v) {
       const next = normTempoPoints(v);
       A.tempo.points = next;
       A.tempo.loaded = true;
-      if (S && S.session && next.length) S.session.tempo = next[0].bpm;
+      if (S && S.session && next.length) { S.session.tempo = next[0].bpm; S.session._userSetTempo = true; }   // drawn by hand: a dropped file never replaces it
       if (HX.arrange) HX.arrange.dirty = true;
       A.refreshHeaders();
     },
@@ -2609,7 +2609,10 @@
         args: { mode: 'replace-all', points: toEngineTempoPoints(v) },
       };
     },
-    done: () => (HX.mcp && HX.mcp.connected ? A.loadTempo().catch(() => {}) : Promise.resolve()),
+    done: (op, v) => {
+      if (S && S.session && v && v.length) S.session.tempo = normTempoPoints(v)[0].bpm;   // an engine undo or redo does not come through apply
+      return HX.mcp && HX.mcp.connected ? A.loadTempo().catch(() => {}) : Promise.resolve();
+    },
   };
   H.autoState = {
     get: (op) => { const t = HX.track(op.trackId), l = t && laneOf(t, op.key); return l && l.state; },

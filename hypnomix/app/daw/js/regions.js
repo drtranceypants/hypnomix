@@ -2291,6 +2291,16 @@
     get: () => null, apply() {}, call: () => null,
     tracks: (op) => [op.trackId].concat((op.after && op.after.trackIds) || []),
   };
+  /* a tempo map put on the session (the tempo map lane, its chat card, the empty-project drop's own buttons). The engine
+     already did it and keeps the steps named in op.engineSteps; before / after are the page's picture of the map
+     (captureTempoSnapshot), so an undo or a redo here only redraws: it never sends a new tempo */
+  H.tempoMapApply = {
+    undo: 'set tempo map', imported: true,
+    tracks: () => HX.allTracks().filter((t) => t && !t.isMaster).map((t) => t.id),   // MIDI and follow-tempo audio move with the bars
+    get: () => null, call: () => null,
+    apply(op, v) { showTempoSnapshot(v); },
+    done: async (op, v) => { showTempoSnapshot(v); await readTempoBack(); },
+  };
   /* per-region effects (region_fx_*): add, remove and bypass are engine undo steps; parameter edits undo by re-sending before */
   async function relistClipFx(op) {
     const c = findC(op.key);
@@ -2434,15 +2444,18 @@
       }
     }
   }
+  /* the tempo an empty-project import set: its engine steps are in the import's own op.engineSteps, so the engine has
+     already taken them back (or done them again). Only the page's picture follows here: sending the old tempo would be a
+     new engine step, which breaks the next undo and empties the engine's redo. */
   async function restoreImportTempo(ops, dir) {
     for (const o of ops) {
-      if (o.param !== 'regionImport' || !o.after || !o.after.tempoApplied) continue;
-      if (dir === 'undo' && o.after.tempoApplied.before) {
-        await restoreTempoSnapshot(o.after.tempoApplied.before);
-      } else if (dir === 'redo' && o.after.tempoApplied.after) {
-        const af = o.after.tempoApplied.after;
-        await applyEngineTempoPoints(af.engine_points, af.engine_meters, af.bpm, { fromEmptyDrop: true });
-      }
+      const ta = o.param === 'regionImport' && o.after && o.after.tempoApplied;
+      if (!ta) continue;
+      showTempoSnapshot(dir === 'undo' ? ta.before : ta.after);
+      const lane = HX.tempoMapLane;
+      if (dir === 'undo') { if (lane && typeof lane.clearMap === 'function') lane.clearMap(); }
+      else if (lane && ta.map && typeof lane.loadFromResult === 'function') lane.loadFromResult(ta.map, { silent: true });
+      await readTempoBack();
     }
   }
   /* undo / redo of the engine ops of one history entry, one engine step at a time; each step's name is checked
@@ -2470,6 +2483,8 @@
       'move region': ['move region', 'move region to sample', 'move'],
       'split region': ['split region', 'split'],
       'capture cue to arrangement': ['capture cue to arrangement', 'capture cue', 'copy region'],
+      'set tempo map': ['set tempo map', 'tempo map'],
+      'set meter': ['set meter', 'meter'],
     };
     const stepMatches = (want, got) => {
       if (!want) return true;
@@ -2633,21 +2648,32 @@
   HX.midiRefusal = (p) => 'MIDI files can’t be imported here yet (audio only): ' + String(p).split(/[\\/]/).pop();
   HX.cleanEngineError = (m) => String(m).replace(/\s*\(-?\d+\)\s*$/, '');
 
-  /* Empty-project tempo mapping check (strict Update 6 rule):
-     ONLY true when there are zero audio/MIDI clips AND no user-typed tempo/meter change (empty tracks still count as empty). */
-  HX.isProjectEmptyForTempoDrop = function () {
+  /* Nobody has chosen a tempo here: no tempo or time signature set by hand (transport, tempo lane, a detected tempo, a
+     MIDI knob, the Groove Drummer), nothing but the plain 120 BPM in 4/4 a new session starts with, and not a session
+     that was made earlier and opened again (its 120 may be a choice, and nothing in the file says otherwise). */
+  function tempoIsUntouched() {
     const sess = S && S.session;
-    if (!sess) return false;
-    if (sess._userSetTempo || sess._userSetMeter) return false;
-    const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
-    for (let i = 0; i < tracks.length; i++) {
-      const tr = tracks[i];
-      if (!tr || tr.isMaster || tr.isReturn) continue;
-      if (Array.isArray(tr.clips) && tr.clips.length > 0) return false;
-    }
-    if (HX.grid && HX.grid.map && Array.isArray(HX.grid.map.tempos) && HX.grid.map.tempos.length > 1) return false;
+    if (!sess || sess._userSetTempo || sess._userSetMeter) return false;
+    if (HX.engineState && HX.engineState.created === false) return false;
+    const plainBpm = (v) => v == null || Math.abs(Number(v) - 120) < 0.005;
+    const plainMeter = (n, d) => (n == null || Number(n) === 4) && (d == null || Number(d) === 4);
+    if (!plainBpm(sess.tempo)) return false;
+    if (Array.isArray(sess.meter) && !plainMeter(sess.meter[0], sess.meter[1])) return false;
+    const map = HX.grid && HX.grid.map;
+    const tempos = (map && Array.isArray(map.tempos)) ? map.tempos : [], meters = (map && Array.isArray(map.meters)) ? map.meters : [];
+    if (tempos.length > 1 || meters.length > 1) return false;
+    if (tempos.length && !plainBpm(tempos[0].bpm)) return false;
+    if (meters.length && !plainMeter(meters[0].divisionsPerBar, meters[0].noteValue)) return false;
     return true;
-  };
+  }
+  /* every clip on the tracks is one of these (none given: there are no clips) */
+  function onlyTheseClips(ids) {
+    const tracks = S && S.session && Array.isArray(S.session.tracks) ? S.session.tracks : [];
+    return tracks.every((tr) => !tr || tr.isMaster || tr.isReturn || !Array.isArray(tr.clips) || tr.clips.every((c) => !!(ids && ids.has(c.id))));
+  }
+  /* Empty-project tempo mapping check (strict Update 6 rule):
+     ONLY true when there are zero audio/MIDI clips AND no tempo or meter anyone chose (empty tracks still count as empty). */
+  HX.isProjectEmptyForTempoDrop = () => tempoIsUntouched() && onlyTheseClips(null);
 
   function captureTempoSnapshot() {
     const sess = S && S.session ? S.session : {};
@@ -2666,38 +2692,31 @@
     return Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes(name);
   }
 
-  async function applyEngineTempoPoints(enginePoints, engineMeters, fallbackBpm, opts) {
-    const pts = Array.isArray(enginePoints) && enginePoints.length
-      ? enginePoints
-      : [{ bar: 1, beat: 1, bpm: Math.round((Number(fallbackBpm) || 120) * 100) / 100 }];
-    const meters = Array.isArray(engineMeters) && engineMeters.length
-      ? engineMeters
-      : [{ bar: 1, divisions_per_bar: 4, note_value: 4 }];
-    if (HX.mcp && HX.mcp.connected) {
-      if (hasEngineTool('tempo_set_points')) {
-        await HX.mcp.call('tempo_set_points', { mode: 'replace-all', points: pts });
-      }
-      if (hasEngineTool('tempo_set_meter')) {
-        for (let i = 0; i < meters.length; i++) {
-          const m = meters[i];
-          await HX.mcp.call('tempo_set_meter', {
-            bar: m.bar || 1,
-            divisions_per_bar: m.divisions_per_bar || m.divisionsPerBar || 4,
-            note_value: m.note_value || m.noteValue || 4,
-          });
-        }
-      }
-    }
-    const firstBpm = Number(pts[0].bpm) || Number(fallbackBpm) || 120;
+  /* points as tempo_set_points takes them. It refuses a point with both a bar and a time, so the times the analysis
+     adds for the grid stay here. */
+  const engineTempoPoint = (p, i, all) => {
+    const o = { bar: p.bar || 1, beat: p.beat || 1, bpm: Math.max(20, Math.min(400, Number(p.bpm) || 120)) };
+    if (i < all.length - 1 && typeof p.bpm_end === 'number' && Math.abs(p.bpm_end - p.bpm) > 1e-4) o.bpm_end = Math.max(20, Math.min(400, p.bpm_end));
+    return o;
+  };
+  const engineMeter = (m) => ({
+    bar: m.bar || 1,
+    divisions_per_bar: m.divisions_per_bar || m.divisionsPerBar || 4,
+    note_value: m.note_value || m.noteValue || 4,
+  });
+
+  /* the page's picture of a tempo map: readout, grid, tempo lane. Nothing is sent. */
+  function showTempoMap(pts, meters, fallbackBpm, opts) {
+    const bpm = Math.round((Number(pts[0].bpm) || Number(fallbackBpm) || 120) * 100) / 100;
+    /* the readout first: it works out where the playhead is from the tempo that was there */
+    if (HX.tempo && typeof HX.tempo.applyLocalBpm === 'function') HX.tempo.applyLocalBpm(bpm);
     if (S && S.session) {
-      S.session.tempo = Math.round(firstBpm * 100) / 100;
-      const m0 = meters[0];
-      S.session.meter = [
-        Number(m0.divisions_per_bar || m0.divisionsPerBar || 4),
-        Number(m0.note_value || m0.noteValue || 4),
-      ];
+      const m0 = engineMeter(meters[0]);
+      S.session.tempo = bpm;
+      S.session.meter = [Number(m0.divisions_per_bar), Number(m0.note_value)];
+      const sig = HX.$ && HX.$('#timeSig');
+      if (sig) sig.textContent = S.session.meter[0] + ' / ' + S.session.meter[1];
     }
-    if (HX.tempo && typeof HX.tempo.applyLocalBpm === 'function') HX.tempo.applyLocalBpm(S.session.tempo);
     const gridMap = {
       tempos: pts.map((p) => ({
         time: typeof p.time === 'number' ? p.time : 0,
@@ -2728,33 +2747,124 @@
     if (HX.arrange) HX.arrange.dirty = true;
     HX.emit('tempo', { fromEmptyDrop: !!(opts && opts.fromEmptyDrop) });
   }
-  HX.applyTempoMapToSession = applyEngineTempoPoints;
-
-  async function restoreTempoSnapshot(snap) {
-    if (!snap) return;
-    const pts = (snap.map && Array.isArray(snap.map.tempos) && snap.map.tempos.length)
-      ? snap.map.tempos.map((p) => ({
+  /* the grid as the engine keeps it (its own times for every bar) */
+  async function readTempoBack() {
+    if (HX.mcp && HX.mcp.connected && hasEngineTool('tempo_get_map') && HX.grid && typeof HX.grid.load === 'function') {
+      try { await HX.grid.load(); } catch (_) {}
+    }
+    HX.emit('tempo-change', { tempo: S.session && S.session.tempo, meter: S.session && S.session.meter });
+  }
+  function snapshotMap(snap) {
+    const m = snap.map || {};
+    const pts = Array.isArray(m.tempos) && m.tempos.length
+      ? m.tempos.map((p) => ({
           bar: (p.bbt && p.bbt.bar) || p.bar || 1,
-          beat: (p.bbt && p.bbt.beat) || p.beat || 1,
+          beat: ((p.bbt && p.bbt.beat) || p.beat || 1) + ((p.bbt && p.bbt.ticks) || 0) / 1920,
           bpm: p.bpm,
+          ...(typeof p.time === 'number' ? { time: p.time } : {}),
           ...(p.ramped && typeof p.bpmEnd === 'number' ? { bpm_end: p.bpmEnd, ramped: true } : {}),
         }))
       : [{ bar: 1, beat: 1, bpm: snap.tempo || 120 }];
-    const meters = (snap.map && Array.isArray(snap.map.meters) && snap.map.meters.length)
-      ? snap.map.meters.map((m) => ({
-          bar: m.bar || 1,
-          divisions_per_bar: m.divisionsPerBar || m.divisions_per_bar || 4,
-          note_value: m.noteValue || m.note_value || 4,
-        }))
+    const meters = Array.isArray(m.meters) && m.meters.length
+      ? m.meters.map((x) => engineMeter(Object.assign({}, x, { bar: (x.bbt && x.bbt.bar) || x.bar || 1 })))
       : [{ bar: 1, divisions_per_bar: (snap.meter && snap.meter[0]) || 4, note_value: (snap.meter && snap.meter[1]) || 4 }];
-    await applyEngineTempoPoints(pts, meters, snap.tempo, { fromEmptyDrop: true });
+    return { pts, meters };
+  }
+  function showTempoSnapshot(snap) {
+    if (!snap) return;
+    const { pts, meters } = snapshotMap(snap);
+    showTempoMap(pts, meters, snap.tempo);
     if (S && S.session) {
       S.session._userSetTempo = !!snap.userSetTempo;
       S.session._userSetMeter = !!snap.userSetMeter;
     }
-    if (HX.tempoMapLane && typeof HX.tempoMapLane.clearMap === 'function') HX.tempoMapLane.clearMap();
   }
-  HX.restoreTempoSnapshot = restoreTempoSnapshot;
+
+  /* where every clip sits, in seconds: what a tempo change moved is the difference */
+  function clipTimes() {
+    const at = new Map();
+    for (const t of HX.allTracks()) {
+      if (!t || t.isMaster) continue;
+      for (const c of t.clips || []) at.set(c.id, { kind: c.kind, list: t.clips, s: HX.beatsToSec(c.start || 0), l: HX.beatsToSec(c.len || 0) });
+    }
+    return at;
+  }
+  /* Send a tempo map to the engine and show it. Answers what the engine really did: { steps (its undo steps, in the order
+     they were made), audio, midi (clips that moved or were re-stretched) }. A map that is refused half way is taken back. */
+  async function applyEngineTempoPoints(enginePoints, engineMeters, fallbackBpm, opts) {
+    const pts = Array.isArray(enginePoints) && enginePoints.length
+      ? enginePoints
+      : [{ bar: 1, beat: 1, bpm: Math.round((Number(fallbackBpm) || 120) * 100) / 100 }];
+    const meters = Array.isArray(engineMeters) && engineMeters.length
+      ? engineMeters
+      : [{ bar: 1, divisions_per_bar: 4, note_value: 4 }];
+    const out = { steps: [], audio: 0, midi: 0 };
+    const live = !!(HX.mcp && HX.mcp.connected);
+    const was = live ? clipTimes() : null;
+    const follow = new Set();
+    if (live) {
+      const did = (r, name) => {
+        out.steps.push(name);
+        ((r && r.followRegions) || []).forEach((g) => follow.add(String((g && (g.regionId || g.id)) || g)));
+      };
+      try {
+        if (hasEngineTool('tempo_set_points')) {
+          did(await HX.mcp.call('tempo_set_points', { mode: 'replace-all', points: pts.map(engineTempoPoint) }), 'set tempo map');
+        }
+        if (hasEngineTool('tempo_set_meter')) {
+          for (const m of meters) did(await HX.mcp.call('tempo_set_meter', engineMeter(m)), 'set meter');
+        }
+      } catch (e) {
+        if (out.steps.length) await HX.mcp.call('session_undo', { count: out.steps.length }).catch((x) => HX.log('err', 'session_undo · ' + x.message));
+        throw e;
+      }
+    }
+    /* a tempo typed while an automatic one was on its way stays on show */
+    const typed = !!(opts && opts.fromEmptyDrop && S.session && (S.session._userSetTempo || S.session._userSetMeter));
+    if (!typed) showTempoMap(pts, meters, fallbackBpm, opts);
+    await readTempoBack();
+    if (live && was.size && typeof HX.refreshRegions === 'function') {
+      await HX.refreshRegions(HX.allTracks().filter((t) => t && !t.isMaster).map((t) => t.id), { fromEngineOp: true });
+      for (const [id, n] of clipTimes()) {
+        const o = was.get(id);
+        if (!o) continue;
+        const moved = o.list !== n.list && (Math.abs(o.s - n.s) > 0.002 || Math.abs(o.l - n.l) > 0.002);   // only a track that was read again
+        if (n.kind === 'midi') { if (moved) out.midi++; } else if (moved) follow.add(String(id));
+      }
+      out.audio = follow.size;
+    }
+    return out;
+  }
+
+  /* what a new tempo did to the clips, in words */
+  HX.tempoMovedText = function (r) {
+    const n = (k, one, many) => k + ' ' + (k === 1 ? one : many);
+    const parts = [];
+    if (r && r.audio) parts.push(n(r.audio, 'follow-tempo audio clip was re-fitted', 'follow-tempo audio clips were re-fitted'));
+    if (r && r.midi) parts.push(n(r.midi, 'MIDI clip moved with the bars', 'MIDI clips moved with the bars'));
+    return parts.length ? parts.join(', ') : 'no clip was moved or stretched';
+  };
+
+  const inEditQueue = (fn) => (typeof HX.serial === 'function' ? HX.serial(fn) : fn());
+  /* A tempo map put on the session by hand: one entry in Undo History, taken back by the engine's own steps. */
+  function commitTempoMap(label, pts, meters, bpm, opts) {
+    const why = HX.editBlocked && HX.editBlocked();
+    if (why) return Promise.reject(new Error(why));
+    return inEditQueue(async () => {
+      const before = captureTempoSnapshot();
+      const r = await applyEngineTempoPoints(pts, meters, bpm);
+      const chosen = (opts && opts.chosen) || { userSetTempo: true, userSetMeter: true };
+      S.session._userSetTempo = !!chosen.userSetTempo; S.session._userSetMeter = !!chosen.userSetMeter;
+      const entry = {
+        label, source: 'you', t: Date.now(),
+        ops: [{ trackId: '__tempo', param: 'tempoMapApply', key: 'tempo', before, after: captureTempoSnapshot(), engineSteps: r.steps }],
+      };
+      S.history.push(entry); S.future = [];
+      HX.emit('history'); HX.emit('edit', entry);
+      return r;
+    });
+  }
+  HX.applyTempoMapToSession = (pts, meters, bpm, opts) => commitTempoMap((opts && opts.label) || 'Apply tempo map', pts, meters, bpm, opts);
 
   async function reorderTracksBelow(freshIds, belowTrackId) {
     if (!belowTrackId || !Array.isArray(freshIds) || !freshIds.length) return false;
@@ -2819,6 +2929,18 @@
     return false;
   };
 
+  /* Is the project still as the first file found it? The same session, that import still the last edit, no other import on
+     its way, no clip but its own, and the tempo and time signature nobody chose. */
+  const sessionId = () => (S.session ? (S.session.path || S.session.dir || '') + '|' + (S.session.name || '') : '');
+  function tempoStillFree(ctx) {
+    const now = captureTempoSnapshot(), was = ctx.beforeTempoState;
+    return ctx.sessionId === sessionId()
+      && S.history[S.history.length - 1] === ctx.entry && !S.future.length
+      && !(HX.mcp && HX.mcp._importing > 0) && !HX.dragging
+      && tempoIsUntouched() && onlyTheseClips(new Set((ctx.newAudioClips || []).map((c) => c.id)))
+      && Math.abs(now.tempo - was.tempo) < 0.005 && now.meter[0] === was.meter[0] && now.meter[1] === was.meter[1];
+  }
+
   async function postImportTempoCheck(paths, opts, ctx) {
     if (!HX.api || typeof HX.api.post !== 'function' || !paths || !paths.length) return null;
     const sessDir = S && S.session ? S.session.dir : null;
@@ -2830,44 +2952,61 @@
     if (ctx.wasEmptyForTempo) {
       try {
         const ff = await HX.api.post('/api/daw/tempo-map/first-file', { paths, session_dir: sessDir });
+        if (!S.history.includes(ctx.entry)) return null;               // the import was undone, or another session is open
         if (!ff || !(ff.bpm > 0)) return null;
-        /* Ensure imported clips are NEVER warped or stretched — grid follows the audio! */
-        (ctx.newAudioClips || []).forEach((c) => { c.warped = false; c.followTempo = false; });
-        await applyEngineTempoPoints(ff.engine_points, ff.engine_meters, ff.bpm, { fromEmptyDrop: true });
-        if (ctx.op && ctx.op.after) {
-          ctx.op.after.tempoApplied = { before: ctx.beforeTempoState, after: ff };
-        }
-        if (HX.tempoMapLane && typeof HX.tempoMapLane.loadFromResult === 'function' && ff.map) {
-          HX.tempoMapLane.loadFromResult(ff.map, { silent: true });
-        }
-        const chosenName = ff.chosen_name || baseName(ff.chosen_path || paths[0]);
-        const namePart = paths.length > 1 ? (chosenName + ' (of ' + paths.length + ' files)') : chosenName;
-        const srNote = formatSrNote(ff.sample_rate || (metaByPath.get(paths[0]) && metaByPath.get(paths[0]).sample_rate), sessSr);
-        const undoAction = {
-          label: 'Undo',
-          onClick: () => { restoreTempoSnapshot(ctx.beforeTempoState); HX.toast('Restored previous tempo', 2600); },
-        };
-        if (ff.steady) {
-          const msg = 'Tempo set from ' + namePart + ': ' + Number(ff.bpm).toFixed(2).replace(/\.00$/, '') + ' BPM (fixed grid)' + (srNote ? ' · ' + srNote : '');
-          HX.toast(msg, 9000, { actions: [undoAction] });
-        } else {
-          const fixedBpm = Math.round(Number(ff.bpm) * 100) / 100;
-          const keepFixedAction = {
-            label: 'Keep a fixed tempo',
-            onClick: async () => {
-              const meters = ff.engine_meters || [{ bar: 1, divisions_per_bar: 4, note_value: 4 }];
-              await applyEngineTempoPoints([{ bar: 1, beat: 1, bpm: fixedBpm }], meters, fixedBpm, { fromEmptyDrop: true });
-              HX.toast('Tempo kept fixed at ' + fixedBpm + ' BPM', 3200);
-            },
+        /* The analysis takes a moment. A tempo typed, an edit made or a second file dropped meanwhile wins: this is asked
+           again in the edit queue, where nothing can slip in between the question and the change. */
+        const applied = await inEditQueue(async () => {
+          if (!tempoStillFree(ctx)) return null;
+          /* Ensure imported clips are NEVER warped or stretched — grid follows the audio! */
+          (ctx.newAudioClips || []).forEach((c) => { c.warped = false; c.followTempo = false; });
+          const r = await applyEngineTempoPoints(ff.engine_points, ff.engine_meters, ff.bpm, { fromEmptyDrop: true });
+          /* the same entry as the import: one undo takes back the tempo, the time signature and the file */
+          ctx.op.engineSteps = (ctx.op.engineSteps || ['insert file']).concat(r.steps);
+          ctx.op.after.tempoApplied = { before: ctx.beforeTempoState, after: captureTempoSnapshot(), map: ff.map || null };
+          HX.emit('history');
+          return r;
+        });
+        if (applied) {
+          if (HX.tempoMapLane && typeof HX.tempoMapLane.loadFromResult === 'function' && ff.map) {
+            HX.tempoMapLane.loadFromResult(ff.map, { silent: true });
+          }
+          const chosenName = ff.chosen_name || baseName(ff.chosen_path || paths[0]);
+          const namePart = paths.length > 1 ? (chosenName + ' (of ' + paths.length + ' files)') : chosenName;
+          const srNote = formatSrNote(ff.sample_rate || (metaByPath.get(paths[0]) && metaByPath.get(paths[0]).sample_rate), sessSr);
+          const set = ctx.op.after.tempoApplied.after;
+          /* the buttons stay up for a while: they do nothing once the tempo they talk about is gone */
+          const change = async (label, said, pts, meters, bpm, opts) => {
+            const now = captureTempoSnapshot();
+            if (!S.history.includes(ctx.entry) || Math.abs(now.tempo - set.tempo) > 0.005 || now.userSetTempo || now.userSetMeter) {
+              return HX.toast('The tempo has been changed since: left as it is', 3200);
+            }
+            try { await commitTempoMap(label, pts, meters, bpm, opts); HX.toast(said, 3200); } catch (e) { HX.toast('Could not set the tempo: ' + HX.cleanEngineError(e.message), 4200); }
           };
-          const msg = 'Tempo set from ' + namePart + ': ~' + Math.round(ff.bpm) + ' BPM (follows the playing)' + (srNote ? ' · ' + srNote : '');
-          HX.toast(msg, 10000, { actions: [undoAction, keepFixedAction] });
+          const old = snapshotMap(ctx.beforeTempoState);
+          const undoAction = {
+            label: 'Undo',
+            onClick: () => change('Put the previous tempo back', 'Restored previous tempo', old.pts, old.meters, ctx.beforeTempoState.tempo, { chosen: ctx.beforeTempoState }),
+          };
+          if (ff.steady) {
+            const msg = 'Tempo set from ' + namePart + ': ' + Number(ff.bpm).toFixed(2).replace(/\.00$/, '') + ' BPM (fixed grid)' + (srNote ? ' · ' + srNote : '') + ctx.failNote;
+            HX.toast(msg, 9000, { actions: [undoAction] });
+          } else {
+            const fixedBpm = Math.round(Number(ff.bpm) * 100) / 100;
+            const keepFixedAction = {
+              label: 'Keep a fixed tempo',
+              onClick: () => change('Keep a fixed tempo', 'Tempo kept fixed at ' + fixedBpm + ' BPM', [{ bar: 1, beat: 1, bpm: fixedBpm }], ff.engine_meters, fixedBpm),
+            };
+            const msg = 'Tempo set from ' + namePart + ': ~' + Math.round(ff.bpm) + ' BPM (follows the playing)' + (srNote ? ' · ' + srNote : '') + ctx.failNote;
+            HX.toast(msg, 10000, { actions: [undoAction, keepFixedAction] });
+          }
+          return { kind: 'empty_set_mapped', result: ff, toastShown: true };
         }
-        return { kind: 'empty_set_mapped', result: ff, toastShown: true };
       } catch (e) {
-        HX.log && HX.log('info', 'first-file tempo map skipped: ' + e.message);
+        HX.log && HX.log('err', 'the tempo of the first file was not set: ' + e.message);
         return null;
       }
+      /* not free any more: the rule for a project with its own grid, below */
     }
 
     /* Existing-grid rule (strict): NEVER change session tempo and NEVER auto-warp. Offer "Match song tempo" opt-in only. */
@@ -2882,7 +3021,7 @@
         (ctx.newAudioClips || []).forEach((c) => { c.detectedBpm = pr.bpm; });
         const diff = Math.abs(pr.bpm - songBpm);
         if (diff >= 3 && diff / Math.max(songBpm, 1) > 0.04) {
-          const msg = 'This file is ~' + Math.round(pr.bpm) + ' BPM; the song is ' + Math.round(songBpm) + (srNote ? ' · ' + srNote : '');
+          const msg = 'This file is ~' + Math.round(pr.bpm) + ' BPM; the song is ' + Math.round(songBpm) + (srNote ? ' · ' + srNote : '') + ctx.failNote;
           const actions = [];
           if (firstClipEntry) {
             actions.push({
@@ -2895,7 +3034,7 @@
         }
       }
       if (srNote) {
-        HX.toast('Imported ' + baseName(firstPath) + ' · ' + srNote, 4500);
+        HX.toast('Imported ' + baseName(firstPath) + ' · ' + srNote + ctx.failNote, 4500);
         return { kind: 'existing_grid_sr', probe: pr, toastShown: true };
       }
     } catch (_) {}
@@ -3007,23 +3146,32 @@
         },
         engineSteps: engineSteps.length > 1 ? engineSteps : undefined,
       };
-      S.history.push({ label: 'Import ' + orderedPaths.map((p) => p.split(/[\\/]/).pop()).join(', '), ops: [op], source: 'you', t: Date.now() });
+      const entry = { label: 'Import ' + orderedPaths.map((p) => p.split(/[\\/]/).pop()).join(', '), ops: [op], source: 'you', t: Date.now() };
+      S.history.push(entry);
       S.future = [];
       HX.emit('history');
 
+      /* there is one toast on the page: files that failed are named in whichever message the import ends with */
+      const bad = r.failed || [];
+      const failNote = !bad.length ? '' : ' · ' + bad.length + (bad.length === 1 ? ' file' : ' files') + ' failed: '
+        + HX.cleanEngineError(bad[0].error || bad[0].reason || baseName(bad[0].path || '') || 'not imported');
       const tempoInfo = await postImportTempoCheck(orderedPaths, opts, {
         wasEmptyForTempo,
         beforeTempoState,
         newAudioClips,
         op,
+        entry,
+        sessionId: sessionId(),
+        failNote,
       });
       if (tempoInfo && tempoInfo.toastShown) r._tempoToastShown = true;
       if (opts.coveringClipName && !r._tempoToastShown) {
-        HX.toast('Layered on ' + (t ? t.name : 'track') + ' (kept ' + opts.coveringClipName + ' underneath)', 5000, {
+        HX.toast('Layered on ' + (t ? t.name : 'track') + ' (kept ' + opts.coveringClipName + ' underneath)' + failNote, 5000, {
           action: { label: 'Undo', onClick: () => HX.undo && HX.undo() },
         });
         r._tempoToastShown = true;
       }
+      if (r._tempoToastShown) r._failuresShown = true;
 
       if (!(opts && opts.deferFadeoutWarn)) {
         let minS = Infinity, maxE = -Infinity;
