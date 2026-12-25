@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "2026.12.12",
+  "version": "2026.12.25",
   "about": "The HypnoMix store's catalogue: free plug-ins, instruments and sample content from their publishers' own download pages. Each source was checked on the publisher's site or GitHub releases API when it was added. GitHub sources are resolved when you install, to the newest release asset matching the pattern, and checked against the sha256 GitHub publishes for it (when it publishes one). An item with no fingerprint to check against is installed only after a second, plain-words confirmation that it is not verified. To add an item, copy an entry, fill every field, and run python -m unittest tests.test_store.",
   "left_out": [
     {
@@ -51,14 +51,14 @@
       ],
       "macos_arm64": true,
       "homepage": "https://surge-synthesizer.github.io/",
-      "about": "A big hybrid synth (subtractive, wavetable, FM) with a full multi-effects section and thousands of presets.",
+      "about": "A big hybrid synth (subtractive, wavetable with Lua scripting, FM) with a full multi-effects section and thousands of presets.",
       "source": {
         "type": "github",
-        "repo": "surge-synthesizer/releases-xt",
+        "repo": "surge-synthesizer/surge",
         "asset": "^surge-xt-macos-[0-9.]+-pluginsonly\\.zip$"
       },
       "method": "bundles",
-      "size": "190 MB",
+      "size": "146 MB",
       "mpe": true,
       "mpe_note": "The manual documents MPE: switch it on with the MPE button in the header and right-click it to set the bend range; per-note bend, pressure and slide then work as voice modulators.",
       "category": "synth",
@@ -4045,6 +4045,123 @@
       "rating": 4.8,
       "popularity": 88,
       "reviews": 610
+    },
+    {
+      "id": "neural-amp-modeler",
+      "name": "Neural Amp Modeler (NAM)",
+      "kind": "effect",
+      "vendor": "Neural Amp Modeler project",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://www.neuralampmodeler.com/",
+      "about": "An open-source neural amp, pedal and outboard tone modeler that loads community guitar, bass and preamp captures with built-in IR cabinet loading.",
+      "source": {
+        "type": "github",
+        "repo": "sdatkinson/NeuralAmpModelerPlugin",
+        "asset": "^NeuralAmpModeler-v[0-9.]+-mac\\.dmg$"
+      },
+      "method": "pkg",
+      "size": "11 MB",
+      "note": "Comes as a disk image containing the macOS installer package; Apple's Installer may ask for your password.",
+      "category": "effect",
+      "tags": [
+        "amp",
+        "guitar",
+        "bass",
+        "neural",
+        "distortion",
+        "saturation",
+        "ir"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "Distortion & Saturation",
+      "rating": 4.8,
+      "popularity": 92
+    },
+    {
+      "id": "openhorn",
+      "name": "OpenHorn",
+      "kind": "synth",
+      "vendor": "OpenHorn project",
+      "licence": "Apache-2.0",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/gazillion101/openhorn",
+      "about": "A physical-modelling wind instrument synthesizer (saxophones and expressive breath/lip control) playable from wind controllers or standard keyboards.",
+      "source": {
+        "type": "github",
+        "repo": "gazillion101/openhorn",
+        "asset": "^OpenHorn-plugin-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "7 MB",
+      "note": "Apple Silicon (arm64) macOS plug-in bundle zip.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "physical",
+        "wind",
+        "sax",
+        "brass"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "Synth"
+    },
+    {
+      "id": "vorago",
+      "name": "Vorago",
+      "kind": "synth",
+      "vendor": "Krate Audio",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://krateaudio.com/",
+      "about": "An evolving dark-ambient drone synthesizer with a partial cloud, noise organism, resonant feedback loops and twelve high-level concept macros.",
+      "source": {
+        "type": "url",
+        "url": "https://github.com/rolandzwaga/krate-audio/releases/download/vorago/v1.1.4/Vorago-1.1.4-macOS.pkg",
+        "version": "1.1.4",
+        "sha256": "54211fc1b3b82b188caa59189ac7cbe18abc8fac191d097f47fb1d456667ccd0"
+      },
+      "method": "pkg",
+      "size": "8 MB",
+      "note": "Installs for all users in the Mac's main Library, so Apple's Installer asks for your password. Pinned to version 1.1.4 with SHA-256 verification.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "ambient",
+        "drone",
+        "soundscape",
+        "texture"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "Synth"
     }
   ],
   "first_party": [
