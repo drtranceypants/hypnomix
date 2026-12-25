@@ -1180,6 +1180,18 @@
   }
 }
 
+/* Safari 15 has no container queries: in the side panel the chat always takes the narrow layout there. */
+@supports not (container-type: inline-size) {
+  .app.as-left-dock .as-head .as-talk-lbl,
+  .app.as-right-dock .as-head .as-talk-lbl { display: none; }
+  .hx-chat.mode-panel .hx-ab-sides { flex-direction: column; }
+  .hx-chat.mode-panel .hx-card-f { flex-direction: column; align-items: stretch; }
+  .hx-chat.mode-panel .hx-card-actions { margin-left: 0; }
+  .hx-chat.mode-panel .hx-queue-item { flex-wrap: wrap; }
+  .hx-chat.mode-panel .hx-chat-input-row { flex-wrap: wrap; padding: 5px 6px; }
+  .hx-chat.mode-panel .hx-chat-input-row input { min-width: 120px; }
+}
+
 /* ── Guided Review Full-Window Shell & Advanced Layout Toggle (2.3.0) ── */
 .app.review-guided-full:not(.as-floating) .as-bottom-row,
 .app.review-guided-full:not(.as-floating) #assistant {
