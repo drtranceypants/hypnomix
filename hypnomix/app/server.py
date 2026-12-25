@@ -3207,6 +3207,8 @@ def make_handler(port):
                         keep = cur["amount"] if cur.get("scalable") and need(body, "decision") != "skip" else None
                         record_one(scan_dir(LIVE["dir"]), cur["id"], need(body, "decision"), "from the Live device",
                                    amount=keep)     # the amount chosen for it stays with the decision
+                        from hypnomix.app import taste_signals as SIG
+                        SIG.decided(scan_dir(LIVE["dir"]), cur["id"], body["decision"], "", keep)
                     return self.send(200, live_current())
                 if u.path == "/api/live/amount":         # {step: 1|-1} or {amount: 0-100} for the finding shown
                     cur = live_current()
@@ -3376,6 +3378,7 @@ def make_handler(port):
                 if u.path == "/api/pick":
                     return self.send(200, {"path": pick(need(body, "kind"))})
                 if u.path == "/api/decide":
+                    from hypnomix.app import taste_signals as SIG
                     # one finding: {id, decision, note?, amount?}; several in ONE request and ONE write: {ids: [...], decision, note?, amount?}
                     d = scan_dir(need(body, "dir"))
                     dec_ = need(body, "decision")
@@ -3384,10 +3387,12 @@ def make_handler(port):
                     if "ids" in body:
                         out = record_many(d, body["ids"], dec_, str(body.get("note") or ""), amount=amt, by=body.get("by") or None,
                                           via=str(body["via"])[:40] if body.get("via") else None)
+                        SIG.decided(d, body["ids"], dec_, str(body.get("note") or ""), amt)
                         return self.send(200, {"ids": list(out), "entries": out})
                     fid = need(body, "id")
                     e = record_one(d, fid, dec_, str(body.get("note") or ""), amount=None if amt is None else whole(amt, "amount", 0, 100),
                                    by=body.get("by") or None)
+                    SIG.decided(d, fid, dec_, str(body.get("note") or ""), amt)
                     return self.send(200, {"entry": e})
                 if u.path == "/api/decide-like":
                     # dry_run: list what it WOULD record (with a preview / played flag for each) and record nothing

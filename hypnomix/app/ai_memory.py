@@ -344,6 +344,44 @@ def learn_words(kind: str, words: str, home: Path | None = None, value: object =
     return [e for e in got if e]
 
 
+STARTS = {"timing": "taste.timing_amount", "tuning": "taste.tuning_amount"}
+
+
+def _start_amount(x: dict, prefs: dict) -> tuple[int, int] | None:
+    """(where timing or tuning fixes start now, where this lesson would start them), None when it moves nothing. A lesson
+    about one project only is not a preference for all of them."""
+    from hypnomix.workflow import prefs as P
+    if x["subject"] not in STARTS or x["project"]:
+        return None
+    now = P.get(prefs, STARTS[x["subject"]])
+    at = 100 if now is None or isinstance(now, bool) else int(round(float(now)))
+    new = min(at, max(25, at - 25)) if x["direction"] == "less" else min(100, at + 25)
+    return None if new == at else (at, new)
+
+
+def _sync_starts(home: Path | None) -> None:
+    """Timing and tuning fixes start at a saved preference already (`hypnomix prefs`, the amount slider): a lesson in use
+    moves that one value, and it goes back when the lesson is gone and nobody has changed it since."""
+    from hypnomix.workflow import prefs as P
+    path = (Path(home) if home is not None else _home_dir()) / "preferences.json"
+    now = {x["key"]: x for x in TM.used(home=home) if x["subject"] in STARTS and not x["project"]}
+    table = TM.starts(home)
+    if set(now) == set(table):
+        return
+    prefs = P.load(path)
+    for key in [k for k in table if k not in now]:
+        e = table.pop(key)
+        if P.get(prefs, e["pref"]) == e["set"]:
+            P.put(prefs, e["pref"], e["was"])
+    for key in [k for k in now if k not in table]:
+        pref, move = STARTS[now[key]["subject"]], _start_amount(now[key], prefs)
+        if move:
+            table[key] = {"pref": pref, "was": P.get(prefs, pref), "set": move[1]}
+            P.put(prefs, pref, move[1])
+    P.save(prefs, path)
+    TM.set_starts(table, home)
+
+
 def sync_lessons(home: Path | None = None) -> None:
     """New lessons become proposals that wait for the person's OK (or are used at once, when they chose that); a proposal
     whose lesson no longer holds goes away."""
@@ -353,6 +391,7 @@ def sync_lessons(home: Path | None = None) -> None:
             for x in waiting:
                 TM.approve(x["key"], home)
             waiting = []
+        _sync_starts(home)
         mem = load_memory(home)
         old, before = mem["proposals"], json.dumps(mem["proposals"])
         keys = {x["key"]: x for x in waiting}
@@ -360,6 +399,11 @@ def sync_lessons(home: Path | None = None) -> None:
         have = {p.get("lesson"): p for p in props}
         for key, x in keys.items():
             reason = f"You showed this {TM.times(x['count'])}, last on {x['last'][:10]}. It only moves where the app starts."
+            if x["subject"] in STARTS:
+                from hypnomix.workflow import prefs as P
+                move = _start_amount(x, P.load((Path(home) if home is not None else _home_dir()) / "preferences.json"))
+                if move:
+                    reason += f" Fixes would start at {move[1]}% instead of {move[0]}%."
             if key in have:
                 have[key]["reason"] = reason
                 continue
@@ -471,6 +515,7 @@ def clear_memory(home: Path | None = None) -> None:
     with _mem_lock(home):
         save_memory(_empty_memory(), home)
         TM.clear(home)
+        _sync_starts(home)
 
 
 def propose_learning(
@@ -547,6 +592,7 @@ def approve_learning(proposal_id: str, home: Path | None = None) -> dict | None:
         if target.get("lesson"):              # a lesson is not a note: the yes is kept with the lessons
             ok = TM.approve(target["lesson"], home)
             save_memory(mem, home)
+            _sync_starts(home)
             return {"id": target["lesson"], "category": target["category"], "text": target["text"], "lesson": True} if ok else None
         # one load, one save: the proposal leaves the list and the note joins memory together, or neither happens
         cat = str(target.get("category") or "preference").strip().lower()

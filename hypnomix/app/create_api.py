@@ -1998,7 +1998,11 @@ def _post(path, body, SV):
     if path == "/api/create/make":
         return 200, start_make(body)
     if path == "/api/create/keep":
-        return 200, keep(body)
+        res = keep(body)
+        if body.get("state") == "kept":
+            from hypnomix.app import taste_signals as SIG
+            SIG.chose("part", "kept", body.get("take") or "", str(body.get("song") or ""))
+        return 200, res
     if path == "/api/create/reroll":
         return 200, reroll(body)
     if path == "/api/create/land":

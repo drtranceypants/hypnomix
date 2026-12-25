@@ -222,7 +222,9 @@ def mark_user_edit(summary="", category=""):
     cat = str(category or "").strip()[:40]
     with LOCK:
         lt = CHAT.get("last_turn")
-        if isinstance(lt, dict) and lt.get("changes") and not lt.get("undone"):
+        after_ai = isinstance(lt, dict) and lt.get("changes") and not lt.get("undone")
+        first = after_ai and not lt.get("user_edited_since")
+        if after_ai:
             lt["user_edited_since"] = True
         if clean:
             deltas = CHAT.setdefault("user_deltas", [])
@@ -231,8 +233,13 @@ def mark_user_edit(summary="", category=""):
                 deltas.append(label)
                 if len(deltas) > USER_DELTAS_MAX:
                     del deltas[:-USER_DELTAS_MAX]
-        return {"ok": True, "user_deltas_count": len(CHAT.get("user_deltas") or []),
-                "user_edited_since": bool(isinstance(lt, dict) and lt.get("user_edited_since"))}
+        turn = lt.get("turn_id") if first else ""
+        out = {"ok": True, "user_deltas_count": len(CHAT.get("user_deltas") or []),
+               "user_edited_since": bool(isinstance(lt, dict) and lt.get("user_edited_since"))}
+    if turn and clean:                          # the first edit by hand after the Assistant's own: Taste Memory keeps it
+        from hypnomix.app import taste_signals as SIG
+        SIG.own_change(clean, turn, _LAST_PROJECT["name"])
+    return out
 
 
 def last_turn_view():
@@ -343,6 +350,8 @@ def undo_last_turn():
         left = f" Left as they are (they don't change the session): {', '.join(skipped[:3])}." if skipped else ""
         if any(c.get("tool") == "session_import_audio" and c.get("undone") for c in changes):
             left += " Any new tracks the import made are still there, now empty: delete them if you don't want them."
+        from hypnomix.app import taste_signals as SIG
+        SIG.undid_turn([c for c in changes if c.get("undone")], lt.get("turn_id"), _LAST_PROJECT["name"])
         say("note", f"Undid the last turn ({reverted} change{'s' if reverted != 1 else ''} reverted).{left}")
         _save()
         return {"ok": True, "undone_count": reverted, "errors": [], "last_turn": last_turn_view()}
@@ -3999,6 +4008,8 @@ def handle_post(path, body):
             return 400, {"error": scrub(f"couldn't list the models: {getattr(e, 'reason', None) or e}")}
     if path == "/api/chat/send":
         send(str(body.get("text", "")).strip() or "(empty)", body.get("view"))
+        from hypnomix.app import taste_signals as SIG
+        SIG.said(body.get("text") or "", CHAT.get("id"), _current_project_name())     # their own words, not the model's
         return 200, {"ok": True}
     if path == "/api/chat/answer":
         answer(body["id"], body.get("ok"), body.get("choice"), body.get("digest"))

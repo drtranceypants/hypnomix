@@ -1068,6 +1068,8 @@ def send_with_live_context(text):
     with CH.LOCK:
         first_new_item = len(CH.CHAT.get("items") or [])
     CH.send(full_prompt)
+    from hypnomix.app import taste_signals as SIG
+    SIG.said(user_text, CH.CHAT.get("id"))
     with LOCK:
         # Cards in answers to messages sent now may run on their own (when the mode allows); older ones never do.
         M4L_STATE["auto_from"] = first_new_item

@@ -95,7 +95,8 @@ def write_private(path: Path, text: str) -> None:
 
 # ---------------------------------------------------------------- switches, and the person's yes or no to a lesson
 def _load_state(home: Path | None = None) -> dict:
-    out = {"schema_version": SCHEMA_VERSION, "settings": dict(SETTINGS), "approved": {}, "dismissed": {}, "rolled": {}}
+    out = {"schema_version": SCHEMA_VERSION, "settings": dict(SETTINGS), "approved": {}, "dismissed": {}, "rolled": {},
+           "starts": {}}
     p = state_path(home)
     if not p.exists():
         return out
@@ -113,7 +114,7 @@ def _load_state(home: Path | None = None) -> dict:
         for k in SETTINGS:
             if isinstance(got.get(k), bool):
                 out["settings"][k] = got[k]
-    for k in ("approved", "dismissed", "rolled"):
+    for k in ("approved", "dismissed", "rolled", "starts"):
         if isinstance(raw.get(k), dict):
             out[k] = {str(a): b for a, b in raw[k].items()}
     return out
@@ -122,6 +123,18 @@ def _load_state(home: Path | None = None) -> dict:
 def _save_state(st: dict, home: Path | None = None) -> None:
     st = {k: v for k, v in st.items() if k != "damaged"}
     write_private(state_path(home), json.dumps(st, indent=1, ensure_ascii=False))
+
+
+def starts(home: Path | None = None) -> dict:
+    """{lesson key: {"pref", "was", "set"}}: the saved preferences a lesson moved, so they can be put back."""
+    return _load_state(home)["starts"]
+
+
+def set_starts(table: dict, home: Path | None = None) -> None:
+    with lock(home):
+        st = _load_state(home)
+        st["starts"] = table
+        _save_state(st, home)
 
 
 def settings(home: Path | None = None) -> dict:
