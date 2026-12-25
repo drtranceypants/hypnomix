@@ -750,9 +750,9 @@ TOOLS = [
          params={"action": ("string", "Action name"),
                  "params": ("string", "JSON params or '{}'")}),
     dict(name="memory",
-         description="Cross-session memory, /learn proposals & chat recall (remember|forget|list|recall_chats|propose|approve_proposal|dismiss_proposal|proposals).",
-         params={"action": ("string", "remember|forget|list|recall_chats|propose|approve_proposal|dismiss_proposal|proposals"),
-                 "arg": ("string", "Text or JSON {text,category,project,reason,id}")}),
+         description="Cross-session memory, /learn proposals, guided taste questions & chat recall (remember|forget|list|recall_chats|propose|approve_proposal|dismiss_proposal|proposals|guide).",
+         params={"action": ("string", "remember|forget|list|recall_chats|propose|approve_proposal|dismiss_proposal|proposals|guide"),
+                 "arg": ("string", "Text, question id (for guide), or JSON {text,category,project,reason,id}")}),
     dict(name="knowledge",
          description="Load preloaded HypnoDAW skills (SKILL.md) or guides (*.md).",
          params={"action": ("string", "read_skill|read_guide|list"),
@@ -1776,8 +1776,12 @@ def _tool(name, inp):
                 return f"Dismissed proposal {pid_val}." if ok else f"No pending proposal found with id {pid_val!r}."
             if act == "proposals":
                 return data(json.dumps(AM.list_proposals(), ensure_ascii=False))
+            # D1-c human-first hook: ask one guided taste question as clickable buttons
+            if act == "guide":
+                from hypnomix.app import guidance as GD
+                return GD.chat_tool(raw_arg, ask_ok, _current_project_name())
             return ("unknown memory action "
-                    f"{act!r} (use remember, forget, list, recall_chats, propose, approve_proposal, dismiss_proposal, or proposals)")
+                    f"{act!r} (use remember, forget, list, recall_chats, propose, approve_proposal, dismiss_proposal, proposals, or guide)")
         if name == "knowledge":
             from hypnomix.app import ai_memory as AM
             act = str(inp.get("action") or "").strip().lower()

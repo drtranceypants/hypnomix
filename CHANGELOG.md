@@ -40,12 +40,28 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   at a second, stars and recordings, and order a fix or a new remix. A second switch lets an order start an AI agent (T3 Code)
   in a project folder you choose on this computer. The agent reports with the new `hypnomix remix-desk` command, and its
   version waits for your approval. No sound file is changed or deleted. See docs/APP.md.
+- **Human-first starting taste:** before the app knows your preferences, every feature starts from six plain defaults — your
+  song's own parts stay and are heard, separated stems are for measuring only (never sound in the result unless you ask),
+  natural and organic sounds with few effects, your players' timing as the grid (nothing you played is quantized), added parts
+  level with or up to 3 dB under yours (clear of the lead voice, per section without pumping), and nothing changed for good.
+  Your own lessons and choices always win, and any line can be switched off under **Memory & Tastes → What the app starts with**.
+- **Remix Mode starts human-first:** keeps all tracks and song structure by default, adds light layers around your playing
+  (following a drummer who drifts), puts no second bass and no separated stems in the remix unless asked, measures added parts
+  beside yours with `hypnomix levels`, and states what it will do in three plain lines. Moving a fader afterwards keeps it
+  yours and teaches Taste Memory. Bold choices (replace, flip, rearrange, club) stay one click away; existing users keep their
+  chosen settings and see one line about the new start once.
+- **Guided first sessions:** on your first three remixes, mixes, masters, fixes or new parts, the Assistant, Remix Mode,
+  `hypnomix guide` (`next`, `answer`) and `hypnomix mcp` (`guide_next`, `guide_answer`) ask one short question at a time with
+  2 or 3 clickable options, a recommended start, and a one-line explanation of what each does to the sound — then taper off.
+  **You decide** starts with the default and stores no signal; **Stop asking me** (or **Guide me** in Memory & Tastes) turns
+  guidance off everywhere at once. New commands: `hypnomix guide` and `hypnomix levels`.
 - **Taste Memory:** the app remembers what you say and do about the sound, on your computer: stars on remixes and on the
   Assistant's changes, undos, what you approve or skip in Review, and what you say in the chat. The same thing twice, on
   separate occasions, becomes a lesson, such as "less bass". The next remix, timing or tuning fix then starts there and says why,
   with **Undo this lesson** beside it. A lesson never changes your song, and never answers a question of taste for you.
-- **Memory & Tastes shows all of it:** every lesson with how often you said it, what you said and did, and three switches.
-  You can edit or forget each entry, or export everything as one file. An undone lesson stays undone until you say it twice again.
+- **Memory & Tastes shows all of it:** every lesson with how often you said it, what you said and did, **What the app starts
+  with**, and four switches. You can edit or forget each entry, or export everything as one file. An undone lesson stays undone
+  until you say it twice again.
 - **A note in the chat when your notes go along:** with a cloud AI, your notes and lessons are part of what is sent. That is
   on by default, the Assistant says so once per conversation, and one switch turns it off.
 - **Connect my agent (Setup):** what to paste so that Claude Code, Codex, Gemini CLI, Antigravity or Cursor knows your taste

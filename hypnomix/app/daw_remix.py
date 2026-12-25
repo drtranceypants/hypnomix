@@ -27,6 +27,7 @@ import os
 import random
 import re
 import sys
+import tempfile
 import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -1189,7 +1190,7 @@ LOOP_LENGTH_MODES = [
     {"id": 16, "label": "Cinematic Arcs (16 Bars)", "desc": "Sweeping 16-bar rising/falling violin and melodic phrase loops."},
 ]
 STRUCTURE_MODES = [
-    {"id": "keep_structure", "label": "Keep Existing Structure (Play-Along)", "desc": "Keep your original song intact and layer remix tracks alongside it, with strategic drop-outs for turnarounds, risers, and breakdowns."},
+    {"id": "keep_structure", "label": "Keep Existing Structure (Play-Along)", "desc": "Your song stays as it is, start to finish. New layers come and go around it."},
     {"id": "rearrange_structure", "label": "Re-Arrange Structure", "desc": "Build a fresh remix arc with dedicated breakdowns, ratchets, and high-impact drops."},
     {"id": "club_extended", "label": "Extended DJ / Club Arc", "desc": "Wrap your song with DJ-friendly 8-bar intro and outro grooves plus double-drop energy."},
 ]
@@ -1200,11 +1201,11 @@ LENGTH_MODES = [
 ]
 INSTRUMENT_ROLES = [
     {"id": "vocals", "label": "Vocals & All Harmonies", "default": "keep", "desc": "Keeps lead vocals and every vocal harmony track together at matched levels & reverb."},
-    {"id": "guitars", "label": "Guitars / Melodic", "default": "sample_flip", "desc": "Chop, reverse-swell, or beat-shift guitar and melodic stems."},
-    {"id": "strings", "label": "Strings / Violin", "default": "sample_flip", "desc": "Longer 4–16 bar rising & falling reverbed violin and strings layers."},
-    {"id": "keys_pads", "label": "Keys / Synths / Pads", "default": "sample_flip", "desc": "Create reverse pad swells or layer lush chord textures."},
-    {"id": "bass", "label": "Bass / Low End", "default": "replace", "desc": "Keep original bass or add a clean mono sub + genre bassline."},
-    {"id": "drums", "label": "Drums & Percussion", "default": "replace", "desc": "Keep original drums, layer a new beat, or replace with a fresh kit."},
+    {"id": "guitars", "label": "Guitars / Melodic", "default": "layer_overdub", "desc": "Your guitar stays. Pieces of it can come back reversed, chopped or shifted, under it."},
+    {"id": "strings", "label": "Strings / Violin", "default": "layer_overdub", "desc": "Your strings stay. Long rising and falling layers made from them sit under."},
+    {"id": "keys_pads", "label": "Keys / Synths / Pads", "default": "layer_overdub", "desc": "Your keys stay. Reversed swells made from them sit under."},
+    {"id": "bass", "label": "Bass / Low End", "default": "keep", "desc": "Your bass stays the only bass. Or swap it for a clean sub and a new bassline."},
+    {"id": "drums", "label": "Drums & Percussion", "default": "layer_overdub", "desc": "Your drummer stays, with a light beat along with them. Or keep only yours, or play a fresh kit instead."},
 ]
 GENERATION_POLICIES = [
     {"id": "sample_only", "label": "Sample-Flip & Overdub Only", "desc": "Uses only your song's existing audio & MIDI tracks to chop, reverse, and layer fresh textures — zero synthetic instruments."},
@@ -1213,13 +1214,13 @@ GENERATION_POLICIES = [
 ]
 ALLOWED_INSTRUMENT_CATALOG = [
     {"id": "drums", "label": "Drums & Breakbeats", "default": True},
-    {"id": "sub_bass", "label": "Sub / 808 Bass", "default": True},
-    {"id": "synth_bass", "label": "Synth / Wobble Bass", "default": True},
-    {"id": "pads", "label": "Warm Pads & Textures", "default": True},
+    {"id": "sub_bass", "label": "Sub / 808 Bass", "default": False},
+    {"id": "synth_bass", "label": "Synth / Wobble Bass", "default": False},
+    {"id": "pads", "label": "Warm Pads & Textures", "default": False},
     {"id": "keys", "label": "Keys & Piano", "default": False},
     {"id": "strings", "label": "Strings / Violin Swells", "default": True},
     {"id": "vocal_chops", "label": "Vocal Chops & Ad-Libs", "default": True},
-    {"id": "fx_risers", "label": "Risers, Sweeps & FX", "default": True},
+    {"id": "fx_risers", "label": "Risers, Sweeps & FX", "default": False},
     {"id": "sample_pads", "label": "16-Pad Sample Kit", "default": False},
 ]
 INSTRUMENT_ACTION_VALUES = ("keep", "layer_overdub", "sample_flip", "replace_midi", "replace", "mute")
@@ -1230,14 +1231,14 @@ SELECTIVE_DJ_FX_CATALOG: list[dict[str, Any]] = [
         "id": "washout_riser",
         "label": "Washout Riser",
         "desc": "HPF + hall reverb wash on the final 2 bars of build-ups, hard-cutting dry on drop beat 1.",
-        "default": True,
+        "default": False,
         "moments": ["buildup"],
     },
     {
         "id": "filter_sweep",
         "label": "LP/HP Filter Sweep",
         "desc": "Strategic resonant filter sweeps into breakdowns and opening up into drops.",
-        "default": True,
+        "default": False,
         "moments": ["buildup", "breakdown", "intro"],
     },
     {
@@ -1251,14 +1252,14 @@ SELECTIVE_DJ_FX_CATALOG: list[dict[str, Any]] = [
         "id": "tape_stop",
         "label": "Tape Brake Stop",
         "desc": "Short 1–2 beat vinyl/tape slowdown right before a major drop or transition.",
-        "default": True,
+        "default": False,
         "moments": ["buildup"],
     },
     {
         "id": "dub_delay_throws",
         "label": "Dub Delay Throws",
         "desc": "Occasional dotted-1/8 stereo feedback throws on phrase turnarounds (never constant).",
-        "default": True,
+        "default": False,
         "moments": ["verse", "groove", "pre_chorus"],
     },
     {
@@ -1691,7 +1692,12 @@ def judge_remix_mix(
                 fh.write(np.asarray(make(i, min(n, i + block)), dtype=np.float64).astype("float32"))
 
     taste = taste_fader_db or {}                 # a lesson in use moves the start; the judge then does its work from there
-    start = [float(remix_stem_start_fader_db(st.get("role"), balance)) + taste.get(str(st.get("role")), 0.0) for st in active]
+    # a stem whose fader the person moved is theirs and never moves again; otherwise measured beside the song's own part
+    locked = [st.get("user_fader_db") is not None for st in active]
+    start = [float(st["user_fader_db"]) if st.get("user_fader_db") is not None else
+             float(st["fader_beside_db"]) if st.get("fader_beside_db") is not None else
+             float(remix_stem_start_fader_db(st.get("role"), balance)) + taste.get(str(st.get("role")), 0.0) for st in active]
+    top = [float(st["fader_top_db"]) if st.get("fader_top_db") is not None else 99.0 for st in active]
     fader = list(start)
     tracks = [{"index": i, "id": str(st.get("role") or f"stem{i}"),
                "name": f"{st.get('role') or ''} {st.get('name') or ''}".strip(),
@@ -1762,8 +1768,10 @@ def judge_remix_mix(
                 break
             for m in moves:
                 i = int(m["track_index"])
+                if locked[i]:
+                    continue
                 fader[i] = round(max(start[i] - critic.MAX_TOTAL_MOVE_DB,
-                                     min(start[i] + critic.MAX_TOTAL_MOVE_DB, fader[i] + float(m["delta_db"]))), 2)
+                                     min(start[i] + critic.MAX_TOTAL_MOVE_DB, top[i], fader[i] + float(m["delta_db"]))), 2)
     for st, f, f0 in zip(active, fader, start):
         st["fader_db"] = f
         st["fader_start_db"] = f0
@@ -2502,19 +2510,21 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
     allowed, active_daw = is_generative_allowed(daw_name)
     palette = scan_synth_palette()
     daw_target = "ableton" if active_daw == "live" else "studio"
-    gid = str(genre_id or "dubstep").strip().lower()
+    gid = str(genre_id or START_GENRE[0]).strip().lower()
     if gid not in GENRE_PROFILES:
-        gid = "dubstep"
+        gid = START_GENRE[0]
     palette_report = _build_palette_report(gid, daw_target)
-    default_sub = GENRE_PROFILES["dubstep"]["substyles"]["melodic_chill"]
+    default_sub = GENRE_PROFILES[START_GENRE[0]]["substyles"][START_GENRE[1]]
+    start = _start_settings()[0]
     return {
         "ok": True,
         "allowed": allowed,
         "active_daw": active_daw,
         "disabled_for_daw": None if allowed else "reaper",
         "genres": GENRE_PROFILES,
-        "default_genre": "dubstep",
-        "default_substyle": "melodic_chill",
+        "default_genre": START_GENRE[0],
+        "default_substyle": START_GENRE[1],
+        "start": remix_start(),
         "engines": list(ENGINE_MODES),
         "remix_iteration_modes": list(REMIX_ITERATION_MODES),
         "harmony_preset": dict(HYPNOHARMONY_SMOOTH_PRESET),
@@ -2535,20 +2545,15 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
         "palette": palette,
         "palette_report": palette_report,
         "defaults": {
-            "genre": "dubstep",
-            "substyle": "melodic_chill",
+            "genre": START_GENRE[0],
+            "substyle": START_GENRE[1],
             "engine_mode": "daw_native",
             "speed_mode": "medium",
             "preserve_amount": default_sub["preserve_default"],
-            "keep_stems": {
-                "vocals": True,
-                "other": True,
-                "bass": False,
-                "drums": False,
-            },
+            "keep_stems": start["keep_stems"],
             "target_bpm": float(default_sub["bpm"]),
             "conform_tempo": False,
-            "drum_groove_mode": "match_user_drums",
+            "drum_groove_mode": start["drum_groove_mode"],
             "auto_sections": True,
             "risers_impacts": True,
             "filter_sweep_intensity": default_sub["filter_sweep_default"],
@@ -2557,7 +2562,7 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
             "mpe_enabled": True,
             "grouped_alternatives": True,
             "daw_target": "live" if active_daw == "live" else "studio",
-            "structure_mode": "keep_structure",
+            "structure_mode": start["structure_mode"],
             "length_mode": "same",
             "variation_amount": 0.60,
             "loop_length_bars": 8,
@@ -2565,10 +2570,10 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
             "add_new_drums": True,
             "add_buildups": True,
             "add_breakdowns": True,
-            "techniques": list(DEFAULT_SAMPLE_FLIP_TECHNIQUES),
-            "instrument_actions": {r["id"]: r["default"] for r in INSTRUMENT_ROLES},
+            "techniques": start["techniques"],
+            "instrument_actions": start["instrument_actions"],
             "keep_vocal_harmonies": True,
-            "placement_mode": "append_after",
+            "placement_mode": start["placement_mode"],
             "add_to_session_scenes": True,
             "generate_sample_pads": False,
             "reference_track_path": "",
@@ -3762,7 +3767,7 @@ def _extract_drum_groove(
             idx = int(fr)
             if 0 <= idx < oenv_norm.size and float(oenv_norm[idx]) >= 0.18:
                 t_raw = float(librosa.frames_to_time(idx, sr=sr, hop_length=hop))
-                t_sec = t_raw - pad_sec
+                t_sec = t_raw - pad_sec - hop / sr          # the flux peaks one frame after the hit began
                 if -0.05 <= t_sec <= dur_sec + 0.05:
                     times.append(max(0.0, t_sec))
         band_hits[key] = [t * bpm / 60.0 for t in times]
@@ -6201,10 +6206,106 @@ def _note_in_chord_tones(note: dict[str, Any], pc: int, half_tones: list[set[int
     return all(pc in half_tones[h] for h in range(first, min(last, len(half_tones) - 1) + 1))
 
 
+START_GENRE = ("sample_flip", "psych_breakbeat")          # made of the song's own audio: what a remix is when no style is named
+_STYLE_PARTS = ("pads", "fx_risers")                      # what a style somebody asked for by name brings with it
+_BASS_PARTS = ("sub_bass", "synth_bass")
+
+
+def _start_settings(project: Any = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """(the settings a remix starts from, what moved them): the app's starting taste (store/human_first), then what the
+    person taught the app and chose before. A memory that can't be read never stops a remix: then it is the table alone."""
+    from hypnomix.store import human_first as HF
+    try:
+        out = HF.settings()
+        from hypnomix.app import guidance as GD
+        moved = GD.remix_moves(project if isinstance(project, str) else None)
+    except Exception:
+        out, moved = HF.settings(all_on=True), []
+    import copy
+    said = []
+    for m in moved:
+        before = copy.deepcopy(out)
+        _lay_over(out, m["sets"])
+        if out != before:                                 # an answer that is what the app does anyway needs no line
+            said.append(m)
+    return out, said
+
+
+def _lay_over(out: dict[str, Any], sets: dict[str, Any]) -> None:
+    for k, v in sets.items():
+        if k == "allow":                                  # parts to let in, beside those that already are
+            out["allowed_new_instruments"] += [x for x in v if x not in out["allowed_new_instruments"]]
+        elif k == "without":
+            out["allowed_new_instruments"] = [x for x in out["allowed_new_instruments"] if x not in v]
+            out["techniques"] = [x for x in out["techniques"] if x not in v]
+        elif isinstance(v, dict):
+            out[k] = dict(out.get(k) or {}, **v)
+        else:
+            out[k] = v
+
+
+def remix_start(project: Any = None) -> dict[str, Any]:
+    """What Remix Mode opens with: every setting it starts from, and one line for each that is the person's own."""
+    settings, moved = _start_settings(project)
+    news = ""
+    try:
+        from hypnomix.app import guidance as GD
+        news = GD.news()
+    except Exception:
+        pass
+    return {"settings": settings, "yours": [m["text"] for m in moved], "news": news}
+
+
+def _with_start(body: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The request with everything it does not say filled in from the start. What it does say always wins."""
+    start, moved = _start_settings(body.get("project_name"))
+    out = dict(body)
+    raw_genre = str(body.get("genre") or "").strip()
+    if not raw_genre:
+        out["genre"], sub = START_GENRE
+        out["substyle"] = body.get("substyle") or sub
+    asked = {str(k).lower(): str(v).lower() for k, v in body["instrument_actions"].items()} \
+        if isinstance(body.get("instrument_actions"), dict) else {}
+    kept = body.get("keep_stems") if isinstance(body.get("keep_stems"), dict) else {}
+    for role in ("bass", "drums"):                        # the older way of asking for the same thing
+        if role not in asked and kept.get(role) is False:
+            asked[role] = "replace"
+    actions = dict(start["instrument_actions"], **asked)
+    out["instrument_actions"] = actions
+    gone = ("replace", "replace_midi", "mute")
+    out["keep_stems"] = dict({"vocals": actions["vocals"] not in gone, "other": True, "bass": actions["bass"] not in gone,
+                              "drums": actions["drums"] not in gone}, **kept)
+    if not isinstance(body.get("allowed_new_instruments"), list):
+        allowed = list(start["allowed_new_instruments"])
+        if raw_genre and raw_genre.lower() not in ("sample_flip", "organic_indie"):
+            allowed += [x for x in _STYLE_PARTS if x not in allowed]
+        if actions["bass"] not in ("keep", "mute"):
+            allowed += [x for x in _BASS_PARTS if x not in allowed]
+        out["allowed_new_instruments"] = allowed
+    if body.get("techniques") is None and str(out["genre"]).strip().lower() == "sample_flip":
+        out["techniques"] = start["techniques"]
+    for k in ("structure_mode", "selective_fx", "fx_sparsity", "drum_groove_mode", "humanized_pitch_timing", "companion_balance",
+              "placement_mode", "follow_players", "level_rule", "use_separated_stems"):
+        if body.get(k) is None:
+            out[k] = start[k]
+    if body.get("follow_players") is None and out.get("drum_groove_mode") == "ai_sets_groove":
+        out["follow_players"] = False
+    return out, moved
+
+
 def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The remix plan, started where the lessons in use say (Taste Memory). Without one it is the plan as it is:
-    nothing added, nothing changed."""
-    plan = _build_remix_plan(body)
+    """The remix plan. What the request leaves open starts from the app's starting taste, the person's lessons and their
+    earlier answers; `plan["start"]` says so in three plain lines, and names each one that was used."""
+    asked = body if isinstance(body, dict) else {}
+    full, moved = _with_start(asked)
+    plan = _build_remix_plan(full)
+    plan["follow_players"] = bool(full["follow_players"])
+    plan["level_rule"] = str(full["level_rule"])
+    plan["use_separated_stems"] = bool(full["use_separated_stems"])
+    parts = asked.get("song_parts")
+    has = {str(x).strip().lower() for x in parts} & set(_PART_WORDS) if isinstance(parts, list) else None
+    yours = [m for m in moved if _in_plan(plan, m["sets"])]
+    plan["start"] = {"says": _plan_says(plan, has or None), "yours": [m["text"] for m in yours]}
     if plan.get("daw_target") == "ableton":       # notes and automation only: there is no fader to start anywhere
         return plan
     try:
@@ -6212,14 +6313,194 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         if not (TM.events_path().exists() or TM.state_path().exists()):          # nothing learned yet
             return plan
         from hypnomix.app import chat as CH, taste_signals as SIG
-        project = (body or {}).get("project_name")
+        project = asked.get("project_name")
         faders, why = SIG.remix_start(project if isinstance(project, str) else CH._current_project_name())
     except Exception:                             # a memory that can't be read never stops a remix
         return plan
     if faders:
         here = {t.get("role") for t in plan.get("tracks") or []}
         plan["taste"] = {"fader_db": faders, "why": why, "notes": [{"key": w["key"], "text": w["text"]} for w in why if here & set(w["roles"])]}
+        said = {n["key"] for n in plan["taste"]["notes"]}
+        plan["start"]["yours"] = [m["text"] for m in yours if m["key"] not in said]          # each lesson is named once
     return plan
+
+
+def _in_plan(plan: dict[str, Any], sets: dict[str, Any]) -> bool:
+    """Whether this plan really does what a lesson or an earlier answer asks for: only then it is named."""
+    for k, v in sets.items():
+        if k == "allow":
+            if not set(v) <= set(plan.get("allowed_new_instruments") or []):
+                return False
+        elif k == "without":
+            if set(v) & {*(plan.get("allowed_new_instruments") or []), *(plan.get("techniques") or [])}:
+                return False
+        elif isinstance(v, dict):
+            if any((plan.get(k) or {}).get(a) != b for a, b in v.items()):
+                return False
+        elif plan.get(k) != v:
+            return False
+    return True
+
+
+_PART_WORDS = {"vocals": "voice", "guitars": "guitar", "strings": "strings", "keys_pads": "keys", "bass": "bass", "drums": "drums"}
+
+
+def _and(words: list[str]) -> str:
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1] if words else ""
+
+
+def _plan_says(plan: dict[str, Any], has: set[str] | None = None) -> list[str]:
+    """The plan in three plain lines, read from the finished plan, so they can't promise what it does not do.
+    has: the parts the song is known to have; None when nobody said, and then none is named."""
+    acts = {r: a for r, a in plan["instrument_actions"].items() if has is None or r in has}
+    out = [w for r, w in _PART_WORDS.items() if acts.get(r) in ("replace", "replace_midi")]
+    off = [w for r, w in _PART_WORDS.items() if acts.get(r) == "mute"]
+    if not out and not off:
+        first = "Your song stays as it is: every part of it is kept and heard"
+    else:
+        first = "Your song stays, but " + _and([f"your {_and(x)} {how}" for x, how in ((out, "are replaced" if len(out) > 1 or out == ["drums"] else "is replaced"),
+                                                                                      (off, "are left out" if len(off) > 1 or off == ["drums"] else "is left out")) if x])
+    first += "." if plan["structure_mode"] == "keep_structure" else ", and its sections are put in a new order."
+    live = {t["role"] for t in plan["tracks"] if not t.get("muted_by_default")}
+    new = []
+    if "drums" in live:
+        light = acts.get("drums") == "layer_overdub" and plan["drum_groove"].get("has_user_drums")
+        follows = plan.get("played_beats") is not None
+        new.append(("a light beat" if light else "a new beat") + (" that follows " + ("your drummer" if light else "your playing") if follows else ""))
+    if live & {"sub_bass", "wobble_bass"}:
+        new.append("a new bass")
+    techs = set(plan["techniques"])
+    own = [w for w, r, ts in (("guitar", "guitars", {"reverse_guitar_swells", "guitar_chops", "beat_shifted_layers"}),
+                              ("keys", "keys_pads", {"reverse_pad_swells"}), ("strings", "strings", {"strings_violin_loops"}),
+                              ("voice", "vocals", {"vocal_chops"})) if techs & ts and acts.get(r) != "mute"]
+    if has is not None:
+        own = [w for w in own if w in {_PART_WORDS[r] for r in has if r in _PART_WORDS}]
+        if own:
+            new.append("pieces of your own " + _and(own))
+    elif own:
+        new.append("pieces of your own recording")
+    if "pad" in live:
+        new.append("a soft pad")
+    level = ", level with your parts or a little under them" if plan["level_rule"] == "beside" else ""
+    second = f"New around it: {_and(new)}{level}." if new else "Nothing new is added yet: choose a layer below."
+    third = [] if live & {"sub_bass", "wobble_bass"} else ["No second bass"]
+    if plan["fx_sparsity"] == "subtle":
+        third.append("few effects" if third else "Few effects")
+    where = "The original stays in its place, one click away." if plan["placement_mode"] == "append_after" else \
+        "The new layers are tracks of their own: mute them and you hear the original."
+    return [first, second, (_and(third) + ". " if third else "") + where]
+
+
+def played_beats(groove: Any, bars: int, onsets: Any = None) -> list[float] | None:
+    """Where the players really put each beat of the song: one position per beat (and one past the end), in beats of the
+    session's steady tempo. None when there is nothing to follow. THE one place new parts take their timing from, so a
+    better tempo map only has to replace the inside of this function.
+
+    It walks from beat to beat through the drummer's own hits: each beat is looked for where the last ones say it should
+    be, and moves to the hit that is there. A beat nobody played keeps the pace of the beats around it. Without a drummer
+    it walks through `onsets`, the notes of another part, and only trusts them when most beats have one."""
+    rows = groove.get("bars") if isinstance(groove, dict) and groove.get("has_user_drums") else None
+    hits: list[tuple[float, float]] = []
+    for row in rows or []:
+        if isinstance(row, dict):
+            base = 4.0 * _soft_int(row.get("bar"), 0)
+            for key, weight in (("kicks", 1.0), ("snares", 1.0), ("hats", 0.6)):
+                hits += [(base + _soft_float(x, 0.0), weight) for x in row.get(key) or []]
+    drummer = bool(hits)
+    if not drummer:
+        hits = [(float(x), 1.0) for x in (onsets if onsets is not None else [])]
+    hits.sort()
+    if len(hits) < 8:
+        return None
+    pace, at, out, i0, found = 1.0, -1.0, [], 0, 0
+    for beat in range(4 * int(bars) + 1):
+        want = at + pace
+        while i0 < len(hits) and hits[i0][0] < want - 0.23:
+            i0 += 1
+        best, miss = None, 0.0
+        for x, w in hits[i0:i0 + 12]:
+            if x > want + 0.23:
+                break
+            score = w * (1.0 - abs(x - want) / 0.23)
+            if best is None or score > best:
+                best, miss = score, x - want
+        at = max(want + (miss if best is not None else 0.0), (out[-1] + 0.5) if out else 0.0)
+        if best is not None:
+            found += 1
+            if beat:
+                pace = min(1.12, max(0.88, pace + 0.12 * miss))
+        out.append(round(at, 4))
+    return out if drummer or found >= 0.7 * min(len(out), 1 + hits[-1][0]) else None
+
+
+def _part_onsets(body: dict[str, Any], bpm: float) -> list[float]:
+    """Where the notes of the first of the song's other parts begin, in beats: what there is to follow without a drummer."""
+    for src in _normalize_audio_sources(body.get("harmonic_paths"))[:1]:
+        try:
+            import librosa
+            y, _ = _load_and_sum_audio([src], sr=22050, max_tracks=1)
+            if y is None or len(y) < 4096:
+                return []
+            env = librosa.onset.onset_strength(y=y, sr=22050, hop_length=256)
+            at = librosa.onset.onset_detect(onset_envelope=env, sr=22050, hop_length=256, units="frames")
+            return [max(0.0, (float(f) - 1.0) * 256 / 22050) * bpm / 60.0 for f in at]
+        except Exception:                                 # no timing to follow is not a reason to stop
+            return []
+    return []
+
+
+def _to_song_beats(groove: dict[str, Any], played: list[float], bars: int) -> dict[str, Any]:
+    """The drummer's hits counted in their own beats, so bar 40 of the pattern is bar 40 of the song however far they drifted."""
+    rows = [{"bar": b, "kicks": [], "snares": [], "hats": []} for b in range(bars)]
+    for row in groove["bars"]:
+        for key in ("kicks", "snares", "hats"):
+            for x in row.get(key) or []:
+                beat = _interp(4.0 * _soft_int(row.get("bar"), 0) + _soft_float(x, 0.0), played, None)
+                b = int((beat + 0.02) // 4.0)
+                if 0 <= b < bars:
+                    rows[b][key].append(round(max(0.0, beat - 4.0 * b), 4))
+    return dict(groove, bars=rows)
+
+
+def _interp(x: float, played: list[float], back: Any = True) -> float:
+    """back=True: song beat -> where it was played. back=None: the other way round. Past the ends the pace goes on."""
+    import bisect
+    if back:
+        i = max(0, min(len(played) - 2, int(x)))
+        return played[i] + (x - i) * (played[i + 1] - played[i])
+    i = max(0, min(len(played) - 2, bisect.bisect_right(played, x) - 1))
+    return i + (x - played[i]) / max(1e-6, played[i + 1] - played[i])
+
+
+def _ride_players(notes: list[dict[str, Any]], played: list[float]) -> None:
+    """Move every note from the counted beat to where the players put that beat. Lengths stretch with it."""
+    end = 4.0 * (len(played) // 4)
+    for n in notes:
+        a, b = _interp(float(n["start"]), played), _interp(float(n["start"]) + float(n["dur"]), played)
+        n["start"] = round(max(0.0, min(end - 0.125, a)), 4)
+        n["dur"] = round(max(0.05, min(b, end) - n["start"]), 4)
+
+
+_KICKS, _SNARES = (35, 36), (38, 39, 40)
+
+
+def _light_beat(notes: list[dict[str, Any]], sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A beat that plays along with a drummer instead of over them: hats and small percussion stay; kick and snare only lean
+    on theirs, softly, in the loud sections; no rolls, no crash."""
+    out = []
+    for n in notes:
+        loud = _section_at_bar(sections, int(float(n["start"]) // 4))["role"] in ("drop", "chorus")
+        p = int(n["pitch"])
+        if p in _KICKS or p in (37, *_SNARES):
+            if not loud or p == 39:
+                continue
+            n = dict(n, vel=max(1, int(n["vel"] * (0.62 if p in _KICKS else 0.55))))
+        elif p in (41, 43, 45, 47, 49, 57):
+            continue
+        else:
+            n = dict(n, vel=max(1, min(127, int(n["vel"] * 0.95))))
+        out.append(n)
+    return out
 
 
 def _taste_faders(taste: Any) -> dict[str, float]:
@@ -6249,8 +6530,8 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
     keep_stems = {
         "vocals": bool(raw_keep.get("vocals", True)),
         "other": bool(raw_keep.get("other", True)),
-        "bass": bool(raw_keep.get("bass", False)),
-        "drums": bool(raw_keep.get("drums", False)),
+        "bass": bool(raw_keep.get("bass", True)),
+        "drums": bool(raw_keep.get("drums", True)),
     }
 
     # Remix Mode extended controls (100% backwards-compatible defaults)
@@ -6392,9 +6673,9 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
             or body.get("audio_path")
         )
 
-    drum_groove_mode = str(body.get("drum_groove_mode") or "ai_sets_groove").strip().lower()
+    drum_groove_mode = str(body.get("drum_groove_mode") or "match_user_drums").strip().lower()
     if drum_groove_mode not in ("match_user_drums", "ai_sets_groove"):
-        drum_groove_mode = "ai_sets_groove"
+        drum_groove_mode = "match_user_drums"
 
     auto_sections = bool(body.get("auto_sections", True))
     risers_impacts = bool(body.get("risers_impacts", True)) and add_buildups
@@ -6523,16 +6804,23 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
     devices_map, hints_map = _resolve_track_devices_and_hints(daw_target, sub, palette_report)
     crossover_hz = int(sub.get("bass_crossover_hz", genre_meta.get("bass_crossover_hz", 110)))
 
+    played = None
+    if body.get("follow_players"):
+        played = played_beats(drum_groove, bars, None if drum_groove.get("has_user_drums") else
+                              _part_onsets(body, float(bp.get("bpm") or target_bpm)))
+    song_groove = _to_song_beats(drum_groove, played, bars) if played and drum_groove.get("has_user_drums") else drum_groove
     drum_notes = _gen_dubstep_drums(
         bars=bars,
         sections=sections,
         sub=sub,
         risers_impacts=risers_impacts,
         rng=rng,
-        drum_groove=drum_groove,
+        drum_groove=song_groove,
         drum_groove_mode=drum_groove_mode,
         breakdown_style=resolved_breakdown_style,
     )
+    if instrument_actions.get("drums") == "layer_overdub" and drum_groove.get("has_user_drums"):
+        drum_notes = _light_beat(drum_notes, sections)
 
     _GENRE_TRACK_NAMES: dict[str, tuple[str, str]] = {
         "dubstep": ("Dubstep Drums", "Melodic Wobble Bass"),
@@ -6679,6 +6967,10 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
                             q_p = _clamp_sub_pitch(q_p)
                         n["pitch"] = q_p
 
+    if played:                                    # after the key lock: it reads the counted beats
+        for tr in tracks:
+            _ride_players(tr.get("notes") or [], played)
+
     # Respect preserve_host_drums / add_new_drums / instrument_actions / generation_policy mute states
     preserve_host_drums = bool(body.get("preserve_host_drums", False))
     mute_ai_drums = preserve_host_drums or (not add_new_drums) or (instrument_actions.get("drums") in ("keep", "mute"))
@@ -6785,6 +7077,10 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
         if structure_mode == "keep_structure"
         else []
     )
+    # a pocket is only cut into a part the person gave up: what stays is heard all the way through
+    given_up = {r for r in ("drums", "bass") if instrument_actions.get(r) in ("replace", "replace_midi", "mute")}
+    dropout_plan = [dict(w, target_roles=[r for r in w["target_roles"] if r in given_up]) for w in dropout_plan
+                    if given_up & set(w["target_roles"])]
 
     raw_sel_fx = body.get("selective_fx")
     if isinstance(raw_sel_fx, list):
@@ -6794,9 +7090,9 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
     fx_target_scope = str(body.get("fx_target_scope") or "per_section_smart").strip().lower()
     if fx_target_scope not in ("selected_instruments", "per_section_smart", "full_track_master"):
         fx_target_scope = "per_section_smart"
-    fx_sparsity = str(body.get("fx_sparsity") or "balanced").strip().lower()
+    fx_sparsity = str(body.get("fx_sparsity") or "subtle").strip().lower()
     if fx_sparsity not in ("subtle", "balanced", "dramatic"):
-        fx_sparsity = "balanced"
+        fx_sparsity = "subtle"
     preserve_editable_tracks = bool(body.get("preserve_editable_tracks", True))
     build_on_existing_tracks = bool(body.get("build_on_existing_tracks", True))
     staged_intro_outro = bool(body.get("staged_intro_outro", True))
@@ -6882,6 +7178,7 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "downbeat_offset_sec": bp["downbeat_offset_sec"],
         "bass_midi_notes": bp["bass_midi_notes"],
         "drum_groove": drum_groove,
+        "played_beats": played,
         "user_drum_align_plan": user_drum_align_plan,
         "structure_mode": structure_mode,
         "length_mode": length_mode,
@@ -7315,6 +7612,163 @@ _RENDER_STEMS_TRIGGER_KEYS = (
 )
 
 
+_SPLIT_FOLDER = re.compile(r"_[a-z0-9]+(?:_[a-z0-9]+)*_[0-9a-f]{6,16}$", re.I)
+
+
+def separated_stem(path: Any) -> bool:
+    """Whether this file came out of the app's stem separation (`stems/<song>_<mode>_<id>/Vocals.wav`)."""
+    p = Path(str(path))
+    try:
+        if any(p.parent.glob("_source_original.*")):
+            return True
+    except OSError:
+        pass
+    return p.parent.parent.name.lower() == "stems" and bool(_SPLIT_FOLDER.search(p.parent.name))
+
+
+def _played_for_render(remix: dict[str, Any]) -> list[float] | None:
+    """The played beats of a plan when moving audio by them is worth it: a song that keeps to the click is left alone."""
+    raw = remix.get("played_beats")
+    if not isinstance(raw, list) or len(raw) < 8:
+        return None
+    got = [_soft_float(x, -1.0) for x in raw]
+    if got[0] < 0 or any(b <= a for a, b in zip(got, got[1:])):
+        return None
+    src, target = _soft_float((remix.get("blueprint") or {}).get("bpm"), 0.0), _remix_bpm(remix)
+    if src > 0 and abs(src - target) > 0.01:              # the remix plays at another tempo: nothing to line up with
+        return None
+    off = sorted(abs(x - i) for i, x in enumerate(got))
+    return got if off[int(0.9 * (len(off) - 1))] * 60.0 / target > 0.012 else None
+
+
+def _move_beats(y: Any, sr: int, bpm: float, beats_from: list[float], beats_to: list[float]) -> Any:
+    """The audio with each beat of `beats_from` moved to the same beat of `beats_to`. Pitch stays, attacks are not doubled."""
+    import numpy as np
+    from hypnomix.studio import stacktime as ST
+    t = np.arange(int(math.ceil(len(y) / sr / ST.FR_S)) + 1) * ST.FR_S
+    a, b = np.asarray(beats_from) * 60.0 / bpm, np.asarray(beats_to) * 60.0 / bpm
+    return ST.warp(y, sr, (np.interp(t, b, a, right=a[-1]) + np.maximum(0.0, t - b[-1]) - t) / ST.FR_S)
+
+
+def _on_the_count(paths: list[str], played: list[float], bpm: float, sr: int, folder: Any, vocals: set[str]) -> dict[str, str]:
+    """Copies of the song's own files, moved from where they were played onto the counted beats, so a piece cut at bar 40
+    starts at bar 40. One file per kind and every voice: those are the ones the sample flips read."""
+    import soundfile as sf
+    from hypnomix.app import daw_sample_flip as DSF
+    out: dict[str, str] = {}
+    kinds: set[str] = set()
+    limit = played[-1] * 60.0 / bpm + 2.0
+    for i, p in enumerate(dict.fromkeys(paths)):
+        kind = "vocals" if p in vocals else DSF._classify_stem_path(p)
+        if (kind != "vocals" and kind in kinds) or not Path(p).is_file():
+            continue
+        try:
+            rate = sf.info(p).samplerate
+            y, rate = sf.read(p, dtype="float64", always_2d=True, frames=int(limit * rate))
+        except (OSError, RuntimeError):
+            continue
+        kinds.add(kind)
+        dest = Path(folder) / str(i) / (Path(p).stem + ".wav")
+        dest.parent.mkdir(parents=True)
+        sf.write(str(dest), _move_beats(y, rate, bpm, played, list(range(len(played)))), rate, subtype="FLOAT")
+        out[p] = str(dest)
+    return out
+
+
+def _as_played(paths: list[str], played: list[float], bpm: float) -> None:
+    """The pieces cut on the counted beats, back to where the players put those beats."""
+    import soundfile as sf
+    for p in paths:
+        info = sf.info(str(p))
+        y, rate = sf.read(str(p), dtype="float64", always_2d=True)
+        y = _move_beats(y, rate, bpm, list(range(len(played))), played)
+        _write_wav_atomic(p, (y[:, 0] if info.channels == 1 else y).astype("float32"), rate, info.subtype)
+
+
+def _ride_micro(notes: Any, played: list[float] | None) -> None:
+    for n in notes if played and isinstance(notes, list) else []:
+        a = _soft_float(n.get("start_beat"), 0.0)
+        b = _interp(a + _soft_float(n.get("length_beats"), 0.25), played)
+        n["start_beat"] = round(max(0.0, _interp(a, played)), 4)
+        n["length_beats"] = round(max(0.05, b - n["start_beat"]), 4)
+
+
+FADER_MAX_DB = 6.0
+_UNDER_BY_BALANCE = {"tucked": 2.0, "balanced": 1.0, "forward": 0.0}
+
+
+def _level_beside(stems: list[dict[str, Any]], body: dict[str, Any], remix: dict[str, Any], host_paths: list[Any],
+                  host_path: Any, render_mod: Any, sr: int) -> dict[str, Any]:
+    """Set every new stem level with the song's own part of its kind, or a little under it (session/part_levels.py): its
+    start fader and the most it may become go on the stem, the small moves from section to section into its audio."""
+    import numpy as np
+    import soundfile as sf
+    from hypnomix.app import daw_sample_flip as DSF
+    from hypnomix.session import part_levels as PL
+    bpm = _remix_bpm(remix)
+    bar_s = 4.0 * 60.0 / bpm
+    bars = max(1, _soft_int(remix.get("bars"), 0) or 16)
+    n = int(round(bars * bar_s * sr))
+    mix = body.get("host_mix") if isinstance(body.get("host_mix"), list) and body["host_mix"] else None
+    vocal = {str(p) for p in body.get("vocal_paths") or []}
+    entries = mix or [x if isinstance(x, dict) else {"path": str(x)} for x in [*host_paths, *([host_path] if host_path else [])]]
+    by_part: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for x in entries:
+        src = str(x.get("path") or (x.get("paths") or [""])[0] or "")
+        role = str(x.get("role") or "")
+        if role not in _PART_WORDS:
+            role = "vocals" if x.get("vocal") or src in vocal else DSF._classify_stem_path(src)
+        name = str(x.get("name") or "").strip()[:60]
+        by_part.setdefault((role, f"your {name}" if name else ""), []).append(x)
+    own = []
+    for (role, name), xs in by_part.items():
+        total = None
+        for i in range(0, len(xs), 12):
+            part, _ = render_mod._load_and_sum_host_audio(host_audio_paths=xs[i:i + 12], host_audio_path=None, sr=int(sr),
+                                                          target_len=n, with_lufs=False)
+            if part is not None:
+                total = part[:n] if total is None else total + part[:n]
+        if total is not None and float(np.max(np.abs(total))) > 1e-5:
+            own.append({"role": role, "name": name, "profile": PL.profile(total, sr, bar_s, bars)})
+    if not own:
+        return {}
+    if len(own) == 1 and own[0]["role"] == "other":       # the whole song in one file: not a part of any kind
+        own[0].update(role="song", name="")
+    audio, loud, quiet = {}, {}, {}
+    for st in stems:
+        role = str(st.get("role") or "")
+        if role and st.get("path") and role not in audio and Path(str(st["path"])).is_file():
+            y, rate = sf.read(str(st["path"]), dtype="float32", always_2d=True)
+            audio[role] = (y, rate)
+            (quiet if st.get("muted_by_default") else loud)[role] = PL.profile(y, rate, bar_s, bars)
+    base = _UNDER_BY_BALANCE.get(str(body.get("companion_balance") or remix.get("companion_balance") or "tucked"), 0.0)
+    taste = _taste_faders(remix.get("taste"))
+    under = {r: base - taste.get(r, 0.0) for r in audio}
+    sections = remix.get("sections") or (remix.get("blueprint") or {}).get("sections") or []
+    got = PL.place(loud, own, sections, under) if loud else {}
+    for role, prof in quiet.items():                      # switched off for now: ready at the right level if it is switched on
+        got.update(PL.place({role: prof}, own, sections, under))
+    for st in stems:
+        role = str(st.get("role") or "")
+        if role not in got:
+            continue
+        r, (y, rate) = got[role], audio[role]
+        out = PL.ride(y, rate, bar_s, r["sections"])
+        extra = max(0.0, r["gain_db"] - FADER_MAX_DB)     # what the fader has no room for goes into the file
+        peak = float(np.max(np.abs(out))) if out.size else 0.0
+        extra = min(extra, -0.3 - 20.0 * math.log10(max(1e-9, peak))) if peak * 10 ** (extra / 20.0) > 0.966 else extra
+        if out is not y or extra:
+            info = sf.info(str(st["path"]))
+            out = out * np.float32(10.0 ** (extra / 20.0))
+            _write_wav_atomic(st["path"], out[:, 0] if info.channels == 1 else out, rate, info.subtype)
+        st["fader_beside_db"] = round(max(-60.0, min(FADER_MAX_DB, r["gain_db"] - extra)), 2)
+        st["fader_top_db"] = round(max(st["fader_beside_db"], min(FADER_MAX_DB, r["ceiling_db"] - extra)), 2)
+        st["level_words"] = r["words"]
+        if st.get("user_fader_db") is None:
+            st["fader_db"] = st["fader_beside_db"]            # until the Release Gate has judged it
+    return got
+
+
 def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
     """Render 5 studio-grade, LUFS-matched & STFT-unmasked stereo WAV stems in one call.
 
@@ -7361,6 +7815,8 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 wl = wf.name.lower()
                 if any(skip in wl for skip in ("dubstep_drums", "mono_sub_bass", "melodic_wobble", "atmospheric_pad", "risers_fx", "click")):
                     continue
+                if separated_stem(wf):
+                    continue
                 host_audio_paths.append(str(wf))
                 if len(host_audio_paths) >= 12:
                     break
@@ -7383,9 +7839,13 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
     if render_engine in ("local_ai", "local_ai_audio", "ai_audio"):
         from hypnomix.app import daw_ai_audio as DAA
 
+        allow_sep = bool(body.get("use_separated_stems", remix.get("use_separated_stems", False)))
+        ai_src = str(host_audio_path) if host_audio_path and (allow_sep or not separated_stem(host_audio_path)) else None
+        if ai_src is None:
+            ai_src = next((str(p) for p in host_audio_paths if p and (allow_sep or not separated_stem(p))), None)
         ai_res = DAA.render_local_ai_audio_stem(
             remix=remix,
-            host_audio_path=str(host_audio_path) if host_audio_path else (str(host_audio_paths[0]) if host_audio_paths else None),
+            host_audio_path=ai_src,
             model_id=str(body.get("ai_model_id") or "musicgen_melody"),
             out_dir=str(out_dir) if out_dir else None,
             sr=sr,
@@ -7517,24 +7977,40 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 if "sparse_micro_samples" in body
                 else remix.get("sparse_micro_samples", True)
             )
-            flip_stems = DSF.render_sample_flip_stems(
-                remix=remix,
-                techniques=active_techs,
-                out_dir=stem_out_dir,
-                host_audio_paths=all_host_paths or None,
-                vocal_paths=explicit_vocal_paths or None,
-                rendered_stems=None if gen_policy_pre == "sample_only" else (fallback_rendered or None),
-                instrument_actions=inst_actions if isinstance(inst_actions, dict) else None,
-                variation_amount=var_amt,
-                sr=sr,
-                loop_length_bars=loop_bars_eff,
-                match_original_levels_fx=match_fx_eff,
-                speed_mode=speed_eff,
-                reference_profile=ref_prof_eff if isinstance(ref_prof_eff, dict) else None,
-                staged_intro_outro=staged_io_eff,
-                sparse_micro_samples=sparse_micro_eff,
-                honor_intro_outro_fades=honor_io_eff,
-            )
+            if not bool(body.get("use_separated_stems", remix.get("use_separated_stems", False))):
+                own = [p for p in all_host_paths if not separated_stem(p)]
+                res["separated_left_out"] = len(all_host_paths) - len(own)
+                all_host_paths, explicit_vocal_paths = own, [p for p in explicit_vocal_paths if not separated_stem(p)]
+            played = _played_for_render(remix)
+            grid_dir = tempfile.TemporaryDirectory(prefix="hypnomix-work-") if played else contextlib.nullcontext()
+            with grid_dir as gd:
+                if played:                                # cut on the counted beats, then set back to where they were played
+                    moved = _on_the_count([*explicit_vocal_paths, *all_host_paths], played, _remix_bpm(remix), sr, gd,
+                                          set(explicit_vocal_paths))
+                    all_host_paths = [moved[p] for p in all_host_paths if p in moved]
+                    explicit_vocal_paths = [moved[p] for p in explicit_vocal_paths if p in moved]
+                flip_stems = []
+                if all_host_paths or explicit_vocal_paths or fallback_rendered:
+                    flip_stems = DSF.render_sample_flip_stems(
+                        remix=remix,
+                        techniques=active_techs,
+                        out_dir=stem_out_dir,
+                        host_audio_paths=all_host_paths or None,
+                        vocal_paths=explicit_vocal_paths or None,
+                        rendered_stems=None if gen_policy_pre == "sample_only" else (fallback_rendered or None),
+                        instrument_actions=inst_actions if isinstance(inst_actions, dict) else None,
+                        variation_amount=var_amt,
+                        sr=sr,
+                        loop_length_bars=loop_bars_eff,
+                        match_original_levels_fx=match_fx_eff,
+                        speed_mode=speed_eff,
+                        reference_profile=ref_prof_eff if isinstance(ref_prof_eff, dict) else None,
+                        staged_intro_outro=staged_io_eff,
+                        sparse_micro_samples=sparse_micro_eff,
+                        honor_intro_outro_fades=honor_io_eff,
+                    )
+                if played:
+                    _as_played([st["path"] for st in flip_stems], played, _remix_bpm(remix))
             if flip_stems:
                 stems_list.extend(flip_stems)
                 res["stems"] = stems_list
@@ -7563,7 +8039,6 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "sub_bass": "sub_bass",
         "wobble_bass": "synth_bass",
         "pad": "pads",
-        "reverse_pad": "pads",
         "keys": "keys",
         "strings_swells": "strings",
         "vocal_chops": "vocal_chops",
@@ -7655,6 +8130,12 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
         res["selective_fx_plan"] = sel_fx_plan or []
         res["selective_fx_applied"] = selective_fx_applied
 
+    if stems_list and str(body.get("level_rule") or remix.get("level_rule") or "beside") == "beside":
+        try:
+            res["levels"] = _level_beside(stems_list, body, remix, host_audio_paths, host_audio_path, render_mod, sr)
+        except Exception as exc:                          # the table of start faders is still there
+            res["levels_warning"] = str(exc)
+
     # Optionally slice all rendered stems into bar-exact Session View scenes
     speed_eff_top = str(body.get("speed_mode") or remix.get("speed_mode") or "medium").strip().lower()
     wants_scenes = bool(
@@ -7729,6 +8210,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                     variation=var_eff,
                     sparse=sparse_eff,
                 )
+                _ride_micro(res["microsample_midi_notes"], _played_for_render(remix))
                 for st in stems_list:
                     if str(st.get("role") or "").lower() in ("guitar_chops", "vocal_chops"):
                         st["midi_sampler_preferred"] = True
@@ -7821,7 +8303,8 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                     stems_list, render_mod=render_mod, host_audio_paths=host_audio_paths or None,
                     host_audio_path=host_audio_path,
                     vocal_paths=body.get("vocal_paths") if isinstance(body.get("vocal_paths"), list) else None,
-                    host_mix=body.get("host_mix") if isinstance(body.get("host_mix"), list) else None,
+                    host_mix=[x for x in body["host_mix"] if not (isinstance(x, dict) and x.get("replaced"))]
+                    if isinstance(body.get("host_mix"), list) else None,
                     sr=sr, balance=body.get("companion_balance") or remix.get("companion_balance") or "tucked",
                     full_song=bool(body.get("full_song")), stubbed_plugins=stub_names,
                     taste_fader_db=_taste_faders(remix.get("taste")))

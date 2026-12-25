@@ -105,17 +105,27 @@
         : [h('p.taste-empty', null, 'Nothing yet. Rate a remix or say what you like: two times the same makes a lesson. The app then starts there, and you can undo it here.')])];
   };
 
-  /* what you said and did, the switches, the one file */
+  /* what you said and did, what the app starts with, the switches, the one file */
   const SWITCHES = [
     ['remember', 'Remember what I do', 'Ratings, undos, choices and what you say about the sound. All on this computer.'],
     ['cloud', 'Use my notes with cloud AI', 'Off: only an AI on this computer gets them.'],
     ['auto', 'Use what you learn without asking me', 'A lesson only moves where the app starts. Off: every lesson waits for your OK.'],
+    ['guide', 'Guide me', 'Ask one short question at a time on your first few remixes, mixes, masters or new parts.'],
   ];
   HX.tasteRecord = function (data, act) {
     const evs = Array.isArray(data.events) ? data.events : [], n = data.event_count || evs.length, set = data.settings || {};
+    const first = Array.isArray(data.first) ? data.first : [];
     return [
       evs.length ? fold('events', 'What you said and did (' + n + ')', [...evs.map((e) => eventRow(e, act)),
         n > evs.length ? h('p.taste-empty', null, 'The last ' + evs.length + '. Export shows them all.') : null]) : null,
+      ...(first.length ? [
+        h('div.taste-head', null, 'What the app starts with'),
+        h('p.taste-empty', null, 'Human-first defaults before the app knows you. Your own choices and lessons always win; switch any line off here.'),
+        ...first.map((f) => h('label.taste-switch', { 'data-first-id': f.id },
+          h('input', { type: 'checkbox', 'aria-label': f.say, checked: f.on ? 'checked' : null,
+            onchange: (ev) => { const on = ev.target.checked; act(ev.target, { action: 'first', id: f.id, on }, 'Could not change it').then((ok) => { if (ok === false) ev.target.checked = !on; }); } }),
+          h('span', null, f.say, h('small', null, f.why)))),
+      ] : []),
       h('div.taste-head', null, 'Your Choice'),
       ...SWITCHES.map(([name, label, help]) => h('label.taste-switch', null,
         h('input', { type: 'checkbox', 'aria-label': label, checked: set[name] ? 'checked' : null,

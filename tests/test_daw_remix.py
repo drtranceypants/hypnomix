@@ -114,8 +114,8 @@ class DawRemixTests(unittest.TestCase):
         assert st_studio["allowed"] is True
         assert st_studio["active_daw"] == "ardour"
         assert st_studio["disabled_for_daw"] is None
-        assert st_studio["default_genre"] == "dubstep"
-        assert st_studio["default_substyle"] == "melodic_chill"
+        assert st_studio["default_genre"] == "sample_flip"
+        assert st_studio["default_substyle"] == "psych_breakbeat"
         assert st_studio["engines"] == ["daw_native", "hybrid", "audio_accompaniment"]
         assert st_studio["defaults"]["daw_target"] == "studio"
 
@@ -657,7 +657,8 @@ class DawRemixTests(unittest.TestCase):
         assert pr["licensed_upgrades"][0]["plugin"] == "BassRift"
         assert pr["missing_free_recommendations"][0]["name"] == "Vital"
 
-        res = DR.build_remix({"daw_target": "studio", "bars": 16})
+        res = DR.build_remix({"genre": "dubstep", "daw_target": "studio", "bars": 16,
+                              "instrument_actions": {"bass": "replace"}})
         assert "palette_report" in res
         assert res["palette_report"]["summary"] == "Pro Studio chain with Equator2 and BassRift."
         wob = next(t for t in res["tracks"] if t["name"] == "Melodic Wobble Bass")
@@ -896,11 +897,13 @@ class DawRemixTests(unittest.TestCase):
 
         # Mode 1: match_user_drums (default)
         res_match = DR.build_remix({
+            "genre": "dubstep",
             "bpm": 106,
             "bars": 8,
             "sections": sections,
             "drum_groove": user_groove,
             "drum_groove_mode": "match_user_drums",
+            "instrument_actions": {"drums": "replace"},
         })
         assert res_match["drum_groove_mode"] == "match_user_drums"
         assert res_match["user_drum_align_plan"] is None
@@ -919,11 +922,13 @@ class DawRemixTests(unittest.TestCase):
 
         # Mode 2: ai_sets_groove
         res_ai = DR.build_remix({
+            "genre": "dubstep",
             "bpm": 106,
             "bars": 8,
             "sections": sections,
             "drum_groove": user_groove,
             "drum_groove_mode": "ai_sets_groove",
+            "instrument_actions": {"drums": "replace"},
         })
         assert res_ai["drum_groove_mode"] == "ai_sets_groove"
         drums_ai = next(t for t in res_ai["tracks"] if t["name"] == "Dubstep Drums")["notes"]
@@ -973,6 +978,7 @@ class DawRemixTests(unittest.TestCase):
         ]
 
         res = DR.build_remix({
+            "genre": "dubstep",
             "bpm": 120.0,
             "bars": 4,
             "root": "Bb",
@@ -981,6 +987,7 @@ class DawRemixTests(unittest.TestCase):
             "half_bar_chords": half_bar_chords,
             "bass_midi_notes": bass_midi_notes,
             "downbeat_offset_sec": 0.25,
+            "instrument_actions": {"bass": "replace"},
         })
 
         assert res["ok"] is True
@@ -1028,6 +1035,7 @@ class DawRemixTests(unittest.TestCase):
             "scale": "Minor",
             "bpm": 140.0,
             "bars": 8,
+            "instrument_actions": {"bass": "replace", "drums": "replace"},
             "out_dir": str(out_dir),
         })
         assert res["ok"] is True

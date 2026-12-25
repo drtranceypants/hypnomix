@@ -314,7 +314,8 @@ class RenderCarriesTheGate(unittest.TestCase):
             self.assertTrue(active)
             for st in active:
                 self.assertIn(st["role"], gate["fader_db"])
-                self.assertAlmostEqual(gate["fader_start_db"][st["role"]], DR.remix_stem_start_fader_db(st["role"], "balanced"))
+                expected_start = st["fader_beside_db"] if st.get("fader_beside_db") is not None else DR.remix_stem_start_fader_db(st["role"], "balanced")
+                self.assertAlmostEqual(gate["fader_start_db"][st["role"]], expected_start)
                 self.assertLessEqual(abs(st["fader_db"] - st["fader_start_db"]), 3.0 + 1e-9)
 
     def test_judge_can_be_turned_off(self):

@@ -64,10 +64,14 @@ def _event_row(e):
 
 def digest(project: str = "") -> str:
     """What an AI program reads before it starts."""
+    from hypnomix.store import human_first as HF
     _open()
     notes = _notes(project)[-MAX_DIGEST_NOTES:] if project else [dict(e, project="") for e in AM.load_memory()["global"]][-MAX_DIGEST_NOTES:]
     out = ["Lessons (from what the person said and did):", TM.digest(project), "", "Notes the person approved:"]
     out += [f"- {e['text']}" + (f" (only {e['project']})" if e["project"] else "") for e in notes] or ["- none yet"]
+    off_line = HF.prompt_line()
+    if off_line:
+        out += ["", off_line]
     files = AM._summarize_taste_files(AM._home_dir())
     if files:
         out += ["", "From their own songs and settings:"] + [f"- {x}" for x in files]

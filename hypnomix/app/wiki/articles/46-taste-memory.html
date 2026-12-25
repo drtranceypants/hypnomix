@@ -28,14 +28,34 @@ teaser: HypnoMix remembers what you say and do about the sound, on your computer
   <p>The app says so in one line, such as <em>"Started with less bass, because you asked for that twice."</em>, with <b>Undo this lesson</b> beside it. A lesson never changes your song by itself, and the app still asks you about taste. What you ask for now always wins. If you said something about one song only, it stays with that song.</p>
 </div>
 
+<h3 class="sub-h">What the app starts with</h3>
+<div class="prose paper">
+  <p>Before the app knows your taste, every feature starts human-first:</p>
+  <ul>
+    <li><b>The song's own parts stay and are heard.</b> New layers go around them. Bold choices (replace, rearrange, club) stay one click away.</li>
+    <li><b>Separated stems are for measuring, never for the sound of the result.</b> When there is only a finished stereo mix, the app asks once before splitting it.</li>
+    <li><b>Natural and organic:</b> played or sampled sounds before synthetic ones, a room before an effect, few effects.</li>
+    <li><b>The players' timing is the grid.</b> Nothing you played is quantized; new parts follow your push and pull.</li>
+    <li><b>Added parts sit level with your parts, or a little under them</b> (up to 3 dB under, clear of the lead voice). A fader you move after that stays yours.</li>
+    <li><b>Nothing is changed for good.</b> The original is always one click away.</li>
+  </ul>
+  <p>These are starting defaults, not lessons: your own choices and lessons always win, and each line can be switched off under <b>Memory &amp; Tastes → What the app starts with</b>.</p>
+</div>
+
+<h3 class="sub-h">Guided first sessions</h3>
+<div class="prose paper">
+  <p>On your first three remixes, mixes, masters, fixes or new parts, the Assistant and Remix Mode ask one short question at a time — with 2 or 3 clickable options, a recommended start, and one line on what each does to the sound. Your answer is kept as your choice, and questions taper off as the app learns you. <b>You decide</b> goes ahead with the recommended start and stores nothing; <b>Stop asking me</b> turns guidance off everywhere at once (and <b>Guide me</b> in Memory &amp; Tastes brings it back).</p>
+</div>
+
 <h3 class="sub-h">See it, undo it, switch it off</h3>
 <div class="prose paper">
-  <p>Open the Assistant and choose <b>Memory &amp; Tastes</b>. You see each lesson with how often you said it, your notes, and what you said and did. <b>Undo</b> stops a lesson, and it stays stopped until you say the same thing twice again. The × beside an entry removes it for good. <b>Export as one file</b> saves everything.</p>
-  <p>Three switches, all on until you turn them off:</p>
+  <p>Open the Assistant and choose <b>Memory &amp; Tastes</b>. You see each lesson with how often you said it, your notes, what you said and did, <b>What the app starts with</b>, and four switches. <b>Undo</b> stops a lesson, and it stays stopped until you say the same thing twice again. The × beside an entry removes it for good. <b>Export as one file</b> saves everything.</p>
+  <p>Four switches, all on until you turn them off:</p>
   <ul>
     <li><b>Remember what I do.</b> Off: nothing new is kept.</li>
     <li><b>Use my notes with cloud AI.</b> Off: your notes and lessons go only to an AI that runs on this computer.</li>
     <li><b>Use what you learn without asking me.</b> Off: every lesson waits for your OK.</li>
+    <li><b>Guide me.</b> Off: no guided questions in the Assistant, Remix Mode, the command line or MCP.</li>
   </ul>
   <p>Everything is kept on your computer. If you use a cloud AI and the second switch is on, your notes and lessons are part of what is sent to it. The Assistant says so once in each conversation, with a button to the switches.</p>
 </div>
@@ -48,7 +68,7 @@ teaser: HypnoMix remembers what you say and do about the sound, on your computer
     <li>Click <b>Test</b> to see what your agent will get, then start your AI program again.</li>
   </ol>
   <p>Your agent then reads your taste before it starts. It can suggest a note, but the note waits for your OK, and nothing an agent writes counts as your word. It can't change a song this way. The connection stays on your computer and opens no port; what your agent reads goes to the AI it runs on. If you use only an API key, the Assistant in the app does the same.</p>
-  <p>In a terminal: <code>hypnomix memory digest</code> (what is known), <code>hypnomix memory lessons</code>, <code>hypnomix memory search bass</code>, <code>hypnomix memory add "Dry vocals"</code> (waits for your OK) and <code>hypnomix memory forget</code> with an entry's id. AI programs start <code>hypnomix mcp</code> by themselves.</p>
+  <p>In a terminal: <code>hypnomix memory digest</code> (what is known), <code>hypnomix memory lessons</code>, <code>hypnomix memory search bass</code>, <code>hypnomix memory add "Dry vocals"</code> (waits for your OK), <code>hypnomix memory forget</code> with an entry's id, <code>hypnomix guide next --kind remix --json</code> / <code>hypnomix guide answer</code>, and <code>hypnomix levels NEW.wav --beside YOURS.wav</code>. AI programs start <code>hypnomix mcp</code> by themselves.</p>
 </div>
 
 <h3 class="sub-h">What it can't do</h3>

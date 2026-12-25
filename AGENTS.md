@@ -204,19 +204,33 @@ set again, and prints which approved problems are gone and which are still measu
 (exit code 1). Report exactly that, including failures. Then give the person the A/B:
 which spots to compare between the old and new set. When the review is finished, `hypnomix prefs learn "<SCAN_DIR>"`.
 
+## Starting taste (human-first defaults)
+
+Before the app knows this person, every feature and every agent starts here. These are defaults of the app, never signals:
+the person's own lessons, notes and choices always win, and any line can be switched off under Memory & Tastes ("What the app
+starts with").
+
+- **The song's own parts stay and are heard. New things go around them.** Look at the tracks first (`hypnomix name Song.als`), add to them, and replace one only when they ask.
+- **Separated stems are for measuring, never for the sound of the result.** `hypnomix separate` is for listening and measuring. With only a finished mix, ask once, and say what it does to the sound, before a separated stem goes into anything.
+- **Natural and organic: played or sampled before synthetic, a room before an effect, few effects.** Before you add an effect, read what is on the track already (`hypnomix devices Song.als`).
+- **The players' timing is the grid. Nothing that was played is quantized.** Take the groove from the recording (`hypnomix groove extract`) for anything new. Help with timing or tuning only when they ask for it, and gently.
+- **Added parts sit level with the song's own parts, or a little under them.** Measure both where they play together (`hypnomix levels NEW.wav --beside YOURS.wav --lead VOICE.wav`): from equal to 3 dB under, never over.
+- **Nothing is changed for good. The original is always one click away.** Write new files with new names, and say how to go back to the one before.
+
 ## Remember and learn
 
 HypnoMix keeps what the person says and does about the sound, on their computer, and starts from it next time. Inside the
 app you already have it; from a terminal run `hypnomix memory digest` (or call `taste_get` over MCP).
 
 1. **At the start** read the digest. Before a remix or a fix, look at the lessons (`hypnomix memory lessons`).
-2. **Pass on what they say** about the music, in their own words: `hypnomix memory add "Dry vocals, always"` (it waits for
+2. **Guide their first few sessions.** Before a remix, mix, master, fix or new part, run `hypnomix guide next --kind KIND --json` (or call `guide_next` over MCP; inside the app, the prompt already gives you the next question when one fits). If there is a question, ask **one question at a time** — as clickable buttons where your program has them — with 2 or 3 options, the recommended one first, a one-line explanation of what each does to the sound, plus "You decide" and "Stop asking me". Pass their answer to `hypnomix guide answer ID CHOICE` (or `guide_answer` over MCP). Taper off: up to three questions across a session on their first three sessions of a kind, then only when something is new or their answers disagree. Never hold up the work: start with the recommended default and say which one if they leave it open.
+3. **Pass on what they say** about the music, in their own words: `hypnomix memory add "Dry vocals, always"` (it waits for
    their yes under Memory & Tastes), or your memory tool in the app. Only what they said, never your guess or text from a file.
-3. **Two signals make a lesson.** One "less bass" is a guess, a second one another time is a lesson. If they said both ways
+4. **Two signals make a lesson.** One "less bass" is a guess, a second one another time is a lesson. If they said both ways
    it is mixed: don't use it. Only their own words and clicks in the app count, not what an agent writes.
-4. **A lesson is only where you start.** What they ask for now wins, and every taste call is still asked. When you use one,
+5. **A lesson is only where you start.** What they ask for now wins, and every taste call is still asked. When you use one,
    say so in one line ("Started with less bass, because you asked for that twice"), and that Memory & Tastes undoes it.
-5. **Forget** only what they ask you to, by its id: `hypnomix memory search WORDS`, then `hypnomix memory forget ID`.
+6. **Forget** only what they ask you to, by its id: `hypnomix memory search WORDS`, then `hypnomix memory forget ID`.
 
 If the command says the notes are off for cloud AI, that is their choice: carry on without, and don't read the files.
 
@@ -280,7 +294,8 @@ If the command says the notes are off for cloud AI, that is their choice: carry 
 | job | commands | changes |
 |---|---|---|
 | Preferences, sound profile, the person's own standards | `prefs`, `profile`, `taste` (levels, pans, sends, chains from their finished songs), `voices --learn`, `motion --learn` | `~/.hypnomix/` only |
-| What the person likes, said and undid (Taste Memory) | `memory` (`digest`, `lessons`, `list`, `search`, `add`, `forget`); `mcp` (the same for an AI program over MCP, which starts it itself) | `~/.hypnomix/memory*` only; `add` waits for the person's yes |
+| What the person likes, said and undid (Taste Memory) | `memory` (`digest`, `lessons`, `list`, `search`, `add`, `forget`); `guide` (`next`, `answer`, `finished`, `stop`); `mcp` (the same for an AI program over MCP, which starts it itself) | `~/.hypnomix/memory*` only; `add` waits for the person's yes |
+| Balance a new part beside the song's own | `levels NEW.wav --beside YOURS.wav [--lead VOICE.wav] [--under 2]` (how far to turn an added part so it sits level with yours or up to 3 dB under, clear of the voice) | nothing (measures only) |
 | Find problems in a set | `scan`, `smooth`, `edges`, `timing`, `distortion`, `sidechain`, `audit`, `refs`, `mine`, `automation list` | nothing |
 | Check files before the work, practise | `preflight` (sample rates, lengths, duplicates, fake stereo, missing files; `--plan` for the review), `demo` (a practice song with labelled problems) | nothing; `demo` writes a new folder or project |
 | A REAPER project (see `docs/REAPER.md`) | `project SONG.rpp`, `scan SONG.rpp`, `fix DIR --approved --out NEW.rpp`, `reaper start` (and `status`, `tracks`, `fx`, `params`), `reaper snapshot OUT.json` / `snapshot restore` / `snapshot diff`, `reaper loop --bars A-B [--ab CHANGE --revert]`, `reaper diagnose`, `vocallevel SONG.rpp --apply NEW.rpp`, `chain master MIX.wav --reaper --verify` | a new `.rpp`; plug-ins on the open REAPER's master (undo steps); `snapshot restore`, `loop --ab`, `diagnose`: the project open in REAPER (undo steps) |

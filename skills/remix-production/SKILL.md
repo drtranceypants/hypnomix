@@ -11,7 +11,15 @@ Use this workflow when flipping a song into a remix, radio edit, or genre variat
 ## 0. Start From This Person's Taste
 - Read `hypnomix memory digest` first (inside the app you already have it), and the ratings they gave earlier remixes. Start close
   to what they rated well, and leave out what they rejected. See the **taste-memory** skill.
-- A lesson sets the starting point only. Ask which feel they want, and what they ask for now wins.
+- **Human-first starting taste:** keep all of the song's own parts and structure by default; add new layers around them rather than
+  replacing them; never put separated (Demucs) stems into the remix audio without asking once and explaining what it does to the
+  sound; keep the players' timing as the grid (`hypnomix groove extract`, never quantize what was played); set added parts level
+  with or up to 3 dB under the song's own parts (`hypnomix levels NEW.wav --beside YOURS.wav --lead VOICE.wav`); use few effects.
+- **Guided first remixes:** call `hypnomix guide next --kind remix --json` (or `guide_next` over MCP). Ask at most one question at
+  a time (as clickable buttons where available), with 2 or 3 options, the recommended one first, and a one-line explanation of what
+  each does to the sound. Taper off after three remixes unless something new comes up; "You decide" and "Stop asking me" always work.
+- A lesson sets the starting point only. Bold choices (replace drums/bass, rearrange, club) stay one click away, and what the
+  person asks for now always wins.
 - One song first: let them hear and approve one remix before you use the same idea on other songs.
 
 ## 1. Non-Destructive Architecture

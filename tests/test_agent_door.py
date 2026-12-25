@@ -67,7 +67,8 @@ class Protocol(Door):
             self.assertEqual(r["result"]["cacheScope"], "public")
         self.assertEqual(listed["id"], "b")
         self.assertEqual([t["name"] for t in listed["result"]["tools"]],
-                         ["taste_get", "memory_search", "memory_add", "feedback_record", "memory_forget", "doctor", "list_songs", "scan_report"])
+                         ["taste_get", "memory_search", "memory_add", "feedback_record", "memory_forget",
+                          "guide_next", "guide_answer", "doctor", "list_songs", "scan_report"])
         self.assertFalse(called["result"]["isError"])
 
     def test_programs_that_begin_with_initialize(self):
@@ -81,7 +82,7 @@ class Protocol(Door):
             self.assertEqual(hello["result"]["protocolVersion"], get)
             self.assertEqual(hello["result"]["serverInfo"]["name"], "hypnomix")
             self.assertEqual(pong, {"jsonrpc": "2.0", "id": 1, "result": {}})
-            self.assertEqual(len(listed["result"]["tools"]), 8)
+            self.assertEqual(len(listed["result"]["tools"]), 10)
             self.assertEqual(called["result"]["content"][0]["text"], "Nothing found.")
 
     def test_what_is_wrong_is_answered_with_the_right_code(self):
@@ -118,7 +119,7 @@ class Protocol(Door):
 
     def test_nothing_it_offers_writes_a_set_or_opens_a_port(self):
         writes = {t["name"] for t in MCP.TOOLS if not t["annotations"]["readOnlyHint"]}
-        self.assertEqual(writes, {"memory_add", "feedback_record", "memory_forget"})
+        self.assertEqual(writes, {"memory_add", "feedback_record", "memory_forget", "guide_next", "guide_answer"})
         self.assertNotIn("socket", Path(MCP.__file__).read_text(encoding="utf-8"))
 
 

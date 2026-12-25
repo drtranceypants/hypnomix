@@ -373,13 +373,25 @@ always wins.
 **Undo it.** Click **Undo this lesson**, or **Undo** beside it in the Assistant's **Memory & Tastes** tab. It stays undone until
 you say the same thing twice again. A remix that is already in your song stays as it is: the next one starts without the lesson.
 
-**The switches**, at the bottom of **Memory & Tastes**. All three are on until you turn them off:
+**What the app starts with.** Before the app knows you, every feature starts human-first: the song's own parts stay and are
+heard, separated stems are for measuring only (never sound in the result unless you ask), played or sampled sounds come before
+synthetic ones with few effects, your players' timing is the grid (nothing you played is quantized), added parts sit level with
+or up to 3 dB under yours (clear of the lead voice), and nothing is changed for good. Each line can be switched off under
+**Memory & Tastes → What the app starts with**.
+
+**Guided first sessions.** On your first three remixes, mixes, masters, fixes or new parts, the Assistant and Remix Mode ask
+one short question at a time with 2 or 3 clickable options, a recommended default, and a line on what each does to the sound.
+Questions taper off as the app learns you; **You decide** uses the default without storing a signal, and **Stop asking me**
+turns guidance off everywhere (including `hypnomix guide` and MCP).
+
+**The switches**, at the bottom of **Memory & Tastes**. All four are on until you turn them off:
 
 | switch | when it is off |
 |---|---|
 | Remember what I do | nothing new is kept |
 | Use my notes with cloud AI | your notes and lessons go only to an AI that runs on this computer |
 | Use what you learn without asking me | every lesson waits for your OK first |
+| Guide me | no guided first-session questions anywhere |
 
 While the second switch is on and you use a cloud AI, your notes and lessons are part of what is sent to it. The Assistant says
 so once in each conversation, with a button to the switches.
