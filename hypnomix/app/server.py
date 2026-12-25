@@ -3108,7 +3108,7 @@ def make_handler(port):
             if not self.local():
                 return self.send(403, {"error": "this computer only"}, close=True)
             from hypnomix.app import access as AC
-            if u.path in ("/mcp", "/api/daw/upload", "/api/daw/push/frame-raw"):       # DAW mode: bodies of their own (JSON-RPC, upload, raw Push 3 BGR565 frame)
+            if u.path in ("/mcp", "/api/daw/upload", "/api/daw/push/frame-raw", "/api/chat/attachments/upload"):       # DAW mode & chat uploads: bodies of their own
                 if self.headers.get("Transfer-Encoding"):
                     return self.send(400, {"error": "bad request: send the body with a Content-Length (chunked bodies are not taken)"}, close=True)
                 if not AC.is_authorized(self.headers, TOKEN):  # checked before a byte of the body is read
@@ -3118,6 +3118,8 @@ def make_handler(port):
                         return self.mcp_proxy()
                     if u.path == "/api/daw/upload":
                         return self.daw_upload(u)
+                    if u.path == "/api/chat/attachments/upload":
+                        return self.chat_attachment_upload(u)
                     cl_raw = (self.headers.get("Content-Length") or "0").strip()
                     if not (cl_raw.isascii() and cl_raw.isdigit()):
                         return self.send(400, {"error": "bad request: Content-Length is not a number"}, close=True)
@@ -3602,6 +3604,31 @@ def make_handler(port):
                 return self.send(400, {"error": str(e)})
             except OSError as e:
                 return self.send(500, {"error": f"could not save the file: {e}"})
+
+        def chat_attachment_upload(self, u):
+            """POST /api/chat/attachments/upload?name=F: stream a dropped or pasted file into assistant/attachments/."""
+            from hypnomix.app import chat_attachments as CA
+            n = self.content_length(CA.MAX_UPLOAD_BYTES)
+            if n is None:
+                return
+            self.close_connection = True
+            qs = parse_qs(urlparse(self.path).query)
+            name = (qs.get("name") or [""])[0]
+            note = (qs.get("note") or [""])[0]
+            song = (qs.get("song") or [""])[0]
+            sampler_ok = (qs.get("sampler") or ["0"])[0] in ("1", "true", "yes")
+            batch_mode = (qs.get("batch") or ["0"])[0] in ("1", "true", "yes")
+            sync_an = (qs.get("sync") or ["0"])[0] in ("1", "true", "yes")
+            self._disarm()
+            try:
+                return self.send(200, CA.save_uploaded_file(
+                    self.rfile, n, name, note=note, song=song,
+                    sampler_available=sampler_ok, sync_analysis=sync_an, batch_mode=batch_mode,
+                ))
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
+            except OSError as e:
+                return self.send(500, {"error": f"could not save the attachment: {e}"})
 
         def collab_caller(self, path):
             """Who is asking, for the Collab routes only: the host is this computer's own page (its token or cookie)."""

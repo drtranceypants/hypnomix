@@ -79,6 +79,21 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   and **Copy** on messages, extensible `/` slash commands, per-view selection-aware suggestion chips, virtualized
   rendering for 1,000+ message threads, and unified drag-to-float / snap-to-edge docking (left sidebar, right sidebar,
   bottom bar, or floating window, plus menu and keyboard controls remembered per view across restarts).
+- **Voice input everywhere the chat appears:** talk to the Assistant from any view, docked sidebar, floating window, or
+  full-window chat using the mic button or push-to-talk hotkey (`⌥⇧V` / `Alt+Shift+V`, hold-to-talk + tap-to-toggle,
+  shown in the header and active while unfocused). Includes live partial-to-final streaming (auto-send or
+  review-before-send), hands-free A/B commands (`play A`, `play B`, `next`, `skip`, `louder`, `softer`, `stop`),
+  highlight-only `"approve"` (never auto-applies), a voice mic picker separate from your DAW record input, automatic
+  disable while a track is record-armed and recording, playback ducking and exact-level restore, spoken Taste Memory
+  events, and optional read-aloud with barge-in.
+- **Drag audio files into the chat:** drop single or multiple audio files (`.wav`, `.aiff`, `.flac`, `.mp3`, `.m4a`,
+  `.ogg`), folders, pasted files, video files (with an audio-extraction offer), or sets (`.als`, `.rpp`, `.ardour`,
+  routed to **Attach a set**) onto any chat panel. Files are copied into `assistant/attachments/` without touching
+  originals, survive restarts, and register orphaned copies with Disk care. Each file renders as a waveform card with
+  play button, background local loudness (LUFS) and key analysis, clickable suggested actions (reference via
+  `ears/match.py`, import at playhead, sampler instrument when registered, local scan, or remix using own parts only),
+  batch questions for multi-file drops, Taste Memory learning of your usual choice, and strict Listener consent gating
+  with a **sent to Listener** badge.
 
 ### Fixed
 - **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took

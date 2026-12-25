@@ -516,6 +516,7 @@ _SMALL = r"(?:quiet|soft|weak|low|thin|small|little|buried|dull|dry|loose|sloppy
 _RULES = [(re.compile(r"\b" + pat.replace("{N}", _NAME) + r"\b"), d) for pat, d in (
     (_FILL + "{N}" + _IS + r" too " + _BIG, "less"), (r"too (?:much|loud|heavy) " + _FILL + "{N}", "less"),
     (r"(?:less|softer|quieter|lower|reduce|lower the|cut) " + _FILL + "{N}", "less"),
+    (r"(?:hate|dislike) " + _FILL + "{N}", "less"),
     (r"(?:turn|bring|pull|take|put) (?:down " + _FILL + "{N}|" + _FILL + "{N2} (?:down|back|lower))", "less"),
     ("{N}" + _IS + r" (?:quieter|softer|lower|down)", "less"),
     (_FILL + "{N}" + _IS + r" too " + _SMALL, "more"), (r"(?:not enough|too little) " + _FILL + "{N}", "more"),

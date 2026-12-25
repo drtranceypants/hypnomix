@@ -41,13 +41,23 @@ def _hash(*parts: object) -> str:
 
 
 @quiet
-def said(text, chat_id="", project=""):
-    """The person's own message to the Assistant. Kept only when it plainly says something about the sound."""
+def said(text, chat_id="", project="", where="chat"):
+    """The person's own message to the Assistant (typed or spoken). Kept only when it plainly says something about the sound."""
     from hypnomix.app import guidance as GD
     if GD.heard(text, str(chat_id or ""), project):
         return
     if TM.read_words(text):
-        AM.learn_words("note", str(text), where="chat", project=project, signal=f"chat:{chat_id}")
+        AM.learn_words("note", str(text), where=str(where or "chat"), project=project, signal=f"chat:{chat_id}")
+
+
+@quiet
+def dropped_audio_action(action, name="", project="", att_id=""):
+    """Record what the person usually chooses when dropping audio into chat (reference, import, sampler, scan, remix)."""
+    act = str(action or "").strip().lower()
+    if not act:
+        return
+    AM.learn("choice", "dropped_audio", act, where="chat", project=project, about=str(name or ""),
+             signal=f"drop:{_hash(project, att_id or name, act)}")
 
 
 @quiet

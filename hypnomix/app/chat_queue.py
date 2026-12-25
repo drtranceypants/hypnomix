@@ -47,10 +47,10 @@ def _find(qid):
     return q
 
 
-def add(text, view=None, own=True):
+def add(text, view=None, own=True, spoken=False):
     """own: these are the person's own words (a card's answer or a job's follow-up is not learned from)."""
     CH = _chat()
-    item = dict(id="q" + uuid.uuid4().hex[:8], text=CH.scrub(_words(text)), view=view, own=bool(own))
+    item = dict(id="q" + uuid.uuid4().hex[:8], text=CH.scrub(_words(text)), view=view, own=bool(own), spoken=bool(spoken))
     with CH.LOCK:
         if working():
             if len(CH.CHAT["queue"]) >= MAX:
@@ -128,7 +128,8 @@ def deliver(item):
         raise
     if item.get("own"):
         from hypnomix.app import taste_signals as SIG
-        SIG.said(item["text"], CH.CHAT.get("id"), CH._current_project_name())     # their own words, not the model's
+        SIG.said(item["text"], CH.CHAT.get("id"), CH._current_project_name(),
+                 where="voice" if item.get("spoken") else "chat")     # their own words, typed or spoken
 
 
 def hand_over(item):
@@ -225,7 +226,7 @@ def post(body):
     op, qid, text = body.get("op"), str(body.get("id") or ""), body.get("text")
     extra = {}
     if op == "add":
-        extra = add(text, body.get("view"))
+        extra = add(text, body.get("view"), spoken=bool(body.get("spoken")))
     elif op == "edit":
         edit(qid, text)
     elif op == "remove":

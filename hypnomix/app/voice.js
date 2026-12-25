@@ -1,13 +1,23 @@
 /* HypnoMix AI Assistant Voice Mode (served at /voice.js).
- * Zero idle overhead: creates no audio/speech handles until the user clicks the mic button.
+ * Zero idle overhead: creates no audio/speech handles until the user clicks the mic or presses the PTT hotkey.
  * Tier 1: Native macOS Speech framework bridge (Hypnomix.app WKWebView -> webkit.messageHandlers.hxVoice).
  * Tier 2: Browser Web Speech API (SpeechRecognition / webkitSpeechRecognition on Chrome, Edge, Safari, Windows).
- * Optional Read Replies Aloud via window.speechSynthesis with automatic barge-in when the user speaks.
- * Safety: Voice Mode only transcribes prompts and reads replies aloud; mutating approvals still require an explicit click.
+ * Supports push-to-talk (hold-to-talk + tap-to-toggle), auto-send vs review-before-send, hands-free A/B commands,
+ * separate voice mic choice from DAW record input, automatic disable while a track is record-armed & recording,
+ * playback ducking/restore while listening, and optional Read Replies Aloud with barge-in.
+ * Safety: Voice Mode NEVER auto-applies mutating changes; speaking "approve" only highlights the Approve button.
  */
 (function () {
   'use strict';
   const SPEAK_KEY = 'hx.assistant.speak';
+  const AUTOSEND_KEY = 'hx.voice.autoSend';
+  const MIC_ID_KEY = 'hx.voice.micId';
+  const MIC_LBL_KEY = 'hx.voice.micLabel';
+  const DUCK_KEY = 'hx.voice.duck';
+  const PTT_MODE_KEY = 'hx.voice.pttMode';
+  const DUCK_DB = -12;
+  const HOLD_THRESHOLD_MS = 220;
+
   const SpeechCtor = (typeof window !== 'undefined')
     ? (window.SpeechRecognition || window.webkitSpeechRecognition || null)
     : null;
@@ -25,6 +35,16 @@
   let stopTimer = null;
   let blurTimer = null;
   let lastUtterance = null; // Safari drops an utterance that is garbage-collected mid-speech
+  let duckState = { active: false, restores: [] };
+
+  function lsGet(k) {
+    try { return typeof localStorage !== 'undefined' ? localStorage.getItem(k) : null; }
+    catch (_) { return null; }
+  }
+  function lsSet(k, v) {
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(k, String(v)); }
+    catch (_) {}
+  }
 
   function later(fn, ms) {
     return typeof setTimeout === 'function' ? setTimeout(fn, ms) : null;
@@ -32,6 +52,18 @@
   function cancelTimer(t) {
     if (t != null && typeof clearTimeout === 'function') clearTimeout(t);
     return null;
+  }
+
+  function isMacPlatform() {
+    try {
+      return typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function getHotkeyLabel() {
+    return isMacPlatform() ? '⌥⇧V' : 'Alt+Shift+V';
   }
 
   function hasNativeBridge() {
@@ -59,26 +91,232 @@
   }
 
   function supported() {
-    if (hasNativeBridge()) return { ok: true, backend: 'native-mac', tts: hasTts() };
-    if (hasWebSpeech()) return { ok: true, backend: 'web-speech', tts: hasTts() };
-    return { ok: false, backend: 'none', tts: hasTts() };
+    if (hasNativeBridge()) return { ok: true, backend: 'native-mac', tts: hasTts(), onDevice: true };
+    if (hasWebSpeech()) return { ok: true, backend: 'web-speech', tts: hasTts(), onDevice: false };
+    return { ok: false, backend: 'none', tts: hasTts(), onDevice: false };
   }
 
+  function privacyNotice() {
+    const cap = supported();
+    if (cap.backend === 'native-mac') {
+      return 'Uses macOS on-device Speech Recognition where available. No voice audio is stored.';
+    }
+    if (cap.backend === 'web-speech') {
+      return 'Uses your browser or OS speech service (audio may go to that speech service for transcription). No voice audio is stored by HypnoMix.';
+    }
+    return 'Voice input is unavailable in this host. Open the HypnoMix app, Chrome, Edge, or Safari to talk to the Assistant.';
+  }
+
+  /* ── Settings (auto-send, separate voice mic, ducking, PTT mode, reply-aloud) ── */
   function isSpeakEnabled() {
+    return lsGet(SPEAK_KEY) === '1';
+  }
+
+  function setSpeakEnabled(on) {
+    const val = !!on;
+    lsSet(SPEAK_KEY, val ? '1' : '0');
+    if (!val) stopSpeaking();
+    return val;
+  }
+
+  function isAutoSend() {
+    const raw = lsGet(AUTOSEND_KEY);
+    return raw == null ? true : raw === '1';
+  }
+
+  function setAutoSend(on) {
+    const val = !!on;
+    lsSet(AUTOSEND_KEY, val ? '1' : '0');
+    return val;
+  }
+
+  function getVoiceMicId() {
+    return lsGet(MIC_ID_KEY) || '';
+  }
+
+  function getVoiceMicLabel() {
+    return lsGet(MIC_LBL_KEY) || 'System default mic';
+  }
+
+  function setVoiceMic(deviceId, label) {
+    const id = String(deviceId || '').trim();
+    lsSet(MIC_ID_KEY, id);
+    lsSet(MIC_LBL_KEY, id ? (String(label || '').trim() || id) : 'System default mic');
+    return { deviceId: id, label: getVoiceMicLabel() };
+  }
+
+  async function listMics() {
     try {
-      return typeof localStorage !== 'undefined' && localStorage.getItem(SPEAK_KEY) === '1';
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
+        return [{ deviceId: '', label: 'System default mic' }];
+      }
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      const inputs = (Array.isArray(devs) ? devs : [])
+        .filter((d) => d && d.kind === 'audioinput')
+        .map((d, i) => ({ deviceId: String(d.deviceId || ''), label: String(d.label || ('Microphone ' + (i + 1))) }));
+      const out = [{ deviceId: '', label: 'System default mic' }];
+      inputs.forEach((m) => {
+        if (m.deviceId && m.deviceId !== 'default' && !out.some((x) => x.deviceId === m.deviceId)) out.push(m);
+      });
+      return out;
+    } catch (_) {
+      return [{ deviceId: '', label: 'System default mic' }];
+    }
+  }
+
+  function isDuckEnabled() {
+    const raw = lsGet(DUCK_KEY);
+    return raw == null ? true : raw === '1';
+  }
+
+  function setDuckEnabled(on) {
+    const val = !!on;
+    lsSet(DUCK_KEY, val ? '1' : '0');
+    if (!val) restorePlayback();
+    return val;
+  }
+
+  function getPttMode() {
+    const m = lsGet(PTT_MODE_KEY);
+    return (m === 'toggle' || m === 'hold') ? m : 'hold';
+  }
+
+  function setPttMode(mode) {
+    const next = mode === 'toggle' ? 'toggle' : 'hold';
+    lsSet(PTT_MODE_KEY, next);
+    return next;
+  }
+
+  /* ── Record-arm + recording guard (never bleed voice into a take or fight the interface) ── */
+  function isBlockedByRecording(ctx) {
+    if (ctx && typeof ctx.isRecording === 'function') {
+      try { if (ctx.isRecording()) return true; } catch (_) {}
+    }
+    try {
+      const HX = typeof window !== 'undefined' ? window.HX : null;
+      if (!HX) return false;
+      const recOn = !!(HX.T && HX.T.rec);
+      const tracks = (HX.S && HX.S.session && Array.isArray(HX.S.session.tracks)) ? HX.S.session.tracks : [];
+      const anyArmed = tracks.some((t) => t && t.arm);
+      if (recOn && (anyArmed || !!(HX.T && HX.T.playing))) return true;
+      return false;
     } catch (_) {
       return false;
     }
   }
 
-  function setSpeakEnabled(on) {
-    const val = !!on;
+  function recordBlockedMessage() {
+    return 'Voice input is paused while a track is record-armed and recording so your voice never bleeds into a take.';
+  }
+
+  /* ── Playback ducking while PTT / voice listening is active ── */
+  function isPlaybackRunning() {
     try {
-      if (typeof localStorage !== 'undefined') localStorage.setItem(SPEAK_KEY, val ? '1' : '0');
+      const HX = typeof window !== 'undefined' ? window.HX : null;
+      if (HX && HX.T && HX.T.playing) return true;
+      if (typeof document !== 'undefined' && document.querySelectorAll) {
+        const els = document.querySelectorAll('audio');
+        for (let i = 0; i < els.length; i++) {
+          if (els[i] && !els[i].paused && !els[i].ended) return true;
+        }
+      }
     } catch (_) {}
-    if (!val) stopSpeaking();
-    return val;
+    return false;
+  }
+
+  function duckPlayback(opts) {
+    if (duckState.active) return true;
+    if (!isDuckEnabled()) return false;
+    if (opts && opts.duck === false) return false;
+    // Native macOS Speech bridge can handle voice processing / AEC itself unless explicitly asked to duck
+    if (activeBackend === 'native-mac' && !(opts && opts.forceDuck)) return false;
+
+    const restores = [];
+    if (opts && typeof opts.onDuck === 'function') {
+      try {
+        const r = opts.onDuck(DUCK_DB);
+        if (typeof r === 'function') restores.push(r);
+      } catch (_) {}
+    } else if (typeof window !== 'undefined' && window.HX && typeof window.HX.voiceDuck === 'function') {
+      try {
+        window.HX.voiceDuck(true, DUCK_DB);
+        restores.push(() => { try { window.HX.voiceDuck(false, 0); } catch (_) {} });
+      } catch (_) {}
+    } else if (typeof window !== 'undefined' && window.HX && window.HX.S && window.HX.S.session && window.HX.S.session.master) {
+      const master = window.HX.S.session.master;
+      if (typeof master.faderDb === 'number' && Number.isFinite(master.faderDb)) {
+        const origDb = master.faderDb;
+        const duckedDb = Math.max(-60, origDb + DUCK_DB);
+        master.faderDb = duckedDb;
+        if (typeof window.HX.emit === 'function') window.HX.emit('voice-duck', { ducked: true, faderDb: duckedDb, origDb });
+        restores.push(() => {
+          master.faderDb = origDb;
+          if (typeof window.HX.emit === 'function') window.HX.emit('voice-duck', { ducked: false, faderDb: origDb, origDb });
+        });
+      }
+    }
+
+    try {
+      if (typeof document !== 'undefined' && document.querySelectorAll) {
+        const auds = Array.from(document.querySelectorAll('audio'));
+        auds.forEach((a) => {
+          if (a && typeof a.volume === 'number') {
+            const origVol = a.volume;
+            a.volume = Math.max(0.05, Math.min(1, origVol * 0.25));
+            restores.push(() => { try { a.volume = origVol; } catch (_) {} });
+          }
+        });
+      }
+    } catch (_) {}
+
+    if (restores.length) {
+      duckState = { active: true, restores };
+      return true;
+    }
+    return false;
+  }
+
+  function restorePlayback() {
+    if (!duckState.active) return false;
+    const fns = duckState.restores.slice();
+    duckState = { active: false, restores: [] };
+    for (let i = fns.length - 1; i >= 0; i--) {
+      try { fns[i](); } catch (_) {}
+    }
+    return true;
+  }
+
+  /* ── Hands-free voice command parser (guided / A/B flow) ──
+   * Safety: "approve" NEVER auto-applies. It returns { cmd: 'approve_highlight', autoApply: false }
+   * so the UI highlights and focuses the Approve button and waits for a real click or keypress. */
+  function parseCommand(raw) {
+    const s = String(raw || '').toLowerCase().replace(/[.!?,;:]+$/g, '').replace(/\s+/g, ' ').trim();
+    if (!s) return null;
+    if (/^(play\s+a|hear\s+a|switch\s+to\s+a|side\s+a|compare\s+a)$/.test(s)) {
+      return { cmd: 'play_a', label: 'Play A' };
+    }
+    if (/^(play\s+b|hear\s+b|switch\s+to\s+b|side\s+b|compare\s+b)$/.test(s)) {
+      return { cmd: 'play_b', label: 'Play B' };
+    }
+    if (/^(stop|stop\s+playback|stop\s+playing|pause|pause\s+playback)$/.test(s)) {
+      return { cmd: 'stop_playback', label: 'Stop' };
+    }
+    if (/^(next|next\s+fix|next\s+card|go\s+next|move\s+on)$/.test(s)) {
+      return { cmd: 'next', label: 'Next' };
+    }
+    if (/^(skip|skip\s+this|skip\s+it|skip\s+fix|pass)$/.test(s)) {
+      return { cmd: 'skip', label: 'Skip' };
+    }
+    if (/^(louder|a\s+bit\s+louder|turn\s+it\s+up|turn\s+up|more\s+volume)$/.test(s)) {
+      return { cmd: 'louder', label: 'Louder', deltaDb: 2 };
+    }
+    if (/^(softer|quieter|a\s+bit\s+softer|a\s+bit\s+quieter|turn\s+it\s+down|turn\s+down|less\s+volume)$/.test(s)) {
+      return { cmd: 'softer', label: 'Softer', deltaDb: -2 };
+    }
+    if (/^(approve|approve\s+this|approve\s+it|yes\s+approve|apply|apply\s+this|apply\s+it|accept\s+this)$/.test(s)) {
+      return { cmd: 'approve_highlight', label: 'Approve (click or press Enter to apply)', autoApply: false };
+    }
+    return null;
   }
 
   function stripForSpeech(raw) {
@@ -110,6 +348,7 @@
     if (!(opts && opts.force) && !isSpeakEnabled()) return false;
     const clean = stripForSpeech(text);
     if (!clean) return false;
+    if (opts && opts.waitForPause && isPlaybackRunning()) return false;
     try {
       const synth = window.speechSynthesis;
       synth.cancel();
@@ -118,6 +357,9 @@
       const u = new window.SpeechSynthesisUtterance(clean);
       u.rate = 1.04;
       u.pitch = 1.0;
+      if (isPlaybackRunning() && !(opts && opts.fullVolume)) {
+        u.volume = 0.45; // lower level while music/A/B is playing so it doesn't overpower the audio
+      }
       u.onend = u.onerror = () => { if (lastUtterance === u) lastUtterance = null; };
       lastUtterance = u;
       synth.speak(u);
@@ -170,6 +412,7 @@
     deliveredFinal = false;
     errored = false;
     confirmed = false;
+    restorePlayback();
     if (shouldDeliver && cb && typeof cb.onFinal === 'function') {
       try { cb.onFinal(text); } catch (_) {}
     }
@@ -181,6 +424,11 @@
   function start(cb) {
     if (listening) {
       stop();
+      return false;
+    }
+    if (isBlockedByRecording(cb)) {
+      const msg = recordBlockedMessage();
+      if (cb && typeof cb.onError === 'function') cb.onError(msg);
       return false;
     }
     stopSpeaking();
@@ -201,20 +449,25 @@
     if (cap.backend === 'native-mac') {
       listening = true;
       activeBackend = 'native-mac';
+      if (activeCb.duck || activeCb.forceDuck) duckPlayback(activeCb);
       try {
-        window.webkit.messageHandlers.hxVoice.postMessage({
+        const msg = {
           op: 'start',
           sessionId: sid,
           lang: (typeof navigator !== 'undefined' && navigator.language) ? navigator.language : 'en-US',
-        });
+        };
+        const micId = getVoiceMicId();
+        if (micId) msg.deviceId = micId;
+        window.webkit.messageHandlers.hxVoice.postMessage(msg);
         if (activeCb.onStart) activeCb.onStart('native-mac');
         return true;
       } catch (err) {
         listening = false;
         activeBackend = null;
         activeSessionId = 0;
-        const msg = (err && err.message) ? err.message : 'Could not start macOS Speech Recognition.';
-        if (activeCb.onError) activeCb.onError(msg);
+        restorePlayback();
+        const errMsg = (err && err.message) ? err.message : 'Could not start macOS Speech Recognition.';
+        if (activeCb.onError) activeCb.onError(errMsg);
         activeCb = null;
         return false;
       }
@@ -230,6 +483,7 @@
       recog = r;
       listening = true;
       activeBackend = 'web-speech';
+      duckPlayback(activeCb);
 
       // Every handler checks it still belongs to the live session: Safari delivers a late
       // "end" for a recognizer that was already aborted, which used to end the next session.
@@ -263,6 +517,7 @@
       r.onerror = (ev) => {
         if (recog !== r) return;
         errored = true;
+        restorePlayback();
         const msg = explainError(ev && ev.error, ev && ev.message);
         if (msg && activeCb && activeCb.onError) activeCb.onError(msg);
         // Safari 15 does not always follow an error with "end"; close the session ourselves.
@@ -280,6 +535,7 @@
       activeBackend = null;
       recog = null;
       activeSessionId = 0;
+      restorePlayback();
       const msg = (err && err.message) ? err.message : 'Could not start speech recognition.';
       if (activeCb && activeCb.onError) activeCb.onError(msg);
       activeCb = null;
@@ -306,7 +562,10 @@
   }
 
   function stop(abortOnly) {
-    if (!listening) return;
+    if (!listening) {
+      restorePlayback();
+      return;
+    }
     if (activeBackend === 'native-mac') {
       const sid = activeSessionId;
       try {
@@ -335,6 +594,66 @@
     armStopWatchdog(r, 2000);
   }
 
+  function stopIfRecording(ctx) {
+    if (listening && isBlockedByRecording(ctx)) {
+      stop(true);
+      return true;
+    }
+    return false;
+  }
+
+  /* ── Push-to-Talk Hotkey Controller (hold-to-talk + tap-to-toggle, works while unfocused) ── */
+  function isHotkeyEvent(e) {
+    return !!(e && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey
+      && (e.code === 'KeyV' || String(e.key || '').toLowerCase() === 'v'));
+  }
+
+  function createPttController(opts) {
+    const o = opts || {};
+    let downAt = 0;
+    let pttHeld = false;
+    const threshold = Number(o.holdMs) > 0 ? Number(o.holdMs) : HOLD_THRESHOLD_MS;
+
+    function onKeyDown(e) {
+      if (!isHotkeyEvent(e)) return false;
+      if (e.repeat) { if (e.preventDefault) e.preventDefault(); return true; }
+      if (e.preventDefault) e.preventDefault();
+      if (listening) {
+        // Second tap in toggle mode stops & sends once
+        pttHeld = false;
+        downAt = 0;
+        if (typeof o.onStop === 'function') o.onStop();
+        else stop(false);
+        return true;
+      }
+      downAt = Date.now();
+      pttHeld = true;
+      if (typeof o.onStart === 'function') o.onStart({ ptt: true });
+      return true;
+    }
+
+    function onKeyUp(e) {
+      if (!pttHeld) return false;
+      const keyLow = String((e && e.key) || '').toLowerCase();
+      const releasedTrigger = !e || e.code === 'KeyV' || keyLow === 'v' || keyLow === 'alt' || keyLow === 'shift';
+      if (!releasedTrigger) return false;
+      const heldFor = Date.now() - downAt;
+      pttHeld = false;
+      downAt = 0;
+      if (!listening) return false;
+      const mode = getPttMode();
+      // Hold-to-talk: releasing after hold threshold stops & sends; quick tap stays live (tap-to-toggle)
+      if (mode === 'hold' && heldFor >= threshold) {
+        if (typeof o.onStop === 'function') o.onStop();
+        else stop(false);
+        return true;
+      }
+      return false;
+    }
+
+    return { onKeyDown, onKeyUp, isHeld: () => pttHeld };
+  }
+
   function _onNative(ev) {
     if (!ev || typeof ev !== 'object') return;
     if (!listening || activeBackend !== 'native-mac') return;
@@ -360,6 +679,7 @@
       }
       finishSession(false);
     } else if (t === 'error') {
+      errored = true;
       const msg = String(ev.error || 'Voice input failed.');
       if (activeCb && activeCb.onError) activeCb.onError(msg);
       finishSession(false);
@@ -402,14 +722,36 @@
 
   window.HXVoice = {
     supported,
+    privacyNotice,
+    getHotkeyLabel,
     isListening: () => listening,
+    isDucked: () => !!duckState.active,
     isSpeakEnabled,
     setSpeakEnabled,
+    isAutoSend,
+    setAutoSend,
+    getVoiceMicId,
+    getVoiceMicLabel,
+    setVoiceMic,
+    listMics,
+    isDuckEnabled,
+    setDuckEnabled,
+    getPttMode,
+    setPttMode,
+    isBlockedByRecording,
+    recordBlockedMessage,
+    stopIfRecording,
+    duckPlayback,
+    restorePlayback,
+    parseCommand,
+    isHotkeyEvent,
+    createPttController,
     start,
     stop,
     speak,
     stopSpeaking,
     stripForSpeech,
+    explainError,
     _onNative,
   };
 })();

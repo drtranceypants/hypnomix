@@ -4265,6 +4265,9 @@ def handle_get(path, q):
                        for s in AM.list_skills()],
             "guides": [{"name": g["name"], "description": g["description"]} for g in AM.list_guides()],
         }
+    if path == "/api/chat/attachments" or path.startswith("/api/chat/attachments/"):
+        from hypnomix.app import chat_attachments as CA
+        return CA.handle_get(path, q)
     if path == "/chat.js":
         return 200, (Path(__file__).with_name("chat.js")).read_bytes(), "text/javascript; charset=utf-8"
     if path == "/voice.js":
@@ -4291,10 +4294,14 @@ def handle_post(path, body):
             return 400, {"error": str(e)}
         except Exception as e:
             return 400, {"error": scrub(f"couldn't list the models: {getattr(e, 'reason', None) or e}")}
+    if path.startswith("/api/chat/attachments/"):
+        from hypnomix.app import chat_attachments as CA
+        return CA.handle_post(path, body)
     if path == "/api/chat/send":
         send(str(body.get("text", "")).strip() or "(empty)", body.get("view"))
         from hypnomix.app import taste_signals as SIG
-        SIG.said(body.get("text") or "", CHAT.get("id"), _current_project_name())     # their own words, not the model's
+        SIG.said(body.get("text") or "", CHAT.get("id"), _current_project_name(),
+                 where="voice" if body.get("spoken") else "chat")     # their own words, typed or spoken
         return 200, {"ok": True}
     if path == "/api/chat/queue":                    # messages written while it works; the last message, written again
         from hypnomix.app import chat_queue as Q

@@ -547,6 +547,21 @@ def plan(lvl=None):
             if idle_days(p) > (14 if low else 30) and not used(p):
                 items.append(("bounces", "delete", p, _fsize(p)))
 
+    # assistant/attachments: orphaned copies no longer referenced by any chat, saved reference, or project
+    att_root = app_home() / "assistant" / "attachments"
+    if att_root.is_dir():
+        try:
+            from hypnomix.app import chat_attachments as CA
+            att_age = 7 if low else 14
+            for sub in CA.orphan_attachment_dirs(att_root):
+                if idle_days(sub) <= att_age:
+                    continue
+                if any(p.is_file() and used(p) for p in sub.rglob("*")):
+                    continue
+                items.append(("attachments", "delete", sub, size(sub)))
+        except Exception:
+            pass
+
     # the Store's leftovers (quietly, like the caches): the age is the folder's own (when the item was put there), because
     # a kept installer or a moved plug-in keeps its old file times
     stdir = hx_home() / "store"

@@ -33,7 +33,13 @@ const C = {
   #ckey,#clkey{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);flex:1;min-width:200px}
   #cbudget{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
   #cvoice.listening{background:var(--hi,#e05a54);color:#fff;border-color:var(--hi,#e05a54)}
-  #cspeak.on{border-color:var(--accent,#f5a623);color:var(--accent,#f5a623)}`;
+  #cspeak.on{border-color:var(--accent,#f5a623);color:var(--accent,#f5a623)}
+  .c-voice-hl{outline:2px solid var(--accent,#8578de)!important;outline-offset:2px}
+  #cdropOverlay{position:fixed;inset:12px;z-index:80;display:flex;align-items:center;justify-content:center;border:2px dashed var(--accent,#8578de);border-radius:12px;background:rgba(18,21,28,.85);color:#fff;pointer-events:none;font-weight:600}
+  #cdropOverlay[hidden]{display:none}
+  .c-file-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+  .c-pill{font-size:.82em;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}
+  .c-pill.listener{border-color:var(--accent,#8578de);color:var(--ink);font-weight:600}`;
   document.head.appendChild(st);
 })();
 
@@ -182,7 +188,18 @@ function chatCardHtml(it) {
     body = `<div class="c-bar"><i style="width:${pct}%"></i></div><div class="note">${d.pct == null ? '' : pct + '% · '}${esc(d.note || d.state || '')}</div>`;
   } else if (it.card === 'file' || it.card === 'slices') {
     const extra = it.card === 'slices' && Array.isArray(d.cuts) ? ` · ${d.cuts.length} slices` : '';
-    body = `<div class="note">${esc(d.name || it.title)}${d.seconds != null ? ' · ' + Math.round(d.seconds) + ' s' : ''}${esc(extra)}</div>`;
+    const sr = d.sample_rate ? ` · ${(Number(d.sample_rate) / 1000).toFixed(1).replace(/\.0$/, '')} kHz` : '';
+    const pills = [];
+    if (d.analysis_state === 'running') pills.push('<span class="c-pill">Measuring loudness &amp; key…</span>');
+    else {
+      if (d.lufs != null) pills.push(`<span class="c-pill">${Number(d.lufs).toFixed(1)} LUFS</span>`);
+      if (d.key) pills.push(`<span class="c-pill">Key: ${esc(d.key)}</span>`);
+    }
+    if (d.sent_to_listener) pills.push(`<span class="c-pill listener">${esc(d.listener_label || 'sent to Listener')}</span>`);
+    else if (d.attachment_id) pills.push('<span class="c-pill">Local only</span>');
+    const audioEl = d.url ? `<audio controls preload="none" src="${esc(d.url)}" style="width:100%;height:30px;margin-top:4px"></audio>` : '';
+    body = `<div class="note">${esc(d.name || it.title)}${d.seconds != null ? ' · ' + Math.round(d.seconds) + ' s' : ''}${esc(sr)}${esc(extra)}</div>
+      ${pills.length ? `<div class="c-file-meta">${pills.join('')}</div>` : ''}${audioEl}`;
   }
   const acts = open ? (it.actions || []).map(a =>
     `<button type="button" class="${a.style === 'primary' ? 'primary' : ''}" data-ccard="${esc(it.id)}" data-cact="${esc(a.id)}" data-crev="${esc(it.rev || 0)}">${esc(a.label)}</button>`).join(' ') : '';
@@ -382,10 +399,12 @@ function chatView() {
   ${jobsHtml}${qHtml}
   <div class="card"><textarea id="ctext" rows="3" placeholder="${C.listening ? 'Listening… speak now' : ready ? (C.busy ? 'Type to queue your next message (↑ or Esc recalls it)…' : 'Ask, speak with Voice, or type /new, /stop, /thinking…') : 'Add a key and a model above first'}">${esc(C.draft)}</textarea>
     <div class="row"><button class="primary" id="csend" ${ready ? '' : 'disabled'}>${C.busy ? 'Queue' : 'Send'}</button>
-      <button type="button" id="cvoice" class="${C.listening ? 'listening' : ''}" aria-pressed="${C.listening ? 'true' : 'false'}" title="Talk to the AI Assistant (Voice Mode)">${C.listening ? '● Listening… (click to send)' : '🎤 Voice'}</button>
+      <button type="button" id="cvoice" class="${C.listening ? 'listening' : ''}" aria-pressed="${C.listening ? 'true' : 'false'}" title="Talk to the AI Assistant (${typeof window !== 'undefined' && window.HXVoice && window.HXVoice.getHotkeyLabel ? window.HXVoice.getHotkeyLabel() : '⌥⇧V'})">${C.listening ? '● Listening… (click to send)' : '🎤 Voice (' + (typeof window !== 'undefined' && window.HXVoice && window.HXVoice.getHotkeyLabel ? window.HXVoice.getHotkeyLabel() : '⌥⇧V') + ')'}</button>
       <button type="button" id="cspeak" class="${typeof window !== 'undefined' && window.HXVoice && window.HXVoice.isSpeakEnabled() ? 'on' : ''}" aria-pressed="${typeof window !== 'undefined' && window.HXVoice && window.HXVoice.isSpeakEnabled() ? 'true' : 'false'}" title="Read Assistant replies aloud">${typeof window !== 'undefined' && window.HXVoice && window.HXVoice.isSpeakEnabled() ? '🔊 Replies aloud: On' : '🔇 Replies aloud: Off'}</button>
       ${S.state && S.state.chooser === false ? '' : '<button data-cpick="set">Attach a set…</button><button data-cpick="folder">Attach a folder…</button><button data-cpick="audio">Attach audio…</button>'}
-      ${C.busy ? `<button id="cstop" ${C.stopping ? 'disabled' : ''}>${C.stopping ? 'Stopping…' : 'Stop'}</button>` : ''}</div></div>`;
+      ${C.busy ? `<button id="cstop" ${C.stopping ? 'disabled' : ''}>${C.stopping ? 'Stopping…' : 'Stop'}</button>` : ''}</div>
+    <p class="note" style="margin:6px 0 0">Drag and drop audio files (.wav, .aiff, .flac, .mp3, .m4a, .ogg), a folder, or a set anywhere here, or paste a file.</p></div>
+  <div id="cdropOverlay" hidden>Drop audio files, a folder, or a set into chat</div>`;
 }
 
 function chatDraw() {
@@ -557,12 +576,25 @@ document.addEventListener('click', async e => {
           C.listening = false;
           const clean = joinDraft((txt || '').trim()).trim();
           if (!clean) { chatDraw(); return; }
+          const parsed = voice.parseCommand ? voice.parseCommand(clean) : null;
+          if (parsed && parsed.cmd === 'approve_highlight') {
+            chatDraw();
+            const btn = document.querySelector('[data-chatok], [data-cact="approve"]');
+            if (btn) {
+              btn.classList.add('c-voice-hl');
+              btn.focus();
+              setTimeout(() => btn.classList.remove('c-voice-hl'), 3500);
+            }
+            (typeof showMsg === 'function' ? showMsg : alert)('Approve highlighted — click Approve or press Enter to apply (voice never auto-applies).');
+            return;
+          }
+          const auto = !voice.isAutoSend || voice.isAutoSend();
           const st = C.settings, p = st && (st.providers || []).find(x => x.id === st.provider);
-          const canSend = p && (p.no_key || p.key_hint) && p.model && !C.busy;
+          const canSend = auto && p && (p.no_key || p.key_hint) && p.model && !C.busy;
           if (!canSend) { C.draft = clean; chatDraw(); return; }
           C.draft = '';
           chatDraw();
-          try { await post('/api/chat/send', {text: clean}); await chatPoll(); }
+          try { await post('/api/chat/send', {text: clean, spoken: true}); await chatPoll(); }
           catch (err) { C.draft = clean; chatDraw(); (typeof showMsg === 'function' ? showMsg : alert)((err && err.message) || String(err)); }
         },
         onEnd: () => { C.listening = false; chatDraw(); },
@@ -625,4 +657,59 @@ document.addEventListener('keydown', e => {
   }
 });
 setInterval(() => { if (!document.hidden && !C.polls && (S.view === 'chat' || C.busy || C.jobs.length)) chatPoll().catch(() => {}); }, 1000);   // a hidden tab asks nothing (the page's own poll does the same)
+
+/* Drag-and-drop & paste audio files in the standalone Assistant tab */
+let _chatDragDepth = 0;
+async function chatUploadDropped(files) {
+  const list = Array.from(files || []).filter(Boolean);
+  if (!list.length) return;
+  const note = ($('#ctext') && $('#ctext').value || C.draft || '').trim();
+  const batchMode = list.length > 1;
+  const batchIds = [];
+  const errs = [];
+  const hdr = window.HX_TOKEN ? { 'X-HypnoMix-Token': window.HX_TOKEN } : {};
+  for (const f of list) {
+    const qs = new URLSearchParams({ name: f.name || 'audio.wav' });
+    if (note) qs.set('note', note);
+    if (batchMode) qs.set('batch', '1');
+    try {
+      const r = await fetch('/api/chat/attachments/upload?' + qs.toString(), { method: 'POST', headers: hdr, credentials: 'same-origin', body: f });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) errs.push(d.error || ('Could not attach ' + f.name));
+      else if (d.attachment && d.attachment.id) batchIds.push(d.attachment.id);
+    } catch (e) { errs.push((e && e.message) || ('Could not attach ' + f.name)); }
+  }
+  if (batchIds.length > 1) {
+    try { await post('/api/chat/attachments/batch-question', { ids: batchIds, note }); } catch (_) {}
+  }
+  if (note && !errs.length) { C.draft = ''; if ($('#ctext')) $('#ctext').value = ''; }
+  if (errs.length) (typeof showMsg === 'function' ? showMsg : alert)(errs[0]);
+  await chatPoll();
+}
+document.addEventListener('dragenter', e => {
+  if (S.view !== 'chat' || !e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+  e.preventDefault(); _chatDragDepth++;
+  const ov = $('#cdropOverlay'); if (ov) ov.hidden = false;
+});
+document.addEventListener('dragover', e => {
+  if (S.view !== 'chat' || !e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+  e.preventDefault();
+});
+document.addEventListener('dragleave', () => {
+  if (S.view !== 'chat' || _chatDragDepth <= 0) return;
+  _chatDragDepth = Math.max(0, _chatDragDepth - 1);
+  if (_chatDragDepth === 0) { const ov = $('#cdropOverlay'); if (ov) ov.hidden = true; }
+});
+document.addEventListener('drop', e => {
+  if (S.view !== 'chat' || !e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+  e.preventDefault(); _chatDragDepth = 0;
+  const ov = $('#cdropOverlay'); if (ov) ov.hidden = true;
+  chatUploadDropped(e.dataTransfer.files);
+});
+document.addEventListener('paste', e => {
+  if (S.view !== 'chat' || !e.clipboardData || !e.clipboardData.files || !e.clipboardData.files.length) return;
+  e.preventDefault();
+  chatUploadDropped(e.clipboardData.files);
+});
+
 chatPoll(true).catch(() => {});
