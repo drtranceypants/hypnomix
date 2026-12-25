@@ -70,7 +70,8 @@ class Base(unittest.TestCase):
         for j in M.jobs():
             if j["state"] in ("queued", "running"):
                 M.cancel(j["id"])
-        M.shutdown()
+        M.shutdown()                                    # a job on a server that will not stop ends with it
+        wait_for(lambda: not any(j["state"] in ("queued", "running") for j in M.jobs()))
         M._RT.clear()
         with M._S:
             M._J.update(jobs=None, thread=None)
