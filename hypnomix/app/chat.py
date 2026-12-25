@@ -39,9 +39,11 @@ from hypnomix.core import paths, prices
 
 CONF = paths.HOME / "ai.json"                       # follows HYPNOMIX_HOME like the rest of HypnoMix
 LEGACY_CONF = Path("~/.hypnomix/ai.json").expanduser()   # the default place: never readable either
-FORBIDDEN = {"app", "install", "critique"}           # another app, installing into Live, a cloud upload: not from a chat
+# another app, installing into Live, a cloud upload, the notes' door for programs outside: not from a chat
+FORBIDDEN = {"app", "install", "critique", "memory", "mcp"}
 FORBIDDEN_WHY = {"critique": "critique uploads audio and text to a cloud model, so it is not available from the chat. "
-                             "To have a model hear a song, use the listen tool: the person sees what is sent and clicks first."}
+                             "To have a model hear a song, use the listen tool: the person sees what is sent and clicks first.",
+                 "memory": "use the memory tool.", "mcp": "that is for agents outside the app; you have the memory tool."}
 # The commands that run WITHOUT a click, each with the options it may carry. Everything else asks first: a command
 # that is not here, an option that is not listed for it (so also an abbreviated one, or --flag=value for a flag that
 # is not listed), and every option that names a file to write (--out, --json, --apply, --render, --preview, ...).
@@ -1692,6 +1694,8 @@ def _tool(name, inp):
             if f.suffix.lower() not in (".md", ".txt", ".json", ".csv") or not readable(f, S.work().resolve()):
                 return ("only text reports in the songs folder can be read (and your preferences, profile and taste "
                         "files in ~/.hypnomix)")
+            if f.name in HOME_FILES[1:] and not f.is_relative_to(S.work().resolve()) and notes_closed():
+                return NOTES_CLOSED
             return read_text(f, inp.get("offset"))
         if name == "listen":
             return listen_tool(inp)
@@ -1726,6 +1730,8 @@ def _tool(name, inp):
             text_val = str((parsed.get("text") or "") if parsed else (inp.get("text") or raw_arg or ""))
             cat_val = str(parsed.get("category") or inp.get("category") or "preference")
             proj_val = str(parsed.get("project") or inp.get("project") or "")
+            if act in ("list", "proposals", "forget") and notes_closed():
+                return NOTES_CLOSED
             if act == "remember":
                 entry = AM.remember(text_val, category=cat_val, project=proj_val, source="assistant")
                 scope = f"project '{proj_val.strip()}'" if proj_val.strip() else "all sessions"
@@ -1755,8 +1761,11 @@ def _tool(name, inp):
                 prop = AM.propose_learning(text_val, category=cat_val, project=proj_val, reason=reason_val)
                 scope = f"project '{proj_val.strip()}'" if proj_val.strip() else "all sessions"
                 return f"Proposed learning ({prop['id']}, {scope}): {prop['text']} — ask the user to approve before saving."
-            if act == "approve_proposal":
+            if act in ("approve_proposal", "dismiss_proposal"):
                 pid_val = str(parsed.get("id") or text_val or "")
+                if any(p["id"] == pid_val.strip().lower() and (p.get("lesson") or p.get("source") == "agent") for p in AM.list_proposals()):
+                    return "Only the person can answer this one, in Memory & Tastes."
+            if act == "approve_proposal":
                 entry = AM.approve_learning(pid_val)
                 if entry is None:
                     return f"No pending proposal found with id {pid_val!r}."
@@ -2370,9 +2379,20 @@ def _session_map_dynamic_note():
         return ""
 
 
+def notes_closed():
+    """The person keeps their notes away from cloud AI (Memory & Tastes), and the model answering now is not on this computer."""
+    from hypnomix.store import taste_memory as TM
+    return not TM.settings()["cloud"] and not local_address(active()[3])
+
+
+NOTES_CLOSED = "The person keeps their notes on this computer: they are not shared with a cloud AI (Memory & Tastes). Ask about taste instead."
+
+
 def _memory_dynamic_note():
     try:
         from hypnomix.app import ai_memory as AM
+        if notes_closed():
+            return "\n\n" + NOTES_CLOSED
         return "\n\n" + AM.memory_prompt_block(project_name=_current_project_name())
     except Exception:
         return ""
@@ -3966,8 +3986,7 @@ def handle_get(path, q):
         return 200, state(int(q.get("since", 0)))
     if path == "/api/chat/memory":
         from hypnomix.app import ai_memory as AM
-        mem = AM.load_memory()
-        return 200, dict(mem, taste_summary=AM._summarize_taste_files(AM._home_dir()),
+        return 200, dict(AM.tab_view(), taste_summary=AM._summarize_taste_files(AM._home_dir()),
                          memory_md_path=str(AM.memory_md_path()))
     if path == "/api/chat/history":
         from hypnomix.app import ai_memory as AM, server as S
@@ -4058,13 +4077,13 @@ def handle_post(path, body):
                     project=body.get("project", ""),
                     source="user",
                 )
-                return 200, {"ok": True, "entry": entry, "memory": AM.load_memory()}
+                return 200, {"ok": True, "entry": entry, "memory": AM.tab_view()}
             if act == "forget":
                 id_val = str(body.get("id") or "").strip()
                 res = AM.forget_detail(id_val or body.get("query") or "", project=body.get("project", ""),
                                        by_id=bool(id_val))
                 return 200, {"ok": True, "removed": res["removed"], "matches": res["matches"],
-                             "memory": AM.load_memory()}
+                             "memory": AM.tab_view()}
             if act == "propose":
                 prop = AM.propose_learning(
                     body.get("text", ""),
@@ -4072,18 +4091,24 @@ def handle_post(path, body):
                     project=body.get("project", ""),
                     reason=body.get("reason", ""),
                 )
-                return 200, {"ok": True, "proposal": prop, "memory": AM.load_memory()}
+                return 200, {"ok": True, "proposal": prop, "memory": AM.tab_view()}
             if act == "approve_proposal":
                 entry = AM.approve_learning(body.get("id", ""))
                 if entry is None:
                     return 404, {"error": "proposal not found"}
-                return 200, {"ok": True, "entry": entry, "memory": AM.load_memory()}
+                return 200, {"ok": True, "entry": entry, "memory": AM.tab_view()}
             if act == "dismiss_proposal":
                 ok = AM.dismiss_learning(body.get("id", ""))
-                return 200, {"ok": ok, "memory": AM.load_memory()}
+                return 200, {"ok": ok, "memory": AM.tab_view()}
             if act == "clear":
                 AM.clear_memory()
-                return 200, {"ok": True, "memory": AM.load_memory()}
+                return 200, {"ok": True, "memory": AM.tab_view()}
+            if act == "rate":
+                from hypnomix.app import taste_signals as SIG
+                return 200, SIG.rate(body, _current_project_name())
+            done = AM.tab_post(act, body)
+            if done is not None:
+                return 200, dict(done, memory=AM.tab_view())
             return 400, {"error": f"unknown memory action: {act}"}
         except Exception as e:
             return 400, {"error": str(e)}

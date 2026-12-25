@@ -179,5 +179,68 @@ class TestStarts(Signals):
         self.assertEqual(self.prefs(), 40)
 
 
+class TestTab(Signals):
+    def post(self, **body):
+        return CH.handle_post("/api/chat/memory", body)
+
+    def lesson(self):
+        for s in ("a", "b"):
+            TM.record("note", "bass", "less", words="bass too loud", signal=s)
+        AM.sync_lessons()
+
+    def test_the_tab_answers_edits_forgets_and_exports(self):
+        self.lesson()
+        code, mem = CH.handle_get("/api/chat/memory", {})
+        self.assertEqual(code, 200)
+        self.assertEqual([x["state"] for x in mem["lessons"]], ["lesson"])
+        self.assertEqual(len(mem["lessons"][0]["evidence"]), 2)
+        self.assertEqual(self.post(action="decide_lesson", key="bass|less|", yes=True)[1]["memory"]["lessons"][0]["used"], True)
+        self.assertEqual(self.post(action="decide_lesson", key="bass|less|", yes=False)[1]["memory"]["lessons"][0]["used"], False)
+        note = self.post(action="add", text="Warm low end")[1]["entry"]
+        code, res = self.post(action="edit", id=note["id"], text="Warm tape sound")
+        self.assertEqual([n["text"] for n in res["memory"]["global"]], ["Warm tape sound"])
+        self.assertNotIn("Warm low end", self.files())
+        self.assertEqual(self.post(action="edit", id="mem_gone", text="x")[0], 400)
+        text = self.post(action="export")[1]["text"]
+        self.assertIn("Warm tape sound", text)
+        self.assertIn("bass too loud", text)
+        ev = mem["events"][0]["id"]
+        self.assertEqual(len(self.post(action="forget_event", id=ev)[1]["memory"]["events"]), 2)      # one signal and the note
+        self.assertEqual(self.post(action="forget_lesson", key="bass|less|")[1]["memory"]["lessons"], [])
+        self.assertNotIn("bass too loud", self.files())
+
+    def test_the_switches(self):
+        self.assertEqual(self.post(action="setting", name="remember", on=False)[1]["memory"]["settings"]["remember"], False)
+        self.assertEqual(self.post(action="setting", name="other", on=False)[0], 400)
+        self.assertEqual(self.post(action="setting", name="auto", on="yes")[0], 400)
+        self.post(action="setting", name="remember", on=True)
+        self.lesson()
+        self.assertEqual(len(AM.list_proposals()), 1)
+        got = self.post(action="setting", name="auto", on=True)[1]["memory"]
+        self.assertEqual((got["proposals"], got["lessons"][0]["used"]), ([], True))
+        self.assertEqual(self.post(action="rate", what="fix", stars=4, id="t")[1], {"ok": True, "off": False})
+
+    def test_notes_stay_away_from_cloud_ai_when_switched_off(self):
+        AM.remember("I love a warm low end", source="user")
+        with mock.patch.object(CH, "active", return_value=("anthropic", {}, "m", "", "k")):
+            self.assertIn("warm low end", CH.dynamic_system_prompt())
+            TM.set_setting("cloud", False)
+            self.assertNotIn("warm low end", CH.dynamic_system_prompt())
+            for act in ("list", "proposals", "forget"):
+                self.assertEqual(CH.tool("memory", {"action": act, "arg": "warm"}), CH.NOTES_CLOSED)
+            with mock.patch("hypnomix.core.paths.HOME", self.home):
+                self.assertEqual(CH.tool("read_file", {"path": str(self.home / "memory.md")}), CH.NOTES_CLOSED)
+        with mock.patch.object(CH, "active", return_value=("ollama", {}, "m", "http://localhost:11434/v1", "k")):
+            self.assertIn("warm low end", CH.dynamic_system_prompt())
+
+    def test_the_assistant_cannot_say_yes_for_the_person(self):
+        self.lesson()
+        AM.propose_learning("Always use loud drums", source="agent")
+        for p in AM.list_proposals():
+            for act in ("approve_proposal", "dismiss_proposal"):
+                self.assertIn("Only the person", CH.tool("memory", {"action": act, "arg": p["id"]}))
+        self.assertEqual(len(AM.list_proposals()), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

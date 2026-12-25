@@ -670,6 +670,46 @@ def taste_view(home: Path | None = None) -> dict:
     }
 
 
+def tab_view(home: Path | None = None) -> dict:
+    """Notes, proposals, lessons, the record and the switches: everything the Memory & Tastes tab draws."""
+    return dict(load_memory(home), **taste_view(home))
+
+
+def tab_post(act: str, body: dict, home: Path | None = None) -> dict | None:
+    """What the tab can do beside adding and forgetting a note. None for an action it does not know."""
+    if act == "edit":
+        return {"ok": True, "entry": edit_note(str(body.get("id") or ""), body.get("text") or "", home)}
+    if act == "decide_lesson":
+        return {"ok": decide_lesson(str(body.get("key") or ""), body.get("yes") is True, home)}
+    if act == "forget_lesson":
+        return {"ok": True, "removed": forget_events(key=str(body.get("key") or ""), home=home)}
+    if act == "forget_event":
+        return {"ok": True, "removed": forget_events([str(body.get("id") or "")], home=home)}
+    if act == "setting":
+        if not isinstance(body.get("on"), bool):
+            raise ValueError("on must be true or false")
+        TM.set_setting(str(body.get("name") or ""), body["on"], home)
+        sync_lessons(home)
+        return {"ok": True}
+    if act == "export":
+        return {"ok": True, "name": "HypnoMix - Memory and Tastes.md", "text": export_text(home)}
+    return None
+
+
+def edit_note(note_id: str, text: str, home: Path | None = None) -> dict:
+    """The person rewrites a note: the old words go from the record too, and the new ones are theirs."""
+    clean = _scrub(str(text or "")).strip()[:MAX_MEMORY_CHARS]
+    if not clean:
+        raise ValueError("memory text cannot be empty")
+    with _mem_lock(home):
+        mem = load_memory(home)
+        found = [(k, e) for k, v in [("", mem["global"]), *mem["projects"].items()] for e in v if e["id"] == note_id]
+        if not found:
+            raise ValueError("that note is gone")
+        forget_detail(note_id, home=home, by_id=True)
+        return remember(clean, category=found[0][1]["category"], project=found[0][0], source="user", home=home)
+
+
 def export_text(home: Path | None = None) -> str:
     """Everything the memory holds, as one file a person can read."""
     view = taste_view(home)
