@@ -63,7 +63,15 @@ DEFAULT_PARAMS: dict[str, Any] = {
 }
 
 PRESETS: dict[str, dict[str, Any]] = {
-    "instant_dubstep": dict(DEFAULT_PARAMS),
+    "instant_dubstep": {
+        **DEFAULT_PARAMS,
+        "wobble": 0.88, "wobble_div": "1/8", "wobble_res": 0.72, "wobble_shape": "saw_down",
+        "formant": 0.62, "vowel": 0.54, "grit": 0.68, "grit_mode": "tube",
+        "comb": 0.08, "comb_hz": 165.0, "disperser": 0.42, "ott": 0.56,
+        "pump": 0.44, "chop": 0.0, "dub_delay": 0.14, "delay_div": "3/16", "delay_fb": 0.40,
+        "cavern": 0.06, "width": 0.42, "sub_weight": 0.48, "sub_split_hz": 92.0,
+        "mix": 0.90, "auto_pump": True, "auto_last_upbeat": 0.90, "auto_rest": 0.22, "auto_return": "1&3",
+    },
     "clean_flat": {
         **DEFAULT_PARAMS,
         "wobble": 0.0, "wobble_res": 0.0, "formant": 0.0, "grit": 0.0,
@@ -75,79 +83,112 @@ PRESETS: dict[str, dict[str, Any]] = {
         **DEFAULT_PARAMS,
         "wobble": 0.58, "wobble_div": "1/4", "wobble_res": 0.42, "wobble_shape": "sine",
         "formant": 0.20, "grit": 0.24, "comb": 0.05, "disperser": 0.22,
-        "ott": 0.32, "pump": 0.48, "dub_delay": 0.34, "delay_div": "3/16", "delay_fb": 0.58,
-        "cavern": 0.22, "sub_weight": 0.72, "mix": 0.84, "auto_last_upbeat": 0.78, "auto_rest": 0.30,
+        "ott": 0.32, "pump": 0.36, "dub_delay": 0.34, "delay_div": "3/16", "delay_fb": 0.58,
+        "cavern": 0.20, "sub_weight": 0.56, "mix": 0.84, "auto_pump": False,
     },
     "skrillex_growl": {
         **DEFAULT_PARAMS,
-        "wobble": 0.74, "wobble_div": "1/8", "wobble_res": 0.68, "wobble_shape": "saw_down",
-        "formant": 0.72, "vowel": 0.52, "grit": 0.58, "grit_mode": "wavefold",
-        "comb": 0.28, "comb_hz": 148.0, "disperser": 0.48, "ott": 0.62,
-        "pump": 0.46, "dub_delay": 0.16, "cavern": 0.10, "sub_weight": 0.58, "mix": 0.88,
-        "auto_last_upbeat": 0.96, "auto_rest": 0.18,
+        "wobble": 0.72, "wobble_div": "1/8", "wobble_res": 0.58, "wobble_shape": "ramp_up",
+        "formant": 0.92, "vowel": 0.68, "grit": 0.70, "grit_mode": "bitcrush",
+        "comb": 0.18, "comb_hz": 235.0, "disperser": 0.44, "ott": 0.70,
+        "pump": 0.38, "chop": 0.0, "dub_delay": 0.14, "delay_div": "1/8", "delay_fb": 0.38,
+        "cavern": 0.06, "width": 0.46, "sub_weight": 0.46, "sub_split_hz": 96.0,
+        "mix": 0.92, "auto_pump": True, "auto_last_upbeat": 0.94, "auto_rest": 0.16, "auto_return": "1&3",
     },
     "riddim_metallic": {
         **DEFAULT_PARAMS,
         "wobble": 0.70, "wobble_div": "1/8", "wobble_res": 0.72, "wobble_shape": "square",
         "formant": 0.48, "vowel": 0.35, "grit": 0.55, "grit_mode": "hard",
         "comb": 0.56, "comb_hz": 165.0, "disperser": 0.54, "ott": 0.65,
-        "pump": 0.58, "chop": 0.28, "chop_div": "1/8", "dub_delay": 0.14, "cavern": 0.08,
-        "sub_weight": 0.62, "mix": 0.90, "auto_last_upbeat": 0.92,
+        "pump": 0.36, "chop": 0.28, "chop_div": "1/8", "dub_delay": 0.14, "cavern": 0.08,
+        "sub_weight": 0.50, "mix": 0.90, "auto_pump": False,
     },
     "tearout_ott": {
         **DEFAULT_PARAMS,
         "wobble": 0.68, "wobble_div": "1/8T", "wobble_res": 0.64, "wobble_shape": "saw_down",
         "formant": 0.54, "grit": 0.72, "grit_mode": "hard",
-        "comb": 0.36, "disperser": 0.62, "ott": 0.78, "pump": 0.52,
-        "chop": 0.18, "chop_div": "1/16", "dub_delay": 0.12, "cavern": 0.08,
-        "sub_weight": 0.68, "mix": 0.90, "auto_last_upbeat": 1.0,
+        "comb": 0.36, "disperser": 0.62, "ott": 0.74, "pump": 0.44,
+        "chop": 0.24, "chop_div": "1/16", "dub_delay": 0.12, "cavern": 0.06,
+        "sub_weight": 0.50, "mix": 0.90, "auto_last_upbeat": 1.0,
     },
     "melodic_seven_lions": {
         **DEFAULT_PARAMS,
         "wobble": 0.52, "wobble_div": "1/4", "wobble_res": 0.48, "wobble_shape": "sine",
         "formant": 0.36, "vowel": 0.58, "grit": 0.34, "grit_mode": "tube",
-        "comb": 0.10, "disperser": 0.32, "ott": 0.46, "pump": 0.54,
-        "dub_delay": 0.26, "delay_div": "3/16", "cavern": 0.28, "width": 0.55,
-        "sub_weight": 0.56, "apply_to": "no_vocals", "mix": 0.80, "auto_last_upbeat": 0.82,
+        "comb": 0.10, "disperser": 0.32, "ott": 0.42, "pump": 0.48,
+        "dub_delay": 0.24, "delay_div": "3/16", "cavern": 0.22, "width": 0.55,
+        "sub_weight": 0.48, "apply_to": "no_vocals", "mix": 0.80, "auto_last_upbeat": 0.82,
     },
     "halftime_cavern": {
         **DEFAULT_PARAMS,
         "wobble": 0.46, "wobble_div": "1/2", "wobble_res": 0.52, "wobble_shape": "ramp_up",
         "formant": 0.38, "grit": 0.30, "comb": 0.22, "disperser": 0.38,
-        "ott": 0.40, "pump": 0.62, "dub_delay": 0.36, "delay_fb": 0.62,
-        "cavern": 0.42, "width": 0.48, "sub_weight": 0.60, "mix": 0.82, "auto_last_upbeat": 0.85,
+        "ott": 0.40, "pump": 0.50, "dub_delay": 0.34, "delay_fb": 0.60,
+        "cavern": 0.36, "width": 0.48, "sub_weight": 0.50, "mix": 0.82, "auto_last_upbeat": 0.85,
     },
     "fm_call_response": {
         **DEFAULT_PARAMS,
-        "wobble": 0.78, "wobble_div": "1/8", "wobble_res": 0.62, "wobble_shape": "saw_down",
-        "formant": 0.74, "vowel": 0.54, "grit": 0.64, "grit_mode": "wavefold",
-        "comb": 0.24, "disperser": 0.52, "ott": 0.74, "pump": 0.60,
-        "dub_delay": 0.16, "cavern": 0.12, "sub_weight": 0.64, "mix": 0.90,
-        "auto_last_upbeat": 0.96, "auto_rest": 0.16,
+        "wobble": 0.86, "wobble_div": "1/8T", "wobble_res": 0.74, "wobble_shape": "saw_down",
+        "formant": 0.68, "vowel": 0.72, "grit": 0.72, "grit_mode": "wavefold",
+        "comb": 0.28, "comb_hz": 245.0, "disperser": 0.66, "ott": 0.68,
+        "pump": 0.48, "chop": 0.0, "dub_delay": 0.18, "delay_div": "1/8T", "delay_fb": 0.44,
+        "cavern": 0.08, "width": 0.52, "sub_weight": 0.48, "sub_split_hz": 100.0,
+        "mix": 0.92, "auto_pump": True, "auto_last_upbeat": 0.98, "auto_rest": 0.14, "auto_return": "1",
     },
     "riddim_colour_comb": {
         **DEFAULT_PARAMS,
-        "wobble": 0.68, "wobble_div": "1/4", "wobble_res": 0.70, "wobble_shape": "square",
-        "formant": 0.44, "vowel": 0.42, "grit": 0.50, "grit_mode": "wavefold",
-        "comb": 0.62, "comb_hz": 175.0, "disperser": 0.60, "ott": 0.70,
-        "pump": 0.56, "chop": 0.22, "chop_div": "1/8", "dub_delay": 0.18, "cavern": 0.14,
-        "sub_weight": 0.60, "mix": 0.88, "auto_last_upbeat": 0.92,
+        "wobble": 0.82, "wobble_div": "1/4", "wobble_res": 0.78, "wobble_shape": "square",
+        "formant": 0.36, "vowel": 0.68, "grit": 0.56, "grit_mode": "hard",
+        "comb": 0.82, "comb_hz": 220.0, "disperser": 0.76, "ott": 0.66,
+        "pump": 0.22, "chop": 0.38, "chop_div": "1/8", "dub_delay": 0.22, "delay_div": "3/16", "delay_fb": 0.50,
+        "cavern": 0.14, "width": 0.58, "sub_weight": 0.48, "sub_split_hz": 96.0,
+        "mix": 0.92, "auto_pump": False, "auto_last_upbeat": 0.0, "auto_rest": 0.0,
     },
     "neuro_reese_swell": {
         **DEFAULT_PARAMS,
-        "wobble": 0.54, "wobble_div": "1/2", "wobble_res": 0.58, "wobble_shape": "sine",
-        "formant": 0.46, "vowel": 0.48, "grit": 0.52, "grit_mode": "tube",
-        "comb": 0.20, "disperser": 0.44, "ott": 0.60, "pump": 0.50,
-        "dub_delay": 0.22, "cavern": 0.20, "width": 0.62, "sub_weight": 0.66, "mix": 0.86,
-        "auto_last_upbeat": 0.84, "auto_rest": 0.24,
+        "filter_mode": "notch",
+        "wobble": 0.82, "wobble_div": "1/2", "wobble_res": 0.78, "wobble_shape": "sine",
+        "formant": 0.58, "vowel": 0.34, "grit": 0.72, "grit_mode": "tube",
+        "comb": 0.32, "comb_hz": 110.0, "disperser": 0.68, "ott": 0.64,
+        "pump": 0.34, "chop": 0.0, "dub_delay": 0.20, "delay_div": "3/16", "delay_fb": 0.46,
+        "cavern": 0.14, "width": 0.78, "sub_weight": 0.52, "sub_split_hz": 102.0,
+        "mix": 0.90, "auto_pump": False, "auto_last_upbeat": 0.0, "auto_rest": 0.0,
     },
     "tearout_gun_stomp": {
         **DEFAULT_PARAMS,
-        "wobble": 0.82, "wobble_div": "1/16", "wobble_res": 0.66, "wobble_shape": "saw_down",
-        "formant": 0.60, "vowel": 0.62, "grit": 0.78, "grit_mode": "hard",
-        "comb": 0.40, "disperser": 0.66, "ott": 0.82, "pump": 0.64,
-        "chop": 0.24, "chop_div": "1/16", "dub_delay": 0.12, "cavern": 0.08,
-        "sub_weight": 0.72, "mix": 0.92, "auto_last_upbeat": 1.0, "auto_rest": 0.12,
+        "wobble": 0.90, "wobble_div": "1/16", "wobble_res": 0.70, "wobble_shape": "saw_down",
+        "formant": 0.64, "vowel": 0.76, "grit": 0.84, "grit_mode": "hard",
+        "comb": 0.52, "comb_hz": 196.0, "disperser": 0.72, "ott": 0.74,
+        "pump": 0.46, "chop": 0.45, "chop_div": "1/16", "dub_delay": 0.10, "delay_div": "1/8", "delay_fb": 0.34,
+        "cavern": 0.05, "width": 0.48, "sub_weight": 0.46, "sub_split_hz": 104.0,
+        "mix": 0.92, "auto_pump": True, "auto_last_upbeat": 1.0, "auto_rest": 0.10, "auto_return": "1",
+    },
+    "sunburst_melodic_fm": {
+        **DEFAULT_PARAMS,
+        "wobble": 0.82, "wobble_div": "1/8", "wobble_res": 0.66, "wobble_shape": "saw_down",
+        "formant": 0.72, "vowel": 0.58, "grit": 0.64, "grit_mode": "tube",
+        "comb": 0.18, "comb_hz": 220.0, "disperser": 0.48, "ott": 0.68,
+        "pump": 0.42, "chop": 0.0, "dub_delay": 0.18, "delay_div": "3/16", "delay_fb": 0.42,
+        "cavern": 0.10, "width": 0.60, "sub_weight": 0.48, "sub_split_hz": 98.0,
+        "mix": 0.90, "auto_pump": True, "auto_last_upbeat": 0.92, "auto_rest": 0.18, "auto_return": "1&3",
+    },
+    "sunburst_riddim_yoi": {
+        **DEFAULT_PARAMS,
+        "wobble": 0.84, "wobble_div": "1/8T", "wobble_res": 0.74, "wobble_shape": "ramp_up",
+        "formant": 0.94, "vowel": 0.72, "grit": 0.68, "grit_mode": "bitcrush",
+        "comb": 0.42, "comb_hz": 230.0, "disperser": 0.58, "ott": 0.72,
+        "pump": 0.34, "chop": 0.32, "chop_div": "1/8", "dub_delay": 0.16, "delay_div": "1/8T", "delay_fb": 0.44,
+        "cavern": 0.08, "width": 0.52, "sub_weight": 0.50, "sub_split_hz": 96.0,
+        "mix": 0.92, "auto_pump": False, "auto_last_upbeat": 0.0, "auto_rest": 0.0,
+    },
+    "sunburst_robot_talk": {
+        **DEFAULT_PARAMS,
+        "wobble": 0.88, "wobble_div": "1/8", "wobble_res": 0.72, "wobble_shape": "saw_down",
+        "formant": 0.88, "vowel": 0.66, "grit": 0.76, "grit_mode": "wavefold",
+        "comb": 0.34, "comb_hz": 250.0, "disperser": 0.68, "ott": 0.74,
+        "pump": 0.44, "chop": 0.20, "chop_div": "1/16", "dub_delay": 0.14, "delay_div": "1/8", "delay_fb": 0.38,
+        "cavern": 0.06, "width": 0.60, "sub_weight": 0.48, "sub_split_hz": 100.0,
+        "mix": 0.92, "auto_pump": True, "auto_last_upbeat": 0.98, "auto_rest": 0.12, "auto_return": "1",
     },
     "yoi_growl": {
         **DEFAULT_PARAMS,
@@ -259,6 +300,18 @@ def _rbj_bpf(fc: float, q: float, sr: int) -> tuple[np.ndarray, np.ndarray]:
     return np.array([b0 / a0, b1 / a0, b2 / a0]), np.array([1.0, a1 / a0, a2 / a0])
 
 
+def _rbj_notch(fc: float, q: float, sr: int) -> tuple[np.ndarray, np.ndarray]:
+    fc = max(40.0, min(fc, sr * 0.44))
+    w0 = 2.0 * math.pi * fc / sr
+    cw, sw = math.cos(w0), math.sin(w0)
+    alpha = sw / (2.0 * max(0.35, q))
+    a0 = 1.0 + alpha
+    return (
+        np.array([1.0 / a0, (-2.0 * cw) / a0, 1.0 / a0], dtype=np.float64),
+        np.array([1.0, (-2.0 * cw) / a0, (1.0 - alpha) / a0], dtype=np.float64),
+    )
+
+
 def process_dubstep(
     audio: np.ndarray,
     sr: int = 48000,
@@ -321,7 +374,7 @@ def process_dubstep(
     keep = np.zeros_like(hi)
     proc = hi.copy()
     if apply_to in ("bass_drums", "bass_mid", "bass_only", "growl"):
-        cut = 400.0 if apply_to in ("bass_drums", "bass_mid") else 250.0
+        cut = 480.0 if apply_to in ("bass_drums", "bass_mid") else 280.0
         sos_t = signal.butter(4, min(0.45, cut / (0.5 * sr)), btype="low", output="sos")
         proc = signal.sosfilt(sos_t, hi, axis=0)
         keep = hi - proc
@@ -406,37 +459,56 @@ def process_dubstep(
             lfo_smooth += lfo_alpha * (raw_lfo - lfo_smooth)
             lfo_01 = lfo_smooth
 
-            seg_l = proc[start:end, 0]
-            seg_r = proc[start:end, 1]
+            raw_l = proc[start:end, 0]
+            raw_r = proc[start:end, 1]
+            seg_l = raw_l
+            seg_r = raw_r
+            fmode = str(cfg.get("filter_mode", "lp"))
 
             if wobble > 0.01:
                 wob_norm = (1.0 - wobble) + wobble * lfo_01
-                max_ratio = 22.0 if apply_to in ("bass_drums", "bass_mid", "bass_only", "growl") else 44.0
-                fc = 90.0 * (max_ratio ** wob_norm)
-                b_lp, a_lp = _rbj_lpf(fc, q_wob, sr)
-                y1l, zi1_l = signal.lfilter(b_lp, a_lp, seg_l, zi=zi1_l)
-                y2l, zi2_l = signal.lfilter(b_lp, a_lp, y1l, zi=zi2_l)
-                y1r, zi1_r = signal.lfilter(b_lp, a_lp, seg_r, zi=zi1_r)
-                y2r, zi2_r = signal.lfilter(b_lp, a_lp, y1r, zi=zi2_r)
-                seg_l = seg_l * (1.0 - wobble) + y2l * wobble
-                seg_r = seg_r * (1.0 - wobble) + y2r * wobble
-                # Rhythmic LFO amplitude breathing clears 120-400 Hz mud between wubs!
-                wob_amp = (1.0 - wobble * 0.55) + wobble * 0.55 * lfo_01
-                seg_l = seg_l * wob_amp
-                seg_r = seg_r * wob_amp
+                if fmode == "notch":
+                    fc1 = 180.0 * (12.0 ** wob_norm)
+                    fc2 = min(sr * 0.43, fc1 * 2.15)
+                    b_n1, a_n1 = _rbj_notch(fc1, 1.6 + wob_res * 2.4, sr)
+                    b_n2, a_n2 = _rbj_notch(fc2, 1.4 + wob_res * 2.0, sr)
+                    y1l, zi1_l = signal.lfilter(b_n1, a_n1, seg_l, zi=zi1_l)
+                    y2l, zi2_l = signal.lfilter(b_n2, a_n2, y1l, zi=zi2_l)
+                    y1r, zi1_r = signal.lfilter(b_n1, a_n1, seg_r, zi=zi1_r)
+                    y2r, zi2_r = signal.lfilter(b_n2, a_n2, y1r, zi=zi2_r)
+                    seg_l = seg_l * (1.0 - wobble) + y2l * wobble
+                    seg_r = seg_r * (1.0 - wobble) + y2r * wobble
+                    wob_amp = (1.0 - wobble * 0.25) + wobble * 0.25 * lfo_01
+                    seg_l = seg_l * wob_amp
+                    seg_r = seg_r * wob_amp
+                else:
+                    max_ratio = 34.0 if apply_to in ("bass_drums", "bass_mid", "bass_only", "growl") else 48.0
+                    fc = 90.0 * (max_ratio ** wob_norm)
+                    b_lp, a_lp = _rbj_lpf(fc, q_wob, sr)
+                    y1l, zi1_l = signal.lfilter(b_lp, a_lp, seg_l, zi=zi1_l)
+                    y2l, zi2_l = signal.lfilter(b_lp, a_lp, y1l, zi=zi2_l)
+                    y1r, zi1_r = signal.lfilter(b_lp, a_lp, seg_r, zi=zi1_r)
+                    y2r, zi2_r = signal.lfilter(b_lp, a_lp, y1r, zi=zi2_r)
+                    seg_l = seg_l * (1.0 - wobble) + y2l * wobble
+                    seg_r = seg_r * (1.0 - wobble) + y2r * wobble
+                    wob_amp = (1.0 - wobble * 0.55) + wobble * 0.55 * lfo_01
+                    seg_l = seg_l * wob_amp
+                    seg_r = seg_r * wob_amp
 
             if formant > 0.01:
                 vpos = max(0.0, min(1.0, vowel * 0.45 + lfo_01 * 0.55 * wobble + (1.0 - wobble) * vowel * 0.55))
                 f1 = 260.0 * ((880.0 / 260.0) ** vpos)
                 f2 = 840.0 * ((2650.0 / 840.0) ** vpos)
                 b1, a1 = _rbj_bpf(f1, 5.2, sr)
-                b2, a2 = _rbj_bpf(f2, 5.6, sr)
+                b2, a2 = _rbj_bpf(f2, 6.2, sr)
                 u1l, zf1_l = signal.lfilter(b1, a1, seg_l, zi=zf1_l)
                 u1r, zf1_r = signal.lfilter(b1, a1, seg_r, zi=zf1_r)
-                u2l, zf2_l = signal.lfilter(b2, a2, seg_l, zi=zf2_l)
-                u2r, zf2_r = signal.lfilter(b2, a2, seg_r, zi=zf2_r)
-                tl = np.tanh((u1l * 1.95 + u2l * 1.55) * 1.45)
-                tr = np.tanh((u1r * 1.95 + u2r * 1.55) * 1.45)
+                u2_in_l = seg_l * 0.68 + raw_l * (0.32 * lfo_01)
+                u2_in_r = seg_r * 0.68 + raw_r * (0.32 * lfo_01)
+                u2l, zf2_l = signal.lfilter(b2, a2, u2_in_l, zi=zf2_l)
+                u2r, zf2_r = signal.lfilter(b2, a2, u2_in_r, zi=zf2_r)
+                tl = np.tanh((u1l * 1.95 + u2l * 2.15) * 1.45)
+                tr = np.tanh((u1r * 1.95 + u2r * 2.15) * 1.45)
                 seg_l = seg_l * (1.0 - formant * 0.70) + tl * (formant * 0.95)
                 seg_r = seg_r * (1.0 - formant * 0.70) + tr * (formant * 0.95)
 
@@ -444,17 +516,24 @@ def process_dubstep(
             out_wf[start:end, 1] = seg_r
         proc = out_wf
 
-    # 4. Metallic Comb + 4-Stage Allpass Phase Disperser
+    # 4. Metallic / Stereo Colour Comb + 4-Stage Allpass Phase Disperser
     if comb_amt > 0.01:
         comb_hz = _num(cfg, "comb_hz", 45.0, 420.0, 130.0)
-        d_samp = max(16, int(round(sr / comb_hz)))
+        d_l = max(16, int(round(sr / comb_hz)))
+        d_r = max(16, int(round(sr / (comb_hz * (1.012 if comb_amt > 0.45 else 1.0)))))
         cfb = 0.25 + comb_amt * 0.55
-        # IIR comb filter: y[n] = x[n] + cfb * y[n - d]
         b_c = np.array([1.0])
-        a_c = np.zeros(d_samp + 1)
-        a_c[0] = 1.0
-        a_c[d_samp] = -cfb
-        comb_out = np.tanh(signal.lfilter(b_c, a_c, proc, axis=0))
+        a_l = np.zeros(d_l + 1); a_l[0] = 1.0; a_l[d_l] = -cfb
+        a_r = np.zeros(d_r + 1); a_r[0] = 1.0; a_r[d_r] = -cfb
+        cl = signal.lfilter(b_c, a_l, proc[:, 0])
+        cr = signal.lfilter(b_c, a_r, proc[:, 1])
+        if comb_amt > 0.45:
+            d_l2, d_r2 = max(8, d_l // 2), max(8, d_r // 2)
+            a_l2 = np.zeros(d_l2 + 1); a_l2[0] = 1.0; a_l2[d_l2] = -(cfb * 0.78)
+            a_r2 = np.zeros(d_r2 + 1); a_r2[0] = 1.0; a_r2[d_r2] = -(cfb * 0.78)
+            cl = cl * 0.72 + signal.lfilter(b_c, a_l2, proc[:, 0]) * 0.35
+            cr = cr * 0.72 + signal.lfilter(b_c, a_r2, proc[:, 1]) * 0.35
+        comb_out = np.tanh(np.stack([cl, cr], axis=-1))
         proc = proc * (1.0 - comb_amt * 0.45) + comb_out * (comb_amt * 0.68)
 
     if disp_amt > 0.01:
@@ -499,32 +578,33 @@ def process_dubstep(
         b_mud, a_mud = _rbj_bpf(200.0, 1.4, sr)
         proc = proc - 0.24 * ott_amt * signal.lfilter(b_mud, a_mud, proc, axis=0)
 
-    proc = proc + keep
-
-    # 6. M/S Hyper Width (> Sub Split)
+    # 6. M/S Hyper Width strictly on processed bass/FX band (keeps vocals centered & un-smeared!)
     if wid_amt > 0.01:
         m = 0.5 * (proc[:, 0] + proc[:, 1])
         sd = 0.5 * (proc[:, 0] - proc[:, 1]) * (1.0 + wid_amt * 1.15)
         proc = np.stack([m + sd, m - sd], axis=-1)
 
-    # 7. Sub Weight + warm 2nd harmonic
-    sub_gain = 1.0 + sub_wt * 1.45
-    sub_out = sub_mono * sub_gain
+    # 7. Sub Weight + warm 2nd harmonic (clean 28 Hz DC/rumble HPF + musical headroom)
+    sos_sub_hp = signal.butter(2, 28.0 / (0.5 * sr), btype="high", output="sos")
+    sub_clean = signal.sosfilt(sos_sub_hp, sub_mono)
+    sub_gain = 1.0 + sub_wt * 0.85
+    sub_out = sub_clean * sub_gain
     if sub_wt > 0.01:
-        sub_out = np.tanh(sub_out) + np.tanh(sub_mono * 2.2) * sub_wt * 0.10
+        sub_out = np.tanh(sub_out) + np.tanh(sub_clean * 2.2) * sub_wt * 0.10
 
-    # 8. Half-Time Sidechain Pump (snappy recovery) + Stutter Chop
+    # 8. Half-Time Sidechain Pump + Stutter Chop (STRICTLY on bass/FX band — NEVER chop vocals!)
     beats = np.arange(n, dtype=np.float64) * beats_per_samp
     duck = np.ones(n, dtype=np.float64)
+    keep_duck = np.ones(n, dtype=np.float64)
     if pump_amt > 0.005:
         pr = str(cfg.get("pump_rate", "1/2"))
         pm = PUMP_MULT[PUMP_RATES.index(pr)] if pr in PUMP_RATES else 0.5
         p_ph = (beats * pm) % 1.0
-        # 4 ms smooth attack into duck (eliminates wrap click) + snappy recovery
         att = np.clip(p_ph / 0.015, 0.0, 1.0)
         rec = np.clip((p_ph - 0.015) / 0.28, 0.0, 1.0)
         env = np.where(p_ph < 0.015, 0.5 + 0.5 * np.cos(math.pi * att), 0.5 - 0.5 * np.cos(math.pi * rec))
         duck = (1.0 - pump_amt * 0.88) + (pump_amt * 0.88) * env
+        keep_duck = (1.0 - pump_amt * 0.26) + (pump_amt * 0.26) * env
 
     chop_g = np.ones(n, dtype=np.float64)
     if chop_amt > 0.01:
@@ -532,21 +612,24 @@ def process_dubstep(
         cc = CHOP_CPB[CHOP_DIVISIONS.index(cd)] if cd in CHOP_DIVISIONS else 4.0
         c_ph = (beats * cc) % 1.0
         open_mask = (c_ph < (0.62 - chop_amt * 0.22)).astype(np.float64)
-        # 3ms smoothing so chop never clicks
-        k_sm = min(n, max(4, int(sr * 0.003)))      # never longer than the audio
+        if auto_on:
+            open_mask = np.where((beats % 4.0) < 0.50, 1.0, open_mask)
+        k_sm = min(n, max(4, int(sr * 0.003)))
         open_mask = np.convolve(open_mask, np.ones(k_sm) / k_sm, mode="same")
         chop_g = (1.0 - chop_amt) + chop_amt * open_mask
 
-    bus = proc * (duck * chop_g)[:, None] + sub_out[:, None] * (0.38 + 0.62 * duck)[:, None]
+    sub_gate = (0.38 + 0.62 * duck) * (0.35 + 0.65 * chop_g)
+    bus = proc * (duck * chop_g)[:, None] + keep * keep_duck[:, None] + sub_out[:, None] * sub_gate[:, None]
+    fx_send = proc * (duck * chop_g)[:, None] + 0.16 * keep
 
-    # 9. Bandpassed Stereo Dub Throw Delay
+    # 9. Bandpassed Stereo Dub Throw Delay (fed primarily from bass/FX band so vocals stay dry!)
     if dly_amt > 0.01:
         dd = str(cfg.get("delay_div", "3/16"))
         db = DELAY_BEATS[DELAY_DIVISIONS.index(dd)] if dd in DELAY_DIVISIONS else 0.75
         dly_samp = max(64, int(round((60.0 / bpm) * db * sr)))
         fb = _num(cfg, "delay_fb", 0.0, 0.88, 0.44)
         sos_bp = signal.butter(2, [320.0 / (0.5 * sr), 3600.0 / (0.5 * sr)], btype="band", output="sos")
-        src_d = signal.sosfilt(sos_bp, proc, axis=0) * 0.65
+        src_d = signal.sosfilt(sos_bp, fx_send, axis=0) * 0.65
         dly = np.zeros_like(src_d)
         tap = src_d.copy()
         gain = 1.0
@@ -555,7 +638,6 @@ def process_dubstep(
             if shift >= n:
                 break
             gain *= fb
-            # Ping-pong swap each repeat
             if step % 2 == 1:
                 dly[shift:, 0] += tap[:-shift, 1] * gain
                 dly[shift:, 1] += tap[:-shift, 0] * gain
@@ -564,10 +646,10 @@ def process_dubstep(
                 dly[shift:, 1] += tap[:-shift, 1] * gain
         bus = bus + dly * (dly_amt * 0.72)
 
-    # 10. High-Passed Pre-Drop Cavern Reverb (compact velvet-tap FDN approximation)
+    # 10. High-Passed Pre-Drop Cavern Reverb (fed primarily from bass/FX band)
     if cav_amt > 0.01:
         sos_hp = signal.butter(2, 280.0 / (0.5 * sr), btype="high", output="sos")
-        cav_in = signal.sosfilt(sos_hp, proc, axis=0)
+        cav_in = signal.sosfilt(sos_hp, fx_send, axis=0)
         ir_len = int(sr * (1.2 + cav_amt * 1.4))
         rng = np.random.default_rng(140)
         t = np.linspace(0.0, 1.0, ir_len)
