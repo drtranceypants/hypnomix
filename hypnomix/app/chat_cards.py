@@ -336,7 +336,14 @@ def on_load(items):
 # ---------------------------------------------------------------- the card types that come with the chat
 def _answered(card, action, value):
     """A question the assistant asked: the answer is the person's next message."""
-    if card["data"].get("reply") != "chat":
+    reply = card["data"].get("reply")
+    if reply == "attachments_batch":
+        from hypnomix.app import chat_attachments as CA
+        return CA.on_batch_choice(card, action, value)
+    if reply == "video_extract":
+        from hypnomix.app import chat_attachments as CA
+        return CA.on_video_choice(card, action, value)
+    if reply != "chat":
         raise ValueError("Nothing in the app is waiting for this answer.")
     said = answer_of(card, action, value)
     from hypnomix.app import chat_queue as Q
@@ -362,11 +369,16 @@ def _job_press(card, action, value):
     return None                                     # the job itself moves the card on
 
 
+def _file_press(card, action, value):
+    from hypnomix.app import chat_attachments as CA
+    return CA.on_file_card_action(card, action, value)
+
+
 register("choices", _answered, _choices)
 register("ab", None, _ab)
 register("fixlist", None, _fixlist)
 register("job", _job_press, _job)
-register("file", None, _file)
+register("file", _file_press, _file)
 register("slices", None, _slices)
 
 

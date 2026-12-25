@@ -1618,6 +1618,7 @@ select, input[type="text"], input[type="password"] {
     <div class="comp-foot">
       <span class="foot-meta" id="footMeta">Ready</span>
       <div class="comp-btns">
+        <button type="button" id="btnVoice" title="Voice input (or open HypnoMix app chat if unavailable in Live)">🎤 Voice</button>
         <button type="button" id="btnStop" hidden>Stop</button>
         <button type="button" class="primary" id="btnSend">Send</button>
       </div>
@@ -1625,6 +1626,7 @@ select, input[type="text"], input[type="password"] {
   </footer>
 </div>
 
+<script src="/voice.js"></script>
 <script>
 window.HX_TOKEN = __TOKEN_JSON__;
 (function () {
@@ -2291,6 +2293,39 @@ window.HX_TOKEN = __TOKEN_JSON__;
     }
     if (btn.id === 'btnSend') {
       await sendPrompt(null);
+      return;
+    }
+    if (btn.id === 'btnVoice') {
+      const V = window.HXVoice;
+      const cap = V && V.supported ? V.supported() : { ok: false };
+      if (!cap.ok) {
+        if ($('#footMeta')) $('#footMeta').textContent = 'Voice unavailable in Live jweb — opening HypnoMix app chat';
+        try { window.open('/#chat', '_blank'); } catch (_) {}
+        return;
+      }
+      if (V.isListening()) {
+        V.stop(false);
+        btn.textContent = '🎤 Voice';
+        return;
+      }
+      V.start({
+        onStart: () => { btn.textContent = '● Listening…'; if ($('#footMeta')) $('#footMeta').textContent = 'Listening…'; },
+        onPartial: (t) => { const inp = $('#promptInput'); if (inp) inp.value = t; },
+        onFinal: (t) => {
+          btn.textContent = '🎤 Voice';
+          const clean = String(t || '').trim();
+          const parsed = V.parseCommand ? V.parseCommand(clean) : null;
+          if (parsed && parsed.cmd === 'approve_highlight') {
+            const okBtn = document.querySelector('[data-approve], [data-ok]');
+            if (okBtn) okBtn.focus();
+            if ($('#footMeta')) $('#footMeta').textContent = 'Approve highlighted — click Approve to apply';
+            return;
+          }
+          if (clean) sendPrompt(clean);
+        },
+        onEnd: () => { btn.textContent = '🎤 Voice'; },
+        onError: (m) => { btn.textContent = '🎤 Voice'; if ($('#footMeta')) $('#footMeta').textContent = m; },
+      });
       return;
     }
     if (btn.id === 'btnStop') {

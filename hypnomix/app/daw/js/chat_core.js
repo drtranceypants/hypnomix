@@ -254,20 +254,257 @@
     }
   }
 
+  function hasPendingAnalysis() {
+    return store.items.some((it) => it && it.kind === 'card' && it.card === 'file' && it.data && it.data.analysis_state === 'running');
+  }
+
   function schedulePoll(ms) {
     clearTimeout(store.pollTimer);
     if (!listeners.size) return;
-    const wait = ms != null ? ms : (store.busy || store.pending || store.jobs.length ? (store.es ? 2000 : 500) : ((typeof document !== 'undefined' && document.hidden) ? 6000 : 2500));
+    const active = store.busy || store.pending || store.jobs.length || hasPendingAnalysis();
+    const wait = ms != null ? ms : (active ? (store.es ? 1200 : 450) : ((typeof document !== 'undefined' && document.hidden) ? 6000 : 2500));
     store.pollTimer = setTimeout(() => {
       sync(false).finally(() => schedulePoll());
     }, wait);
   }
 
+  /* ── Shared audio drag-and-drop / paste / folder helpers (used by HX.chat.mount, assistant.js & chat.js) ── */
+  const AUDIO_DROP_EXT = /\.(wav|wave|bwf|aif|aiff|aifc|flac|mp3|m4a|ogg|oga|aac|opus|caf|w64)$/i;
+  const SET_DROP_EXT = /\.(als|rpp|ardour)$/i;
+  const VIDEO_DROP_EXT = /\.(mp4|mov|m4v|mkv|webm|avi)$/i;
+  const DRM_DROP_EXT = /\.(m4p|aa|aax)$/i;
+
+  function classifyFileName(name) {
+    const n = String(name || '');
+    if (DRM_DROP_EXT.test(n)) return 'drm';
+    if (AUDIO_DROP_EXT.test(n)) return 'audio';
+    if (SET_DROP_EXT.test(n)) return 'set';
+    if (VIDEO_DROP_EXT.test(n)) return 'video';
+    return 'unsupported';
+  }
+
+  function hasFileDrag(dt) {
+    if (!dt) return false;
+    try {
+      const types = Array.from(dt.types || []);
+      if (types.includes('Files') || types.includes('application/x-hypnomix-audio') || types.includes('text/uri-list')) return true;
+      if (dt.files && dt.files.length > 0) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function readDirectoryEntry(entry) {
+    return new Promise((resolve) => {
+      if (!entry) { resolve([]); return; }
+      if (entry.isFile && typeof entry.file === 'function') {
+        entry.file((f) => resolve(f ? [f] : []), () => resolve([]));
+        return;
+      }
+      if (entry.isDirectory && typeof entry.createReader === 'function') {
+        const reader = entry.createReader();
+        const collected = [];
+        const readBatch = () => {
+          reader.readEntries((entries) => {
+            if (!entries || !entries.length) {
+              Promise.all(collected.map(readDirectoryEntry)).then((nested) => resolve(nested.flat()));
+              return;
+            }
+            for (let i = 0; i < entries.length; i++) collected.push(entries[i]);
+            readBatch();
+          }, () => resolve([]));
+        };
+        readBatch();
+        return;
+      }
+      resolve([]);
+    });
+  }
+
+  async function extractDropped(dt) {
+    const files = [];
+    const paths = [];
+    if (!dt) return { files, paths };
+
+    /* 1. Internal HypnoDAW / Browser / Chat card drags carrying a file path */
+    try {
+      const hxRaw = dt.getData && dt.getData('application/x-hypnomix-audio');
+      if (hxRaw) {
+        try {
+          const obj = JSON.parse(hxRaw);
+          if (obj && obj.path) paths.push(String(obj.path));
+          else if (Array.isArray(obj)) obj.forEach((x) => { if (x && x.path) paths.push(String(x.path)); else if (typeof x === 'string') paths.push(x); });
+        } catch (_) {
+          if (hxRaw.trim()) paths.push(hxRaw.trim());
+        }
+      }
+    } catch (_) {}
+
+    /* 2. Folder or file entries via webkitGetAsEntry (supports recursive folder drops) */
+    const items = dt.items ? Array.from(dt.items) : [];
+    const entries = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it && typeof it.webkitGetAsEntry === 'function') {
+        const ent = it.webkitGetAsEntry();
+        if (ent) entries.push(ent);
+      }
+    }
+    if (entries.length) {
+      const nested = await Promise.all(entries.map(readDirectoryEntry));
+      nested.flat().forEach((f) => { if (f) files.push(f); });
+    } else if (dt.files && dt.files.length) {
+      Array.from(dt.files).forEach((f) => { if (f) files.push(f); });
+    }
+
+    /* 3. file:// URI drags from external hosts (e.g. Live / Studio browser) when no File objects present */
+    if (!files.length && !paths.length && dt.getData) {
+      try {
+        const uriList = dt.getData('text/uri-list') || '';
+        uriList.split(/\r?\n/).forEach((line) => {
+          const s = line.trim();
+          if (s.startsWith('file://')) {
+            paths.push(decodeURIComponent(s.replace(/^file:\/\//, '')));
+          }
+        });
+      } catch (_) {}
+    }
+
+    return { files, paths };
+  }
+
+  function samplerToolRegistered() {
+    return !!(HX.chatSuggest && typeof HX.chatSuggest.hasTool === 'function' && HX.chatSuggest.hasTool('slice_to_sampler'));
+  }
+
+  async function uploadSingleFile(file, opts) {
+    const o = opts || {};
+    const qs = new URLSearchParams();
+    qs.set('name', file.name || 'audio.wav');
+    if (o.note) qs.set('note', o.note);
+    if (o.song) qs.set('song', o.song);
+    if (o.samplerAvailable) qs.set('sampler', '1');
+    if (o.batchMode) qs.set('batch', '1');
+    const hdr = window.HX_TOKEN ? { 'X-HypnoMix-Token': window.HX_TOKEN } : {};
+    const resp = await fetch('/api/chat/attachments/upload?' + qs.toString(), {
+      method: 'POST',
+      headers: hdr,
+      credentials: 'same-origin',
+      body: file,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error((data && data.error) || ('Could not attach ' + (file.name || 'file')));
+    }
+    return data;
+  }
+
+  async function dropFilesAndPaths(payload, opts) {
+    const o = opts || {};
+    const files = (payload && Array.isArray(payload.files)) ? payload.files : [];
+    const paths = (payload && Array.isArray(payload.paths)) ? payload.paths : [];
+    const note = String(o.note || '').trim();
+    const song = String(o.song || (HX.S && HX.S.session && HX.S.session.name) || '');
+    const samplerAvailable = o.samplerAvailable != null ? !!o.samplerAvailable : samplerToolRegistered();
+    const errors = [];
+    const uploaded = [];
+    const sets = [];
+    const videos = [];
+
+    if (paths.length) {
+      try {
+        const res = await apiPost('/api/chat/attachments/add', {
+          paths,
+          note,
+          song,
+          sampler_available: samplerAvailable,
+        });
+        if (res && Array.isArray(res.attachments)) uploaded.push(...res.attachments);
+        if (res && Array.isArray(res.sets)) sets.push(...res.sets);
+        if (res && Array.isArray(res.videos)) videos.push(...res.videos);
+        if (res && Array.isArray(res.errors)) errors.push(...res.errors);
+      } catch (e) {
+        errors.push((e && e.message) || 'Could not attach dropped paths.');
+      }
+    }
+
+    const audioCount = files.filter((f) => classifyFileName(f && f.name) === 'audio').length;
+    const batchMode = audioCount > 1;
+    const batchIds = [];
+
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      if (!f) continue;
+      const kind = classifyFileName(f.name);
+      if (kind === 'drm') {
+        errors.push("'" + f.name + "' appears to be DRM-protected and can't be read. Export an unprotected copy (.wav, .aiff, .flac, .mp3, .m4a, .ogg) first.");
+        continue;
+      }
+      if (kind === 'unsupported') {
+        const dot = String(f.name || '').lastIndexOf('.');
+        const ext = dot >= 0 ? f.name.slice(dot).toLowerCase() : '(no extension)';
+        errors.push("'" + f.name + "' uses an unsupported format (" + ext + "). Drop audio files (.wav, .aiff, .flac, .mp3, .m4a, .ogg), a folder of audio files, or a set (.als, .rpp, .ardour).");
+        continue;
+      }
+      try {
+        const res = await uploadSingleFile(f, { note, song, samplerAvailable, batchMode });
+        if (res && res.kind === 'set') sets.push(res);
+        else if (res && res.kind === 'video') videos.push(res);
+        else if (res && res.attachment) {
+          uploaded.push(res.attachment);
+          if (batchMode && res.attachment.id) batchIds.push(res.attachment.id);
+        }
+      } catch (e) {
+        errors.push((e && e.message) || ('Could not attach ' + f.name));
+      }
+    }
+
+    if (batchIds.length > 1) {
+      try {
+        await apiPost('/api/chat/attachments/batch-question', {
+          ids: batchIds,
+          note,
+          sampler_available: samplerAvailable,
+        });
+      } catch (_) {}
+    }
+
+    await sync(false);
+    return { ok: uploaded.length > 0 || sets.length > 0 || videos.length > 0, attachments: uploaded, sets, videos, errors };
+  }
+
+  /* ── Shared voice helpers (approve highlight-only safety, hands-free commands) ── */
+  function highlightApproveIn(container) {
+    if (!container || !container.querySelectorAll) return null;
+    let btns = Array.from(container.querySelectorAll('button[data-approve], button[data-card-action="approve"]'))
+      .filter((b) => b && !b.disabled);
+    if (!btns.length) {
+      btns = Array.from(container.querySelectorAll('button[data-card-action]'))
+        .filter((b) => b && !b.disabled && b.getAttribute && (b.getAttribute('data-card-action') === 'approve' || b.getAttribute('data-approve') != null));
+    }
+    const target = btns[btns.length - 1] || null;
+    if (!target) return null;
+    if (target.classList) {
+      target.classList.add('hx-voice-highlight');
+      setTimeout(() => { try { target.classList.remove('hx-voice-highlight'); } catch (_) {} }, 3500);
+    }
+    if (typeof target.scrollIntoView === 'function') {
+      try { target.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) {}
+    }
+    if (typeof target.focus === 'function') {
+      try { target.focus(); } catch (_) {}
+    }
+    return target;
+  }
+
+  const activeMounts = [];
+  let lastSpokenAssistantId = '';
+
   /* ── Actions against the backend ── */
-  async function sendText(text, view) {
+  async function sendText(text, view, extra) {
     const clean = String(text || '').trim();
     if (!clean) return { ok: false };
-    const r = await apiPost('/api/chat/queue', { op: 'add', text: clean, view: view || null });
+    const payload = Object.assign({ op: 'add', text: clean, view: view || null }, extra || {});
+    const r = await apiPost('/api/chat/queue', payload);
     store.esBroken = false;
     await sync(false);
     ensureStream();
@@ -294,6 +531,10 @@
     const r = await apiPost('/api/chat/card', { id, action, value, rev });
     if (r && r.card && r.card.id) {
       applyDelta({ changed: [r.card], items: [], total: store.total, rev: Math.max(store.rev, r.card.rev || 0) }, false);
+      const imp = r.card.data && r.card.data.import_path;
+      if (action === 'import' && imp && typeof HX.importAudio === 'function') {
+        HX.importAudio([imp], { beat: HX.pos ? HX.pos() : 0 }).catch(() => {});
+      }
     }
     await sync(false);
     return r;
@@ -360,6 +601,11 @@
       onJobAction: null,
       onQueueOp: null,
       onStop: null,
+      onDropFiles: null,
+      onVoiceCommand: null,
+      onAttachPick: null,
+      isRecording: null,
+      onDuck: null,
       playAB: null,
       stopAB: null,
       playAudio: null,
@@ -379,6 +625,10 @@
     let lastRows = [];
     let winStart = 0;
     let winEnd = 0;
+    let dragDepth = 0;
+    let voiceSettingsOpen = false;
+    let voiceStatusMsg = '';
+    let voiceStatusKind = ''; /* '' | 'live' | 'err' | 'warn' | 'info' */
     let metrics = { renders: 0, tokenUpdates: 0, lastTokenMs: 0 };
 
     const heightCache = new Map();
@@ -388,17 +638,27 @@
     host.innerHTML = '';
     const root = h('div.hx-chat.mode-' + mode, { 'data-chat-mode': mode, 'data-chat-view': view });
 
-    /* Optional header (used in full mode or standalone embeds) */
+    const hotkeyLbl = (window.HXVoice && window.HXVoice.getHotkeyLabel) ? window.HXVoice.getHotkeyLabel() : '⌥⇧V';
+
+    /* Optional header (used in full mode or standalone embeds); always displays PTT hotkey */
     const barThinkBtn = h('button.btn.sm.quiet', {
       type: 'button',
       'aria-pressed': String(store.showThinking),
       onclick: () => setShowThinking(!store.showThinking),
     }, store.showThinking ? 'Hide thinking' : 'Show thinking');
+    const headerPttBadge = h('span.hx-ptt-badge', {
+      title: 'Push-to-talk hotkey (hold to talk or tap to toggle; works while unfocused)',
+      'data-ptt-hotkey': hotkeyLbl,
+    }, '🎤 ' + hotkeyLbl);
     const bar = o.header ? h('div.hx-chat-bar', null,
       h('span.hx-chat-bar-title', null, typeof o.header === 'string' ? o.header : 'HypnoDAW Assistant'),
       h('div.hx-chat-bar-right', null,
+        headerPttBadge,
         barThinkBtn,
-        h('button.btn.sm.quiet', { type: 'button', onclick: () => (o.onNewChat ? o.onNewChat() : newChat()) }, 'New chat'))) : null;
+        h('button.btn.sm.quiet', { type: 'button', onclick: () => (o.onNewChat ? o.onNewChat() : newChat()) }, 'New chat')))
+      : h('div.hx-chat-subbar', null,
+        headerPttBadge,
+        h('span.hx-chat-subbar-hint', null, 'Drop audio or press ' + hotkeyLbl + ' to talk'));
 
     const scrollEl = h('div.hx-chat-scroll', { role: 'log', 'aria-live': 'polite', 'aria-label': 'Chat messages' });
     const topSpacer = h('div.hx-chat-spacer');
@@ -416,14 +676,56 @@
     }, '↓ Latest');
     scrollEl.append(topSpacer, streamEl, botSpacer, jumpBtn);
 
+    const dropOverlay = h('div.hx-drop-overlay', { hidden: true, role: 'region', 'aria-label': 'Drop audio files into chat' },
+      h('div.hx-drop-overlay-box', null,
+        h('b', null, 'Drop audio files, a folder, or a set'),
+        h('span', null, 'WAV, AIFF, FLAC, MP3, M4A, OGG · copies to assistant/attachments/ (originals untouched)')));
+
     const trayEl = h('div.hx-chat-tray');
+    const voiceBarEl = h('div.hx-voice-bar', { hidden: true, role: 'status', 'aria-live': 'polite' });
+    const voiceSettingsEl = h('div.hx-voice-settings', { hidden: true, role: 'region', 'aria-label': 'Voice settings' });
     const slashMenu = h('div.palette.hx-slash-menu', { role: 'listbox', 'aria-label': 'Slash commands', hidden: true });
     const inputEl = h('input.hx-chat-input', {
       type: 'text',
-      placeholder: 'Ask anything, or type / for commands…',
+      placeholder: 'Ask anything, drop audio, or type / for commands…',
       'aria-label': 'Message the Assistant',
       spellcheck: 'false',
     });
+    const voiceBtn = h('button.btn.sm.hx-voice-btn', {
+      type: 'button',
+      'aria-label': 'Voice input (' + hotkeyLbl + ')',
+      'aria-pressed': 'false',
+      title: 'Talk to Assistant — hold or tap ' + hotkeyLbl,
+      onclick: () => triggerVoiceToggle(),
+    }, '🎤');
+    const voiceOptBtn = h('button.btn.sm.hx-voice-opt-btn', {
+      type: 'button',
+      'aria-label': 'Voice settings',
+      'aria-expanded': 'false',
+      title: 'Voice settings (auto-send, mic, ducking, replies aloud)',
+      onclick: () => toggleVoiceSettings(),
+    }, '⚙');
+    const attachFileInput = h('input', {
+      type: 'file',
+      multiple: true,
+      accept: '.wav,.aif,.aiff,.flac,.mp3,.m4a,.ogg,.als,.rpp,.ardour,.mp4,.mov,.webm',
+      hidden: true,
+      'aria-hidden': 'true',
+    });
+    attachFileInput.addEventListener('change', () => {
+      const fl = attachFileInput.files ? Array.from(attachFileInput.files) : [];
+      attachFileInput.value = '';
+      if (fl.length) handleDropFiles({ files: fl, paths: [] });
+    });
+    const attachBtn = h('button.btn.sm.hx-attach-btn', {
+      type: 'button',
+      'aria-label': 'Attach audio or set…',
+      title: 'Attach audio files, folder, or set…',
+      onclick: () => {
+        if (typeof o.onAttachPick === 'function') o.onAttachPick();
+        else if (attachFileInput && typeof attachFileInput.click === 'function') attachFileInput.click();
+      },
+    }, 'Attach…');
     const sendBtn = h('button.btn.sm.hx-card-btn.pri', {
       type: 'button',
       onclick: () => submitInput(),
@@ -437,12 +739,16 @@
 
     const composer = o.showInput ? h('div.hx-chat-composer', null,
       slashMenu,
+      voiceSettingsEl,
+      voiceBarEl,
+      attachFileInput,
       h('div.hx-chat-composer-inner', null,
-        h('div.hx-chat-input-row', null, inputEl, stopBtn, sendBtn))) : null;
+        h('div.hx-chat-input-row', null, attachBtn, inputEl, voiceBtn, voiceOptBtn, stopBtn, sendBtn))) : null;
 
     if (bar) root.append(bar);
     root.append(scrollEl, trayEl);
     if (composer) root.append(composer);
+    root.append(dropOverlay);
     host.append(root);
 
     function currentState() {
@@ -1003,7 +1309,303 @@
       cmd.run('', slashCtx());
     }
 
-    function sendFromComponent(text) {
+    /* ── Voice input, hands-free commands, PTT & record-arm guard ── */
+    function setVoiceBar(msg, kind) {
+      voiceStatusMsg = String(msg || '');
+      voiceStatusKind = kind || '';
+      if (!voiceBarEl) return;
+      voiceBarEl.innerHTML = '';
+      voiceBarEl.className = 'hx-voice-bar' + (voiceStatusKind ? ' st-' + voiceStatusKind : '');
+      voiceBarEl.hidden = !voiceStatusMsg;
+      if (voiceStatusMsg) {
+        if (voiceStatusKind === 'live') voiceBarEl.append(h('i.hx-voice-dot', { 'aria-hidden': 'true' }));
+        voiceBarEl.append(h('span.hx-voice-msg', null, voiceStatusMsg));
+        if (voiceStatusKind === 'err' || voiceStatusKind === 'warn' || voiceStatusKind === 'info') {
+          voiceBarEl.append(h('button.hx-mini-btn', { type: 'button', 'aria-label': 'Dismiss voice message', onclick: () => setVoiceBar('', '') }, '×'));
+        }
+      }
+    }
+
+    function syncVoiceControls() {
+      const V = window.HXVoice;
+      const blocked = !!(V && V.isBlockedByRecording && V.isBlockedByRecording({ isRecording: o.isRecording }));
+      const live = !!(V && V.isListening && V.isListening());
+      if (voiceBtn) {
+        voiceBtn.disabled = blocked;
+        voiceBtn.classList.toggle('listening', live);
+        voiceBtn.classList.toggle('disabled-rec', blocked);
+        voiceBtn.setAttribute('aria-pressed', String(live));
+        voiceBtn.title = blocked
+          ? (V.recordBlockedMessage ? V.recordBlockedMessage() : 'Voice paused while recording')
+          : (live ? ('Listening… click or press ' + hotkeyLbl + ' to send') : ('Talk to Assistant — hold or tap ' + hotkeyLbl));
+      }
+      if (blocked && live && V.stopIfRecording) {
+        V.stopIfRecording({ isRecording: o.isRecording });
+        setVoiceBar(V.recordBlockedMessage(), 'warn');
+      }
+    }
+
+    function renderVoiceSettings() {
+      const V = window.HXVoice;
+      if (!voiceSettingsEl) return;
+      voiceSettingsEl.hidden = !voiceSettingsOpen;
+      if (voiceOptBtn) voiceOptBtn.setAttribute('aria-expanded', String(voiceSettingsOpen));
+      if (!voiceSettingsOpen) return;
+      voiceSettingsEl.innerHTML = '';
+      if (!V) {
+        voiceSettingsEl.append(h('div.hx-voice-set-note', null, 'Voice input script is not loaded.'));
+        return;
+      }
+      const mkCheck = (label, checked, onChange) => {
+        const cb = h('input', { type: 'checkbox', checked: !!checked });
+        cb.checked = !!checked;
+        cb.addEventListener('change', () => onChange(cb.checked));
+        return h('label.hx-voice-set-row', null, cb, h('span', null, label));
+      };
+      const modeSel = h('select.hx-voice-select', { 'aria-label': 'Push-to-talk hotkey mode' },
+        h('option', { value: 'hold', selected: V.getPttMode() === 'hold' }, 'Hold ' + hotkeyLbl + ' to talk (tap toggles)'),
+        h('option', { value: 'toggle', selected: V.getPttMode() === 'toggle' }, 'Tap ' + hotkeyLbl + ' to start / stop'));
+      modeSel.value = V.getPttMode();
+      modeSel.addEventListener('change', () => V.setPttMode(modeSel.value));
+
+      const micSel = h('select.hx-voice-select', { 'aria-label': 'Voice microphone (separate from DAW record input)' },
+        h('option', { value: V.getVoiceMicId() }, V.getVoiceMicLabel()));
+      micSel.addEventListener('change', () => {
+        const opt = micSel.options && micSel.options[micSel.selectedIndex];
+        V.setVoiceMic(micSel.value, opt ? opt.textContent : '');
+      });
+      if (typeof V.listMics === 'function') {
+        V.listMics().then((mics) => {
+          if (!voiceSettingsOpen) return;
+          const cur = V.getVoiceMicId();
+          micSel.innerHTML = '';
+          mics.forEach((m) => {
+            const op = h('option', { value: m.deviceId, selected: m.deviceId === cur }, m.label);
+            micSel.append(op);
+          });
+          micSel.value = cur;
+        }).catch(() => {});
+      }
+
+      voiceSettingsEl.append(
+        h('div.hx-voice-set-head', null,
+          h('b', null, 'Voice input · ' + hotkeyLbl),
+          h('button.hx-mini-btn', { type: 'button', onclick: () => { voiceSettingsOpen = false; renderVoiceSettings(); } }, 'Done')),
+        mkCheck('Auto-send when I pause (off = review before sending)', V.isAutoSend(), (on) => V.setAutoSend(on)),
+        mkCheck('Duck playback while talking', V.isDuckEnabled(), (on) => V.setDuckEnabled(on)),
+        mkCheck('Read replies aloud (barge-in on speech)', V.isSpeakEnabled(), (on) => V.setSpeakEnabled(on)),
+        h('div.hx-voice-set-field', null, h('span', null, 'Hotkey mode'), modeSel),
+        h('div.hx-voice-set-field', null, h('span', null, 'Voice mic (separate from DAW record input)'), micSel),
+        h('div.hx-voice-set-note', null, V.privacyNotice())
+      );
+    }
+
+    function toggleVoiceSettings() {
+      voiceSettingsOpen = !voiceSettingsOpen;
+      renderVoiceSettings();
+    }
+
+    function executeVoiceCommand(parsed) {
+      if (!parsed) return false;
+      if (parsed.cmd === 'approve_highlight') {
+        const btn = highlightApproveIn(root);
+        setVoiceBar(
+          btn
+            ? 'Approve highlighted — click Approve or press Enter to apply (voice never auto-applies).'
+            : 'No open Approve button right now — voice never auto-applies changes.',
+          'info'
+        );
+        if (typeof o.onVoiceCommand === 'function') o.onVoiceCommand(parsed);
+        return true;
+      }
+      if (typeof o.onVoiceCommand === 'function' && o.onVoiceCommand(parsed) === true) {
+        setVoiceBar('Voice command: ' + parsed.label, 'info');
+        return true;
+      }
+      const st = currentState();
+      const openAb = (st.items || []).slice().reverse().find((it) => it && it.kind === 'card' && it.card === 'ab' && it.state === 'open');
+      if (parsed.cmd === 'play_a' || parsed.cmd === 'play_b') {
+        const side = parsed.cmd === 'play_a' ? 'a' : 'b';
+        const btn = root.querySelector('.hx-card-ab.hx-card-open [data-ab-side="' + side + '"]');
+        if (btn && typeof btn.click === 'function') btn.click();
+        else if (openAb && typeof o.playAB === 'function') o.playAB(side, openAb);
+        setVoiceBar('Voice command: ' + parsed.label, 'info');
+        return true;
+      }
+      if (parsed.cmd === 'stop_playback') {
+        if (openAb && typeof o.stopAB === 'function') o.stopAB(openAb);
+        else if (HX.chatCards && HX.chatCards.stopLocalAudio) HX.chatCards.stopLocalAudio();
+        if (typeof HX.stop === 'function') HX.stop();
+        setVoiceBar('Voice command: Stopped playback', 'info');
+        return true;
+      }
+      if (parsed.cmd === 'skip' && openAb) {
+        if (typeof o.onCardAction === 'function') o.onCardAction(openAb, 'skip', null);
+        else cardAct(openAb.id, 'skip', null, openAb.rev);
+        setVoiceBar('Voice command: Skipped', 'info');
+        return true;
+      }
+      if (parsed.cmd === 'next') {
+        const openFix = (st.items || []).slice().reverse().find((it) => it && it.kind === 'card' && it.card === 'fixlist' && it.state === 'open');
+        const nextRow = openFix && openFix.data && Array.isArray(openFix.data.rows) && openFix.data.rows.find((r) => !r.state || r.state === 'open');
+        if (openFix && nextRow) {
+          if (typeof o.onCardAction === 'function') o.onCardAction(openFix, 'open', nextRow.id);
+          else cardAct(openFix.id, 'open', nextRow.id, openFix.rev);
+        }
+        setVoiceBar('Voice command: Next', 'info');
+        return true;
+      }
+      if (parsed.cmd === 'louder' || parsed.cmd === 'softer') {
+        const delta = Number(parsed.deltaDb) || (parsed.cmd === 'louder' ? 2 : -2);
+        if (HX.S && HX.S.session && HX.S.session.master && typeof HX.S.session.master.faderDb === 'number') {
+          HX.S.session.master.faderDb = Math.max(-60, Math.min(6, HX.S.session.master.faderDb + delta));
+          if (HX.emit) HX.emit('param', { trackId: HX.S.session.master.id, param: 'fader', value: HX.S.session.master.faderDb });
+        }
+        setVoiceBar('Voice command: ' + parsed.label + ' (' + (delta > 0 ? '+' : '') + delta + ' dB)', 'info');
+        return true;
+      }
+      return false;
+    }
+
+    function handleVoiceTranscript(txt) {
+      const clean = String(txt || '').trim();
+      if (!clean) return { handled: false };
+      const V = window.HXVoice;
+      const parsed = V && V.parseCommand ? V.parseCommand(clean) : null;
+      if (parsed) {
+        if (inputEl) inputEl.value = '';
+        executeVoiceCommand(parsed);
+        return { handled: true, command: parsed };
+      }
+      const auto = !V || !V.isAutoSend || V.isAutoSend();
+      if (!auto) {
+        if (inputEl) {
+          inputEl.value = clean;
+          if (typeof inputEl.focus === 'function') inputEl.focus();
+        }
+        setVoiceBar('Review your spoken message and press Enter to send.', 'info');
+        return { handled: true, review: true, text: clean };
+      }
+      if (inputEl) inputEl.value = '';
+      setVoiceBar('', '');
+      sendFromComponent(clean, { spoken: true });
+      return { handled: true, sent: true, text: clean };
+    }
+
+    function triggerVoiceToggle(opts) {
+      const V = window.HXVoice;
+      if (!V) {
+        setVoiceBar('Voice input is not supported in this host. Open the HypnoMix app, Chrome, Edge, or Safari.', 'err');
+        return false;
+      }
+      if (V.isListening()) {
+        V.stop(false);
+        syncVoiceControls();
+        return false;
+      }
+      if (V.isBlockedByRecording && V.isBlockedByRecording({ isRecording: o.isRecording })) {
+        setVoiceBar(V.recordBlockedMessage(), 'warn');
+        syncVoiceControls();
+        return false;
+      }
+      const ok = V.start({
+        isRecording: o.isRecording,
+        onDuck: o.onDuck,
+        forceDuck: !!(opts && opts.ptt),
+        onStart: () => {
+          syncVoiceControls();
+          setVoiceBar('Listening… speak now (' + hotkeyLbl + ')', 'live');
+        },
+        onStatus: (msg) => {
+          setVoiceBar(msg || ('Listening… speak now (' + hotkeyLbl + ')'), 'live');
+        },
+        onPartial: (txt) => {
+          if (inputEl) inputEl.value = txt;
+          setVoiceBar('Hearing: “' + txt + '”', 'live');
+        },
+        onFinal: (txt) => {
+          syncVoiceControls();
+          handleVoiceTranscript(txt);
+        },
+        onEnd: () => {
+          syncVoiceControls();
+          if (voiceStatusKind === 'live') setVoiceBar('', '');
+        },
+        onError: (msg) => {
+          syncVoiceControls();
+          setVoiceBar(msg || 'Voice input failed.', 'err');
+        },
+      });
+      syncVoiceControls();
+      return ok;
+    }
+
+    /* ── Drag-and-drop audio files / folders / sets & paste onto the whole chat ── */
+    async function handleDropFiles(payload) {
+      const note = inputEl ? String(inputEl.value || '').trim() : '';
+      if (typeof o.onDropFiles === 'function') {
+        const res = await o.onDropFiles(payload, { note, view });
+        if (res && Array.isArray(res.errors) && res.errors.length) {
+          setVoiceBar(res.errors[0], 'err');
+        }
+        return res;
+      }
+      setVoiceBar('Attaching dropped files…', 'info');
+      const res = await dropFilesAndPaths(payload, { note });
+      if (res && res.ok && note && inputEl) inputEl.value = '';
+      if (res && Array.isArray(res.errors) && res.errors.length) {
+        setVoiceBar(res.errors.join(' '), 'err');
+      } else if (res && res.sets && res.sets.length && !res.attachments.length) {
+        setVoiceBar('Routed ' + res.sets[0].name + ' to Attach a set.', 'info');
+      } else {
+        setVoiceBar('', '');
+      }
+      return res;
+    }
+
+    root.addEventListener('dragenter', (e) => {
+      if (!hasFileDrag(e.dataTransfer)) return;
+      e.preventDefault();
+      dragDepth++;
+      dropOverlay.hidden = false;
+      root.classList.add('hx-drag-over');
+    });
+    root.addEventListener('dragover', (e) => {
+      if (!hasFileDrag(e.dataTransfer)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      dropOverlay.hidden = false;
+      root.classList.add('hx-drag-over');
+    });
+    root.addEventListener('dragleave', (e) => {
+      if (dragDepth <= 0) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) {
+        dropOverlay.hidden = true;
+        root.classList.remove('hx-drag-over');
+      }
+    });
+    root.addEventListener('drop', (e) => {
+      if (!hasFileDrag(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragDepth = 0;
+      dropOverlay.hidden = true;
+      root.classList.remove('hx-drag-over');
+      extractDropped(e.dataTransfer).then((payload) => {
+        if ((payload.files && payload.files.length) || (payload.paths && payload.paths.length)) {
+          handleDropFiles(payload);
+        }
+      });
+    });
+    root.addEventListener('paste', (e) => {
+      const cd = e && e.clipboardData;
+      if (!cd || !cd.files || !cd.files.length) return;
+      e.preventDefault();
+      handleDropFiles({ files: Array.from(cd.files), paths: [] });
+    });
+
+    function sendFromComponent(text, sendOpts) {
       const clean = String(text || '').trim();
       if (!clean) return;
       if (clean.startsWith('/') && HX.chatSlash) {
@@ -1012,8 +1614,8 @@
       }
       stick = true;
       jumpBtn.hidden = true;
-      if (typeof o.onSend === 'function') o.onSend(clean, view);
-      else sendText(clean, view).catch(() => {});
+      if (typeof o.onSend === 'function') o.onSend(clean, view, sendOpts || {});
+      else sendText(clean, view, sendOpts && sendOpts.spoken ? { spoken: true } : null).catch(() => {});
     }
 
     function submitInput() {
@@ -1077,17 +1679,67 @@
       scrollRo.observe(scrollEl);
     }
 
-    const onStore = (_, info) => render(info);
+    const onStore = (st, info) => {
+      render(info);
+      /* Optional reply-aloud for newly finished assistant replies */
+      if (window.HXVoice && window.HXVoice.isSpeakEnabled && window.HXVoice.isSpeakEnabled() && st && Array.isArray(st.items)) {
+        for (let i = st.items.length - 1; i >= 0; i--) {
+          const it = st.items[i];
+          if (it && it.kind === 'assistant' && !it.live && !it.replaced && it.id && it.id !== lastSpokenAssistantId) {
+            if (info && !info.reset && (info.addedIds.includes(it.id) || info.changedIds.includes(it.id))) {
+              lastSpokenAssistantId = it.id;
+              if ((it.text || '').trim()) window.HXVoice.speak(it.text);
+            }
+            break;
+          }
+        }
+      }
+    };
     listeners.add(onStore);
+
+    /* Push-to-talk global hotkey (works while chat is unfocused; only topmost mounted chat handles it) */
+    const pttCtrl = (window.HXVoice && window.HXVoice.createPttController)
+      ? window.HXVoice.createPttController({
+        onStart: (p) => triggerVoiceToggle(p),
+        onStop: () => { if (window.HXVoice && window.HXVoice.isListening()) window.HXVoice.stop(false); },
+      })
+      : null;
+    const mountEntry = { root, triggerVoiceToggle, syncVoiceControls, pttCtrl };
+    activeMounts.push(mountEntry);
+    const isTopMount = () => activeMounts[activeMounts.length - 1] === mountEntry;
+    const onWinKeyDown = (e) => {
+      if (!mounted || !pttCtrl || !isTopMount()) return;
+      pttCtrl.onKeyDown(e);
+    };
+    const onWinKeyUp = (e) => {
+      if (!mounted || !pttCtrl || !isTopMount()) return;
+      pttCtrl.onKeyUp(e);
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('keydown', onWinKeyDown);
+      window.addEventListener('keyup', onWinKeyUp);
+    }
+    if (typeof HX.on === 'function') {
+      HX.on('transport', syncVoiceControls);
+      HX.on('param', syncVoiceControls);
+    }
+
     if (!Array.isArray(o.localItems)) {
       if (!store.items.length && !store.syncInFlight) sync(true);
       schedulePoll();
     }
+    syncVoiceControls();
     render({ reset: true });
 
     return {
       unmount() {
         mounted = false;
+        const idx = activeMounts.indexOf(mountEntry);
+        if (idx >= 0) activeMounts.splice(idx, 1);
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('keydown', onWinKeyDown);
+          window.removeEventListener('keyup', onWinKeyUp);
+        }
         if (scrollRo) { try { scrollRo.disconnect(); } catch (_) {} scrollRo = null; }
         listeners.delete(onStore);
         if (!listeners.size) {
@@ -1111,12 +1763,25 @@
         if (inputEl && typeof inputEl.focus === 'function') inputEl.focus();
       },
       refresh(info) {
+        syncVoiceControls();
         render(info || { reset: false });
       },
+      triggerVoice: (opts) => triggerVoiceToggle(opts),
+      handleVoiceTranscript,
+      handleDropFiles,
+      syncVoiceControls,
       getEl: () => root,
       getMetrics: () => Object.assign({ renderedNodes: streamEl.childNodes.length, totalRows: lastRows.length }, metrics),
     };
   }
+
+  HX.chatDrop = {
+    classifyFileName,
+    hasFileDrag,
+    extractDropped,
+    uploadSingleFile,
+    dropFilesAndPaths,
+  };
 
   HX.chat = {
     mount,
@@ -1128,6 +1793,7 @@
     cardAct,
     jobAct,
     newChat,
+    highlightApproveIn,
     getState: () => store,
     getShowThinking: () => store.showThinking,
     setShowThinking,

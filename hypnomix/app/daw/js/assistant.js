@@ -181,6 +181,9 @@
           { label: 'Engine Log', checked: curTab === 'log', run: () => setTab('log') },
           { sep: true },
           { label: (window.HXVoice && window.HXVoice.isListening()) ? 'Stop Voice Mode (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')' : 'Voice Mode — Talk to Assistant (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')', checked: !!(window.HXVoice && window.HXVoice.isListening()), run: () => toggleVoice() },
+          { label: 'Voice: Auto-send when I pause', checked: !(window.HXVoice && window.HXVoice.isAutoSend) || window.HXVoice.isAutoSend(), run: () => { if (!window.HXVoice || !window.HXVoice.setAutoSend) return; const on = window.HXVoice.setAutoSend(!window.HXVoice.isAutoSend()); HX.toast && HX.toast(on ? 'Voice auto-send: on' : 'Voice review-before-send: on', 2200); } },
+          { label: 'Voice: Hold-to-talk hotkey', checked: !(window.HXVoice && window.HXVoice.getPttMode) || window.HXVoice.getPttMode() === 'hold', run: () => { if (!window.HXVoice || !window.HXVoice.setPttMode) return; const nxt = window.HXVoice.setPttMode(window.HXVoice.getPttMode() === 'hold' ? 'toggle' : 'hold'); HX.toast && HX.toast('Push-to-talk: ' + (nxt === 'hold' ? 'hold to talk (tap toggles)' : 'tap to toggle'), 2200); } },
+          { label: 'Voice: Duck playback while talking', checked: !(window.HXVoice && window.HXVoice.isDuckEnabled) || window.HXVoice.isDuckEnabled(), run: () => { if (!window.HXVoice || !window.HXVoice.setDuckEnabled) return; const on = window.HXVoice.setDuckEnabled(!window.HXVoice.isDuckEnabled()); HX.toast && HX.toast(on ? 'Playback ducking while talking: on' : 'Playback ducking while talking: off', 2200); } },
           { label: 'Read Replies Aloud', checked: !!(window.HXVoice && window.HXVoice.isSpeakEnabled()), run: () => toggleSpeak() },
           { label: 'Connect Free Google AI…', run: () => openQuickAiCard() },
           { sep: true },
@@ -224,7 +227,71 @@
         if (voiceBarText) voiceBarText.textContent = label || 'Listening… speak to the Assistant';
       }
     }
-    function toggleVoice() {
+    function syncVoiceRecordGuard() {
+      const blocked = !!(window.HXVoice && window.HXVoice.isBlockedByRecording && window.HXVoice.isBlockedByRecording());
+      if (voiceBtn) {
+        voiceBtn.disabled = blocked;
+        voiceBtn.classList.toggle('disabled-rec', blocked);
+        if (blocked) voiceBtn.title = window.HXVoice.recordBlockedMessage();
+      }
+      if (talkCtaBtn) {
+        talkCtaBtn.disabled = blocked;
+        if (talkCtaBtn.classList) talkCtaBtn.classList.toggle('disabled-rec', blocked);
+      }
+      if (blocked && window.HXVoice && window.HXVoice.isListening && window.HXVoice.isListening()) {
+        window.HXVoice.stopIfRecording();
+        setVoiceUi(false);
+        HX.toast && HX.toast(window.HXVoice.recordBlockedMessage(), 3400);
+      }
+    }
+    function handleAsVoiceCommand(parsed) {
+      if (!parsed) return false;
+      if (parsed.cmd === 'approve_highlight') {
+        const hit = HX.chat && HX.chat.highlightApproveIn ? HX.chat.highlightApproveIn(root) : null;
+        HX.toast && HX.toast(hit
+          ? 'Approve highlighted — click Approve or press Enter to apply (voice never auto-applies)'
+          : 'No open Approve button right now — voice never auto-applies changes', 3400);
+        return true;
+      }
+      if (parsed.cmd === 'play_a' || parsed.cmd === 'play_b') {
+        const side = parsed.cmd === 'play_a' ? 'a' : 'b';
+        const btn = root && root.querySelector && root.querySelector('.hx-card-ab.hx-card-open [data-ab-side="' + side + '"]');
+        if (btn) btn.click();
+        else if (HX.abSwitch && typeof HX.abSwitch.set === 'function') HX.abSwitch.set(side.toUpperCase());
+        HX.toast && HX.toast('Voice: ' + parsed.label, 1800);
+        return true;
+      }
+      if (parsed.cmd === 'stop_playback') {
+        if (HX.chatCards && HX.chatCards.stopLocalAudio) HX.chatCards.stopLocalAudio();
+        if (typeof HX.stop === 'function') HX.stop();
+        HX.toast && HX.toast('Voice: Stopped playback', 1800);
+        return true;
+      }
+      if (parsed.cmd === 'skip') {
+        const skipBtn = root && root.querySelector && root.querySelector('.hx-card-ab.hx-card-open [data-card-action="skip"]');
+        if (skipBtn) skipBtn.click();
+        HX.toast && HX.toast('Voice: Skipped', 1800);
+        return true;
+      }
+      if (parsed.cmd === 'next') {
+        const nextBtn = root && root.querySelector && root.querySelector('.hx-card-fixlist.hx-card-open .hx-fix-row:not(:disabled)');
+        if (nextBtn) nextBtn.click();
+        HX.toast && HX.toast('Voice: Next', 1800);
+        return true;
+      }
+      if (parsed.cmd === 'louder' || parsed.cmd === 'softer') {
+        const delta = Number(parsed.deltaDb) || (parsed.cmd === 'louder' ? 2 : -2);
+        if (S && S.session && S.session.master && typeof S.session.master.faderDb === 'number') {
+          const nextDb = Math.max(-60, Math.min(6, S.session.master.faderDb + delta));
+          if (typeof HX.edit === 'function') HX.edit({ trackId: S.session.master.id, param: 'fader' }, nextDb, 'Voice volume');
+          else S.session.master.faderDb = nextDb;
+        }
+        HX.toast && HX.toast('Voice: ' + parsed.label + ' (' + (delta > 0 ? '+' : '') + delta + ' dB)', 1800);
+        return true;
+      }
+      return false;
+    }
+    function toggleVoice(opts) {
       if (!window.HXVoice) {
         HX.toast && HX.toast('Voice Mode script is not loaded.', 3000);
         return;
@@ -234,18 +301,24 @@
         setVoiceUi(false);
         return;
       }
+      if (window.HXVoice.isBlockedByRecording && window.HXVoice.isBlockedByRecording()) {
+        syncVoiceRecordGuard();
+        HX.toast && HX.toast(window.HXVoice.recordBlockedMessage(), 3800);
+        return;
+      }
       const appEl = HX.$('#app');
       if (appEl && appEl.classList.contains('dock-min') && HX.toggleDock) HX.toggleDock();
       if (HX.showAssistantInClip) HX.showAssistantInClip();
       if (appEl && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
       setTab('chat');
       const ok = window.HXVoice.start({
+        forceDuck: !!(opts && opts.ptt),
         onStart: () => {
-          setVoiceUi(true, 'Listening… speak now (click mic to send)');
+          setVoiceUi(true, 'Listening… speak now (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')');
           if (input) input.placeholder = 'Listening… speak now';
         },
         onStatus: (msg) => {
-          if (voiceBarText) voiceBarText.textContent = msg || 'Listening… speak now (click mic to send)';
+          if (voiceBarText) voiceBarText.textContent = msg || ('Listening… speak now (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')');
         },
         onPartial: (txt) => {
           if (input) input.value = txt;
@@ -253,11 +326,23 @@
         },
         onFinal: (txt) => {
           setVoiceUi(false);
-          if (input) {
-            input.value = '';
-            input.placeholder = 'Ask, or type a command…';
+          const clean = String(txt || '').trim();
+          if (input) input.placeholder = 'Ask, or type a command…';
+          if (!clean) { if (input) input.value = ''; return; }
+          const parsed = window.HXVoice.parseCommand ? window.HXVoice.parseCommand(clean) : null;
+          if (parsed) {
+            if (input) input.value = '';
+            handleAsVoiceCommand(parsed);
+            return;
           }
-          if (txt && txt.trim()) HX.assistantAsk(txt.trim());
+          const auto = !window.HXVoice.isAutoSend || window.HXVoice.isAutoSend();
+          if (!auto) {
+            if (input) { input.value = clean; input.focus(); }
+            HX.toast && HX.toast('Review your transcript and press Enter to send.', 2800);
+            return;
+          }
+          if (input) input.value = '';
+          HX.assistantAsk(clean, { spoken: true });
         },
         onEnd: () => {
           setVoiceUi(false);
@@ -276,12 +361,12 @@
 
     talkCtaBtn = h('button.as-float-btn.as-talk-cta#asTalkCta', {
       type: 'button',
-      'aria-label': 'Talk to AI (Voice Mode)',
+      'aria-label': 'Talk to AI (Voice Mode · ' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')',
       'aria-pressed': 'false',
-      title: 'Talk to AI Assistant with your voice (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')',
-      'data-info': 'Talk to AI: speak any question or Studio command (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')',
+      title: 'Talk to AI Assistant — hold or tap ' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V'),
+      'data-info': 'Talk to AI: hold or tap ' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ' to speak any question or command',
       onclick: (e) => { e.stopPropagation(); toggleVoice(); },
-    }, micSvg(), h('span.as-talk-lbl', null, 'Talk to AI'));
+    }, micSvg(), h('span.as-talk-lbl', null, 'Talk to AI'), h('kbd.as-ptt-kbd', { 'data-ptt-hotkey': IS_MAC ? '⌥⇧V' : 'Alt+Shift+V' }, IS_MAC ? '⌥⇧V' : 'Alt+Shift+V'));
 
     speakBtn = h('button.as-float-btn.as-speak-btn#asSpeakBtn', {
       type: 'button',
@@ -343,17 +428,104 @@
     }, micSvg());
     voiceBarText = h('span', null, 'Listening… speak now');
     voiceBar = h('div.as-voice-bar#asVoiceBar', { hidden: true }, h('i.as-voice-dot'), voiceBarText);
-    inputBoxEl = h('div.box', null, h('span.mode', null, '›'), input, voiceBtn, h('span.kbd', null, MOD + 'K'));
-    const inputWrap = h('div.as-input', null, pal, voiceBar, inputBoxEl);
-    root.append(inputWrap);
+    const asAttachInput = h('input', {
+      type: 'file',
+      multiple: true,
+      accept: '.wav,.aif,.aiff,.flac,.mp3,.m4a,.ogg,.als,.rpp,.ardour,.mp4,.mov,.webm',
+      hidden: true,
+      'aria-hidden': 'true',
+    });
+    const asDropOverlay = h('div.hx-drop-overlay#asDropOverlay', { hidden: true, role: 'region', 'aria-label': 'Drop audio files into Assistant chat' },
+      h('div.hx-drop-overlay-box', null,
+        h('b', null, 'Drop audio files, a folder, or a set'),
+        h('span', null, 'WAV, AIFF, FLAC, MP3, M4A, OGG · copies into assistant/attachments/ (originals untouched)')));
+    async function handleAssistantDrop(payload) {
+      if (!HX.chatDrop) return;
+      const note = input ? String(input.value || '').trim() : '';
+      HX.toast && HX.toast('Attaching dropped files…', 2000);
+      const res = await HX.chatDrop.dropFilesAndPaths(payload, { note });
+      if (res && res.ok && note && input) input.value = '';
+      if (res && Array.isArray(res.errors) && res.errors.length) {
+        HX.toast && HX.toast(res.errors[0], 5000);
+      } else if (res && res.sets && res.sets.length && !res.attachments.length) {
+        HX.toast && HX.toast('Routed ' + res.sets[0].name + ' to Attach a set.', 3200);
+      }
+      if (R.on) realPoll(false);
+    }
+    asAttachInput.addEventListener('change', () => {
+      const fl = asAttachInput.files ? Array.from(asAttachInput.files) : [];
+      asAttachInput.value = '';
+      if (fl.length) handleAssistantDrop({ files: fl, paths: [] });
+    });
+    const asAttachBtn = h('button.as-voice-btn#asAttachBtn', {
+      type: 'button',
+      'aria-label': 'Attach audio or set…',
+      title: 'Attach audio files, folder, or set…',
+      'data-info': 'Attach audio files, a folder, or a set (or drag and drop anywhere on the chat)',
+      onclick: (e) => { e.stopPropagation(); asAttachInput.click(); },
+    }, '📎');
+    let asDragDepth = 0;
+    if (root.addEventListener) {
+      root.addEventListener('dragenter', (e) => {
+        if (!HX.chatDrop || !HX.chatDrop.hasFileDrag(e.dataTransfer)) return;
+        e.preventDefault();
+        asDragDepth++;
+        asDropOverlay.hidden = false;
+      });
+      root.addEventListener('dragover', (e) => {
+        if (!HX.chatDrop || !HX.chatDrop.hasFileDrag(e.dataTransfer)) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        asDropOverlay.hidden = false;
+      });
+      root.addEventListener('dragleave', () => {
+        if (asDragDepth <= 0) return;
+        asDragDepth = Math.max(0, asDragDepth - 1);
+        if (asDragDepth === 0) asDropOverlay.hidden = true;
+      });
+      root.addEventListener('drop', (e) => {
+        if (!HX.chatDrop || !HX.chatDrop.hasFileDrag(e.dataTransfer)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        asDragDepth = 0;
+        asDropOverlay.hidden = true;
+        HX.chatDrop.extractDropped(e.dataTransfer).then((payload) => {
+          if ((payload.files && payload.files.length) || (payload.paths && payload.paths.length)) {
+            handleAssistantDrop(payload);
+          }
+        });
+      });
+      root.addEventListener('paste', (e) => {
+        const cd = e && e.clipboardData;
+        if (!cd || !cd.files || !cd.files.length) return;
+        e.preventDefault();
+        handleAssistantDrop({ files: Array.from(cd.files), paths: [] });
+      });
+    }
+    inputBoxEl = h('div.box', null, h('span.mode', null, '›'), asAttachBtn, input, voiceBtn, h('span.kbd', null, MOD + 'K'));
+    const inputWrap = h('div.as-input', null, pal, voiceBar, asAttachInput, inputBoxEl);
+    root.append(inputWrap, asDropOverlay);
+    if (typeof HX.on === 'function') {
+      HX.on('transport', syncVoiceRecordGuard);
+      HX.on('param', syncVoiceRecordGuard);
+    }
+    syncVoiceRecordGuard();
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && !HX._voiceKeyBound) {
       HX._voiceKeyBound = true;
+      const ptt = (window.HXVoice && window.HXVoice.createPttController)
+        ? window.HXVoice.createPttController({
+          onStart: (p) => HX.toggleAssistantVoice && HX.toggleAssistantVoice(p),
+          onStop: () => { if (window.HXVoice && window.HXVoice.isListening()) window.HXVoice.stop(false); },
+        })
+        : null;
       window.addEventListener('keydown', (e) => {
-        if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && (e.code === 'KeyV' || String(e.key || '').toLowerCase() === 'v')) {
+        if (ptt) ptt.onKeyDown(e);
+        else if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && (e.code === 'KeyV' || String(e.key || '').toLowerCase() === 'v')) {
           e.preventDefault();
           if (HX.toggleAssistantVoice) HX.toggleAssistantVoice();
         }
       });
+      window.addEventListener('keyup', (e) => { if (ptt) ptt.onKeyUp(e); });
     }
     bindInput();
     setTag();
@@ -3077,7 +3249,13 @@
         body.append(realToolRow(it));
       } else if (it.kind === 'card' && HX.chatCards) {
         body.append(HX.chatCards.render(it, {
-          act: (action, value) => HX.api.post('/api/chat/card', { id: it.id, action, value, rev: it.rev }).then(() => realPoll(false)),
+          act: (action, value) => HX.api.post('/api/chat/card', { id: it.id, action, value, rev: it.rev }).then((res) => {
+            const imp = res && res.card && res.card.data && res.card.data.import_path;
+            if (action === 'import' && imp && typeof HX.importAudio === 'function') {
+              HX.importAudio([imp], { beat: HX.pos ? HX.pos() : 0 }).catch(() => {});
+            }
+            realPoll(false);
+          }),
         }));
       } else if (it.kind === 'ask') {
         body.append(realCard(it));
@@ -3256,12 +3434,13 @@
     const typed = !!(opts && opts.typed);                    // from the Assistant's own box: put back there if it cannot be sent
     HX.emit('assistant', { what: 'asked' });                 // the guided tours listen for these (what: asked, card, hear, answered)
     if (R.on) {
+      const spoken = !!(opts && opts.spoken);
       uiActionsBootstrapped = true;
       if (HX.$('#app').classList.contains('dock-min')) HX.toggleDock();
       setTab('chat');
       if (R.busy) {
         toLatest = true;
-        HX.api.post('/api/chat/queue', { op: 'add', text: text.trim(), view: S.ui && S.ui.view })
+        HX.api.post('/api/chat/queue', { op: 'add', text: text.trim(), view: S.ui && S.ui.view, spoken })
           .then((res) => { if (res && res.queue && Array.isArray(res.queue.items)) R.queue = res.queue.items; renderBody(); realPoll(false); })
           .catch(() => { R.queue.push({ text: text.trim(), view: S.ui && S.ui.view }); renderBody(); });
         HX.toast('Queued — will send after this step (edit, Send now, or ↑ to recall)', 2400);
@@ -3272,7 +3451,7 @@
       if (workingPill && HX.$('#app') && HX.$('#app').classList.contains('as-solo-compact')) workingPill.hidden = false;
       toLatest = true;                                       // your own message is always in view
       renderBody();
-      HX.api.post('/api/chat/send', { text, view: S.ui && S.ui.view }).then(() => { R.sending = false; openRealStream(); return realPoll(false); }).catch((e) => {
+      HX.api.post('/api/chat/send', { text, view: S.ui && S.ui.view, spoken }).then(() => { R.sending = false; openRealStream(); return realPoll(false); }).catch((e) => {
         R.sending = false; awaitingReplyPopup = false; R.busy = false; if (workingPill) workingPill.hidden = true;
         if (typed && input && !input.value) input.value = text;   /* not sent: the words are back in the box, not lost */
         HX.toast((e && e.message ? e.message : 'The message could not be sent') + (typed ? ' · your message is back in the box' : ''), 3600); renderBody();

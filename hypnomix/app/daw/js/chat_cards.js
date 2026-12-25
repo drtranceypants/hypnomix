@@ -417,13 +417,20 @@
     if (eta && card.state === 'open') metaBits.push(eta);
     if (data.note) metaBits.push(data.note);
 
-    body.append(bar, metaBits.length ? h('div.hx-job-meta', null, metaBits.join(' · ')) : null);
+    body.append(bar);
+    if (metaBits.length) body.append(h('div.hx-job-meta', null, metaBits.join(' · ')));
     el.append(body);
     appendFooter(el, card, ctx);
     return el;
   }
 
   /* ── 5. file ── */
+  function fmtSr(sr) {
+    const n = Number(sr);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    return n >= 1000 ? (Math.round((n / 1000) * 10) / 10) + ' kHz' : Math.round(n) + ' Hz';
+  }
+
   function renderFile(card, ctx) {
     const el = cardShell(card, 'hx-card-file');
     const data = card.data || {};
@@ -435,6 +442,23 @@
       'aria-label': 'Waveform of ' + (data.name || 'audio file'),
     });
     drawWaveform(canvas, data.peaks, null, data.seconds || 0, -1);
+
+    if (data.path && el.setAttribute) {
+      el.setAttribute('draggable', 'true');
+      el.addEventListener('dragstart', (e) => {
+        try {
+          if (e.dataTransfer && e.dataTransfer.setData) {
+            e.dataTransfer.setData('application/x-hypnomix-audio', JSON.stringify({
+              path: data.path,
+              name: data.name || card.title || 'Audio',
+              seconds: data.seconds || 0,
+              attachment_id: data.attachment_id || '',
+            }));
+            e.dataTransfer.effectAllowed = 'copy';
+          }
+        } catch (_) {}
+      });
+    }
 
     let playing = false;
     const playBtn = h('button.btn.sm.hx-wave-play', {
@@ -457,13 +481,51 @@
       },
     }, '▶ Play');
 
+    const lenBits = [];
+    if (data.seconds != null) lenBits.push(fmtSec(data.seconds));
+    if (data.sample_rate) lenBits.push(fmtSr(data.sample_rate));
+
+    const metaRow = h('div.hx-file-meta');
+    if (data.analysis_state === 'running') {
+      metaRow.append(h('span.hx-file-pill', null, 'Measuring loudness & key…'));
+    } else {
+      if (data.lufs != null && Number.isFinite(Number(data.lufs))) {
+        metaRow.append(h('span.hx-file-pill.mono', null, Number(data.lufs).toFixed(1) + ' LUFS'));
+      }
+      if (data.true_peak != null && Number.isFinite(Number(data.true_peak))) {
+        metaRow.append(h('span.hx-file-pill.mono', null, Number(data.true_peak).toFixed(1) + ' dBTP'));
+      }
+      if (data.key) {
+        metaRow.append(h('span.hx-file-pill', null, 'Key: ' + data.key));
+      }
+    }
+    if (data.sent_to_listener) {
+      metaRow.append(h('span.hx-file-pill.hx-file-listener-badge', { role: 'status' }, data.listener_label || 'sent to Listener'));
+    } else if (data.attachment_id || data.analysis_state) {
+      metaRow.append(h('span.hx-file-pill.local', null, 'Local only'));
+    }
+
     body.append(
       h('div.hx-file-head', null,
         h('span.hx-file-name', null, data.name || card.title || 'Audio file'),
-        data.seconds != null ? h('span.hx-file-len.mono', null, fmtSec(data.seconds)) : null,
+        lenBits.length ? h('span.hx-file-len.mono', null, lenBits.join(' · ')) : null,
         playBtn),
       canvas
     );
+    if (metaRow.childNodes.length) body.append(metaRow);
+    if (data.note) body.append(h('div.hx-file-note', null, '“' + data.note + '”'));
+    if (card.state === 'open' && data.prompt) body.append(h('div.hx-file-prompt', null, data.prompt));
+
+    if (card.state === 'open' && data.needs_listener_consent) {
+      body.append(h('div.hx-file-consent', { role: 'alert' },
+        h('span', null, 'Send reduced mono copy to Listener?'),
+        h('button.btn.sm.hx-card-btn.pri', {
+          type: 'button',
+          'data-card-action': 'listen',
+          onclick: () => safeAct(el, card, ctx, 'listen', 'consent_confirmed'),
+        }, 'Confirm send to Listener')));
+    }
+
     el.append(body);
     appendFooter(el, card, ctx);
     return el;
