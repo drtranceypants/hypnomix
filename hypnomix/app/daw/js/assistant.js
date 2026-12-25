@@ -1041,10 +1041,17 @@
   let memDraft = '';                          /* the note being typed survives a redraw of the tab */
   /* one click, one request: a second click while the first is on its way does nothing; a refusal is said in words */
   async function memAct(btn, body, failWords) {
-    if (!HX.api || !HX.api.inApp || (btn && btn.disabled)) return;
+    if (!HX.api || !HX.api.inApp || (btn && btn.disabled)) return false;
+    const label = btn && btn.getAttribute('aria-label'), had = btn && document.activeElement === btn;
     if (btn) btn.disabled = true;
     try { await HX.api.post('/api/chat/memory', body); await refreshMemory(); }
-    catch (e) { if (btn) btn.disabled = false; HX.toast && HX.toast(failWords + ': ' + ((e && e.message) || e), 3600); }
+    catch (e) { if (btn) btn.disabled = false; HX.toast && HX.toast(failWords + ': ' + ((e && e.message) || e), 3600); return false; }
+    if (had && tab === 'memory') {                        /* the list was drawn again: the keyboard stays where it was */
+      const all = [...document.querySelectorAll('.as-mem [aria-label]')];
+      const again = all.find((x) => x.getAttribute('aria-label') === label) || all[0];
+      if (again) again.focus();
+    }
+    return true;
   }
   let chatsState = { loading: false, data: null, err: '' };
 
@@ -1165,7 +1172,7 @@
     if (tab === 'memory') {
       const wrap = h('div.as-mem', { style: { padding: '8px', display: 'flex', flexDirection: 'column', gap: '8px' } });
       wrap.append(h('div.msg.sys', null, 'Your AI remembers tastes, mixing preferences, and project notes locally across all sessions and projects.'));
-      const addInput = h('input', { type: 'text', 'aria-label': 'A taste or preference to remember', value: memDraft, oninput: (ev) => { memDraft = ev.target.value; }, placeholder: 'Add a taste or preference (e.g. Warm analog low end, subtle vocal tuning)…', style: { flex: '1', minWidth: '0', padding: '5px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg2)', color: 'var(--tx0, #f2eee6)', fontSize: '12px' } });
+      const addInput = h('input', { type: 'text', 'aria-label': 'A taste or preference to remember', value: memDraft, oninput: (ev) => { memDraft = ev.target.value; }, placeholder: 'Add a taste or preference (e.g. Warm analog low end, subtle vocal tuning)…', style: { flex: '1', minWidth: '0', padding: '5px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg2)', color: 'var(--tx0, #f2eee6)', fontSize: 'var(--fs-xs)' } });
       const addBtn = h('button.btn.sm.pri', {
         type: 'button',
         onclick: async () => {
@@ -1184,7 +1191,7 @@
       }, 'Save');
       addInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); addBtn.click(); } });
       wrap.append(h('div', { style: { display: 'flex', gap: '6px' } }, addInput, addBtn));
-      if (memState.loading) {
+      if (memState.loading && !memState.data) {
         wrap.append(h('div.msg.sys', null, 'Loading memory…'));
       } else if (memState.err) {
         wrap.append(h('div.msg.sys', null, memState.err));
@@ -1195,47 +1202,35 @@
         const props = Array.isArray(memState.data.proposals) ? memState.data.proposals : [];
         if (props.length) {
           /* what the Assistant asked to remember: nothing is kept until you say so */
-          wrap.append(h('div', { style: { fontSize: '11px', fontWeight: '600', opacity: '0.75', marginTop: '4px' } }, 'Waiting for your OK'));
+          wrap.append(h('div.taste-head', null, 'Waiting for your OK'));
           props.forEach((pr) => {
-            wrap.append(h('div.as-mem-prop', { style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '5px 8px', borderRadius: '6px', background: 'var(--bg2)', fontSize: '12px' } },
-              h('span', { style: { flex: '1', minWidth: '0', wordBreak: 'break-word' } }, (pr.project ? pr.project + ': ' : '') + (pr.text || '') + (pr.reason ? ' (' + pr.reason + ')' : '')),
+            wrap.append(h('div.as-mem-prop.taste-row', null,
+              h('span', null, (pr.source === 'agent' ? 'Another program suggests: ' : '') + (pr.project ? pr.project + ': ' : '') + (pr.text || '') + (pr.reason ? ' (' + pr.reason + ')' : '')),
               h('button.btn.sm.pri', { type: 'button', 'aria-label': 'Remember: ' + (pr.text || ''),
                 onclick: (ev) => memAct(ev.currentTarget, { action: 'approve_proposal', id: pr.id }, 'Could not save it') }, 'Remember'),
               h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Don\'t remember: ' + (pr.text || ''), title: 'Don\'t remember this',
                 onclick: (ev) => memAct(ev.currentTarget, { action: 'dismiss_proposal', id: pr.id }, 'Could not dismiss it') }, '×')));
           });
         }
+        if (HX.tasteLessons) wrap.append(...HX.tasteLessons(memState.data, memAct));
         if (glob.length) {
-          wrap.append(h('div', { style: { fontSize: '11px', fontWeight: '600', opacity: '0.75', marginTop: '4px' } }, 'Saved Tastes & Preferences'));
-          glob.forEach((m) => {
-            wrap.append(h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '5px 8px', borderRadius: '6px', background: 'var(--bg2)', fontSize: '12px' } },
-              h('span', { style: { flex: '1', minWidth: '0', wordBreak: 'break-word' } }, '[' + (m.category || 'general') + '] ' + (m.text || '')),
-              h('button.btn.sm.ghost', {
-                type: 'button', title: 'Forget this memory', 'aria-label': 'Forget: ' + (m.text || ''),
-                onclick: (ev) => memAct(ev.currentTarget, { action: 'forget', id: m.id }, 'Could not forget it'),
-              }, '×')));
-          });
+          wrap.append(h('div.taste-head', null, 'Saved Tastes & Preferences'));
+          glob.forEach((m) => wrap.append(HX.tasteNote(m, '[' + (m.category || 'general') + '] ' + (m.text || ''), memAct, renderBody)));
         } else {
           wrap.append(h('div.msg.sys', null, 'No custom preferences saved yet. Tell the AI your tastes in chat or add one above.'));
         }
         const projKeys = Object.keys(projs);
         if (projKeys.length) {
-          wrap.append(h('div', { style: { fontSize: '11px', fontWeight: '600', opacity: '0.75', marginTop: '4px' } }, 'Project Notes'));
+          wrap.append(h('div.taste-head', null, 'Project Notes'));
           projKeys.forEach((pk) => {
-            (projs[pk] || []).forEach((m) => {
-              wrap.append(h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '5px 8px', borderRadius: '6px', background: 'var(--bg2)', fontSize: '12px' } },
-                h('span', { style: { flex: '1', minWidth: '0', wordBreak: 'break-word' } }, pk + ': ' + (m.text || '')),
-                h('button.btn.sm.ghost', {
-                  type: 'button', title: 'Forget this project note', 'aria-label': 'Forget: ' + (m.text || ''),
-                  onclick: (ev) => memAct(ev.currentTarget, { action: 'forget', id: m.id, project: pk }, 'Could not forget it'),
-                }, '×')));
-            });
+            (projs[pk] || []).forEach((m) => wrap.append(HX.tasteNote(m, pk + ': ' + (m.text || ''), memAct, renderBody, pk)));
           });
         }
         if (taste.length) {
-          wrap.append(h('div', { style: { fontSize: '11px', fontWeight: '600', opacity: '0.75', marginTop: '4px' } }, 'Learned HypnoMix Taste & Profile'));
-          taste.forEach((line) => wrap.append(h('div', { style: { padding: '5px 8px', borderRadius: '6px', background: 'var(--bg2)', fontSize: '11.5px', opacity: '0.9' } }, line)));
+          wrap.append(h('div.taste-head', null, 'Learned HypnoMix Taste & Profile'));
+          taste.forEach((line) => wrap.append(h('div.taste-row', null, h('span', null, line))));
         }
+        if (HX.tasteRecord) wrap.append(...HX.tasteRecord(memState.data, memAct).filter(Boolean));
       }
       body.append(wrap);
       return;
@@ -2814,7 +2809,8 @@
       h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
         h('span', { style: { fontSize: '11px', fontWeight: '600', color: 'var(--tx1)' } }, 'Last turn · ' + lt.count + ' change' + (lt.count === 1 ? '' : 's')),
         btn),
-      list);
+      list,
+      HX.tasteRating ? HX.tasteRating({ what: 'fix', id: lt.turn_id, about: lt.changes.map((c) => c.title || c.tool).join('; ').slice(0, 150) }) : null);
   }
   function renderReal() {
     const promptChips = ['Run Mix Check', 'Summarize this mix', 'Check the vocal levels', 'Align MIDI to audio', 'Scan the mix'];

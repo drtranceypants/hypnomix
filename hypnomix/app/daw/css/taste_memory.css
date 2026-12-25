@@ -1,0 +1,25 @@
+/* Taste Memory: the Memory & Tastes tab and the rating row. Sizes follow the app's own type scale. */
+.taste-head { font-size: var(--fs-xs); font-weight: 600; color: var(--tx1); margin-top: 4px; }
+.taste-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; padding: 5px 8px; border-radius: 6px; background: var(--bg2); font-size: var(--fs-xs); color: var(--tx0); }
+.taste-row > span { flex: 1 1 9em; min-width: 0; overflow-wrap: anywhere; }
+.taste-row small, .taste-switch small { color: var(--tx2); font-size: var(--fs-2xs); }
+.taste-row input[type="text"] { flex: 1 1 9em; }
+.taste-lesson { display: flex; flex-direction: column; gap: 2px; }
+.taste-fold { font-size: var(--fs-xs); color: var(--tx1); }
+.taste-fold > summary { cursor: pointer; padding: 3px 8px; }
+.taste-fold > .taste-row { margin-top: 3px; }
+.taste-empty { margin: 0; font-size: var(--fs-xs); color: var(--tx2); line-height: 1.45; }
+.taste-switch { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fs-xs); color: var(--tx0); cursor: pointer; }
+.taste-switch input { flex: none; margin-top: 0.2em; }
+.taste-switch small { display: block; }
+
+.taste-rate { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: var(--fs-xs); }
+.rmx-hist-item .taste-rate { flex: 1 1 100%; }
+.taste-stars { display: inline-flex; flex: none; }
+.taste-stars button { appearance: none; border: 0; background: none; color: var(--acc); font: inherit; font-size: var(--fs-m); line-height: 1; min-width: 24px; min-height: 24px; padding: 2px; border-radius: 4px; cursor: pointer; }
+.taste-stars button:hover { background: var(--bg2); }
+.taste-stars button:focus-visible { outline: 2px solid var(--acc); }
+.taste-rate input, .taste-row input[type="text"] { min-width: 0; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg2); color: var(--tx0); font: inherit; }
+.taste-rate input { flex: 1 1 8em; }
+.taste-note { color: var(--tx2); font-size: var(--fs-2xs); }
+.taste-note:empty { display: none; }
