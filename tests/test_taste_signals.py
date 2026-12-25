@@ -133,6 +133,8 @@ class TestSources(Signals):
         self.assertEqual(TM.lessons(), [])                        # about that one result only
         SIG.rate({"what": "fix", "stars": 1, "id": "t1", "words": "bass too loud"}, "Song A")
         self.assertIn(("bass", "less"), {(e["subject"], e["value"]) for e in self.arrived(3)})
+        SIG.rate({"what": "fix", "stars": 2, "id": "t1", "words": "bass too loud"}, "Song A")      # other stars, same words
+        self.assertEqual([(e["subject"], e["value"]) for e in self.arrived(3)], [("remix", 2), ("bass", "less"), ("fix", 2)])
         for bad in ({"what": "remix", "stars": 0}, {"what": "remix", "stars": True}, {"what": "song", "stars": 3}, {"what": "fix"}):
             with self.assertRaises(ValueError):
                 SIG.rate(bad)

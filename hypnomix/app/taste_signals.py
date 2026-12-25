@@ -155,7 +155,8 @@ def rate(body, project=""):
     got = AM.learn_words("rating", str(body.get("words") or "")[:TM.MAX_WORDS], value=stars, subject=what, where=what,
                          project=project, about=about, signal=signal)
     if got and before:                            # stars changed, or a line added to them: the last answer is the answer
-        AM.forget_events(before)
+        TM.forget(before)                         # only these: the new one may say the same words
+        AM.sync_lessons()
     return {"ok": bool(got), "off": not got and not TM.settings()["remember"]}
 
 
