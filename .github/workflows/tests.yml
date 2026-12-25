@@ -39,6 +39,10 @@
 # order (fasttest --shuffle, the seed is the run id and is printed), so a test that passes only after another one fails
 # there first. It runs on Windows: the Mac runners are the scarce ones, and this workflow never uses Linux (above).
 #
+# Suites written for pytest (test functions outside a unittest class): `unittest` finds nothing in them and still says OK, so
+# the `feature-suites` job runs them with pytest, by name. tests/test_cross_platform_ci_guardrails.py fails when a new one is
+# not in its list. pytest is installed for the sliced jobs as well, because those files import it.
+#
 # Every run step says `shell: bash` (Git Bash on Windows), so one script serves both systems. The first step turns off
 # core.autocrlf before the checkout: the Windows image would otherwise write CRLF into the repository's shell scripts, and the
 # tests that run them (and the ones that read files as bytes) would see a carriage return at the end of every line.
@@ -67,6 +71,7 @@ jobs:
     # A push of a commit that already has a successful run of this workflow (main fast-forwarded to a tested release
     # branch) skips the other jobs. Scheduled and manual runs always test.
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       actions: read
     outputs:
@@ -179,7 +184,8 @@ jobs:
         shell: bash
         run: |
           uv venv --python ${{ matrix.python }}
-          uv pip install -e ".[assistant]"
+          # pytest: only so that the files that import it can be loaded (PyYAML: the check that every workflow parses)
+          uv pip install -e ".[assistant]" pytest pyyaml
       - name: Say what is installed
         shell: bash
         run: |
@@ -221,8 +227,61 @@ jobs:
         shell: bash
         run: |
           # one slice of the files (tools/fasttest.py --shard i/5), three parallel groups inside it, each with its own scratch home;
-          # it uses unittest here (pytest is not installed on the runners). Locally, `python tools/fasttest.py` runs it all.
+          # it uses unittest here (the pytest-only files run in the feature-suites job). Locally, `python tools/fasttest.py` runs it all.
           "$PY" tools/fasttest.py --runner unittest --jobs 3 --shard ${{ matrix.shard }}/5
+
+  feature-suites:
+    # The suites `unittest` cannot run (header): Human Feel and AI parts, deep stems and Time Travel, Amp & Tone Studio, the
+    # phone companion and its bridge, custom devices, disk care, review rounds; and the cross-platform guardrails.
+    # The tests that read the collab site's own source are skipped here (it is in another repository); -rs names each skip.
+    needs: already-tested
+    if: needs.already-tested.outputs.done != 'true'
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || ((github.event_name != 'pull_request' && vars.MAC_RUNNER) || 'macos-15') }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+        python: ["3.9", "3.12"]
+        # 3.9 on the Mac only in the nightly and manual runs (header)
+        exclude: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '[{"os":"macos-15","python":"3.9"}]' || '[]') }}
+    env:
+      CI: "true"
+      PYTHONIOENCODING: utf-8
+      PYTHONFAULTHANDLER: "1"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - name: Keep line endings as in the repository (Windows checks out CRLF by default)
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+      - name: System programs the tests use (Node.js is on the runner; ffmpeg)
+        shell: bash
+        run: |
+          command -v node >/dev/null || { echo "::error::Node.js is not on this runner: the page script tests would be skipped"; exit 1; }
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            if [ "$RUNNER_OS" = "Windows" ]; then choco install ffmpeg -y --no-progress; else brew install ffmpeg; fi
+          fi
+      - name: Run the feature suites with pytest
+        shell: bash
+        run: |
+          uv run --no-project --python ${{ matrix.python }} --with-editable ".[assistant]" --with pytest --with pyyaml \
+            python -m pytest -q -rs \
+            tests/test_human_first_ai_gen.py \
+            tests/test_deep_stems_and_timetravel.py \
+            tests/test_amp_modeler.py \
+            tests/test_collab_and_mobile.py \
+            tests/test_audial_inspired_upgrades.py \
+            tests/test_cow_and_diskcare.py \
+            tests/test_custom_device_and_controllers.py \
+            tests/test_review_rounds_and_agent_control.py \
+            tests/test_wave2_human_first_integration.py \
+            tests/test_cross_platform_ci_guardrails.py
 
   smoke-newest:
     # The crash smoke test (tools/smoke_cli.py) with freshly resolved NEWEST dependencies (no lock, no cache), so a library
@@ -567,7 +626,7 @@ jobs:
         shell: bash
         run: |
           uv venv --python 3.12
-          uv pip install -e ".[assistant]"
+          uv pip install -e ".[assistant]" pytest pyyaml
       - name: Run the tests in a shuffled order
         shell: bash
         run: |

@@ -4,6 +4,10 @@
   hypnomix probe chains                 the chain templates you can build (the stock one and the ones you saved)
   hypnomix probe chains show NAME       what a template builds, device by device
   hypnomix probe chains delete NAME     forget a saved template
+  hypnomix probe chains genres          the 20 genre presets (Indie Folk, Radio Pop, Jazz Trio ...)
+  hypnomix probe chains show indie-folk --human 0.9
+                                        one genre preset; --human 0 to 1 is how much of your natural loud and quiet
+                                        to keep (0.8 unless you say), --learned adds what your feedback taught it
 
 In Live, HypnomixMain (on Main) has a Mastering chain column:
 
@@ -36,7 +40,7 @@ and you add only what the song needs):
   6 Limiter (Limiter)          ceiling from the song card (true peak where Live offers it), gain 0 dB until you press
                                Match target, lookahead and release from the card's character
 """
-import json, os, re, sys, threading
+import json, math, os, re, sys, threading
 from pathlib import Path
 
 RACK = "HypnoMix Master"                 # older sets hold "Hypnomix Master": every lookup ignores case
@@ -136,8 +140,8 @@ def load(name):
     if is_stock(name):
         return STOCK
     f = home() / f"{_slug(name)}.json"
-    if not f.exists():
-        raise KeyError(name)
+    if not f.exists():                       # a template you saved under a genre's name comes first
+        return resolve_automix_preset(name)  # KeyError when it is no genre either
     try:
         chain = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):            # cut off by a crash, or edited by hand: say so instead of a traceback
@@ -203,6 +207,265 @@ def describe(chain):
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------- genre auto-mix & mastering presets
+# Twenty starting points, each one a chain of the same Live devices as the stock template (so any of them builds in
+# Live), with a "Preserve Human Dynamics" amount from 0 to 1: 0 is the full, firm version of the genre, 1 the
+# gentlest. Tone moves stay within 2 dB; nothing here is a rule for the genre, only a place to start listening.
+HUMAN_DYNAMICS_DEFAULT = 0.80
+_GLUE_RATIOS = (2, 4, 10)                         # the only ratios Live's Glue Compressor has
+_GLUE_ATTACKS = (0.01, 0.1, 0.3, 1, 3, 10, 30)    # and its attack times, ms
+
+
+def _genre(id, label, family, about, comp, tone, warmth, stereo, loud, mix):
+    """comp: ratio, attack ms, threshold dB, most squeeze dB. tone: low cut Hz, then dB at 90 Hz, 300 Hz, 3 kHz, 10 kHz.
+    warmth: Saturator type, drive dB, wet %. stereo: width %, bass mono below Hz. loud: limiter drive dB, LUFS.
+    mix: dB against a level balance for vocals, drums, bass, everything else, then the space (reverb) amount in %."""
+    return {"id": id, "label": label, "family": family, "description": about, "comp": comp, "tone": tone,
+            "warmth": warmth, "stereo": stereo, "loud": loud, "mix": mix}
+
+
+_SOFT, _ANALOG = "Soft Sine", "Analog Clip"
+GENRE_PRESETS = {g["id"]: g for g in (
+    _genre("indie-folk", "Indie Folk", "Acoustic & songwriter",
+           "Warm and close, like friends playing in one room. Quiet moments stay quiet.",
+           (1.8, 30, -12, 2.0), (28, 0.5, -0.8, 0.3, 0.8), (_SOFT, 1.0, 20), (102, 100), (2.5, -14.0), (1.0, -1.0, -0.5, 0.0, 25)),
+    _genre("acoustic-songwriter", "Acoustic Songwriter", "Acoustic & songwriter",
+           "One voice and one instrument up front, barely touched.",
+           (1.6, 30, -10, 1.5), (30, 0.3, -0.7, 0.5, 0.7), (_SOFT, 0.7, 15), (100, 100), (2.0, -15.0), (1.5, -1.5, -1.0, 0.0, 20)),
+    _genre("modern-rock", "Modern Rock", "Rock & punk",
+           "Big drums and wide guitars with a clear vocal on top.",
+           (2.6, 10, -14, 3.0), (30, 0.8, -1.2, 0.8, 0.8), (_ANALOG, 1.8, 30), (106, 120), (4.5, -10.5), (0.5, 1.0, 0.0, 0.0, 15)),
+    _genre("classic-rock", "Classic Rock", "Rock & punk",
+           "Roomy drums, warm guitars and a relaxed top end, like an old record.",
+           (2.2, 30, -12, 2.5), (30, 0.6, -0.6, 0.4, 0.2), (_ANALOG, 1.5, 28), (100, 110), (3.0, -12.5), (0.5, 0.5, 0.0, 0.5, 18)),
+    _genre("hip-hop-boom-bap", "Hip-Hop Boom Bap", "Hip-hop & R&B",
+           "Knocking kick and snare, dusty warmth and a dry vocal.",
+           (2.8, 10, -14, 3.0), (28, 1.2, -0.8, 0.5, 0.0), (_ANALOG, 2.0, 32), (98, 120), (4.0, -11.5), (0.5, 1.0, 0.5, -0.5, 8)),
+    _genre("modern-trap", "Modern Trap", "Hip-hop & R&B",
+           "Deep 808s, crisp hats and a vocal that stays in front.",
+           (3.0, 10, -14, 3.0), (24, 1.5, -1.2, 0.6, 1.3), (_ANALOG, 1.8, 28), (104, 130), (5.0, -9.5), (1.0, 0.5, 1.0, -1.0, 12)),
+    _genre("trance-uplifting", "Uplifting Trance", "Electronic & dance",
+           "Wide, bright and soaring, with a steady kick underneath.",
+           (2.6, 10, -14, 3.0), (28, 0.8, -1.0, 0.5, 1.4), (_SOFT, 1.5, 25), (112, 130), (5.0, -9.5), (0.0, 0.5, 0.0, 0.5, 30)),
+    _genre("house-club", "House Club", "Electronic & dance",
+           "Round kick and bass that move together, smooth on top.",
+           (2.5, 10, -14, 3.0), (28, 1.0, -0.8, 0.3, 0.9), (_SOFT, 1.6, 28), (106, 130), (4.8, -9.5), (0.0, 1.0, 0.5, -0.5, 18)),
+    _genre("techno-dark", "Dark Techno", "Electronic & dance",
+           "Heavy, hypnotic low end with the highs held back.",
+           (3.0, 10, -15, 3.5), (26, 1.3, -0.8, 0.2, -0.4), (_ANALOG, 2.4, 34), (102, 140), (5.0, -9.5), (-0.5, 1.0, 0.5, -0.5, 22)),
+    _genre("dubstep-bass", "Dubstep & Bass", "Electronic & dance",
+           "Huge bass and hard drums that still leave room for the drop.",
+           (3.4, 3, -15, 3.5), (26, 1.4, -1.4, 0.8, 1.2), (_ANALOG, 2.4, 34), (106, 140), (6.0, -8.5), (-0.5, 1.0, 1.0, -0.5, 12)),
+    _genre("pop-radio", "Radio Pop", "Pop & country",
+           "Clear, bright and balanced, with the vocal easy to hear anywhere.",
+           (2.6, 10, -14, 3.0), (28, 0.7, -1.2, 0.8, 1.4), (_SOFT, 1.4, 25), (106, 120), (4.8, -10.0), (1.5, 0.0, 0.0, -0.5, 16)),
+    _genre("rnb-neo-soul", "R&B & Neo-Soul", "Hip-hop & R&B",
+           "Silky vocals, deep bass and a laid-back pocket.",
+           (2.0, 30, -12, 2.5), (26, 1.1, -0.7, 0.2, 0.7), (_SOFT, 1.5, 28), (103, 110), (3.2, -12.0), (1.0, 0.0, 0.5, -0.5, 20)),
+    _genre("jazz-trio", "Jazz Trio", "Jazz & funk",
+           "Natural and open. The players set the loud and quiet, not the settings.",
+           (1.4, 30, -9, 1.0), (24, 0.2, -0.4, 0.2, 0.4), (_SOFT, 0.5, 12), (100, 90), (1.2, -17.0), (0.5, -0.5, 0.0, 0.0, 22)),
+    _genre("lofi-tape", "Lo-Fi Tape", "Hip-hop & R&B",
+           "Soft, rounded and a little worn, like a favourite cassette.",
+           (2.4, 10, -14, 3.0), (35, 0.9, 0.3, -0.7, -1.8), (_ANALOG, 2.2, 38), (94, 130), (3.0, -13.5), (-0.5, 0.0, 0.5, 0.0, 18)),
+    _genre("country-americana", "Country & Americana", "Pop & country",
+           "Honest vocals and bright strings with an easy, live feel.",
+           (2.0, 30, -12, 2.5), (30, 0.5, -0.9, 0.7, 0.9), (_SOFT, 1.1, 22), (103, 110), (3.4, -12.0), (1.5, 0.0, 0.0, 0.0, 16)),
+    _genre("metal-heavy", "Heavy Metal", "Rock & punk",
+           "Tight low end, thick guitars and drums that cut through.",
+           (3.2, 3, -15, 3.5), (35, 0.6, -1.6, 1.0, 0.8), (_ANALOG, 1.8, 28), (108, 130), (5.5, -9.0), (0.0, 1.0, 0.0, 0.5, 10)),
+    _genre("ambient-cinematic", "Ambient & Cinematic", "Score & atmosphere",
+           "Slow, wide and deep. Long tails and gentle swells are left alone.",
+           (1.5, 30, -10, 1.2), (22, 0.6, -0.6, -0.3, 0.6), (_SOFT, 0.8, 18), (114, 100), (1.8, -16.0), (0.0, -1.0, 0.0, 0.5, 40)),
+    _genre("funk-groove", "Funk Groove", "Jazz & funk",
+           "Snappy drums and bouncing bass, with the groove left loose.",
+           (2.3, 30, -13, 2.5), (30, 0.8, -1.0, 0.7, 0.8), (_ANALOG, 1.5, 26), (102, 120), (3.6, -11.5), (0.0, 0.5, 1.0, 0.0, 10)),
+    _genre("punk-garage", "Punk & Garage", "Rock & punk",
+           "Raw, loud and live. Rough edges stay in.",
+           (2.8, 10, -14, 3.0), (32, 0.4, -0.8, 1.0, 0.5), (_ANALOG, 2.4, 36), (98, 120), (5.0, -10.0), (0.0, 1.0, 0.0, 0.5, 8)),
+    _genre("orchestral-score", "Orchestral Score", "Score & atmosphere",
+           "The full sweep from a whisper to full orchestra, with almost no squeezing.",
+           (1.3, 30, -8, 1.0), (20, 0.2, -0.4, 0.2, 0.3), (_SOFT, 0.4, 10), (104, 80), (1.0, -18.0), (0.0, 0.0, 0.0, 0.0, 30)),
+)}
+
+
+def _amount(x, default=0.0, lo=0.0, hi=1.0):
+    """A number held between lo and hi; anything that is not a finite number gives the default."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return min(hi, max(lo, v)) if math.isfinite(v) else default
+
+
+def _genre_slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", str(name or "").lower().replace("&", " ")).strip("-")
+
+
+_GENRE_BY_NAME = {k: i for i, g in GENRE_PRESETS.items() for k in (i, _genre_slug(g["label"]))}
+
+
+def genre_id(name):
+    """The preset's id from its id or its label (any case, spaces or dashes). KeyError when there is none."""
+    slug = _genre_slug(name)
+    if slug not in _GENRE_BY_NAME:
+        raise KeyError(name)
+    return _GENRE_BY_NAME[slug]
+
+
+def list_automix_genres():
+    """The twenty genre presets for a menu, in order: id, label, family, description."""
+    return [{"id": g["id"], "label": g["label"], "family": g["family"], "description": g["description"],
+             "human_dynamics": HUMAN_DYNAMICS_DEFAULT} for g in GENRE_PRESETS.values()]
+
+
+def _learned(guidance):
+    """What the artist's feedback asks of a master, from HumanFeelProfile.compute_prompt_guidance("automix").
+
+    Returns warm (0-3 dB), robotic, loud and harsh (how many times it was said) and keep (0-1, or None). Takes a
+    profile itself too, and a plain {"tags": [...]}; anything unreadable counts as no feedback."""
+    if callable(getattr(guidance, "compute_prompt_guidance", None)):
+        guidance = guidance.compute_prompt_guidance("automix")
+    g = guidance if isinstance(guidance, dict) else {}
+    dsp = g.get("dsp_params") if isinstance(g.get("dsp_params"), dict) else {}
+    counts = dict(g["tag_counts"]) if isinstance(g.get("tag_counts"), dict) else {}
+    for t in g["tags"] if isinstance(g.get("tags"), (list, tuple)) else ():
+        counts[str(t)] = _amount(counts.get(str(t)), 0, 0, 1000) + 1
+    said = {t: _amount(counts.get(t), 0, 0, 1000)
+            for t in ("too_robotic", "keep_my_timing", "warmer_tone", "too_bright", "too_loud")}
+    warm = _amount(dsp.get("warmth_tilt_db"), min(3.0, 0.75 * said["warmer_tone"] + 0.5 * said["too_bright"]), 0, 3)
+    # A profile still at its default Human Feel says nothing about this artist yet, so it moves nothing
+    from hypnomix.store.human_profile import DEFAULT_HUMAN_FEEL_PRESERVE
+    chosen = "dynamics_preserve" in dsp and g.get("human_feel_preserve") != DEFAULT_HUMAN_FEEL_PRESERVE
+    heard = any(said.values()) or chosen
+    return {"warm": warm, "robotic": said["too_robotic"] + 0.5 * said["keep_my_timing"], "loud": said["too_loud"],
+            "keep": _amount(dsp.get("dynamics_preserve"), None) if heard else None}
+
+
+def apply_human_profile_to_master(preset_id, human_dynamics=HUMAN_DYNAMICS_DEFAULT, profile_guidance=None):
+    """A genre preset turned into settings: how much human dynamics to keep, then what this artist's feedback asks for.
+
+    More human dynamics always means a lower ratio, less squeeze, a slower attack (hits keep their snap), less drive
+    into the limiter and a little more headroom. Feedback only ever makes the master gentler, never firmer.
+    Raises KeyError for a genre that does not exist."""
+    g = GENRE_PRESETS[genre_id(preset_id)]
+    asked = _amount(human_dynamics, HUMAN_DYNAMICS_DEFAULT)
+    fb = _learned(profile_guidance)
+    human = asked + 0.25 * max(0.0, (fb["keep"] or 0.0) - asked)
+    ease = 1.0 - min(0.35, 0.12 * fb["robotic"])            # "too robotic": less compression
+    quieter = 1.0 - min(0.4, 0.15 * fb["loud"])             # "too loud": less limiting
+
+    ratio, attack, threshold, squeeze = g["comp"]
+    low_cut, low, mud, presence, air = g["tone"]
+    sat_type, sat_drive, sat_wet = g["warmth"]
+    width, mono = g["stereo"]
+    drive, lufs = g["loud"]
+    ratio = 1.0 + (ratio - 1.0) * (1.0 - 0.75 * human) * ease
+    squeeze = squeeze * (1.0 - 0.65 * human) * ease
+    threshold = threshold + 6.0 * human
+    attack = attack + (30.0 - attack) * human
+    drive = drive * (1.0 - 0.7 * human) * quieter
+    sat_drive = sat_drive * (1.0 - 0.4 * human)
+    air_cut, presence_cut = 0.5 * fb["warm"], 0.2 * fb["warm"]
+
+    settings = {
+        "compression_ratio": round(ratio, 3), "attack_ms": round(attack, 2), "threshold_db": round(threshold, 2),
+        "max_squeeze_db": round(squeeze, 2), "transient_preservation": round(0.4 + 0.6 * human, 3),
+        "limiter_drive_db": round(drive, 2), "limiter_ceiling_db": round(-1.0 - 0.5 * human, 2),
+        "target_lufs": round(lufs - 2.0 * human - 0.5 * min(3.0, fb["loud"]), 1),
+        "low_cut_hz": low_cut, "low_shelf_db": low, "low_mid_db": mud, "presence_db": round(presence - presence_cut, 2),
+        "high_shelf_db": round(air - air_cut, 2), "warmth_type": sat_type, "warmth_drive_db": round(sat_drive, 2),
+        "warmth_wet_pct": sat_wet, "width_pct": width, "bass_mono_hz": mono,
+    }
+    learned = []
+    if air_cut > 0:
+        learned.append(f"Softer highs ({-air_cut:.1f} dB at the top), because you asked for a warmer tone")
+    if fb["robotic"] > 0:
+        learned.append("Lighter compression, because you said takes felt too robotic or asked to keep your timing")
+    if human > asked + 1e-9:
+        learned.append("A little more of your natural loud and quiet kept, from your saved human feel")
+    if fb["loud"] > 0:
+        learned.append("Less loudness pushed into the limiter, because you said it was too loud")
+    vocals, drums, bass, music, space = g["mix"]
+    return {
+        "id": g["id"], "name": g["label"], "label": g["label"], "family": g["family"], "description": g["description"],
+        "about": g["description"], "human_dynamics": round(asked, 4), "human_dynamics_used": round(human, 4),
+        "settings": settings, "learned": learned,
+        "mix": {"vocals_db": vocals, "drums_db": drums, "bass_db": bass, "music_db": music, "space_pct": space},
+        "stages": _genre_stages(settings),
+    }
+
+
+def resolve_automix_preset(genre_id, human_dynamics=HUMAN_DYNAMICS_DEFAULT, profile_guidance=None):
+    """One genre preset, ready to show or build: settings, a starting mix balance and the chain's `stages`."""
+    return apply_human_profile_to_master(genre_id, human_dynamics, profile_guidance)
+
+
+def _genre_stages(s):
+    """The preset as the stock template's six devices, every value one that Live's own device has."""
+    # Live's Glue Compressor starts at 2:1. A gentler ratio is made by blending the untouched sound back in: the
+    # nearest ratio above, with Dry/Wet set so the slope above the threshold comes out about the same.
+    ratio = s["compression_ratio"]
+    glue = next((r for r in _GLUE_RATIOS if r >= ratio), _GLUE_RATIOS[-1])
+    wet = round(100 * min(1.0, (1 - 1 / ratio) / (1 - 1 / glue)), 1)
+    attack = min(_GLUE_ATTACKS, key=lambda a: abs(a - s["attack_ms"]))
+    gains = (0, s["low_shelf_db"], s["low_mid_db"], s["presence_db"], s["high_shelf_db"])
+    eq = _eq()
+    for i, gain in enumerate(gains, 1):
+        for row in eq:
+            if row[0][0] == f"{i} Gain A":
+                row[1] = gain
+            elif i == 1 and row[0][0] == "1 Frequency A":
+                row[1] = s["low_cut_hz"]
+    return [
+        {"device": "EQ Eight", "name": "Tone", "on": 1, "set": eq,
+         "why": f"low {s['low_shelf_db']:+.1f} dB, low mids {s['low_mid_db']:+.1f}, "
+                f"presence {s['presence_db']:+.1f}, highs {s['high_shelf_db']:+.1f}"},
+        {"device": "Glue Compressor", "name": "Glue", "on": 1,
+         "set": [[["Ratio"], glue, "item"], [["Attack"], attack, "item"], [["Release"], "Auto", "item"],
+                 [["Threshold"], s["threshold_db"], "disp"], [["Range"], s["max_squeeze_db"], "disp"],
+                 [["Output", "Makeup"], 0, "disp"], [["Dry/Wet"], wet, "disp"],
+                 [["Peak Clip In", "Soft Clip", "Clip"], 0, "raw"]],
+         "why": f"acts like {ratio:.1f}:1, never more than {s['max_squeeze_db']:.1f} dB"},
+        {"device": "Multiband Dynamics", "name": "Tame", "on": 0, "set": [[["Amount", "Global Amount"], 30, "disp"]],
+         "why": "off: switch on when one band jumps out in places"},
+        {"device": "Saturator", "name": "Warmth", "on": 1,
+         "set": [[["Type"], s["warmth_type"], "item"], [["Drive"], s["warmth_drive_db"], "disp"],
+                 [["Dry/Wet"], s["warmth_wet_pct"], "disp"],
+                 [["Output"], round(-s["warmth_drive_db"] * 0.65, 2), "disp"]],
+         "why": f"{s['warmth_drive_db']:.1f} dB of drive, {s['warmth_wet_pct']} % blended in"},
+        {"device": "Utility", "name": "Width", "on": 1,
+         "set": [[["Bass Mono"], 1, "raw"], [["Bass Freq", "Bass Mono Freq", "Bass Frequency"], s["bass_mono_hz"], "disp"],
+                 [["Stereo Width", "Width"], s["width_pct"], "disp"], [["DC Filter"], 1, "raw"]],
+         "why": f"width {s['width_pct']} %, bass mono below {s['bass_mono_hz']} Hz"},
+        {"device": "Limiter", "name": "Limiter", "on": 1,
+         "set": [[["Input Gain", "Gain"], s["limiter_drive_db"], "disp"], [["Ceiling"], s["limiter_ceiling_db"], "disp"],
+                 [["Mode"], "True Peak", "item"], [["Auto Release", "Auto"], 1, "raw"]],
+         "why": f"{s['limiter_drive_db']:.1f} dB louder; the song card's ceiling wins when it has one"},
+    ]
+
+
+def _saved_guidance(src):
+    """The artist's own learned guidance, when a request asks for it. A profile that cannot be read moves nothing."""
+    try:
+        from hypnomix.store.human_profile import get_profile
+        return get_profile(str(src.get("artist_id") or "default"),
+                           str(src.get("project_id") or "default")).compute_prompt_guidance("automix")
+    except Exception:
+        return None
+
+
+def _genre_reply(src):
+    name = src.get("genre_id") or src.get("genre") or src.get("id") or src.get("name")
+    guidance = src.get("profile_guidance")
+    if not isinstance(guidance, dict):
+        guidance = _saved_guidance(src) if str(src.get("use_profile", "")).lower() in ("1", "true", "yes") else None
+    try:
+        return 200, resolve_automix_preset(name, src.get("human_dynamics", HUMAN_DYNAMICS_DEFAULT), guidance)
+    except KeyError:
+        return 404, {"error": "no such genre preset", "genres": list(GENRE_PRESETS)}
+
+
 # ---------------------------------------------------------------- the app's side
 def handle_get(path, q):
     if path == "/api/master/chains":
@@ -214,6 +477,10 @@ def handle_get(path, q):
             return 404, {"error": "no such template"}
         except ValueError as e:
             return 422, {"error": str(e)}
+    if path == "/api/master/chain/genres":
+        return 200, {"genres": list_automix_genres(), "human_dynamics": HUMAN_DYNAMICS_DEFAULT}
+    if path == "/api/master/chain/genre":
+        return _genre_reply(q)
     return None
 
 
@@ -225,6 +492,8 @@ def handle_post(path, body):
             return 400, {"error": str(e)}
     if path == "/api/master/chain/delete":
         return 200, {"deleted": delete(str(body.get("name", "")))}
+    if path == "/api/master/chain/genre":
+        return _genre_reply(body)
     return None
 
 
@@ -790,16 +1059,27 @@ def main(argv):
     import argparse
     ap = argparse.ArgumentParser(prog="hypnomix probe chains", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", nargs="?", default="list", choices=["list", "show", "delete"])
+    ap.add_argument("action", nargs="?", default="list", choices=["list", "show", "delete", "genres"])
     ap.add_argument("name", nargs="?", default=STOCK_NAME)
+    ap.add_argument("--human", type=float, metavar="0-1", help="genre presets: how much human dynamics to keep")
+    ap.add_argument("--learned", action="store_true", help="genre presets: use what your feedback taught HypnoMix")
     a = ap.parse_args(argv)
     if a.action == "list":
         for n in names():
             print(n + ("   (built in)" if is_stock(n) else ""))
         print(f"\nsaved templates: {home()}")
+    elif a.action == "genres":
+        for g in list_automix_genres():
+            print(f"{g['id']:<20} {g['label']}: {g['description']}")
     elif a.action == "show":
         try:
-            print(describe(load(a.name)))
+            chain = load(a.name)
+            if "settings" in chain and "stages" in chain:          # a genre preset
+                human = HUMAN_DYNAMICS_DEFAULT if a.human is None else a.human
+                chain = resolve_automix_preset(chain["id"], human, _saved_guidance({}) if a.learned else None)
+            print(describe(chain))
+            for line in chain.get("learned", []):
+                print(f"  {line}")
         except KeyError:
             sys.exit(f"no template called {a.name!r}: `hypnomix probe chains` lists them")
         except ValueError as e:

@@ -293,6 +293,22 @@
       else if (tr) HX.askAIForSelection({ kind: 'track', track: tr });
       else HX.askAIForSelection({ kind: 'song' });
     });
+    /* Human-first studio tools: one place (HX.studioTools in app.js) knows how to open each of them */
+    [
+      ['timeTravel', 'Studio', 'Time Travel: Versions & Milestones', 'Go back to any saved moment, hear it first, or branch a new version', 'time travel versions history milestone snapshot restore branch backup'],
+      ['ampStudio', 'Studio', 'Amp & Tone Studio', 'Amps, cabs and pedals for guitar and bass, plus tone match to a recording you love', 'amp tone studio guitar bass cab pedal tone match rig modeler'],
+      ['collab', 'Session', 'Share & Mobile Collab', 'Send a bandmate a link to listen, comment and record a part from their phone', 'share link mobile collab bandmate overdub phone invite comments'],
+      ['voiceConvert', 'AI', 'Voice Convert', 'Hear your vocal in another voice on a new track, with your vibrato and breaths kept', 'voice convert change singer timbre vocal seed rvc'],
+      ['deepStems', 'AI', 'Deep Stem Separation', 'Split drums into kit pieces, lead from backing vocals, or a dry vocal from its room', 'deep stem separation explode drums kick snare lead backing vocals reverb split unmix'],
+      ['humanFeel', 'AI', 'Human Feel Profile', 'Choose how much of your timing and dynamics the AI keeps, and see what it has learned', 'human feel profile groove timing preferences learned bandmate support level'],
+    ].forEach(([id, cat, title, sub, words]) => {
+      add('act:' + id, cat, title, sub, '', words, () => {
+        if (HX.studioTools && typeof HX.studioTools[id] === 'function') HX.studioTools[id]();
+      });
+    });
+    add('act:automixGenres', 'AI', 'Auto-Mix & Master Genres', 'Twenty gentle mastering starting points, with a slider for how much of your dynamics to keep', '', 'auto mix automix master mastering genre genres preset human dynamics loudness lufs glue chain', () => {
+      if (HX.studioTools && typeof HX.studioTools.automixGenres === 'function') HX.studioTools.automixGenres();
+    });
     add('act:openRecent', 'File', 'Open Recent & Autosaved Sessions', 'Browse recent sets, crash-recovery (.pending), autosaves (.bak), and snapshots', '', 'open recent autosave recovery crash backup snapshot file menu', () => {
       if (typeof HX.openFileMenuPopover === 'function') {
         HX.openFileMenuPopover();

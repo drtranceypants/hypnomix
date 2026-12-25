@@ -1,0 +1,71 @@
+<!--
+title: Amp & Tone Studio: find a guitar or bass sound
+sub: Choose an amp, turn the knobs, swap the speaker cabinet, or load a .nam capture of a real amp from Tone3000
+group: DAW: HypnoMix Studio
+teaser: Pick a ready-made rig and turn seven familiar knobs. Load a .nam capture, which is a recording of how a real amp behaves, or a cabinet file of your own. Tone Match listens to a reference clip and suggests a starting point. An A/B button compares with and without.
+-->
+<div class="prose paper">
+  <p class="lead">An electric guitar plugged straight into a computer sounds thin and buzzy. The amp and the speaker make the sound you know. Amp &amp; Tone Studio is where you find that sound without a loud amp in the room.</p>
+</div>
+
+<h3 class="sub-h">Get a good tone in five steps</h3>
+<div class="prose paper">
+  <ol>
+    <li>Open <b>Tools</b>, then <b>Amp &amp; Tone Studio…</b>, and pick a rig that is close to the sound in your head.</li>
+    <li>Click <b>Audition Tone</b> to hear it.</li>
+    <li>Set <b>Gain</b> first. Use less than you think: heavy distortion hides your picking.</li>
+    <li>Shape it with <b>Bass</b>, <b>Mid</b> and <b>Treble</b>. If the guitar gets lost in the band, turn Mid up before you turn the volume up.</li>
+    <li>Click <b>A/B Bypass</b> to compare with the plain signal.</li>
+  </ol>
+  <p>Audition Tone plays a short preview, so you can choose a sound quickly. It does not change any recording in your song.</p>
+</div>
+
+<h3 class="sub-h">The knobs</h3>
+<div class="prose paper">
+  <div class="tablewrap"><table>
+    <tr><th>Knob</th><th>What you hear</th></tr>
+    <tr><td><b>Gain</b></td><td>Clean at the low end, distorted at the high end</td></tr>
+    <tr><td><b>Bass</b>, <b>Mid</b>, <b>Treble</b></td><td>Weight, body, and brightness</td></tr>
+    <tr><td><b>Presence</b></td><td>Bite and air at the very top</td></tr>
+    <tr><td><b>Master</b></td><td>How hard the power amp works, and how loud it is</td></tr>
+    <tr><td><b>Human Touch</b></td><td>How much the amp gives when you dig in, then swells back, like a warm valve amp</td></tr>
+  </table></div>
+  <p>Drag a knob up or down, or use the arrow keys. Double-click to reset it.</p>
+</div>
+
+<h3 class="sub-h">Load a .nam capture</h3>
+<div class="prose paper">
+  <p>A <b>.nam</b> file (Neural Amp Modeler) is a capture: someone played test sounds through a real amp, and a small AI model learned how that amp responds. Players share thousands of them on Tone3000.</p>
+  <ol>
+    <li>Click <b>Browse Tone3000</b>. It opens in your web browser. Download a capture you like and check its licence.</li>
+    <li>Drop the <b>.nam</b> file on the panel, or click there to choose it. Files can be up to 18 MB. For a bigger one, see <b>File sizes</b> below.</li>
+    <li>Look at the badge. It tells you honestly what you are hearing:</li>
+  </ol>
+  <div class="tablewrap"><table>
+    <tr><th>Badge</th><th>Meaning</th></tr>
+    <tr><td><b>Neural Capture</b></td><td>The capture's own model is playing.</td></tr>
+    <tr><td><b>Hybrid Tone Model</b></td><td>This type of capture can't be played exactly, so HypnoDAW shapes its own amp to come close. It is not an exact copy.</td></tr>
+  </table></div>
+  <p>Many captures already include the speaker. If yours sounds dull or boxy, turn <b>Cab Mix</b> down so you don't hear two cabinets at once.</p>
+</div>
+
+<h3 class="sub-h">Cabinet and microphone</h3>
+<div class="prose paper">
+  <p>The speaker cabinet shapes the tone as much as the amp does. Choose one from the list, or load your own cabinet file. These are short WAV files called <b>impulse responses</b> (IRs), up to 10 MB. <b>Cab Mix</b> blends the cabinet in.</p>
+</div>
+
+<h3 class="sub-h">Tone Match</h3>
+<div class="prose paper">
+  <p>Have a sound you love? Click <b>Match Reference .wav…</b> and choose a short clip of the guitar or bass on its own, up to 18 MB. Ten to thirty seconds is plenty. HypnoDAW measures how bright, full and punchy it is, suggests the nearest rig and a gentle EQ, and waits for you to click <b>Apply Match</b>. It gets you into the right area; your ears finish the job. A full mix as the reference will mislead it.</p>
+</div>
+
+<h3 class="sub-h">File sizes</h3>
+<div class="prose paper">
+  <div class="tablewrap"><table>
+    <tr><th>What you load</th><th>Type</th><th>Largest file</th></tr>
+    <tr><td>Amp capture</td><td>.nam</td><td>18 MB</td></tr>
+    <tr><td>Tone Match reference</td><td>.wav</td><td>18 MB</td></tr>
+    <tr><td>Cabinet (impulse response)</td><td>.wav</td><td>10 MB</td></tr>
+  </table></div>
+  <p>Most captures and cabinets are far smaller than this. If a reference clip is too big, trim it to one short section. If a capture is over 18 MB, copy it into the <b>Drop folder</b> named at the bottom of the window and click <b>Rescan Folder</b>; that way takes files up to 25 MB.</p>
+</div>

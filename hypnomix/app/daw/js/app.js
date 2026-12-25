@@ -3655,6 +3655,28 @@
     }).observe(tbEl);
   }
   window.addEventListener('resize', syncNoEngineTop);
+  /* the Welcome card (#su-banner, setup.js) takes the bottom of a narrow start screen: --noeng-clear is the room it needs */
+  function syncNoEngineClear() {
+    const b = document.getElementById('su-banner');
+    const r = b && !b.hidden && b.getBoundingClientRect ? b.getBoundingClientRect() : null;
+    const room = r && r.width > 0 && r.height > 0 ? Math.max(0, Math.ceil((window.innerHeight || 0) - r.top) + 8) : 0;
+    if (document.documentElement.style) document.documentElement.style.setProperty('--noeng-clear', room + 'px');
+  }
+  if (typeof ResizeObserver !== 'undefined' && typeof MutationObserver !== 'undefined' && document.body) {
+    let seen = null;
+    const size = new ResizeObserver(syncNoEngineClear);          // also fires when the card is hidden
+    const follow = () => {
+      const b = document.getElementById('su-banner');
+      if (b === seen) return;
+      if (seen) size.unobserve(seen);
+      seen = b;
+      if (b) size.observe(b);
+      syncNoEngineClear();
+    };
+    new MutationObserver(follow).observe(document.body, { childList: true });   // setup.js adds and removes the card
+    follow();
+  }
+  window.addEventListener('resize', syncNoEngineClear);
   HX.on('theme', () => requestAnimationFrame(syncNoEngineTop));
   function setMode(m) {
     HX.mode = m; app.dataset.mode = m;
@@ -3755,7 +3777,7 @@
     if (Array.isArray(extraBtns) && extraBtns.length) return 0;
     const s = String(text || '');
     if (/lost|may be missing|not in the session file/i.test(s)) return 0;
-    if (/(Output|Input) device .+ automatically switched/i.test(s)) return 4500;
+    if (/automatically switched (?:audio )?(?:output|input)|(?:Output|Input) device .+ automatically switched/i.test(s)) return 4500;
     if (/unsaved work was kept and is back/i.test(s)) return 6000;
     return 0;
   };
@@ -4037,7 +4059,10 @@
     } else if (st.binary && !(st.session || st.new)) {
       /* Simple, uncluttered Studio start screen: immediate New Project or Open Existing Session popup */
       title.textContent = 'HypnoDAW';
-      body.textContent = 'Import a project from another DAW, open an existing session, or start a new project.';
+      body.replaceChildren(
+        h('strong.noeng-tagline', null, 'Human-First AI Music Studio'),
+        h('span.noeng-promise', null, 'AI molds around your human feel — your takes are never overwritten.'),
+        h('span', null, 'Import a project from another DAW, open an existing session, or start a new project.'));
       const importBtn = mkBtn('Import Project (.als / DAW)', 'primary.noeng-hero-btn', () => {
         HX.importProject('', false).catch((e) => HX.toast('Could not import: ' + e.message, 8000));
       });
@@ -6215,6 +6240,244 @@
     window.addEventListener('error', (ev) => sendUiErr('js', (ev && ev.message) || 'window error'));
     window.addEventListener('unhandledrejection', (ev) => sendUiErr('promise', (ev && ev.reason && (ev.reason.message || ev.reason)) || 'unhandled rejection'));
   }
+
+  /* ── Human-first studio tools: Time Travel, Amp & Tone Studio, Share, Voice Convert, deep stems, Human Feel ──
+     The Tools menu, both command palettes and the Assistant's next steps all open them through HX.studioTools. */
+  HX.closeTopPopovers = () => {
+    closeAllTopMenus(null);
+    const tools = HX.$('#toolsPop'), btn = HX.$('#btnToolsMenu');         // layout_mode.js runs this one on its own
+    if (tools) tools.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  };
+  /* A menu cannot rise out of its own bar's layer, and both bars sit below the studio drawers. So a bar is lifted while
+     one of its menus is open, and only then: dialogs still cover the bars. */
+  if (window.MutationObserver) {
+    document.querySelectorAll('#appNav, #app .topbar').forEach((bar) => {
+      const lift = () => bar.classList.toggle('hx-menu-open', !!bar.querySelector('.top-pop:not([hidden])'));
+      new MutationObserver(lift).observe(bar, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+      lift();
+    });
+  }
+  /* Escape closes an open menu first: a drawer that hears the key before the menu does asks here */
+  HX.topMenuOpen = () => !!document.querySelector('.hx-menu-open');
+  /* The studio drawers share one place on the screen: each closes the others as it opens, so they never stack and Escape
+     has one drawer to close. Each drawer's close() gives focus back to what opened it. */
+  HX.closeOtherStudioDrawers = (exceptName) => {
+    const drawers = {
+      humanFeel: [HX.humanFeel, (d) => d.getState().open],
+      timeTravel: [HX.timeTravelDrawer, (d) => d.state.open],
+      ampModeler: [HX.ampModeler, (d) => d.getState().open && !d.getState().inline],   // one built into the page stays
+      automixGenres: [HX.automixGenres, (d) => d.getState().open],
+      collab: [HX.collab, () => true],                                                 // its close() does nothing when shut
+    };
+    Object.keys(drawers).forEach((name) => {
+      const [d, isOpen] = drawers[name];
+      if (name !== exceptName && d && isOpen(d)) d.close();
+    });
+  };
+  /* the clip a tool should work on: the selected one, else one on the selected track, else the first that fits */
+  function findAudioClip(role) {
+    const fits = (t, c) => !!(t && c && c.kind === 'audio' && !t.isMaster && !t.isReturn && (!role || HX.classifyTrackRole(t) === role));
+    const sel = S.ui.clipId && HX.findClip ? HX.findClip(S.ui.clipId) : null;
+    if (sel && fits(sel.track, sel.clip)) return { track: sel.track, clip: sel.clip };
+    const tracks = (S.session && S.session.tracks) || [];
+    const order = tracks.filter((t) => t.id === S.ui.trackId).concat(tracks.filter((t) => t.id !== S.ui.trackId));
+    for (const t of order) {
+      const c = (t.clips || []).find((x) => fits(t, x));
+      if (c) return { track: t, clip: c };
+    }
+    return null;
+  }
+  /* the bars a part should cover: the time selection, else the loop, else the whole song */
+  function partRange() {
+    const ts = S.ui.timeSel, lp = S.session && S.session.loop;
+    if (ts && ts.end > ts.start + 1e-6) return { startBeat: ts.start, endBeat: ts.end };
+    if (lp && lp.on && lp.end > lp.start) return { startBeat: lp.start, endBeat: lp.end };
+    return { startBeat: 0, endBeat: Math.max(16, Math.min(128, Number(S.session && S.session.lengthBeats) || 32)) };
+  }
+  const missing = (what) => { HX.toast(what + ' could not be loaded. Reload the page and try again.', 5000); return null; };
+  HX.studioTools = {
+    timeTravel: () => (HX.timeTravelDrawer ? HX.timeTravelDrawer.open() : missing('Time Travel')),
+    saveMilestone: () => (HX.timeTravelDrawer ? HX.timeTravelDrawer.captureNow() : missing('Time Travel')),
+    ampStudio: () => (HX.ampModeler ? HX.ampModeler.open() : missing('Amp & Tone Studio')),
+    collab: () => (HX.collab ? HX.collab.open() : missing('Share & Mobile Collab')),
+    humanFeel: () => (HX.humanFeel ? HX.humanFeel.open() : missing('Human Feel Profile')),
+    voiceConvert: () => HX.openVoiceConvert(),
+    deepStems: (role) => {
+      if (!HX.stemSeparate || !HX.stemSeparate.openModeSelector) return missing('Stem separation');
+      const hit = findAudioClip(role) || findAudioClip();
+      if (!hit) { HX.toast('Add or record an audio clip first, then split it into stems.', 4000); return null; }
+      return HX.stemSeparate.openModeSelector(hit.track, hit.clip);
+    },
+    /* a new part on its own take lane that follows what you played */
+    matchPart: (role) => {
+      if (!HX.askAIForSelection) return missing('Ask AI');
+      HX.askAIForSelection(Object.assign({ kind: 'section', sectionName: 'Match my groove' }, partRange()));
+      const pick = HX.$('#hxAskAiRegenRole');
+      if (pick) { pick.value = role || 'bass'; const go = HX.$('#hxAskAiRegenerateBtn'); if (go) go.focus(); }
+      return pick;
+    },
+    findAudioClip,
+    automixGenres: () => (HX.automixGenres ? HX.automixGenres.open() : missing('Auto-Mix & Master Genres')),
+  };
+  [['btnToolAutomixGenres', 'automixGenres'], ['btnToolAmpStudio', 'ampStudio'], ['btnToolVoiceConvert', 'voiceConvert'], ['btnToolCollab', 'collab'], ['btnToolHumanFeel', 'humanFeel']].forEach(([id, tool]) => {
+    const b = HX.$('#' + id);
+    /* the menu closes before the tool opens, so the tool gives focus back to the Tools button, not to a hidden row */
+    if (b) b.addEventListener('click', () => { HX.closeTopPopovers(); const menu = HX.$('#btnToolsMenu'); if (menu) menu.focus(); HX.studioTools[tool](); });
+  });
+
+  /* A shared session shows bandmates the song's key. Only a key this song really has is sent: the stand-in shown for a
+     song that names none (_keyDefault) is not, and neither is the key of another song opened after sharing. */
+  let sharedSong = null;
+  const songId = () => String((S.session && (S.session.path || S.session.id || S.session.name)) || '');
+  function shareSongKey() {
+    if (!sharedSong || !S.session || songId() !== sharedSong.song || S.session._keyDefault || !HX.getSongKey) return;
+    const now = HX.getSongKey(), key = now.scaleId === 'none' ? '' : now.label;
+    if (key === sharedSong.key) return;
+    const mine = sharedSong;
+    mine.key = key;
+    HX.api.post('/api/daw/collab/sessions/' + encodeURIComponent(mine.id) + '/song', { key }).catch(() => {
+      if (sharedSong !== mine) return;
+      mine.key = null;                                 // not sent: the next change tries again
+      HX.toast('Bandmates may still see the old song key. Check your connection, then set the key again.', 5000);
+    });
+  }
+  HX.on('collab:shared', (d) => {
+    if (!d || !d.id) return;
+    sharedSong = { id: String(d.id), song: songId(), key: String((d.session && d.session.key) || '') };
+    shareSongKey();
+  });
+  HX.on('song-key', shareSongKey);
+
+  /* Voice Convert: your performance in another voice, on a new track. The converters run on this computer and are
+     separate installs, so the dialog says plainly when there is none instead of offering a button that cannot work. */
+  let voiceDlg = null;
+  /* asks with this song's ids, so the answer carries the song's own Keep Vibrato and Keep Breath */
+  function voiceCapsUrl() {
+    const ids = (HX.humanFeel && HX.humanFeel.getContextIds ? HX.humanFeel.getContextIds() : {}) || {};
+    const q = new URLSearchParams();
+    ['artist_id', 'project_id'].forEach((k) => { if (ids[k]) q.set(k, ids[k]); });
+    const query = q.toString();
+    return '/api/daw/voice-convert/capabilities' + (query ? '?' + query : '');
+  }
+  HX.openVoiceConvert = function () {
+    if (voiceDlg && voiceDlg.ov.isConnected) { voiceDlg.focus(); return voiceDlg.ov; }
+    const prevFocus = document.activeElement;
+    const hit = findAudioClip('vox') || findAudioClip();
+    const st = { source: '', beat: 0, target: '', caps: null, backend: 'seed_vc', busy: false, closed: false };
+    const fileName = (p) => String(p || '').split(/[\\/]/).pop();
+    if (hit) { st.source = String(hit.clip.path || hit.clip.sourcePath || '').trim(); st.beat = Number(hit.clip.start) || 0; }
+
+    const status = h('div.vc-status', { role: 'status', 'aria-live': 'polite' }, 'Checking which voice converters are on this computer…');
+    const srcName = h('span.vc-file');
+    const tgtName = h('span.vc-file');
+    const tgtLabel = h('span.vc-lbl');
+    const engine = h('select.vc-select', { 'aria-label': 'Voice converter', onchange: () => { st.backend = engine.value; st.target = ''; sync(); } });
+    const slider = (label, value) => {
+      const out = h('output.vc-num', null, value + '%');
+      const s = { touched: false };   // moved by hand: the song's saved amount no longer replaces it
+      const inp = h('input', { type: 'range', min: '0', max: '100', step: '5', value: String(value), 'aria-label': label, oninput: () => { s.touched = true; out.textContent = inp.value + '%'; } });
+      return Object.assign(s, { inp, out, row: h('label.vc-row', null, h('span.vc-lbl', null, label), inp, out) });
+    };
+    const vibrato = slider('Keep my vibrato', 90);
+    const breath = slider('Keep my breaths', 85);
+    const pitch = h('select.vc-select', { 'aria-label': 'Change pitch' });
+    for (let n = 12; n >= -12; n--) pitch.append(h('option', { value: String(n) }, n === 0 ? 'Same pitch' : (n > 0 ? '+' : '−') + Math.abs(n) + ' semitone' + (Math.abs(n) === 1 ? '' : 's')));
+    pitch.value = '0';
+    const pickFile = (set) => async () => { const p = await HX.pickPath('audio'); if (p && !st.closed) { set(p); sync(); } };
+    const srcBtn = h('button.btn.sm', { type: 'button', onclick: pickFile((p) => { st.source = p; st.beat = 0; }) }, 'Choose…');
+    const tgtBtn = h('button.btn.sm', { type: 'button', onclick: pickFile((p) => { st.target = p; }) }, 'Choose…');
+    const goBtn = h('button.btn.primary', { type: 'button', disabled: true, onclick: () => convert() }, 'Convert to a New Track');
+    const closeBtn = h('button.btn', { type: 'button', onclick: () => close() }, 'Close');
+
+    const cap = () => (st.caps && st.caps.backends && st.caps.backends[st.backend]) || null;
+    /* RVC counts a voice model you pick here, so a missing model alone only means "choose one" */
+    const needsModelOnly = (c) => !!c && !c.available && st.backend === 'rvc_v2' && (c.missing_dependencies || []).length > 0 && c.missing_dependencies.every((m) => /\.pth/.test(m));
+    function sync() {
+      srcName.textContent = st.source ? fileName(st.source) : 'None chosen';
+      srcName.title = st.source;
+      tgtName.textContent = st.target ? fileName(st.target) : 'None chosen';
+      tgtName.title = st.target;
+      tgtLabel.textContent = st.backend === 'rvc_v2' ? 'Voice model (.pth)' : 'New voice (sample)';
+      const c = cap();
+      const usable = !!c && (c.available || needsModelOnly(c));
+      goBtn.disabled = st.busy || !(usable && st.source && st.target);
+      goBtn.textContent = st.busy ? 'Converting…' : 'Convert to a New Track';
+      [srcBtn, tgtBtn, engine, pitch, vibrato.inp, breath.inp].forEach((el) => { el.disabled = st.busy; });
+      if (st.busy || !st.caps) return;
+      status.classList.toggle('warn', !usable);
+      status.replaceChildren(...(usable
+        ? [h('span', null, c.name + (needsModelOnly(c) && !st.target ? ' needs a voice model: choose a .pth file below.' : ' is ready. Everything stays on this computer.'))]
+        : [h('strong', null, (c ? c.name : 'This voice converter') + ' is not installed on this computer yet.'),
+          h('span', null, (c && c.install_hint) || 'Install a local voice converter to use this.')]));
+    }
+    const say = (msg, bad) => { status.classList.toggle('warn', !!bad); status.replaceChildren(h('span', null, msg)); };
+    async function convert() {
+      st.busy = true; sync();
+      say('Converting your vocal. A full song can take several minutes; you can close this and keep working.');
+      const body = {
+        backend: st.backend, source_audio_path: st.source,
+        keep_human_vibrato: Number(vibrato.inp.value) / 100, keep_human_breath: Number(breath.inp.value) / 100,
+        pitch_shift_semitones: Number(pitch.value) || 0,
+      };
+      body[st.backend === 'rvc_v2' ? 'model_path' : 'reference_audio_path'] = st.target;
+      let failed = '', doneMsg = '';
+      try {
+        const r = await HX.api.post('/api/daw/voice-convert/run', body);
+        if (!r || !r.output_path) throw new Error((r && r.error) || 'no new take was made');
+        doneMsg = 'New take saved as ' + fileName(r.output_path) + '. Your original vocal is untouched.';
+        if (HX.mcp.connected && HX.importAudio) await HX.importAudio([r.output_path], { beat: st.beat });
+      } catch (e) { failed = String((e && e.message) || e); }
+      st.busy = false;
+      const msg = failed ? (doneMsg ? doneMsg + ' It could not be added to the session: ' : 'Could not convert the vocal: ') + failed : doneMsg;
+      if (st.closed) { HX.toast(msg, 7000); return; }
+      sync(); say(msg, !!failed);
+    }
+
+    const titleId = 'vcTitle';
+    const dlg = h('div.confirm.vc-dlg', null,
+      h('h3#' + titleId, null, 'Voice Convert'),
+      h('p.vc-intro', null, 'Hear your vocal in another voice. Your phrasing leads, and the result goes on a new track, so your take is never overwritten.'),
+      status,
+      h('div.vc-row', null, h('span.vc-lbl', null, 'Your vocal'), srcName, srcBtn),
+      h('div.vc-row', null, h('span.vc-lbl', null, 'Converter'), engine),
+      h('div.vc-row', null, tgtLabel, tgtName, tgtBtn),
+      vibrato.row, breath.row,
+      h('div.vc-row', null, h('span.vc-lbl', null, 'Pitch'), pitch),
+      h('p.vc-note', null, 'Only use a voice you have permission to use.'),
+      h('div.row', null, closeBtn, goBtn));
+    const ov = h('div.overlay.hx-confirm.vc-ov', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId }, dlg);
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === 'Tab') { e.stopPropagation(); trapTab(dlg, e); }
+      else if (!e.metaKey && !e.ctrlKey) e.stopPropagation();              // Space and the letters are the dialog's, not the transport's
+    };
+    function close() {
+      if (st.closed) return;
+      st.closed = true; ov.remove(); voiceDlg = null;
+      document.removeEventListener('keydown', onKey, true);
+      try { if (prevFocus && prevFocus.isConnected) prevFocus.focus(); } catch (e) {}
+    }
+    ov.addEventListener('pointerdown', (e) => { if (e.target === ov) close(); });
+    document.body.append(ov);
+    document.addEventListener('keydown', onKey, true);
+    voiceDlg = { ov, focus: () => closeBtn.focus() };
+    [['seed_vc', 'Seed-VC: from a sample'], ['rvc_v2', 'RVC: from a voice model']].forEach(([id, label]) => engine.append(h('option', { value: id }, label)));
+    sync();
+    closeBtn.focus();
+    if (!HX.api.inApp) say('Voice Convert needs the HypnoDAW app. This page is the demo.', true);
+    else {
+      HX.api.get(voiceCapsUrl()).then((c) => {
+        if (st.closed) return;
+        st.caps = c;
+        if (c && c.any_available && c.recommended_backend) { st.backend = c.recommended_backend; engine.value = st.backend; }
+        const d = c && c.human_preservation_defaults;
+        if (d) [[vibrato, d.keep_human_vibrato], [breath, d.keep_human_breath]].forEach(([s, v]) => { if (Number.isFinite(v) && !s.touched) { s.inp.value = String(Math.round(v * 100)); s.out.textContent = s.inp.value + '%'; } });
+        sync();
+      }).catch((e) => { if (!st.closed) say('Could not check for voice converters: ' + ((e && e.message) || e), true); });
+    }
+    return ov;
+  };
 
   if (HX.api.inApp) { setMode('noengine'); renderNoEngine(null); setConn(null, idleLabel()); }
   else { HX.userMock = true; setMode('demo'); setConn(null, idleLabel()); }

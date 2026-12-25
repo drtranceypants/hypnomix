@@ -69,13 +69,20 @@ MAX_BODY = 1_000_000                   # the largest request body taken (the big
 # 1.4 MB, the longest one Remix lays out (1024 bars) about 6 MB. Only that route takes more than MAX_BODY.
 MAX_REMIX_BODY = 16_000_000
 LARGE_BODY_PATHS = frozenset({"/api/daw/remix/render_stems"})
+AMP_MAX_BODY = 25 * 1024 * 1024          # Amp & Tone Studio files (a .nam capture, a cabinet IR, a reference clip) come inside the JSON
+AMP_FILE_ROUTES = frozenset("/api/daw/amp-modeler/" + p for p in ("import-nam", "import-ir", "tone-match"))
 
 
 def body_limit(path: str) -> int:
     """The largest request body taken on this path."""
+    if path in AMP_FILE_ROUTES:
+        return AMP_MAX_BODY
     return MAX_REMIX_BODY if path in LARGE_BODY_PATHS else MAX_BODY
 
 
+COLLAB_GUEST_RE = re.compile(r"/api/daw/collab/sessions/[A-Za-z0-9_-]{1,64}/(?:presence|comments|takes)")   # a bandmate's own routes
+COLLAB_TAKE_RE = re.compile(r"/api/daw/collab/sessions/[A-Za-z0-9_-]{1,64}/takes")
+WAV_TYPES = ("audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave")
 IDLE_SECONDS = 60                      # a connection that sends nothing for this long is closed (nothing here streams)
 READ_SECONDS = 30                      # once a request starts, all of it (head and body) must arrive within this, however slowly it drips
 HIDDEN = {"app", "install", "store"}   # not offered in the Tools tab (install asks questions; app is this; store has its own tab)
@@ -2758,7 +2765,7 @@ def make_handler(port):
                         return self.send(*r)
                 if u.path == "/daw" or u.path.startswith("/daw/") or u.path.startswith("/api/daw/"):   # DAW mode (an import's status needs its random job id)
                     from hypnomix.app import daw as DW
-                    r = DW.handle_get(u.path, q, TOKEN, headers=self.headers)   # the page comes with its own nonce
+                    r = DW.handle_get(u.path, q, TOKEN, headers=self.headers, **self.collab_caller(u.path))   # the page comes with its own nonce
                     if r:
                         if u.path in ("/daw", "/daw/") and not AC.has_valid_cookie(self.headers):
                             r = list(r)
@@ -3118,6 +3125,13 @@ def make_handler(port):
                     raise
                 except Exception as e:
                     return self.crashed("POST", e)
+            if COLLAB_TAKE_RE.fullmatch(u.path) and (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() in WAV_TYPES:
+                try:
+                    return self.collab_take(u.path)              # a bandmate's recording: raw WAV, larger than any JSON request
+                except (ConnectionError, TimeoutError, socket.timeout):
+                    raise
+                except Exception as e:
+                    return self.crashed("POST", e)
             cl = self.headers.get("Content-Length")
             cl = "0" if cl is None else cl.strip()                 # no header: no body; a blank one is not a number
             if self.headers.get("Transfer-Encoding"):
@@ -3126,10 +3140,12 @@ def make_handler(port):
                 return self.send(400, {"error": "bad request: Content-Length is negative"}, close=True)
             if not (cl.isascii() and cl.isdigit()):
                 return self.send(400, {"error": "bad request: Content-Length is not a number"}, close=True)
+            amp_file = u.path in AMP_FILE_ROUTES
             limit = body_limit(u.path)
             n = int(cl) if len(cl) < 19 else limit + 1
             if n > limit:
-                return self.send(413, {"error": f"that request is too large (the limit is {limit // 1000} KB)"}, close=True)
+                size = f"{limit // (1024 * 1024)} MB" if amp_file else f"{limit // 1000} KB"
+                return self.send(413, {"error": f"that request is too large (the limit is {size})"}, close=True)
             if n > MAX_BODY and not AC.is_authorized(self.headers, TOKEN):   # a big body only from the app's own page
                 return self.send(403, {"error": "open the app's own page to do this"}, close=True)
             raw = self.rfile.read(n) if n else b""
@@ -3235,7 +3251,7 @@ def make_handler(port):
                         return self.send(409, {"error": "nothing is being recorded: press Record first"})
                     f = hub.end(work() / "captures", str(body.get("song", "")))
                     return self.send(200, {"capture": str(f)})
-                if not AC.is_authorized(self.headers, TOKEN):
+                if not AC.is_authorized(self.headers, TOKEN) and not self.collab_guest(u.path):
                     return self.send(403, {"error": "open the app's own page to do this"})
                 if u.path == "/api/app/shutdown":
                     from hypnomix.app import daw as DW
@@ -3312,7 +3328,7 @@ def make_handler(port):
                         return self.send(*r)
                 if u.path.startswith("/api/daw/"):         # DAW mode: start, stop, restart the engine, open / new session
                     from hypnomix.app import daw as DW
-                    r = DW.handle_post(u.path, body)
+                    r = DW.handle_post(u.path, body, headers=self.headers, **self.collab_caller(u.path))
                     if r:
                         return self.send(*r)
                 if u.path.startswith("/api/m4l/arranger/"):
@@ -3556,6 +3572,40 @@ def make_handler(port):
                 return self.send(400, {"error": str(e)})
             except OSError as e:
                 return self.send(500, {"error": f"could not save the file: {e}"})
+
+        def collab_caller(self, path):
+            """Who is asking, for the Collab routes only: the host is this computer's own page (its token or cookie)."""
+            if not path.startswith("/api/daw/collab"):
+                return {}
+            from hypnomix.app import access as AC
+            return dict(host_context=AC.is_authorized(self.headers, TOKEN), client_addr=str(self.client_address[0]))
+
+        def collab_guest(self, path):
+            """May this request go on without the page's token? Only to one shared session's presence, comments and takes,
+            where the session's own passcode is checked instead, and never while the app asks for its access code."""
+            from hypnomix.app import access as AC
+            return bool(COLLAB_GUEST_RE.fullmatch(path)) and not AC.ask_code_enabled()
+
+        def collab_take(self, path):
+            """POST /api/daw/collab/sessions/<id>/takes with an audio/wav body, up to 20 MB (every other request keeps
+            MAX_BODY). The passcode and the size are checked before a byte of the recording is read."""
+            from hypnomix.app import access as AC, daw as DW, daw_collab_bridge as CB
+            if self.headers.get("Transfer-Encoding"):
+                return self.send(400, {"error": "bad request: send the body with a Content-Length (chunked bodies are not taken)"}, close=True)
+            if not AC.is_authorized(self.headers, TOKEN) and not self.collab_guest(path):
+                return self.send(403, {"error": "open the app's own page to do this"}, close=True)
+            caller = self.collab_caller(path)
+            code, res = CB.handle_get(path[:-len("/takes")], headers=self.headers, **caller)
+            if code != 200:
+                return self.send(code, res, close=True)
+            n = self.content_length(CB.MAX_TAKE_BYTES)
+            if n is None:
+                return
+            self._disarm()                                # a long take over Wi-Fi may need more than READ_SECONDS
+            raw = self.rfile.read(n) if n else b""
+            if len(raw) < n:
+                return self.send(400, {"error": "bad request: the body ended early"}, close=True)
+            return self.send(*DW.handle_post(path, raw, headers=self.headers, **caller))
 
         def mcp_proxy(self):
             """POST /mcp (the page's token checked by do_POST): the engine's MCP surface, same origin (it sends no CORS

@@ -864,7 +864,10 @@
         { label: 'Audio → Harmony', run: () => HX.sliceMidi.convertClip(t, c, 'harmony') },
       ];
       if (HX.stemSeparate && typeof HX.stemSeparate.menuItems === 'function') {
-        const stemItems = HX.stemSeparate.menuItems(t, c);
+        const stemItems = HX.stemSeparate.menuItems(t, c, { includeDeep: true });
+        if (Array.isArray(stemItems) && stemItems.length && typeof HX.stemSeparate.openModeSelector === 'function') {
+          stemItems.push({ sep: true }, { label: 'Stem Separation Options…', run: () => HX.stemSeparate.openModeSelector(t, c) });
+        }
         if (Array.isArray(stemItems) && stemItems.length) {
           if (!stemItems[0] || !stemItems[0].sep) items.push({ sep: true });
           stemItems.forEach((si) => { if (si) items.push(si); });

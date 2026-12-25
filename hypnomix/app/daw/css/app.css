@@ -156,12 +156,12 @@
   --bg1: #505050;
   --bg2: #5d5d5d;
   --bg3: #6b6b6b;
-  --bg4: #787878;
+  --bg4: #757575;   /* hover: --tx0 on it is 4.61:1 (WCAG AA); #f6f6f6 on #787878 gave 4.09:1 */
   --line: #2d2d2d;
   --line2: #858585;
   --grid1: rgba(255,255,255,.06);
   --grid2: rgba(255,255,255,.14);
-  --tx0: #f6f6f6;
+  --tx0: #ffffff;
   --tx1: #ececec;   /* 5.57:1 on --bg2 #5d5d5d (WCAG AA) */
   --tx2: #d9d9d9;   /* 4.66:1 on --bg2; #bdbdbd gave 3.5:1 */
   --tx3: #a2a2a2;
@@ -778,6 +778,12 @@
   color: #1e3a8a;
   border-color: #2563eb;
 }
+/* Warm Paper: fixed inks, as the accent of some schemes is too pale on its own tint */
+:root[data-theme="paper"] #app .topbar .top-lib-btn.on {
+  background: #f6e3c0;
+  color: #6b2408;
+  border-color: #a8481c;
+}
 :root[data-theme="midnight"] #app .topbar .top-lib-btn.on,
 :root[data-theme="midnight"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill) {
   color: #dbeafe;
@@ -875,7 +881,9 @@ html[data-mac-app="1"] #appNav a[href="/#setup"] {
 :root[data-theme="psychedelic"][data-scheme="amber"] {
   --acc: #00f5ff; --acc-dim: #00c4d4; --acc-bg: rgba(0,245,255,.20); --acc-2: rgba(255,43,214,.22); --acc-ink: #070214; --focus: #b8ff00;
 }
+/* [data-emulator] as well: the default layout paints its own .topbar further down with the same weight, and used to win */
 :root[data-theme="psychedelic"] .topbar,
+:root[data-theme="psychedelic"][data-emulator="default"] .topbar,
 :root[data-theme="psychedelic"] .appbar {
   background-color: #100426;
   background-image: linear-gradient(120deg, #100426 0%, #1d073e 38%, #091335 72%, #1b0536 100%);
@@ -923,7 +931,8 @@ html[data-mac-app="1"] #appNav a[href="/#setup"] {
   z-index: 9;
 }
 :root[data-theme="rainbow"] .appbar,
-:root[data-theme="rainbow"] .topbar {
+:root[data-theme="rainbow"] .topbar,
+:root[data-theme="rainbow"][data-emulator="default"] .topbar {
   position: relative;
   background: linear-gradient(90deg, rgba(255,42,109,.14), rgba(255,153,0,.12), rgba(250,204,21,.10), rgba(74,222,128,.12), rgba(56,189,248,.14), rgba(168,85,247,.16)), var(--bg1);
 }
@@ -1891,8 +1900,12 @@ button { cursor: default; }
 .top-menu { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; }
 .top-menu-btn { white-space: nowrap; }
 .top-menu-btn[aria-expanded="true"] { background: var(--bg4); color: var(--tx0); border-color: var(--acc); }
-.top-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 60; min-width: 220px; padding: var(--s3); background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); color: var(--tx0); display: flex; flex-direction: column; gap: var(--s2); }
+.top-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 1046; min-width: 220px; padding: var(--s3); background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); color: var(--tx0); display: flex; flex-direction: column; gap: var(--s2); }
 .top-pop[hidden] { display: none; }
+/* Layers: feature drawers 935-960 < pop-ups 995 < HypnoJam 1030 < dialogs 1040 < clip menu 1045 < an open top menu < tooltip 1050 < toast 1060.
+   A bar is its own layer, so the bar is lifted with its menu; app.js sets the class only while a menu is open. */
+#app .appbar.hx-menu-open,
+#app .topbar.hx-menu-open { z-index: 1046; }
 .top-pop-h { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--tx2); padding: var(--s1) var(--s2) 0; }
 .top-pop-row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; padding: 0 var(--s1); }
 .top-pop-lbl { font-size: var(--fs-xs); color: var(--tx1); font-weight: 500; }
@@ -1901,6 +1914,7 @@ button { cursor: default; }
 .top-pop-item:disabled { opacity: .45; cursor: not-allowed; }
 .top-pop-item.dirty { color: var(--acc); font-weight: 600; }
 .top-pop-item kbd { font: 500 var(--fs-xs)/1 var(--mono); color: var(--tx2); }
+.top-pop-item:hover:not(:disabled) kbd, .top-pop-item:focus-visible:not(:disabled) kbd { color: var(--tx0); }
 .top-pop-sep { height: 1px; background: var(--line); margin: var(--s1) 0; }
 .cpu { display: flex; align-items: center; gap: var(--s3); font: 600 var(--fs-xs)/1 var(--ui); letter-spacing: .08em; color: var(--tx3); margin-right: var(--s4); flex-shrink: 0; white-space: nowrap; }
 .cpu-bar { width: 44px; height: 6px; background: var(--m-bg); border-radius: 1px; overflow: hidden; }
@@ -5892,6 +5906,10 @@ footer.status #infoLine, footer.status .st-track, footer.status #selStatus, foot
   gap: 1px;
   padding: 5px;
 }
+/* Tools is the longest menu: it may use the window's height like the others (simple_mode.css stops it at 560px, which cut off its last commands) */
+.appbar-menu-pop.tools-menu-pop {
+  max-height: calc(100vh - 56px);
+}
 .appbar-menu-pop .top-pop-item {
   padding: 4px 10px;
   font-size: clamp(11.5px, var(--fs-s), 13.5px);
@@ -6059,6 +6077,9 @@ html .app.as-bottom-dock[data-view="record"]:not(.as-view-hide):not(.dock-min):n
 html .app.as-bottom-dock[data-view="dj"]:not(.as-view-hide):not(.dock-min):not(.as-floating) {
   --bottom-h: var(--as-solo-h, clamp(148px, calc(120px * var(--ui-scale)), 190px)) !important;
 }
+/* While the panel is at its short height the next steps take the starter buttons' row, so the tracks keep their room and
+   no row is cut in half; the starter buttons are back when the panel is made taller */
+html .app.as-bottom-dock.bottom-min:not(.as-floating) .msg > .as-next + .chips { display: none; }
 /* Condensed single-row Assistant bar on the Review page, and in any window too short for the open Assistant (assistant.js decides); expands on click, reply, or top-border drag */
 html .app.as-bottom-dock.as-solo-compact:not(.dock-min):not(.as-floating):not(.as-view-hide) {
   --bottom-h: calc(32px * var(--ui-scale)) !important;
@@ -9268,7 +9289,42 @@ footer.status .ptog.gen-pill.on {
   color: #8a5100 !important;
   border-color: #d9a54a !important;
 }
-/* Session Mid-Dark lights its buttons solid amber with dark ink (its .tbtn.on); Follow and Loop's own tint read 2.6:1 on mid-grey */
+:root[data-theme="paper"] #btnFollow.on,
+:root[data-theme="paper"] #btnLoop.on {
+  background: #f6e3c0 !important;
+  color: #6b2408 !important;
+  border-color: #a8481c !important;
+}
+
+/* The coloured dark themes: the accent on its own tint is under 4.5:1, so the lit label takes the bright text colour; the tint and
+   the accent border still say "on" */
+:root[data-theme="midnight"] #btnFollow.on,
+:root[data-theme="midnight"] #btnLoop.on,
+:root[data-theme="midnight"] #app .topbar .top-lib-btn.on,
+:root[data-theme="forest"] #btnFollow.on,
+:root[data-theme="forest"] #btnLoop.on,
+:root[data-theme="forest"] #app .topbar .top-lib-btn.on,
+:root[data-theme="crimson"] #btnFollow.on,
+:root[data-theme="crimson"] #btnLoop.on,
+:root[data-theme="crimson"] #app .topbar .top-lib-btn.on,
+:root[data-theme="slate"] #btnFollow.on,
+:root[data-theme="slate"] #btnLoop.on,
+:root[data-theme="slate"] #app .topbar .top-lib-btn.on,
+:root[data-theme="analog"] #btnFollow.on,
+:root[data-theme="analog"] #btnLoop.on,
+:root[data-theme="analog"] #app .topbar .top-lib-btn.on,
+:root[data-theme="rainbow"] #btnFollow.on,
+:root[data-theme="rainbow"] #btnLoop.on,
+:root[data-theme="rainbow"] #app .topbar .top-lib-btn.on,
+:root[data-theme="psychedelic"] #btnFollow.on,
+:root[data-theme="psychedelic"] #btnLoop.on,
+:root[data-theme="psychedelic"] #app .topbar .top-lib-btn.on {
+  color: var(--tx0) !important;
+}
+/* Ableton looks: a lit toggle is solid orange with dark ink, like every other one in these two themes (Follow and Loop's own
+   tint read 2.6:1 on mid-grey) */
+:root[data-theme="session-classic"] #btnFollow.on,
+:root[data-theme="session-classic"] #btnLoop.on,
 :root[data-theme="session-mid-dark"] #btnFollow.on,
 :root[data-theme="session-mid-dark"] #btnLoop.on {
   background: var(--acc) !important;
@@ -9789,6 +9845,10 @@ footer.status .ptog.gen-pill.on {
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.04);
 }
+/* mid-gray leaves no room for a lighter chip behind the hint */
+:root[data-emulator="default"][data-theme="session-mid-dark"] .top-pop-item kbd {
+  background: transparent;
+}
 :root[data-emulator="default"][data-theme="light"] .top-pop-item kbd {
   background: rgba(15, 23, 42, 0.05);
 }
@@ -10122,3 +10182,31 @@ footer.status .ptog.gen-pill.on {
   .rv-more-menu,
   .rv-local-menu { background: var(--bg2); }
 }
+
+/* Studio drawers: the title takes the keyboard focus when a drawer opens. It is not a control, so it shows no ring */
+.hx-hf-title:focus,
+.hx-ms-heading:focus,
+.hx-amp-title:focus,
+.hx-collab-head-title:focus { outline: none; }
+
+/* Time Travel: name a milestone right where it is saved */
+.hx-tt-bar { flex-wrap: wrap; }
+.hx-tt-name-input {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  background: var(--bg0);
+  color: var(--tx0);
+  font: 500 12px/1.2 var(--ui);
+}
+.hx-tt-name-input::-webkit-input-placeholder { color: var(--tx2); opacity: 1; }
+.hx-tt-name-input::placeholder { color: var(--tx2); opacity: 1; }
+.hx-tt-name-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.hx-tt-badge.tt-practice { border-style: dashed; border-color: var(--tx2); color: var(--tx0); }
+
+/* Amp & Tone Studio: how big a file may be, said before one is chosen */
+.hx-amp-limits { font-size: 11px; line-height: 1.35; color: var(--tx1); text-align: right; }

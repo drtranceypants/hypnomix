@@ -687,7 +687,12 @@ class Environment(unittest.TestCase):
             self.skipTest("MISSING TOOL: node (the check that every page script parses is skipped)")
 
     def test_no_non_browser_test_file_defines_top_level_pytest_functions(self):
-        """Under `unittest` (`tools/fasttest.py --runner unittest`), top-level `def test_*` functions are silently skipped."""
+        """Under `unittest` (`tools/fasttest.py --runner unittest`), top-level `def test_*` functions are silently skipped.
+        Only the files the feature-suites job of tests.yml runs by name, with pytest, may have them."""
+        job = (REPO / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8").split("\n  feature-suites:\n", 1)[1]
+        job = re.split(r"\n  [\w-]+:\n", job, maxsplit=1)[0]
+        self.assertIn("python -m pytest", job)
+        run_by_pytest = set(re.findall(r"^ +(tests/test_\w+\.py)\b", job, re.M))
         bad = []
         for rel, text in FILES:
             if not rel.startswith("tests/test_") or not rel.endswith(".py") or rel.endswith("_browser.py"):
@@ -697,7 +702,7 @@ class Environment(unittest.TestCase):
                 n.name for n in tree.body
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")
             ]
-            if top:
+            if top and rel not in run_by_pytest:
                 bad.append((rel, top))
         self.assertEqual(bad, [], "move top-level test_* functions into unittest.TestCase classes")
 

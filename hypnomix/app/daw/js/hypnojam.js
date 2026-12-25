@@ -689,6 +689,13 @@
       hidden: true,
     });
 
+    var feedbackHost = makeEl('div', { id: 'hjHumanFeedbackHost', className: 'hj-feedback-host' });
+    if (HX.humanFeel && typeof HX.humanFeel.renderFeedbackBar === 'function') {
+      appendEl(feedbackHost, HX.humanFeel.renderFeedbackBar('hypnojam', 'hypnojam_live', {
+        context: { role: 'hypnojam_bandmate' },
+      }));
+    }
+
     var body = makeEl('div', { className: 'hj-body' }, [
       noticeBox,
       roleCard,
@@ -696,6 +703,7 @@
       slidersCard,
       routingCard,
       telemetryRow,
+      feedbackHost,
       resultBox,
     ]);
 
@@ -705,6 +713,14 @@
       className: 'hj-cta',
       text: '+ Add AI Jam Track & Wire Recording',
       onclick: function () { addJamTrack(); },
+    });
+
+    var syncHumanBtn = makeEl('button', {
+      type: 'button',
+      id: 'hjBtnSyncHumanFeel',
+      className: 'hj-btn-sm',
+      text: 'Sync Human Feel',
+      onclick: function () { syncHumanFeel(); },
     });
 
     var resetBtn = makeEl('button', {
@@ -728,7 +744,7 @@
 
     var foot = makeEl('div', { className: 'hj-foot' }, [
       ctaBtn,
-      makeEl('div', { className: 'hj-foot-actions' }, [resetBtn, stopBtn]),
+      makeEl('div', { className: 'hj-foot-actions' }, [syncHumanBtn, resetBtn, stopBtn]),
     ]);
 
     drawerEl = makeEl('aside', {
@@ -835,10 +851,28 @@
     };
   }
 
+  /* Whose Human Feel profile applies (human_feel.js owns the rule) */
+  function contextIds() {
+    if (HX.humanFeel && typeof HX.humanFeel.getContextIds === 'function') return HX.humanFeel.getContextIds();
+    var sess = (HX.S && HX.S.session) || {};
+    return {
+      artist_id: String(sess.artist_id || 'default'),
+      project_id: String(sess.path || sess.id || sess.name || 'default'),
+    };
+  }
+
+  function statusUrl() {
+    var ids = contextIds();
+    var url = '/api/daw/hypnojam/status';
+    if (ids.artist_id === 'default' && ids.project_id === 'default') return url;   // the server's own default
+    return url + '?artist_id=' + encodeURIComponent(ids.artist_id)
+      + '&project_id=' + encodeURIComponent(ids.project_id);
+  }
+
   function refresh() {
     var seqAtStart = configSeq;
     return Promise.all([
-      apiGet('/api/daw/hypnojam/status'),
+      apiGet(statusUrl()),
       apiGet('/api/daw/hypnojam/tracks'),
     ]).then(function (results) {
       var stRes = results[0];
@@ -964,6 +998,18 @@
       syncUI();
       if (HX.toast) HX.toast('HypnoJam AI engine stopped');
       return getState();
+    });
+  }
+
+  function syncHumanFeel() {
+    return apiPost('/api/daw/hypnojam/human-feel-sync', contextIds()).then(function (res) {
+      if (res && res.ok && res.data && res.data.ok && res.data.config) {
+        applyStatusPayload({ config: res.data.config, running: res.data.running });
+        syncUI();
+        if (HX.toast) HX.toast('HypnoJam synced to your Human Feel profile');
+        return res.data;
+      }
+      return { ok: false, error: (res && res.data && res.data.error) || 'Human Feel sync unavailable' };
     });
   }
 
@@ -1313,6 +1359,7 @@
     setConfig: setConfig,
     refresh: refresh,
   };
+  HX.syncHypnoJamHumanFeel = syncHumanFeel;
 
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading' && typeof document.addEventListener === 'function') {

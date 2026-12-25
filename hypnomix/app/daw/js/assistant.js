@@ -11,7 +11,7 @@
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
   const MOD = IS_MAC ? '⌘' : 'Ctrl+';
   const ALT_MOD = IS_MAC ? '⌥⌘' : 'Ctrl+Alt+';
-  let titleBtnEl, root, body, input, pal, tagEl, modeEl, expandBtn, workingPill, voiceBtn, talkCtaBtn, speakBtn, voiceBar, voiceBarText, inputBoxEl, tab = 'chat', palItems = [], palIdx = 0, palOpen = false;
+  let titleBtnEl, root, headEl, feelSlot, body, input, pal, tagEl, modeEl, expandBtn, workingPill, voiceBtn, talkCtaBtn, speakBtn, voiceBar, voiceBarText, inputBoxEl, tab = 'chat', palItems = [], palIdx = 0, palOpen = false;
   let soloChatExpanded = false;
   let soloExpandCtx = '';   /* where it was opened: 'review' (the Review page) or 'short' (a short window on another view) */
   let awaitingReplyPopup = false;
@@ -284,8 +284,10 @@
       'data-info': 'Minimize AI Chat · ' + ALT_MOD + 'A brings it back',
       onclick: (e) => { e.stopPropagation(); HX.toggleDock && HX.toggleDock(); },
     }, '−');
-    const headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, workingPill, talkCtaBtn, expandBtn, speakBtn, floatBtn, menuBtn, minBtn);
+    feelSlot = h('span.as-feel-slot#hxHumanFeelMount');                 // human_feel.js puts its pill here
+    headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, workingPill, feelSlot, talkCtaBtn, expandBtn, speakBtn, floatBtn, menuBtn, minBtn);
     root.append(headEl);
+    if (HX.humanFeel && HX.humanFeel.mountPill) HX.humanFeel.mountPill(feelSlot);
     body = h('div.as-body');
     body.id = 'asBody';   /* what the drawer buttons' aria-controls names */
     if (body.addEventListener) body.addEventListener('scroll', noteScroll, { passive: true });
@@ -451,6 +453,7 @@
           if (isResizingAs) return;
           fitDefaultHeight();
           reclampDocked();
+          fitHead();
         };
         if (typeof requestAnimationFrame === 'function') asRoRaf = requestAnimationFrame(run);
         else run();
@@ -458,6 +461,7 @@
       if (col) asRo.observe(col);
       const dev = HX.$('#devices');
       if (dev) asRo.observe(dev);
+      if (root) asRo.observe(root);
     }
     const savedAs = HX.prefs ? HX.prefs.get('assistantUserH', null) : null;
     if (savedAs && savedAs >= 150 && savedAs <= 1600) {
@@ -1010,8 +1014,9 @@
     /* a Hear it left by an earlier copy of this page (a reload) is put back now, not only when its heartbeat runs out */
     if (HX.api.inApp) HX.api.post('/api/chat/preview', { end: true, why: 'the page was opened' }).catch(() => {});
     window.addEventListener('pagehide', () => { if (PV.id && HX.api.inApp) HX.api.post('/api/chat/preview', { id: PV.id, end: true, why: 'the page closed' }).catch(() => {}); });
-    ai('<b>' + HX.esc(S.session.name) + '</b> · ' + S.session.tracks.length + ' tracks, ' + S.session.tempo + ' BPM. Ask me how to find anything or tell me what to open:', starterChips());
+    ai('<b>' + HX.esc(S.session.name) + '</b> · ' + S.session.tracks.length + ' tracks, ' + S.session.tempo + ' BPM. ' + PROMISE_HTML + ' Ask me how to find anything or tell me what to open:', starterChips());
     greeting = msgs[msgs.length - 1];
+    greeting.intro = true;
     renderBody();
     const rafFit = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
     rafFit(() => {
@@ -1023,6 +1028,14 @@
       syncClipChatVisibility();
     });
   };
+  /* The Human Feel pill gives way first: it shows only while the title and every button beside it still fit
+     (it is always in Tools too, and Review's one-line bar never shows it) */
+  function fitHead() {
+    if (!feelSlot || !headEl || !(headEl.clientWidth > 0)) return;
+    feelSlot.hidden = false;
+    const title = headEl.querySelector('.as-title-btn');
+    feelSlot.hidden = headEl.scrollWidth > headEl.clientWidth + 1 || !!(title && title.scrollWidth > title.clientWidth + 1);
+  }
   function svg(d, fill) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('width', '13'); s.setAttribute('height', '13'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = '<path d="' + d + '" fill="' + (fill ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>'; return s; }
   let memState = { loading: false, data: null, err: '' };
   let memDraft = '';                          /* the note being typed survives a redraw of the tab */
@@ -1293,14 +1306,93 @@
       if (shouldShowQuickAiCard()) body.append(buildQuickAiCard());
       if (quickAi.connectedMsg) body.append(buildQuickAiSuccessBanner());
       msgs.forEach((m) => body.append(m.card ? cardEl(m.card) : msgEl(m)));
+      const last = msgs[msgs.length - 1];
+      if (last && !last.intro && !last.typing && !lastPending()) placeNextSteps(body);
     }
     settleScroll(was, follow);
   }
+  /* ── next steps ──
+     Up to three things worth doing now, read from the session itself: what is on the tracks, what is selected and
+     what changed since the last milestone. Each opens its tool directly; none changes a take by itself, and one you
+     have used makes room for the next. */
+  const PROMISE_HTML = '<span class="as-promise">AI molds around your human feel — your takes are never overwritten.</span>';
+  const nextUsed = new Set();
+  let milestoneAt = 0, nextFor = '';
+  function nextSteps() {
+    const s = S.session;
+    if (!s || !Array.isArray(s.tracks)) return [];
+    const tool = (id, arg) => () => { if (HX.studioTools && HX.studioTools[id]) return HX.studioTools[id](arg); return null; };
+    const roleOf = (t) => (typeof HX.classifyTrackRole === 'function' ? HX.classifyTrackRole(t) : 'other');
+    const played = s.tracks.filter((t) => t && !t.isMaster && !t.isReturn && !t.isGroup && Array.isArray(t.clips) && t.clips.length);
+    const audio = (t) => t.clips.some((c) => c && c.kind === 'audio');
+    const byRole = (r) => played.filter((t) => roleOf(t) === r);
+    const sel = S.ui && S.ui.trackId ? played.find((t) => t.id === S.ui.trackId) : null;
+    const selRole = sel ? roleOf(sel) : '';
+    const out = [];
+    const add = (id, label, title, score, run) => { if (!nextUsed.has(id)) out.push({ id, label, title, score, run }); };
+    if (!played.length) {
+      add('record', 'Record your first take', 'Adds an audio track, ready for your first take', 90, () => HX.addTrack && HX.addTrack('audio'));
+      add('import', 'Bring in a song or stems', 'Choose an audio file to add to this session', 80, async () => {
+        const p = HX.pickPath ? await HX.pickPath('audio') : '';
+        if (p && HX.importAudio) await HX.importAudio([p]);
+      });
+      add('jam', 'Jam with an AI bandmate', 'Opens HypnoJam: it listens and follows your tempo', 70, () => HX.openHypnoJam && HX.openHypnoJam());
+      return out.slice(0, 3);
+    }
+    const drums = byRole('drums'), bass = byRole('bass'), guitar = byRole('guitar').filter(audio), vox = byRole('vox').filter(audio);
+    const split = s.tracks.some((t) => t && t.stemMode === 'drum_explode');
+    if (guitar.length) add('tone', 'Tone-match guitar amp', 'Shape ' + guitar[0].name + ' with an amp, or match a tone you love', selRole === 'guitar' ? 100 : 60, tool('ampStudio'));
+    if (drums.some(audio) && !split) add('explode', 'Explode drum stems', 'Splits ' + drums.find(audio).name + ' into kick, snare, hats and more on new tracks', selRole === 'drums' ? 100 : 70, tool('deepStems', 'drums'));
+    if (drums.length || bass.length) add('bass', bass.length ? 'Match bass to my groove' : 'Add bass to my groove', 'Writes bass takes that follow your timing, on new take lanes', selRole === 'bass' ? 100 : (bass.length ? 65 : 85), tool('matchPart', 'bass'));
+    else add('drums', 'Add drums to my groove', 'Writes drum takes that follow your timing, on new take lanes', 85, tool('matchPart', 'drums'));
+    /* never first: it needs a voice converter that many computers do not have */
+    if (vox.length && selRole === 'vox') add('voice', 'Hear this in another voice', 'Opens Voice Convert: your phrasing leads, on a new track', 45, tool('voiceConvert'));
+    const edits = ((S.history && S.history.length) || 0) - milestoneAt;
+    if (edits > 0) out.push({ id: 'milestone', label: 'Save Time Travel milestone', title: 'Keeps this moment so you can come back to it', score: 75 + Math.min(20, edits * 2), run: async () => {
+      const at = (S.history && S.history.length) || 0;
+      const r = HX.studioTools ? await HX.studioTools.saveMilestone() : null;
+      if (r && r.ok) { milestoneAt = at; refreshNextSteps(); }
+    } });
+    if (played.length >= 2) add('polish', 'Polish mix (keep human dynamics)', 'Scans the mix and suggests gentle fixes. You approve every change.', 55, () => { HX.setView && HX.setView('review'); return HX.runScan && HX.runScan(); });
+    add('share', 'Share link for bandmate overdub', 'Send a link so a bandmate can listen, comment and record a part', 50, tool('collab'));
+    return out.sort((a, b) => b.score - a.score).slice(0, 3);
+  }
+  function runNextStep(st) {
+    if (st.id !== 'milestone') nextUsed.add(st.id);
+    Promise.resolve().then(() => st.run()).catch((e) => HX.toast && HX.toast('Could not do that: ' + ((e && e.message) || e), 5000)).then(refreshNextSteps);
+  }
+  function fillNextSteps(row, steps) {
+    row.innerHTML = '';
+    row.append(h('span.as-next-lbl', null, 'Next step'));
+    steps.forEach((st) => row.append(h('button.chip-btn.as-next-chip', { type: 'button', title: st.title, 'data-next': st.id, onclick: () => runNextStep(st) }, st.label)));
+  }
+  const nextSig = (steps) => steps.map((x) => x.id + '|' + x.label + '|' + x.title).join('\n');
+  function placeNextSteps(host) {
+    const steps = nextSteps();
+    nextFor = nextSig(steps);
+    if (!steps.length) return;
+    const row = h('div.as-next', { role: 'group', 'aria-label': 'Suggested next steps' });
+    fillNextSteps(row, steps);
+    host.append(row);
+  }
+  /* selecting a track or making an edit updates the row where it stands: the conversation is not drawn again */
+  function refreshNextSteps() {
+    const row = body && body.querySelector ? body.querySelector('.as-next') : null;
+    if (!row) return;
+    const steps = nextSteps(), sig = nextSig(steps);
+    if (sig === nextFor) return;
+    nextFor = sig;
+    if (steps.length) fillNextSteps(row, steps); else row.remove();
+  }
+  let nextTimer = 0;
+  const nextSoon = () => { clearTimeout(nextTimer); nextTimer = setTimeout(refreshNextSteps, 120); };
+  HX.assistantNextSteps = () => nextSteps().map((x) => ({ id: x.id, label: x.label, title: x.title }));
   function msgEl(m) {
     const el = h('div.msg.' + m.role, { html: m.html });
     if (m.typing) el.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
     /* what the Assistant read before answering, so you can see what its reply is based on */
     if (m.reads && m.reads.length) el.prepend(h('div.reads', null, m.reads.map((r) => h('span', null, r.label || r.tool))));
+    if (m.intro && (m.real || msgs[msgs.length - 1] === m)) placeNextSteps(el);
     if (m.chips) el.append(h('div.chips', { style: { marginTop: '6px' } }, m.chips.map((c) => h('button.chip-btn', { onclick: () => HX.assistantAsk(c) }, c))));
     return el;
   }
@@ -2023,6 +2115,11 @@
     { id: 'controller', name: 'Control Surface Companion & Push 3', where: 'Top bar -> View -> Control Surface Companion (or View -> Toggle Push 3 Pedalboard LCD)', key: '⌥⇧P', info: 'Interactive Push 3 Pedalboard LCD & Control Surface Companion for pads, encoders, pedalboard FX, and looper.', kw: ['push', 'push 3', 'push3', 'control surface', 'companion', 'pedalboard', 'controller'], chip: 'Open Push 3' },
     { id: 'hypnojam', name: 'HypnoJam (MRT3 Live AI Bandmate)', where: 'Top bar -> Create -> AI Jam Track (HypnoJam)…', key: '', info: 'Embedded Magenta RealTime 3 live AI accompaniment that listens to your playing and follows your human tempo locally.', kw: ['hypnojam', 'mrt3', 'magenta', 'jam track', 'bandmate', 'accompaniment'], chip: 'Open HypnoJam' },
     { id: 'stems', name: 'AI Stem Separation', where: 'Right-click any audio clip in Arrangement -> Separate Stems (4-Stem / 6-Stem / Vocals)', key: '', info: 'Splits an audio clip into color-coded Drums, Bass, Vocals, Guitar, Piano, and Other tracks in one undo step.', kw: ['stem', 'stems', 'stem split', 'separate stems', 'extract vocals', 'isolate drums', 'demucs'], chip: 'Separate stems' },
+    { id: 'time_travel', name: 'Time Travel', where: 'Top bar -> Tools ▾ -> Time Travel — Versions & Milestones…', key: '', info: 'Go back to any saved moment, hear it before you restore it, or branch a new version of the song.', kw: ['time travel', 'milestone', 'versions', 'restore', 'branch', 'snapshot history'], chip: 'Open Time Travel' },
+    { id: 'amp_studio', name: 'Amp & Tone Studio', where: 'Top bar -> Tools ▾ -> Amp & Tone Studio…', key: '', info: 'Amps, cabs and pedals for guitar and bass, plus tone match to a recording you love.', kw: ['amp', 'tone match', 'tone studio', 'cab', 'pedal', 'guitar tone'], chip: 'Open Amp & Tone Studio' },
+    { id: 'collab', name: 'Share & Mobile Collab', where: 'Top bar -> Tools ▾ -> Share & Mobile Collab…', key: '', info: 'Send a bandmate a link to listen, comment and record a part. Their takes arrive as new tracks.', kw: ['share', 'collab', 'bandmate', 'overdub', 'invite'], chip: 'Share link with bandmate' },
+    { id: 'voice_convert', name: 'Voice Convert', where: 'Top bar -> Tools ▾ -> Voice Convert…', key: '', info: 'Hear your vocal in another voice on a new track. Needs a voice converter installed on this computer.', kw: ['voice convert', 'another voice', 'change singer'], chip: 'Open Voice Convert' },
+    { id: 'human_feel', name: 'Human Feel Profile', where: 'Top bar -> Tools ▾ -> Human Feel Profile… (or the heart button in the Assistant bar)', key: '', info: 'Choose how much of your timing and dynamics the AI keeps, and see what it has learned from your feedback.', kw: ['human feel', 'feel profile', 'keep my timing'], chip: 'Open Human Feel Profile' },
     { id: 'slice_midi', name: 'Basic Pitch Audio-to-MIDI', where: 'Right-click any audio clip -> Slice to MIDI / Audio → Melody, Harmony, Drums (or Bottom Clip Editor)', key: '', info: 'Converts audio clips into editable MIDI notes on a new MIDI track in one undo step.', kw: ['audio to midi', 'audio-to-midi', 'basic pitch', 'slice to midi', 'convert to midi', 'transcribe'], chip: 'Audio to MIDI' },
     { id: 'arranger', name: 'Arranger (Best Loops -> Session)', where: 'Arrangement toolbar -> Arranger button (or ⌘K -> Arrange loops)', key: '', info: 'Finds your best bar-aligned 2/4/8-bar loops grouped by Verse/Chorus/Bridge and sends them to Session view.', kw: ['arranger', 'best loops', 'find loops', 'takes to session'], chip: 'Open Arranger' },
     { id: 'groove_drummer', name: 'Groove Drummer', where: 'Devices / Library -> Groove Drummer', key: '', info: 'Interactive drum pattern & groove designer with swing, fills, and MIDI export.', kw: ['groove drummer', 'drum machine', 'drummer', 'drum pattern', 'beat maker'], chip: 'Open Groove Drummer' },
@@ -2106,6 +2203,21 @@
     }
     if (/\b(hypnomix\s+native|default\s+(emulator|layout|daw\s+layout)|native\s+layout)\b/i.test(q)) {
       return runUi('set_emulator', { emulator: 'default' }, 'Switched to HypnoMix Native layout', ['Switch to GB-style', 'Switch to Logic-style', 'Switch to Ableton']);
+    }
+
+    /* Human-first studio tools: each phrase opens the tool, nothing is changed by saying it */
+    const tools = HX.studioTools;
+    if (tools) {
+      const open = (id, arg, say) => { tools[id](arg); return { say: say }; };
+      const role = (/\b(bass|drums?|guitar|keys|synth|percussion)\b/.exec(q) || [])[1];
+      if (role && /\b(match|add|write)\b.*\bmy\s+(groove|feel|timing|playing)\b/.test(q)) return open('matchPart', role === 'drum' ? 'drums' : role, 'Opened a new ' + role + ' part that follows your groove. It lands on new take lanes; your takes stay as they are.');
+      if (/\bexplode\b.*\bdrums?\b|\bsplit\b.*\bdrums?\b.*\b(stems?|pieces|kit)\b|\bdeep\s+stems?\b/.test(q)) return open('deepStems', 'drums', 'Opened deep stem separation. The pieces go on new tracks and your clip stays as it is.');
+      if (/\btone[\s-]?match|\b(amp|tone)\s+(and|&)?\s*(tone\s+)?studio\b/.test(q)) return open('ampStudio', undefined, 'Opened Amp &amp; Tone Studio.');
+      if (/\bsave\b.*\bmilestone\b/.test(q)) return open('saveMilestone', undefined, 'Saving a Time Travel milestone of this moment.');
+      if (/\btime\s*travel\b/.test(q)) return open('timeTravel', undefined, 'Opened Time Travel.');
+      if (/\bshare\b.*\b(link|bandmate|band)\b|\bsend\b.*\blink\b|\bmobile\s+collab\b/.test(q)) return open('collab', undefined, 'Opened Share &amp; Mobile Collab.');
+      if (/\bvoice\s+conver|\bin\s+another\s+voice\b/.test(q)) return open('voiceConvert', undefined, 'Opened Voice Convert.');
+      if (/\bhuman\s+feel\b/.test(q)) return open('humanFeel', undefined, 'Opened your Human Feel Profile.');
     }
 
     /* Voice & Read Aloud */
@@ -2709,7 +2821,7 @@
     if (shouldShowQuickAiCard()) body.append(buildQuickAiCard());
     if (quickAi.connectedMsg) body.append(buildQuickAiSuccessBanner());
     body.append(buildAutonomyBar());
-    if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · Ask anything about HypnoDAW or tell me what to open or mix:', chips: starterChips() }));
+    if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · <span class="as-promise">AI molds around your human feel — your takes are never overwritten.</span> Ask anything about HypnoDAW or tell me what to open or mix:', chips: starterChips(), intro: true, real: true }));
     R.items.forEach((it) => {
       if (it.kind === 'user') body.append(h('div.msg.me', null, it.text));
       else if (it.kind === 'assistant') body.append(h('div.msg.ai', { html: md(it.text) }));
@@ -2734,6 +2846,7 @@
     }
     if (R.items.length && !R.busy && !R.pending) {
       body.append(h('div.chips.as-quick-prompts', { style: { marginTop: '6px' } }, promptChips.map((c) => h('button.chip-btn', { onclick: () => HX.assistantAsk(c) }, c))));
+      placeNextSteps(body);
     }
     if (R.busy && !R.pending) {
       const working = h('div.msg.ai', { html: '<span class="typing"><i></i><i></i><i></i></span>' });
@@ -2951,6 +3064,13 @@
       { k: 'HypnoMix', n: 'Scan session', kb: '', run: () => HX.runScan() },
       { k: 'HypnoMix', n: 'Arrange loops', kb: '', run: () => HX.arranger && HX.arranger.open() },
       { k: 'HypnoMix', n: 'Open HypnoJam (MRT3)', kb: '', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'hypnojam' }, summary: 'Opened HypnoJam (MRT3)' }) },
+      { k: 'Studio', n: 'Time Travel (Versions / Milestones)', kb: '', run: () => HX.studioTools && HX.studioTools.timeTravel() },
+      { k: 'Studio', n: 'Save Time Travel Milestone', kb: '', run: () => HX.studioTools && HX.studioTools.saveMilestone() },
+      { k: 'Studio', n: 'Amp & Tone Studio (Guitar / Bass Tone Match)', kb: '', run: () => HX.studioTools && HX.studioTools.ampStudio() },
+      { k: 'Studio', n: 'Share & Mobile Collab (Bandmate Link)', kb: '', run: () => HX.studioTools && HX.studioTools.collab() },
+      { k: 'AI', n: 'Voice Convert', kb: '', run: () => HX.studioTools && HX.studioTools.voiceConvert() },
+      { k: 'AI', n: 'Deep Stem Separation (Explode Drums / Split Vocals)', kb: '', run: () => HX.studioTools && HX.studioTools.deepStems() },
+      { k: 'AI', n: 'Human Feel Profile', kb: '', run: () => HX.studioTools && HX.studioTools.humanFeel() },
       { k: 'Engine', n: HX.mcp.connected ? 'Disconnect from engine' : 'Connect to engine (MCP)', kb: '', run: () => HX.$('#btnConnect').click() },
     ];
     HX.allTracks().forEach((t) => {
@@ -3095,6 +3215,9 @@
     if (changed && tab === 'chat') renderBody();
   });
   HX.on('history', () => { if (tab === 'chat') renderBody(); });
+  HX.on('select', nextSoon);
+  HX.on('session-light', nextSoon);
+  ['view', 'layoutMode', 'bottom'].forEach((ev) => HX.on(ev, () => setTimeout(fitHead, 0)));
   HX.on('log', () => { if (tab === 'log') { clearTimeout(renderBody._t); renderBody._t = setTimeout(renderBody, 60); } });
   HX.on('session', () => { cards.forEach((c) => { if (c.audition) stopAudition(c, 'the session was read again', false).catch(() => {}); if (c.state === 'pending') c.state = 'cancelled'; }); if (root && HX.mcp.connected) {
     if (greeting) { const gi = msgs.indexOf(greeting); if (gi >= 0) msgs.splice(gi, 1); greeting = null; }   /* the mock session's greeting is not true any more */
@@ -3103,6 +3226,8 @@
       sys('Connected to the engine. Cards from the mock session were closed.');
       const n = S.session.tracks.length, r = S.session.returns.length;
       ai('Now I can see <b>' + HX.esc(S.session.name) + '</b>: ' + n + ' track' + (n === 1 ? '' : 's') + (r ? ', ' + r + ' bus' + (r === 1 ? '' : 'es') : '') + ', ' + S.session.tempo + ' BPM.' + (n ? ' Ask by track name, for example:' : ' Add a track, then ask about it by name.'), (S.session.tracks[0] ? ['Turn the ' + S.session.tracks[0].name.toLowerCase() + ' down 2 dB', 'Mute the ' + S.session.tracks[0].name.toLowerCase()] : []), [{ tool: 'session_get_info', label: 'session_get_info' }, { tool: 'tracks_list', label: 'tracks_list' }, { tool: 'markers_list', label: 'markers_list' }]);
+      msgs[msgs.length - 1].intro = true;
+      nextUsed.clear(); milestoneAt = 0;                                /* another session: its own next steps */
     }
     renderBody();
   } });

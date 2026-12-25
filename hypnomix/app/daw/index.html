@@ -62,6 +62,10 @@
 <link rel="stylesheet" href="css/tap_metro.css">
 <link rel="stylesheet" href="css/gain_staging.css">
 <link rel="stylesheet" href="css/midi_humanize.css">
+<link rel="stylesheet" href="css/human_feel.css">
+<link rel="stylesheet" href="css/amp_modeler.css">
+<link rel="stylesheet" href="css/collab_panel.css">
+<link rel="stylesheet" href="css/automix_genres.css">
 <link rel="stylesheet" href="css/hit_targets.css">
 <link rel="stylesheet" href="css/corners.css">
 <script>
@@ -351,6 +355,7 @@
         <div class="top-pop appbar-menu-pop tools-menu-pop" id="toolsPop" role="menu" aria-label="HypnoMix Studio Tools menu" hidden>
           <div class="top-pop-h">AI Mix &amp; Arrangement</div>
           <button class="top-pop-item" id="btnToolReview" data-tool-action="review" type="button" role="menuitem"><span>AI Mix Scan &amp; Review</span><kbd>⌘4</kbd></button>
+          <button class="top-pop-item" id="btnToolAutomixGenres" type="button" role="menuitem"><span>Auto-Mix &amp; Master Genres…</span></button>
           <button class="top-pop-item" id="btnToolArranger" data-tool-action="arranger" type="button" role="menuitem"><span>Arranger — Takes to Loops</span></button>
           <button class="top-pop-item" id="btnToolAutoScenes" data-tool-action="auto-scenes" type="button" role="menuitem"><span>Auto Scenes</span></button>
           <button class="top-pop-item" id="btnToolGrooveDrummer" data-tool-action="groove-drummer" type="button" role="menuitem"><span>Groove Drummer</span></button>
@@ -361,6 +366,13 @@
           <button class="top-pop-item" id="btnToolSliceMidi" data-tool-action="slice-midi" type="button" role="menuitem"><span>Audio-to-MIDI</span></button>
           <button class="top-pop-item" id="btnToolHypnoJam" data-tool-action="hypnojam" type="button" role="menuitem"><span>AI Jam Track — HypnoJam</span></button>
           <button class="top-pop-item" id="btnToolVoiceMode" data-tool-action="voice-mode" type="button" role="menuitem"><span>AI Assistant Voice Mode</span><kbd>⌥⇧V</kbd></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <div class="top-pop-h">Your Takes &amp; Your Band</div>
+          <button class="top-pop-item" id="btnOptTimeTravel" type="button" role="menuitem"><span>Time Travel — Versions &amp; Milestones…</span></button>
+          <button class="top-pop-item" id="btnToolAmpStudio" type="button" role="menuitem"><span>Amp &amp; Tone Studio…</span></button>
+          <button class="top-pop-item" id="btnToolVoiceConvert" type="button" role="menuitem"><span>Voice Convert…</span></button>
+          <button class="top-pop-item" id="btnToolCollab" type="button" role="menuitem"><span>Share &amp; Mobile Collab…</span></button>
+          <button class="top-pop-item" id="btnToolHumanFeel" type="button" role="menuitem"><span>Human Feel Profile…</span></button>
           <div class="top-pop-sep" role="separator"></div>
           <div class="top-pop-h">Instruments &amp; Live Performance</div>
           <button class="top-pop-item" id="btnToolModular" data-tool-action="modular" type="button" role="menuitem"><span>Modular Rack Plug-in</span></button>
@@ -760,6 +772,7 @@
 <script src="js/modular_plugin.js"></script>
 <script src="js/remix_placeholder.js"></script>
 <script src="js/remix_mode.js"></script>
+<script src="js/human_feel.js"></script>
 <script src="js/ask_ai_selection.js"></script>
 <script src="js/devices.js"></script>
 <script src="js/store_first_party.js"></script>
@@ -836,6 +849,9 @@
 <script src="js/tap_metro.js"></script>
 <script src="js/gain_staging.js"></script>
 <script src="js/midi_humanize.js"></script>
+<script src="js/amp_modeler.js"></script>
+<script src="js/collab_panel.js"></script>
+<script src="js/automix_genres.js"></script>
 <script src="js/app.js"></script>
 <script src="js/ab_switch.js"></script>
 <script src="js/layout_mode.js"></script>

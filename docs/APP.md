@@ -793,6 +793,8 @@ cut). On the demo song, Review's findings are scripted.
 | `HYPNOMIX_MCP_URL` | the MCP address `chain master --ardour` talks to (default the same; `--mcp-url` for one run) |
 | `HYPNOMIX_DAW_UPLOADS` | where dropped audio waits for the engine (default `daw-uploads` in the app's work folder) |
 | `HYPNOMIX_NO_BUNDLE` | `1` disables in-memory JS/CSS bundling in HypnoMix Studio so individual files under `daw/js/` and `daw/css/` are served separately (useful when debugging front-end modules) |
+| `HYPNOMIX_COLLAB_SITE` | the bandmates (Share & Mobile Collab) site. A web address (`https://…`) is where Remote Bandmates links go in place of `https://hypnomix-collab.pages.dev`; a folder is a checkout of the site, whose `public/` holds the phone page (developers only, when the app has no copy of its own) |
+| `HYPNODAW_COLLAB_URL` | the web address for Remote Bandmates links; used before `HYPNOMIX_COLLAB_SITE` when both are set |
 | `HYPNOMIX_STORE_ROOT` | puts every Store target (plug-ins, library, manifest, downloads) under that folder, for trying the Store out; it also lets the Store run on a system that is not a Mac |
 | `HYPNOMIX_STORE_NO_OPEN` | the Store does not open Apple's Installer for a `.pkg` item (for tests) |
 | `HYPNOMIX_GITHUB_TOKEN`, `GITHUB_TOKEN` | a GitHub token for the Store's release look-ups (a higher limit than the 60 an hour without one); only sent to GitHub |

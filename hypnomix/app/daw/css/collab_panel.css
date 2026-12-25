@@ -1,0 +1,629 @@
+/* HypnoDAW · Share with bandmates panel
+   Safari 15.6.1+ compatible (plain fallbacks before color-mix(), -webkit-backdrop-filter). */
+
+/* Status labels bring their own surface along with their text colour, so they stay readable (WCAG AA) on every
+   theme, colour scheme and custom colour. */
+.hx-collab-drawer {
+  --hxp-chip: #171b22;
+  --hxc-ok: #5ef2d6;
+  --hxc-feel: #ffc057;
+  --hxc-bad: #ff9db0;
+  --hxc-link: #9cc7ff;
+}
+/* light schemes */
+:root:is([data-theme="light"], [data-theme="paper"], [data-theme="session-classic"]) .hx-collab-drawer {
+  --hxp-chip: #ffffff;
+  --hxc-ok: #0b5c4c;
+  --hxc-feel: #6b4300;
+  --hxc-bad: #9a1230;
+  --hxc-link: #0b4a8f;
+}
+
+.hx-collab-drawer {
+  position: fixed;
+  top: calc(var(--top-h, 62px) + 12px);
+  right: 16px;
+  width: min(416px, calc(100vw - 28px));
+  max-height: calc(100vh - var(--top-h, 62px) - 48px);
+  z-index: 955;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--line2);
+  background: var(--bg1);
+  background: var(--glass-pop, rgba(22, 26, 34, 0.92));
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow: var(--elev-3, 0 20px 56px rgba(0, 0, 0, 0.56));
+  color: var(--tx0);
+  overflow: hidden;
+}
+
+.hx-collab-drawer[hidden] {
+  display: none !important;
+}
+
+.hx-collab-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 14px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--line);
+}
+
+.hx-collab-head-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.hx-collab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--line2);
+  background: var(--bg1);
+  color: var(--tx1);
+  cursor: pointer;
+}
+
+.hx-collab-close:hover {
+  border-color: var(--tx1);
+  color: var(--tx0);
+}
+
+.hx-collab-close:focus-visible,
+.hx-collab-seg-btn:focus-visible,
+.hx-collab-primary:focus-visible,
+.hx-collab-btn:focus-visible,
+.hx-collab-mini:focus-visible,
+.hx-collab-input:focus-visible,
+.hx-collab-jump:focus-visible {
+  outline: 2px solid var(--focus, var(--acc));
+  outline-offset: 2px;
+}
+
+.hx-collab-body {
+  padding: 12px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.hx-collab-body > * {
+  flex: none;   /* scroll when the window is short; never squash the buttons */
+}
+
+.hx-collab-mode-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg0);
+  border: 1px solid var(--line);
+}
+
+.hx-collab-seg-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-height: 42px;
+  padding: 3px 6px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tx1);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hx-collab-seg-btn small {
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.hx-collab-seg-btn:not(.on):hover {
+  background: var(--bg2);
+}
+
+.hx-collab-seg-btn.on {
+  background: var(--bg2);
+  border-color: var(--acc);
+  color: var(--tx0);
+}
+
+/* What the chosen link can do, before it is made */
+.hx-collab-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hx-collab-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 6px;
+  border-radius: 999px;
+  background: var(--hxp-chip);
+  box-shadow: inset 0 0 0 1px currentColor;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.hx-collab-cap svg {
+  flex: none;
+}
+
+.hx-collab-cap.is-yes {
+  color: var(--hxc-ok);
+}
+
+.hx-collab-cap.is-no {
+  color: var(--hxc-bad);
+}
+
+.hx-collab-mode-note {
+  margin: 7px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--tx1);
+}
+
+.hx-collab-fields,
+.hx-collab-remote {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.hx-collab-remote[hidden],
+.hx-collab-err[hidden] {
+  display: none;
+}
+
+.hx-collab-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--tx1);
+}
+
+.hx-collab-pass-row {
+  display: flex;
+  gap: 6px;
+}
+
+.hx-collab-pass-row .hx-collab-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.hx-collab-pass-row .hx-collab-btn {
+  flex: none;
+  min-width: 54px;
+  height: 32px;
+}
+
+.hx-collab-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line2);
+  background: var(--bg0);
+  color: var(--tx0);
+  font-size: 12.5px;
+  box-sizing: border-box;
+}
+
+.hx-collab-input::placeholder {
+  color: var(--tx2);
+  opacity: 1;
+}
+
+.hx-collab-primary {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--acc);
+  background: var(--acc);
+  color: var(--acc-ink, #140d02);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* High Contrast turns button text white; on this yellow button it has to stay black */
+html[data-theme="high-contrast"] .hx-collab-drawer button.hx-collab-primary {
+  color: var(--acc-ink) !important;
+}
+
+.hx-collab-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.hx-collab-primary:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.hx-collab-err {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--bad, #e2705f);
+  background: rgba(226, 112, 95, 0.14);
+  color: var(--tx0);
+  font-size: 12px;
+}
+
+.hx-collab-qr-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  padding: 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line2);
+  background: var(--bg2);
+  align-items: center;
+}
+
+/* Viewfinder corners around a white box; the panel sets the code's size in whole screen pixels */
+.hx-collab-qr-frame {
+  --hxp-corner: var(--acc, #f5a623);
+  padding: 6px;
+  background:
+    linear-gradient(var(--hxp-corner), var(--hxp-corner)) 0 0 / 18px 2px,
+    linear-gradient(var(--hxp-corner), var(--hxp-corner)) 0 0 / 2px 18px,
+    linear-gradient(var(--hxp-corner), var(--hxp-corner)) 100% 0 / 18px 2px,
+    linear-gradient(var(--hxp-corner), var(--hxp-corner)) 100% 0 / 2px 18px,
+    linear-gradient(var(--hxp-corner), var(--hxp-corner)) 0 100% / 18px 2px,
+    linear-gradient(var(--hxp-corner), var(--hxp-corner)) 0 100% / 2px 18px,
+    linear-gradient(var(--hxp-corner), var(--hxp-corner)) 100% 100% / 18px 2px,
+    linear-gradient(var(--hxp-corner), var(--hxp-corner)) 100% 100% / 2px 18px;
+  background-repeat: no-repeat;
+}
+
+.hx-collab-qr-box {
+  display: grid;
+  place-items: center;
+  width: 140px;
+  height: 140px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.hx-collab-qr-box svg {
+  display: block;
+}
+
+.hx-collab-link-kind {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--hxp-chip);
+  box-shadow: inset 0 0 0 1px currentColor;
+  color: var(--hxc-link);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.hx-collab-link-kind.can-record {
+  color: var(--hxc-ok);
+}
+
+.hx-collab-qr-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.hx-collab-qr-hint {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--tx1);
+}
+
+.hx-collab-url {
+  font-size: 10.5px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: var(--bg0);
+  border: 1px solid var(--line);
+  color: var(--tx1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hx-collab-copy-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hx-collab-btn,
+.hx-collab-mini {
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line2);
+  background: var(--bg3);
+  color: var(--tx0);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hx-collab-btn:hover,
+.hx-collab-mini:hover:not(:disabled) {
+  border-color: var(--tx1);
+}
+
+.hx-collab-mini:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.hx-collab-mini.on {
+  border-color: var(--hxc-ok);
+  background: var(--hxp-chip);
+  color: var(--hxc-ok);
+}
+
+.hx-collab-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.hx-collab-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tx1);
+}
+
+.hx-collab-sec-acts {
+  display: flex;
+  gap: 5px;
+}
+
+.hx-collab-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg3);
+  color: var(--tx1);
+}
+
+.hx-collab-peers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hx-collab-peer {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 3px 10px 3px 3px;
+  border-radius: 999px;
+  border: 1px solid var(--line2);
+  background: var(--bg2);
+  color: var(--tx0);
+  font-size: 11.5px;
+}
+
+.hx-collab-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.hx-collab-peer-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.hx-collab-peer small {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--tx1);
+}
+
+.hx-collab-peer.is-playing {
+  border-color: var(--hxc-ok);
+}
+
+.hx-collab-peer.is-recording {
+  border-color: var(--bad, #ff4d6d);
+  background: rgba(255, 77, 109, 0.14);
+}
+
+.hx-collab-peer.is-recording .hx-collab-avatar {
+  animation: hx-collab-rec 1.4s ease-in-out infinite;
+}
+
+@keyframes hx-collab-rec {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(255, 77, 109, 0.35); }
+  50% { box-shadow: 0 0 0 3px rgba(255, 77, 109, 0.75); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hx-collab-peer.is-recording .hx-collab-avatar {
+    animation: none;
+    box-shadow: 0 0 0 2px rgba(255, 77, 109, 0.75);
+  }
+}
+
+.hx-collab-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hx-collab-row,
+.hx-collab-note {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  font-size: 12px;
+}
+
+.hx-collab-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hx-collab-tag {
+  flex: none;
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg3);
+  color: var(--tx1);
+}
+
+.hx-collab-tag.is-ok {
+  background: var(--hxp-chip);
+  color: var(--hxc-ok);
+  box-shadow: inset 0 0 0 1px var(--hxc-ok);
+}
+
+.hx-collab-row-main,
+.hx-collab-note-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hx-collab-why {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--tx1);
+}
+
+.hx-collab-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hx-collab-note-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hx-collab-jump {
+  min-height: 24px;
+  padding: 1px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line2);
+  background: var(--hxp-chip);
+  color: var(--hxc-link);
+  font-family: var(--mono, monospace);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.hx-collab-feel {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--hxp-chip);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.hx-collab-feel.is-keep-my-feel {
+  color: var(--hxc-feel);
+}
+
+.hx-collab-feel.is-too-robotic {
+  color: var(--hxc-bad);
+}
+
+.hx-collab-feel.is-love-it {
+  color: var(--hxc-ok);
+}
+
+.hx-collab-muted {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--tx1);
+}
+
+/* Touch screens: comfortable targets, and 16px fields so iPad doesn't zoom in on them */
+@media (pointer: coarse) {
+  .hx-collab-seg-btn,
+  .hx-collab-btn,
+  .hx-collab-pass-row .hx-collab-btn,
+  .hx-collab-mini,
+  .hx-collab-jump,
+  .hx-collab-primary {
+    min-height: 44px;
+  }
+  .hx-collab-close {
+    width: 44px;
+    height: 44px;
+  }
+  .hx-collab-input {
+    height: 44px;
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 520px) {
+  .hx-collab-qr-card {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+  }
+}

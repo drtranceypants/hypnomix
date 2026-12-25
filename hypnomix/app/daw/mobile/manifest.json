@@ -1,0 +1,56 @@
+{
+  "name": "HypnoDAW Mobile Companion",
+  "short_name": "HypnoDAW",
+  "description": "Human-first mobile overdub recorder, stem practice mixer, time-travel snapshots, and AI take feedback for HypnoDAW.",
+  "start_url": "./mobile.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f1217",
+  "theme_color": "#0f1217",
+  "categories": [
+    "music",
+    "productivity",
+    "entertainment"
+  ],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Record Overdub",
+      "short_name": "Record",
+      "url": "./mobile.html#record",
+      "description": "1-tap 24-bit WAV overdub capture"
+    },
+    {
+      "name": "Stem Practice Mixer",
+      "short_name": "Mixer",
+      "url": "./mobile.html#mixer",
+      "description": "Mute, solo, and loop stems on the go"
+    }
+  ]
+}

@@ -54,6 +54,15 @@ downloads these at the pinned versions while building; none of their source is s
   Abseil and SentencePiece (Apache-2.0 each). The engine and the model are not built in CI and are not in the installers; they
   are an optional download, so their notices ship with that download.
 
+## stems.cpp (optional native stem-separation CLI, MIT)
+`hypnomix/ears/separate.py` and `hypnomix/app/daw_stems.py` automatically use a locally installed
+[stems.cpp](https://github.com/betweentwomidnights/stems.cpp) (`stems-split`) binary and MIT-licensed GGUF checkpoints
+when present in `~/.hypnomix/bin/` and `~/.hypnomix/models/stems/` (zero Python ML dependencies at inference time):
+- **stems.cpp** by `ath (tinycrops)` and `betweentwomidnights` (`thepatch`), built on GGML — **MIT licence**.
+- **HTDemucs v4** (`htdemucs`, `htdemucs_6s`) by Meta Research — **MIT licence**.
+- **Mel-Band RoFormer** (`mel_band_roformer_kim`) by KimberleyJSN — **MIT licence**.
+- Neither `stems.cpp` source nor model weights are checked into this repository; HypnoMix stays **MIT** and invokes `stems-split` as a separate CLI process when installed.
+
 ## Dependencies
 numpy, scipy (BSD) · soundfile (BSD) · sounddevice (MIT) · pyloudnorm (MIT) · librosa (ISC) ·
 matplotlib (PSF-based) · python-osc (Unlicense) · noisereduce (MIT).
@@ -74,7 +83,8 @@ External and companion open-source audio tools and standards supported by HypnoM
 HypnoMix Studio's embedded **HypnoJam** live accompaniment mode (`hypnomix/app/daw_hypnojam.py`) talks over local loopback HTTP to an optional local sidecar (`hypnomix-mrt3d`, kept outside this MIT repository) that runs open-weights **Magenta RealTime 3 (MRT3)** locally on Apple Silicon:
 - **Magenta RealTime 3 (MRT3)** by the Google DeepMind Magenta Team — code under the **Apache License 2.0**, open model weights under **Creative Commons Attribution 4.0 International (CC-BY-4.0)**. Model card, code, and paper: https://magenta.withgoogle.com/mrt3 · https://github.com/magenta/magenta-realtime · https://arxiv.org/abs/2508.04651.
 - **Apple MLX** by Apple ML Research (`ml-explore`) — **MIT licence**, local Apple Silicon array/inference runtime: https://github.com/ml-explore/mlx.
-- Neither the MRT3 model weights nor the MLX binary are checked into this repository; HypnoMix itself stays **MIT** and only supervises a locally installed sidecar when the person opens HypnoJam.
+- **mrt.cpp** by Kev (`betweentwomidnights` / The Patch) — **MIT licence**, cross-platform GGML runtime for Magenta RealTime 3 (enabling optional local NVIDIA CUDA acceleration for `hypnomix-mrt3d-ggml` on Windows/Linux): https://github.com/betweentwomidnights/mrt.cpp.
+- Neither the MRT3 model weights nor the MLX/GGML runtime binaries are checked into this repository; HypnoMix itself stays **MIT** and only supervises a locally installed sidecar when the person opens HypnoJam.
 
 ## In the installers (packaging/)
 The Mac .dmg and Windows setup .exe also carry, unchanged, each under its own licence:

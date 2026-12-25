@@ -84,6 +84,12 @@
 .field.tempo.locked { cursor: default; }
 .noeng { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; top: var(--noeng-top, calc(var(--app-h) + max(var(--top-h), calc(74px * var(--ui-scale, 1))) + 2px)); background: var(--bg0); display: grid; place-items: center; padding: var(--s7) 16px; overflow: auto; }
 .noeng[hidden] { display: none; }
+/* Narrow windows: the Welcome card (#su-banner, setup.js) is as wide as the screen. app.js measures it (--noeng-clear) and
+   the start screen's scroll area ends above it, so no button can sit underneath. A border keeps the background unbroken. */
+@media (max-width: 540px) {
+  .noeng { border-bottom: var(--noeng-clear, 0px) solid var(--bg0); }
+  #app[data-mode="noengine"] ~ #su-banner { bottom: 12px; padding: 10px 12px; gap: 6px; }
+}
 .noeng-box { width: 100%; max-width: min(660px, calc(100vw - 24px)); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--s5); }
 .noeng-box h2 { margin: 0; font-family: var(--serif); font-weight: 600; font-size: var(--fs-l); color: var(--tx0); }
 .noeng-box p { margin: 0; color: var(--tx2); line-height: 1.55; }
@@ -196,3 +202,29 @@ button.pg-h:hover .pg-chev { color: var(--dev-cat, var(--acc)); }
 .mpe-refusal { display: flex; flex-direction: column; gap: var(--s3); padding: 8px 10px; border-radius: var(--r2); border: 1px solid var(--bad); background: rgba(220, 60, 60, .08); color: var(--tx0); }
 .mpe-refusal p { margin: 0; color: var(--tx1); font-size: var(--fs-xs); }
 .param .ptog:disabled { opacity: .45; cursor: not-allowed; }
+/* the start screen's promise */
+.noeng-tagline { display: block; color: var(--tx0); font-weight: 650; font-size: var(--fs-m, 14px); }
+.noeng-promise { display: block; margin: 2px 0 8px; color: var(--tx1); }
+/* the Assistant: its promise, the next steps it offers, and the Human Feel pill in its header */
+.as-promise { color: var(--tx0); }
+.as-next { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: 6px; }
+.as-body > .as-next { margin: 0 0 0 var(--s5); }
+.as-next-lbl { color: var(--tx2); font: 600 var(--fs-xs)/1.2 var(--ui); white-space: nowrap; margin-right: 2px; }
+.chip-btn.as-next-chip { border-color: var(--ai); color: var(--tx0); background: var(--ai-2); }
+.as-feel-slot { display: inline-flex; align-items: center; flex: none; min-width: 0; }
+.as-feel-slot[hidden], .as-solo-compact .as-feel-slot { display: none; }
+.as-feel-slot .hx-hf-pill { height: calc(20px * var(--ui-scale)); padding: 0 8px; border-radius: 5px; font-size: clamp(10.5px, calc(10.5px * var(--chrome-scale, 1)), 13px); line-height: 1; }
+/* Voice Convert */
+.hx-confirm .confirm.vc-dlg { width: min(500px, 92vw); max-height: 88vh; overflow-y: auto; box-sizing: border-box; }
+.vc-dlg p { margin: 0; }
+.vc-intro { color: var(--tx1); line-height: 1.5; }
+.vc-note { color: var(--tx2); font-size: var(--fs-xs); }
+.vc-status { display: flex; flex-direction: column; gap: 4px; padding: 9px 11px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg0); color: var(--tx1); font-size: var(--fs-s); line-height: 1.45; overflow-wrap: anywhere; }
+.vc-status.warn { border-color: var(--warn); }
+.vc-status strong { color: var(--tx0); }
+.vc-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.vc-lbl { flex: 0 0 38%; color: var(--tx1); font-size: var(--fs-s); }
+.vc-file { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx0); font-size: var(--fs-s); }
+.vc-row input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: var(--acc); }
+.vc-num { flex: 0 0 4ch; text-align: right; color: var(--tx0); font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
+.vc-select { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 6px; border: 1px solid var(--line2); border-radius: var(--r2); background: var(--bg0); color: var(--tx0); font: inherit; font-size: var(--fs-s); }

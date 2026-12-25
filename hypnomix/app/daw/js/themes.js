@@ -1,5 +1,5 @@
-/* Hypnomix Studio · Themes & per-theme color schemes (accents).
-   12 distinct themes (data-theme on <html>, localStorage hx_theme), including
+/* HypnoDAW · Themes & per-theme color schemes (accents).
+   13 distinct themes (data-theme on <html>, localStorage hx_theme), including
    Ableton-style mid-gray (session-classic) & mid-dark (session-mid-dark).
    6 color schemes (data-scheme on <html>, localStorage hx_scheme):
      amber (default), cyan, emerald, violet, rose, cobalt. */
@@ -534,7 +534,7 @@
     }));
     actRow.appendChild(mkAct('Import…', async () => {
       if (typeof HX.promptDialog !== 'function') return;
-      const raw = await HX.promptDialog({ title: 'Import Custom Theme', label: 'Paste HypnoMix Theme JSON:', multiline: true, okLabel: 'Import' });
+      const raw = await HX.promptDialog({ title: 'Import Custom Theme', label: 'Paste HypnoDAW Theme JSON:', multiline: true, okLabel: 'Import' });
       if (!raw) return;
       if (importThemeJson(raw)) {
         if (HX.toast) HX.toast('Imported custom theme');

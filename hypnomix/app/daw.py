@@ -3622,6 +3622,17 @@ class Engine:
         except Exception:
             pass
 
+    @staticmethod
+    def _shutdown_collab():
+        """Quitting the app: close the Studio Wi-Fi link and stop watching for bandmates' takes. (Only stopping the
+        engine keeps the shared link alive.)"""
+        mod = sys.modules.get("hypnomix.app.daw_collab_bridge")        # never used in this run: nothing to stop
+        try:
+            if mod is not None:
+                mod.shutdown()
+        except Exception:
+            pass
+
     def stop(self, timeout=8.0):
         with self._transition():
             self._stop(timeout)
@@ -3643,6 +3654,7 @@ class Engine:
             except Exception:
                 pass
             self._shutdown_hypnojam()
+            self._shutdown_collab()
             if got:
                 self._op.release()
 
@@ -4871,14 +4883,29 @@ def _expand_import_paths(payload):
                             )
                     except OSError:
                         pass
-                    sub = root / secrets.token_hex(6)
-                    sub.mkdir(mode=0o700)
+                    # Reuse cached 24-bit WAV transcode for the same source file (size + mtime_ns + head hash)
+                    # so re-importing the same M4A/MP3/AAC never piles up duplicate transcoded WAVs.
                     try:
-                        wav_p = _AC.transcode_to_wav(p_obj, sub, bit_depth=24)
-                    except Exception:
-                        shutil.rmtree(sub, ignore_errors=True)
-                        raise
-                    cur, hit = str(wav_p), True
+                        st_src = p_obj.stat()
+                        with open(p_obj, "rb") as _fh:
+                            head = _fh.read(65536)
+                        tx_key = hashlib.sha256(
+                            f"{st_src.st_size}:{st_src.st_mtime_ns}:{p_obj.name}".encode("utf-8") + head
+                        ).hexdigest()[:12]
+                        sub = root / f"tx_{tx_key}"
+                    except OSError:
+                        sub = root / secrets.token_hex(6)
+                    existing_wav = sub / f"{p_obj.stem}.wav"
+                    if existing_wav.is_file() and existing_wav.stat().st_size > 44:
+                        cur, hit = str(existing_wav), True
+                    else:
+                        sub.mkdir(mode=0o700, exist_ok=True)
+                        try:
+                            wav_p = _AC.transcode_to_wav(p_obj, sub, bit_depth=24)
+                        except Exception:
+                            shutil.rmtree(sub, ignore_errors=True)
+                            raise
+                        cur, hit = str(wav_p), True
                 paths[i] = cur
     if not hit:
         return payload
@@ -5453,8 +5480,158 @@ def save():
     return ENGINE.save()
 
 
+# ---------------------------------------------------------------- the phone page (Share & Mobile Collab)
+_MOBILE_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                 ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp"}
+_MOBILE_REL_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*){0,3}")
+_MOBILE_PAGE = "/daw/mobile/mobile.html"
+
+
+def _mobile_root():
+    """The folder of the phone page: the copy inside the app, else the collab site named by HYPNOMIX_COLLAB_SITE or
+    checked out beside this repository (developers only). None when this copy of the app has no phone page."""
+    places = [ROOT / "mobile"]
+    env = os.environ.get("HYPNOMIX_COLLAB_SITE")
+    if env:
+        places.append(Path(env).expanduser() / "public")
+    for parent in list(ROOT.resolve().parents)[2:6]:       # a list first: Python 3.9 cannot slice .parents
+        places += [parent / "sites" / "hypnomix-collab" / "public", parent / "ai-producer" / "sites" / "hypnomix-collab" / "public"]
+    for d in places:
+        try:
+            if (d / "mobile.html").is_file():
+                return d.resolve()
+        except OSError:
+            continue
+    return None
+
+
+def _mobile_get(path, q):
+    """The phone page and its files, by plain name only. The page's own links are relative, so it has a folder of its
+    own (/daw/mobile/); the short address in a shared link leads there with its session kept."""
+    if path in ("/daw/mobile.html", "/daw/mobile", "/daw/mobile/"):
+        query = urllib.parse.urlencode({k: (v[0] if isinstance(v, (list, tuple)) and v else v) for k, v in (q or {}).items()})
+        return 302, b"", _MOBILE_TYPES[".html"], {"Location": _MOBILE_PAGE + ("?" + query if query else "")}
+    missing = 404, {"error": "not found"}
+    rel = path[len("/daw/mobile/"):]
+    ctype = _MOBILE_TYPES.get(os.path.splitext(rel)[1])
+    if not _MOBILE_REL_RE.fullmatch(rel) or ctype is None or (rel.endswith(".html") and rel != "mobile.html"):
+        return missing
+    root = _mobile_root()
+    if root is None:
+        return 404, {"error": "the phone page is not part of this copy of the app"}
+    try:
+        f = (root / rel).resolve()                        # a link inside the folder must not lead out of it
+        if root not in f.parents or not f.is_file():
+            return missing
+        return 200, f.read_bytes(), ctype, {"Cache-Control": "no-cache"}
+    except OSError:
+        return missing
+
+
+def _byte_range(size, headers=None):
+    """The part of a file a request asks for (Range, RFC 9110): (first, last), None for all of it, or "bad"."""
+    get = getattr(headers, "get", None)
+    m = re.fullmatch(r"bytes=(\d{0,18})-(\d{0,18})", ((get("Range") if get else "") or "").strip())
+    if m is None or not (m[1] or m[2]):
+        return None
+    if m[1]:
+        a, b = int(m[1]), min(int(m[2]), size - 1) if m[2] else size - 1
+    else:                                                 # the last N bytes
+        a, b = max(0, size - int(m[2])), size - 1
+    return "bad" if a > b else (a, b)
+
+
+def _audio_reply(path, ctype, headers=None):
+    """An audio file for an <audio> player. Safari only plays a file it can ask for in parts."""
+    size = path.stat().st_size
+    extra = {"Accept-Ranges": "bytes"}
+    part = _byte_range(size, headers)
+    if part is None:
+        return 200, path.read_bytes(), ctype, extra
+    if part == "bad":
+        return 416, b"", ctype, {"Content-Range": f"bytes */{size}"}
+    a, b = part
+    with open(path, "rb") as fh:
+        fh.seek(a)
+        data = fh.read(b - a + 1)
+    return 206, data, ctype, dict(extra, **{"Content-Range": f"bytes {a}-{b}/{size}"})
+
+
+# ---------------------------------------------------------------- Human Feel, Voice Convert, Time Travel, Amp & Tone, Collab
+def _under(path, base):
+    return path == base or path.startswith(base + "/")
+
+
+def _human_first_get(path, q, headers, host_context, client_addr):
+    if _under(path, "/api/daw/human-feel"):
+        from hypnomix.store import human_profile as HP
+        return HP.handle_get(path, q)
+    if path == "/api/daw/generate/selection/roles":
+        from hypnomix.app import daw_generate as DG
+        return DG.handle_get(path, q)
+    if _under(path, "/api/daw/voice-convert"):
+        from hypnomix.app import daw_voice_convert as DVC
+        return DVC.handle_get(path, q)
+    if _under(path, "/api/daw/timetravel"):
+        from hypnomix.app import daw_remix_snapshots as DRS
+        r = DRS.handle_timetravel_get(path, q, engine=ENGINE)
+        if r and r[0] == 200 and path == "/api/daw/timetravel/preview":     # the player wants the sound, not where it is
+            try:
+                return _audio_reply(Path(r[1]["path"]), r[1]["mime_type"], headers)
+            except OSError:
+                return 404, {"ok": False, "error": "The preview audio of this milestone is gone."}
+        return r
+    if _under(path, "/api/daw/amp-modeler"):
+        from hypnomix.app import daw_amp_modeler as DAM
+        return DAM.handle("GET", path, q if isinstance(q, dict) else {})
+    if _under(path, "/api/daw/collab"):
+        from hypnomix.app import daw_collab_bridge as DCB
+        m = DCB.STEM_PATH_RE.fullmatch(path)
+        if not m:
+            return DCB.handle_get(path, q, engine=ENGINE, headers=headers, host_context=host_context, client_addr=client_addr)
+        get = getattr(headers, "get", None)
+        code, res = DCB.resolve_stem_audio(m[1], m[2], (get("X-Session-Passcode") if get else "") or "",
+                                           host_context=host_context, client_addr=client_addr)
+        if code != 200:
+            return code, res
+        try:
+            return _audio_reply(res["path"], res["contentType"], headers)
+        except OSError:
+            return 404, {"ok": False, "error": "That stem is not available."}
+    return None
+
+
+def _human_first_post(path, body, headers, host_context, client_addr):
+    payload = body if isinstance(body, dict) else {}
+    if _under(path, "/api/daw/human-feel"):
+        from hypnomix.store import human_profile as HP
+        return HP.handle_post(path, payload)
+    if path == "/api/daw/generate/selection":
+        blocked = _generative_reaper_gate(payload)
+        if blocked is not None:
+            return blocked
+        from hypnomix.app import daw_generate as DG
+        return DG.handle_post(path, payload)
+    if _under(path, "/api/daw/voice-convert"):
+        from hypnomix.app import daw_voice_convert as DVC
+        return DVC.handle_post(path, payload)
+    if _under(path, "/api/daw/timetravel"):
+        from hypnomix.app import daw_remix_snapshots as DRS
+        return DRS.handle_timetravel_post(path, payload, engine=ENGINE)
+    if _under(path, "/api/daw/amp-modeler"):
+        from hypnomix.app import daw_amp_modeler as DAM
+        return DAM.handle("POST", path, payload)
+    if _under(path, "/api/daw/collab"):
+        from hypnomix.app import daw_collab_bridge as DCB
+        return DCB.handle_post(path, body if isinstance(body, (bytes, bytearray)) else payload, ENGINE,
+                               headers=headers, host_context=host_context, client_addr=client_addr)
+    return None
+
+
 # ---------------------------------------------------------------- the server's routes
-def handle_get(path, q, token, headers=None):
+def handle_get(path, q, token, headers=None, *, host_context=False, client_addr=""):
+    """`host_context`: this request comes from this computer and carries the page's own proof (Collab's host-only
+    routes ask for it). It is False unless the server says so."""
     if path in ("/daw", "/daw/index.html"):           # the page's assets are relative to /daw/: always go there
         return 302, b"", TYPES[".html"], {"Location": "/daw/"}
     if path == "/daw/":
@@ -5471,12 +5648,17 @@ def handle_get(path, q, token, headers=None):
     if path == "/daw/js/bundle.js":
         data = _daw_bundle("js")
         return (200, data, TYPES[".js"], _STATIC_HEADERS) if data is not None else (404, {"error": "not found"})
+    if path == "/daw/mobile.html" or _under(path, "/daw/mobile"):
+        return _mobile_get(path, q)
     if path.startswith("/daw/"):
         got = static(path[len("/daw/"):])
         if got and path.endswith(".css") and got[0] == 200:
             data = _css_without_color_mix(got[1]) if _wants_no_color_mix(q, headers) else got[1]
             got = (got[0], data, got[2], _CSS_HEADERS) + tuple(got[4:])
         return got or (404, {"error": "not found"})
+    r = _human_first_get(path, q, headers, host_context, client_addr)
+    if r is not None:
+        return r
     if path == "/api/daw/pad-flavors":
         from hypnomix.create import pad_sampler as PS
         return 200, {"ok": True, "flavors": PS.list_pad_flavors()}
@@ -7350,8 +7532,12 @@ def audio_live_swap(audio_cfg):
     return True, "", False
 
 
-def handle_post(path, body):
-    """The POST routes (the server has checked the page's token); each field is checked before the engine is touched."""
+def handle_post(path, body, headers=None, *, host_context=False, client_addr=""):
+    """The POST routes (the server has checked the page's token); each field is checked before the engine is touched.
+    Only Collab's session routes may arrive without it: `host_context` is False then, and the passcode decides."""
+    r = _human_first_post(path, body, headers, host_context, client_addr)
+    if r is not None:
+        return r
     if path in ("/api/daw/start", "/api/daw/engine/start"):
         _clear_m4l_pause()
         return 200, ENGINE.start(session=_text(body, "session", required=False))
@@ -8409,8 +8595,10 @@ def _safe_slug(text, fallback="Project"):
 
 
 def _copy_or_link_file(src_file, dst_file, budget_state):
-    """Copy `src_file` to `dst_file` if within `budget_state['remaining']` bytes, else symlink `dst_file -> src_file`.
+    """Clone `src_file` -> `dst_file` via zero-byte CoW (APFS clonefile / Linux reflink) when supported;
+    otherwise copy if within `budget_state['remaining']` bytes, else symlink `dst_file -> src_file`.
     Never modifies `src_file`."""
+    from hypnomix.core import cow as _COW
     dst_file.parent.mkdir(parents=True, exist_ok=True)
     try:
         if src_file.is_symlink():
@@ -8418,6 +8606,8 @@ def _copy_or_link_file(src_file, dst_file, budget_state):
             return
         sz = src_file.stat().st_size
     except OSError:
+        return
+    if _COW.try_clone_file(src_file, dst_file):
         return
     if sz <= budget_state["remaining"]:
         shutil.copyfile(str(src_file), str(dst_file))

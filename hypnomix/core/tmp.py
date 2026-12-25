@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 
 PREFIX = "hypnomix-"
-KINDS = ("render", "work", "tidy", "alignset", "ab")          # what comes after the prefix: hypnomix-<kind>-<8 random>
+KINDS = ("render", "work", "tidy", "alignset", "ab", "fasttest")          # what comes after the prefix: hypnomix-<kind>-<8 random>
 MARKER = ".hypnomix-tmp"
 BIG_BYTES = 1_000_000_000                                      # more than this: say so before writing it
 SUFFIX = r"[A-Za-z0-9_]{8}"                                    # what tempfile.mkdtemp adds

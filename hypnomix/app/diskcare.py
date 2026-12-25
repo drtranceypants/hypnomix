@@ -602,6 +602,56 @@ def summary(items):
     return list(by.values())
 
 
+def _dedup_roots():
+    """Project folders eligible for non-destructive copy-on-write audio deduplication."""
+    candidates = [user_home() / "Music" / "HypnoMix", app_home(), *watched()]
+    roots = []
+    for c in candidates:
+        try:
+            if not c.is_dir():
+                continue
+            rp = c.resolve()
+            if not any(_same(rp, existing) for existing in roots):
+                roots.append(rp)
+        except OSError:
+            continue
+    return roots
+
+
+def dedup_projects(apply=True, job_running=lambda: False):
+    """Non-destructively deduplicate exact SHA-256 identical audio files across HypnoDAW project folders
+    using copy-on-write clones (APFS clonefile / Linux reflink). Never deletes, renames, or breaks sessions."""
+    from hypnomix.core import cow as COW
+    if job_running() or not COW.cow_supported():
+        return dict(supported=COW.cow_supported(), cloned_files=0, logical_bytes=0, reclaimed_bytes=0, roots=[])
+    total_cloned = total_logical = total_reclaimed = total_errors = 0
+    per_root = []
+    for root in _dedup_roots():
+        if job_running():
+            break
+        res = COW.dedup_audio_tree(root, apply=apply, active_s=ACTIVE_S)
+        if not res.get("supported", True):
+            return dict(supported=False, cloned_files=0, logical_bytes=0, reclaimed_bytes=0, roots=[])
+        total_cloned += int(res.get("cloned_files", 0))
+        total_logical += int(res.get("logical_bytes", 0))
+        total_reclaimed += int(res.get("reclaimed_bytes", 0))
+        total_errors += int(res.get("errors", 0))
+        per_root.append(dict(
+            target=str(root),
+            cloned_files=int(res.get("cloned_files", 0)),
+            logical_bytes=int(res.get("logical_bytes", 0)),
+            reclaimed_bytes=int(res.get("reclaimed_bytes", 0)),
+        ))
+    return dict(
+        supported=True,
+        cloned_files=total_cloned,
+        logical_bytes=total_logical,
+        reclaimed_bytes=total_reclaimed,
+        errors=total_errors,
+        roots=per_root,
+    )
+
+
 # ---------------------------------------------------------------- doing it
 def run(reason="by hand", job_running=lambda: False):
     with LOCK:
@@ -635,11 +685,13 @@ def run(reason="by hand", job_running=lambda: False):
                 done += 1
             except OSError:
                 pass
+        dedup = dedup_projects(apply=True, job_running=job_running)
+        freed += int(dedup.get("reclaimed_bytes", 0))
         free1, _ = space()
         with STATE_LOCK:
             s = load()
             s["last"] = dict(when=time.time(), reason=reason, level=lvl, freed=freed, held=sum(i[3] for i in items if i[1] == "hold"),
-                             count=done, free_before=free0, free_after=free1, rules=summary(items), blocked=blocked)
+                             count=done, free_before=free0, free_after=free1, rules=summary(items), blocked=blocked, dedup=dedup)
             s["last_full"] = time.time()
             save(s)
         lvl1 = level(free1, total)
@@ -818,6 +870,8 @@ def handle_post(path, body, job_running=lambda: False):
     if path == "/api/diskcare/clear-old":                       # the click on "Clear them": body {"paths": [the folders shown]}
         paths = body.get("paths") if isinstance(body, dict) else None
         return 200, clear_old(paths if isinstance(paths, list) else [], job_running)   # no list: nothing is cleared
+    if path == "/api/diskcare/dedup":
+        return 200, dict(view(), dedup=dedup_projects(apply=True, job_running=job_running))
     return None
 
 
@@ -826,12 +880,19 @@ def main():
     ap = argparse.ArgumentParser(prog="python -m hypnomix.app.diskcare", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run", action="store_true", help="clean now (default: only show what would go)")
+    ap.add_argument("--dedup", action="store_true",
+                    help="non-destructively deduplicate identical project audio files via APFS/reflink copy-on-write clones")
     ap.add_argument("--clear-old", action="store_true",
                     help="list the old unprefixed temp folders that look like HypnoMix renders, then remove them after "
                          "you answer y (never part of --run)")
     ap.add_argument("--yes", action="store_true",
                     help="with --clear-old: remove them without asking (needed when there is no terminal to ask on)")
     a = ap.parse_args()
+    if a.dedup:
+        d = dedup_projects(apply=True)
+        print(f"dedup: cloned {d['cloned_files']} duplicate audio file(s) "
+              f"({d['logical_bytes'] / GB:.2f} GB logical, {d['reclaimed_bytes'] / GB:.2f} GB freed)")
+        return
     if a.clear_old:
         found = old_leftovers()
         for d in found:

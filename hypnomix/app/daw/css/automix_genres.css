@@ -1,0 +1,182 @@
+/* HypnoDAW · Auto-Mix & Master Genres panel (js/automix_genres.js)
+   Safari 15.6 safe: plain values only. Text uses --tx0 and --tx1 on solid surfaces, so it reads (WCAG AA) on every theme. */
+
+.hx-amx-drawer {
+  --amx-out: var(--acc);       /* the picture: what the preset gives */
+  --amx-ceil: #ff9db0;         /* and the line nothing goes above */
+  --amx-bad: #ffb4a8;
+}
+:root:is([data-theme="light"], [data-theme="paper"], [data-theme="session-classic"]) .hx-amx-drawer {
+  --amx-out: #0b5c4c;
+  --amx-ceil: #9a1230;
+  --amx-bad: #7d0f24;
+}
+:root[data-theme="session-mid-dark"] .hx-amx-drawer { --amx-ceil: #ffd0d8; --amx-bad: #ffe0da; }
+
+/* 954: one under the other side panels (955), so one opened later is never hidden behind this */
+.hx-amx-drawer {
+  position: fixed;
+  top: calc(var(--top-h, 62px) + 12px);
+  right: 16px;
+  z-index: 954;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(720px, calc(100vw - 28px));
+  height: min(680px, calc(100vh - var(--top-h, 62px) - 48px));
+  overflow: hidden;
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+  background: var(--bg1);
+  box-shadow: var(--elev-3, 0 20px 56px rgba(0, 0, 0, .56));
+  color: var(--tx0);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.hx-amx-drawer[hidden], .hx-amx-drawer [hidden] { display: none !important; }
+.hx-amx-drawer p, .hx-amx-drawer h2, .hx-amx-drawer h3, .hx-amx-drawer dl, .hx-amx-drawer dd { margin: 0; }
+
+.hx-amx-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg2);
+}
+.hx-amx-title { font-size: 13.5px; font-weight: 700; line-height: 1.3; }
+.hx-amx-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line2);
+  border-radius: 7px;
+  background: var(--bg1);
+  color: var(--tx0);
+  cursor: pointer;
+}
+.hx-amx-close:hover, .hx-amx-btn:hover, .hx-amx-card:hover { border-color: var(--tx1); }
+
+/* two panes: genres on the left, the chosen one on the right */
+.hx-amx-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: row-reverse; }
+.hx-amx-detail, .hx-amx-browse { box-sizing: border-box; min-width: 0; padding: 14px; }
+.hx-amx-detail { flex: 1 1 56%; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+.hx-amx-detail > * { flex: none; }
+.hx-amx-browse { flex: 1 1 44%; display: flex; flex-direction: column; gap: 10px; border-right: 1px solid var(--line); }
+.hx-amx-filter { flex: none; display: flex; gap: 6px; }
+.hx-amx-input {
+  box-sizing: border-box;
+  flex: 1 1 50%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line2);
+  border-radius: 7px;
+  background: var(--bg0);
+  color: var(--tx0);
+  font: inherit;
+}
+.hx-amx-input::placeholder { color: var(--tx1); opacity: 1; }
+
+.hx-amx-cards { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 3px; }
+.hx-amx-card {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg2);
+  color: var(--tx0);
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+.hx-amx-card.is-on { border-color: var(--amx-out); box-shadow: inset 4px 0 0 var(--amx-out); }
+.hx-amx-card-name { font-weight: 700; font-size: 13px; }
+.hx-amx-card-about { color: var(--tx1); font-size: 12px; line-height: 1.4; }
+.hx-amx-card-hint { min-height: 16px; color: var(--tx1); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.hx-amx-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 8px 4px; color: var(--tx1); }
+
+.hx-amx-name { font-size: 17px; font-weight: 700; line-height: 1.25; }
+.hx-amx-about { color: var(--tx1); }
+
+.hx-amx-keep { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg2); }
+.hx-amx-keep-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-weight: 700; font-size: 13px; }
+.hx-amx-keep-val { font-size: 17px; font-variant-numeric: tabular-nums; }
+.hx-amx-range { box-sizing: border-box; width: 100%; height: 24px; margin: 0; accent-color: var(--amx-out); cursor: pointer; }
+.hx-amx-ends { display: flex; justify-content: space-between; gap: 12px; color: var(--tx1); font-size: 11px; }
+.hx-amx-ends span:last-child { text-align: right; }
+
+.hx-amx-live { display: flex; flex-direction: column; gap: 10px; }
+.hx-amx-pic { padding: 10px 10px 8px; border-radius: 10px; background: var(--bg0); }
+.hx-amx-pic svg { display: block; width: 100%; height: 96px; }
+.hx-amx-out { fill: var(--amx-out); }
+.hx-amx-was { stroke: var(--tx0); stroke-width: 2; fill: none; }
+.hx-amx-ceil { stroke: var(--amx-ceil); stroke-width: 1.5; fill: none; }
+.hx-amx-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; color: var(--tx1); font-size: 11px; }
+.hx-amx-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.hx-amx-legend i { display: block; width: 14px; height: 0; border-top: 2px solid var(--tx0); }
+.hx-amx-legend .is-out { height: 9px; border: 0; border-radius: 2px; background: var(--amx-out); }
+.hx-amx-legend .is-ceil { border-top: 2px dashed var(--amx-ceil); }
+.hx-amx-kept { color: var(--tx1); }
+
+.hx-amx-reads { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.hx-amx-read { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); }
+.hx-amx-read dt { color: var(--tx1); font-size: 11px; }
+.hx-amx-read strong { display: block; font-size: 14px; font-variant-numeric: tabular-nums; }
+.hx-amx-read dd span { display: block; color: var(--tx1); font-size: 11px; font-variant-numeric: tabular-nums; }
+.hx-amx-learned { padding: 8px 10px; border-left: 3px solid var(--amx-out); background: var(--bg2); color: var(--tx0); }
+.hx-amx-more summary { min-height: 24px; color: var(--tx0); font-weight: 600; cursor: pointer; }
+.hx-amx-more-body { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; color: var(--tx1); }
+.hx-amx-more-body b { color: var(--tx0); }
+
+.hx-amx-act { display: flex; flex-direction: column; }
+/* two panes: the button stays in sight at the bottom while the rest scrolls under it */
+@media (min-width: 720px) {
+  .hx-amx-detail { padding-bottom: 0; scroll-padding-bottom: 64px; }
+  .hx-amx-act { position: -webkit-sticky; position: sticky; bottom: 0; z-index: 1; margin: 0 -14px; padding: 10px 14px 12px; border-top: 1px solid var(--line); background: var(--bg1); }
+}
+.hx-amx-primary {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--acc);
+  border-radius: 9px;
+  background: var(--acc);
+  color: var(--acc-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.hx-amx-primary:disabled { border-color: var(--line2); background: var(--bg2); color: var(--tx1); cursor: not-allowed; }
+.hx-amx-note { color: var(--tx1); font-size: 11.5px; }
+.hx-amx-btn { min-height: 28px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 7px; background: var(--bg2); color: var(--tx0); font: inherit; cursor: pointer; }
+.hx-amx-err { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--amx-bad); }
+
+.hx-amx-close:focus-visible, .hx-amx-input:focus-visible, .hx-amx-card:focus-visible, .hx-amx-range:focus-visible,
+.hx-amx-primary:focus-visible, .hx-amx-btn:focus-visible, .hx-amx-more summary:focus-visible {
+  outline: 2px solid var(--focus, var(--acc));
+  outline-offset: 2px;
+}
+.hx-amx-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* one column: the chosen genre first, then the cards; the whole panel scrolls */
+@media (max-width: 719px) {
+  .hx-amx-drawer { right: 14px; }
+  .hx-amx-body { display: block; overflow-y: auto; }
+  .hx-amx-detail { overflow: visible; }
+  .hx-amx-browse { border-right: 0; border-top: 1px solid var(--line); }
+  .hx-amx-cards { overflow: visible; }
+}

@@ -196,7 +196,8 @@ class Loopback(unittest.TestCase):
     def test_no_call_to_this_computer_uses_a_plain_urlopen(self):
         """Every urlopen in the package is either the loopback one or one of the few that go to the internet on purpose."""
         internet = {"app/wiki.py", "ears/critique.py", "app/update.py", "store/install.py", "app/remote_support.py",
-                    "app/native_plugins.py", "app/ai_lyria.py"}
+                    "app/native_plugins.py", "app/ai_lyria.py",
+                    "extras.py"}      # Setup → Extras downloads the native engines (HTTPS only, checked by SHA-256)
         offenders = []
         for f in PKG.rglob("*.py"):
             rel = f.relative_to(PKG).as_posix()

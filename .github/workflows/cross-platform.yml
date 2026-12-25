@@ -1,0 +1,71 @@
+# Portability checks that read files and run nothing of HypnoMix: every text file is opened with a named encoding, no test or
+# module holds the path of somebody's own computer, every page script parses, the phone page in the app is complete, and
+# every workflow is valid YAML. It takes about a minute, so it says "this breaks on the other system" long before the test
+# suite does (tests.yml).
+#
+# On Linux too, and that is not a promise of support: the project does not test HypnoMix on Linux (tests.yml, header). Its
+# file names are case-sensitive, so a script asked for as Mixer.js and saved as mixer.js, which works on a Mac and on
+# Windows, is found here. Nothing in this file installs or starts HypnoMix on Linux as a product.
+name: cross-platform
+
+on:
+  push:
+    branches-ignore:
+      - "dependabot/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cross-platform-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portability:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest, ubuntu-24.04]
+    env:
+      CI: "true"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Keep line endings as in the repository (Windows checks out CRLF by default)
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+      - name: Every page script parses (node --check)
+        shell: bash
+        run: |
+          node --version
+          bad=0; n=0
+          while IFS= read -r -d '' f; do
+            n=$((n + 1))
+            # `node --check FILE` of Node 20 and 22 says OK to a broken module: a module goes in through the input
+            if grep -qE '^(import|export)\b' "$f"; then
+              node --input-type=module --check - < "$f" || { echo "::error file=$f::does not parse"; bad=1; }
+            else
+              node --check "$f" || { echo "::error file=$f::does not parse"; bad=1; }
+            fi
+          done < <(find hypnomix/app/daw/js hypnomix/app/daw/mobile -name '*.js' -print0)
+          echo "$n scripts checked"
+          [ "$n" -gt 50 ] || { echo "::error::only $n scripts were found: the folders have moved"; exit 1; }
+          exit "$bad"
+      - name: The phone page in the app is complete
+        shell: bash
+        run: uv run --no-project --python 3.12 python scripts/sync_mobile_pwa.py --check
+      - name: Encodings, paths, bundle and workflows
+        shell: bash
+        run: |
+          uv run --no-project --python 3.12 --with-editable . --with pytest --with pyyaml python -m pytest -q -rs \
+            tests/test_cross_platform_ci_guardrails.py \
+            tests/test_fix_portability.py::NoImplicitEncoding \
+            tests/test_repo_rules.py::Paths

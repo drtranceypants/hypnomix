@@ -2693,7 +2693,10 @@
       appendItems(HX.sliceMidi.menuItems(t, c));
     }
     if (HX.stemSeparate && typeof HX.stemSeparate.menuItems === 'function') {
-      const stemItems = HX.stemSeparate.menuItems(t, c);
+      const stemItems = HX.stemSeparate.menuItems(t, c, { includeDeep: true });
+      if (Array.isArray(stemItems) && stemItems.length && typeof HX.stemSeparate.openModeSelector === 'function') {
+        stemItems.push({ sep: true }, { label: 'Stem Separation Options…', run: () => HX.stemSeparate.openModeSelector(t, c) });
+      }
       if (Array.isArray(stemItems) && stemItems.length) {
         const hasNew = stemItems.some((si) => si && !si.sep && (!si.label || !seen.has('L:' + si.label)));
         if (hasNew && out.length && !out[out.length - 1].sep && !(stemItems[0] && stemItems[0].sep)) {

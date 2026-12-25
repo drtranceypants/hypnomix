@@ -12,10 +12,17 @@ scale quantization, and genre groove templates — zero network calls required.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import importlib.util
 import math
 import os
 import random
+import re
+import sys
+import time
+import uuid
+from bisect import bisect_left
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
@@ -188,7 +195,40 @@ def _swing_offset(beat_pos: float, swing: float) -> float:
     return 0.0
 
 
-def _gen_drums(bars: int, style_id: str, energy: float, swing: float, rng: random.Random, variant: int) -> list[dict[str, Any]]:
+def _refit_bars(notes: list[dict[str, Any]], bars: int, beats_per_bar: float) -> list[dict[str, Any]]:
+    """Re-bar a pattern written in 4-beat bars so it fills bars of ``beats_per_bar`` beats.
+
+    Shorter bars keep the opening of the pattern, with notes trimmed at the bar line.
+    Longer bars repeat a 2-beat cell from beat 5 on: the pattern's second half when it
+    starts with a hit there, its opening otherwise.
+    """
+    if beats_per_bar == 4.0:
+        return notes
+    cells: list[list[tuple[float, dict[str, Any]]]] = [[] for _ in range(bars)]
+    for n in notes:
+        b = min(bars - 1, int(n["start"] // 4.0))
+        cells[b].append((n["start"] - b * 4.0, n))
+
+    out: list[dict[str, Any]] = []
+    for b, cell in enumerate(cells):
+        placed = [(st, n) for st, n in cell if st < beats_per_bar - 0.01]
+        if beats_per_bar > 4.0:
+            src = 2.0 if any(2.0 <= st < 2.1 for st, _ in cell) else 0.0
+            tail = [(st - src, n) for st, n in cell if src <= st < src + 2.0 and n["pitch"] != 49]
+            at = 4.0
+            while at < beats_per_bar - 0.01:
+                placed.extend((at + st, n) for st, n in tail if at + st < beats_per_bar - 0.01)
+                at += 2.0
+        for st, n in placed:
+            out.append({
+                **n,
+                "start": round(b * beats_per_bar + st, 4),
+                "dur": round(max(0.05, min(n["dur"], beats_per_bar - st)), 4),
+            })
+    return out
+
+
+def _gen_drums(bars: int, style_id: str, energy: float, swing: float, rng: random.Random, variant: int, beats_per_bar: float = 4.0) -> list[dict[str, Any]]:
     notes: list[dict[str, Any]] = []
     ds = STYLES.get(style_id, STYLES["indie"])["drum_style"]
     vel_scale = 0.72 + 0.36 * energy
@@ -280,10 +320,10 @@ def _gen_drums(bars: int, style_id: str, energy: float, swing: float, rng: rando
                 add(38, o + 3.5, 0.2, 86)
                 add(38, o + 3.75, 0.2, 94)
 
-    return notes
+    return _refit_bars(notes, bars, beats_per_bar)
 
 
-def _gen_bass(bars: int, root_pc: int, ivs: list[int], prog: list[int], style_id: str, energy: float, swing: float, rng: random.Random, variant: int) -> list[dict[str, Any]]:
+def _gen_bass(bars: int, root_pc: int, ivs: list[int], prog: list[int], style_id: str, energy: float, swing: float, rng: random.Random, variant: int, beats_per_bar: float = 4.0) -> list[dict[str, Any]]:
     notes: list[dict[str, Any]] = []
     vel_scale = 0.78 + 0.28 * energy
     for b in range(bars):
@@ -317,10 +357,10 @@ def _gen_bass(bars: int, root_pc: int, ivs: list[int], prog: list[int], style_id
             t = round(o + st + _swing_offset(st, swing), 4)
             v = max(36, min(124, int(98 * vel_scale + rng.randint(-5, 5))))
             notes.append({"pitch": pitch, "start": t, "dur": round(dur, 4), "vel": v})
-    return notes
+    return _refit_bars(notes, bars, beats_per_bar)
 
 
-def _gen_chords(bars: int, root_pc: int, ivs: list[int], prog: list[int], seventh: bool, style_id: str, energy: float, swing: float, rng: random.Random, variant: int, is_pad: bool = False) -> list[dict[str, Any]]:
+def _gen_chords(bars: int, root_pc: int, ivs: list[int], prog: list[int], seventh: bool, style_id: str, energy: float, swing: float, rng: random.Random, variant: int, is_pad: bool = False, beats_per_bar: float = 4.0) -> list[dict[str, Any]]:
     notes: list[dict[str, Any]] = []
     vel_base = 74 if is_pad else 86
     vel_scale = 0.78 + 0.28 * energy
@@ -355,10 +395,10 @@ def _gen_chords(bars: int, root_pc: int, ivs: list[int], prog: list[int], sevent
                 t = round(o + st + strum + _swing_offset(st, swing), 4)
                 v = max(32, min(122, int(vel_base * vel_scale + rng.randint(-6, 6))))
                 notes.append({"pitch": p, "start": t, "dur": round(dur, 4), "vel": v})
-    return notes
+    return _refit_bars(notes, bars, beats_per_bar)
 
 
-def _gen_melody_or_arp(bars: int, root_pc: int, ivs: list[int], prog: list[int], instrument: str, energy: float, swing: float, rng: random.Random, variant: int) -> list[dict[str, Any]]:
+def _gen_melody_or_arp(bars: int, root_pc: int, ivs: list[int], prog: list[int], instrument: str, energy: float, swing: float, rng: random.Random, variant: int, beats_per_bar: float = 4.0) -> list[dict[str, Any]]:
     notes: list[dict[str, Any]] = []
     vel_scale = 0.78 + 0.28 * energy
     for b in range(bars):
@@ -405,20 +445,20 @@ def _gen_melody_or_arp(bars: int, root_pc: int, ivs: list[int], prog: list[int],
                 t = round(o + st + _swing_offset(st, swing), 4)
                 v = max(44, min(122, int((92 if idx in (0, 4) else 76) * vel_scale + rng.randint(-6, 6))))
                 notes.append({"pitch": p, "start": t, "dur": round(dur, 4), "vel": v})
-    return notes
+    return _refit_bars(notes, bars, beats_per_bar)
 
 
-def _build_track(instrument: str, bars: int, root_pc: int, ivs: list[int], prog: list[int], style_id: str, energy: float, swing: float, rng: random.Random, variant: int) -> dict[str, Any]:
+def _build_track(instrument: str, bars: int, root_pc: int, ivs: list[int], prog: list[int], style_id: str, energy: float, swing: float, rng: random.Random, variant: int, beats_per_bar: float = 4.0) -> dict[str, Any]:
     meta = INSTRUMENT_META.get(instrument, INSTRUMENT_META["chords"])
     seventh = STYLES.get(style_id, STYLES["indie"])["seventh"]
     if instrument == "drums":
-        notes = _gen_drums(bars, style_id, energy, swing, rng, variant)
+        notes = _gen_drums(bars, style_id, energy, swing, rng, variant, beats_per_bar=beats_per_bar)
     elif instrument == "bass":
-        notes = _gen_bass(bars, root_pc, ivs, prog, style_id, energy, swing, rng, variant)
+        notes = _gen_bass(bars, root_pc, ivs, prog, style_id, energy, swing, rng, variant, beats_per_bar=beats_per_bar)
     elif instrument in ("chords", "pad", "strings"):
-        notes = _gen_chords(bars, root_pc, ivs, prog, seventh, style_id, energy, swing, rng, variant, is_pad=(instrument in ("pad", "strings")))
+        notes = _gen_chords(bars, root_pc, ivs, prog, seventh, style_id, energy, swing, rng, variant, is_pad=(instrument in ("pad", "strings")), beats_per_bar=beats_per_bar)
     else:
-        notes = _gen_melody_or_arp(bars, root_pc, ivs, prog, instrument, energy, swing, rng, variant)
+        notes = _gen_melody_or_arp(bars, root_pc, ivs, prog, instrument, energy, swing, rng, variant, beats_per_bar=beats_per_bar)
     return {
         "instrument": instrument,
         "name": meta["name"],
@@ -429,7 +469,7 @@ def _build_track(instrument: str, bars: int, root_pc: int, ivs: list[int], prog:
     }
 
 
-def _detect_local_model(name: str, pkg: str) -> bool:
+def _detect_local_model(name: str | tuple[str, ...], pkg: str) -> bool:
     base = Path(os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix")
     try:
         base = base.expanduser()
@@ -450,6 +490,56 @@ def _detect_local_model(name: str, pkg: str) -> bool:
         return importlib.util.find_spec(pkg) is not None
     except Exception:
         return False
+
+
+# Which local models are installed is asked on every status poll. The answer is kept for
+# MODEL_CACHE_S at most, and dropped at once when a model folder or a Python package folder changes.
+MODEL_CACHE_S = 2.0
+_LOCAL_MODELS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "ace_flash": ("transformers", ("ace-music-v1-flash", "ace-flash")),
+    "ace_step": ("acestep", ("ace-step-1.5", "ace-step")),
+    "tangoflux": ("tangoflux", ("tangoflux", "tango-flux")),
+    "musicgen": ("audiocraft", ("musicgen",)),
+    "stable_audio": ("stable_audio_tools", ("stable-audio",)),
+}
+_MODEL_FOLDERS = tuple(n for _, names in _LOCAL_MODELS.values() for n in names)
+_model_cache: tuple[float, tuple[Any, ...], dict[str, bool]] | None = None
+
+
+def _mtime_ns(path: Any) -> int:
+    try:
+        return os.stat(path).st_mtime_ns
+    except (OSError, ValueError, TypeError):
+        return 0
+
+
+def _model_signature() -> tuple[Any, ...]:
+    home = os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix"
+    base = os.path.join(os.path.expanduser(home), "models")
+    root = _mtime_ns(base)
+    # No models folder means no model folders in it either
+    folders = tuple([_mtime_ns(os.path.join(base, n)) for n in _MODEL_FOLDERS]) if root else ()
+    return (base, root, folders, tuple(map(_mtime_ns, sys.path)), importlib.util.find_spec, _detect_local_model)
+
+
+def clear_model_cache() -> None:
+    """Forget which local models were found (after an install, or in tests)."""
+    global _model_cache
+    _model_cache = None
+
+
+def local_models() -> dict[str, bool]:
+    """Which optional local music models are installed."""
+    global _model_cache
+    now, signature, kept = time.monotonic(), _model_signature(), _model_cache
+    if kept is not None:
+        if now - kept[0] < MODEL_CACHE_S and kept[1] == signature:
+            return dict(kept[2])
+        if kept[1] != signature:
+            importlib.invalidate_caches()   # a package installed a moment ago must be seen now
+    found = {key: _detect_local_model(names, pkg) for key, (pkg, names) in _LOCAL_MODELS.items()}
+    _model_cache = (now, signature, found)
+    return dict(found)
 
 
 def is_generative_allowed(daw_name: str | None = None) -> tuple[bool, str]:
@@ -473,11 +563,9 @@ def get_status(daw_name: str | None = None) -> dict[str, Any]:
     except Exception:
         pass
 
-    ace_flash = _detect_local_model("ace-music-v1-flash", "transformers") or _detect_local_model("ace-flash", "transformers")
-    ace_step = _detect_local_model("ace-step-1.5", "acestep") or _detect_local_model("ace-step", "acestep")
-    tangoflux = _detect_local_model("tangoflux", "tangoflux") or _detect_local_model("tango-flux", "tangoflux")
-    musicgen = _detect_local_model("musicgen", "audiocraft")
-    stable_audio = _detect_local_model("stable-audio", "stable_audio_tools")
+    models = local_models()
+    ace_flash, ace_step, tangoflux = models["ace_flash"], models["ace_step"], models["tangoflux"]
+    musicgen, stable_audio = models["musicgen"], models["stable_audio"]
 
     engines = [
         {
@@ -597,6 +685,7 @@ def generate(body: dict[str, Any]) -> dict[str, Any]:
     bars = _parse_finite_int(body, "bars", 8 if mode == "song" else 4, 2, 32)
     energy = _parse_finite_float(body, "energy", 0.65, 0.0, 1.0)
     swing = _parse_finite_float(body, "swing", float(style["swing"]), 0.0, 0.6)
+    beats_per_bar = _parse_finite_float(body, "beats_per_bar", 4.0, 1.0, 16.0)
 
     instrument = str(body.get("instrument") or "bass").strip().lower()
     if instrument not in INSTRUMENT_META:
@@ -626,7 +715,7 @@ def generate(body: dict[str, Any]) -> dict[str, Any]:
         rng = random.Random(h)
         chords = [_chord_label(root_pc, ivs, prog[b % len(prog)], seventh) for b in range(bars)]
         tracks = [
-            _build_track(inst, bars, root_pc, ivs, prog, style_id, energy, swing, rng, vi)
+            _build_track(inst, bars, root_pc, ivs, prog, style_id, energy, swing, rng, vi, beats_per_bar=beats_per_bar)
             for inst in insts
         ]
         takes.append({
@@ -664,3 +753,723 @@ def generate(body: dict[str, Any]) -> dict[str, Any]:
         "note": note,
         "takes": takes,
     }
+
+
+# ---------------------------------------------------------------------------
+# Selection-Based AI Stem & Sample Generation (Human-First, Non-Destructive)
+# ---------------------------------------------------------------------------
+
+SELECTION_ROLES: dict[str, dict[str, str]] = {
+    "drums":       {"label": "Drums",       "instrument": "drums",       "name": "AI Drums",       "color": "#d4845a", "plugin": "Drum Rack · Studio Kit"},
+    "bass":        {"label": "Bass",        "instrument": "bass",        "name": "AI Bass",        "color": "#5b9a8b", "plugin": "Surge XT · Warm Sub Bass"},
+    "guitar":      {"label": "Guitar",      "instrument": "guitar",      "name": "AI Guitar",      "color": "#c87d68", "plugin": "Sfizz · Clean Strat"},
+    "keys":        {"label": "Keys",        "instrument": "chords",      "name": "AI Keys",        "color": "#7b8fd6", "plugin": "Dexed · Electric Piano"},
+    "synth":       {"label": "Synth",       "instrument": "pad",         "name": "AI Synth",       "color": "#a87fd4", "plugin": "Surge XT · Velvet Pad"},
+    "percussion":  {"label": "Percussion",  "instrument": "percussion",  "name": "AI Percussion",  "color": "#c99a5b", "plugin": "Drum Rack · Organic Percussion"},
+    "sample_loop": {"label": "Sample Loop", "instrument": "sample_loop", "name": "AI Sample Loop", "color": "#5fb4c8", "plugin": "HypnoSampler · Slicer Loop"},
+    "one_shot":    {"label": "One-Shot",    "instrument": "one_shot",    "name": "AI One-Shot",    "color": "#cf72b2", "plugin": "HypnoSampler · One-Shot"},
+}
+
+_SELECTION_ROLE_ALIASES: dict[str, str] = {
+    "drums": "drums",
+    "drum": "drums",
+    "kit": "drums",
+    "bass": "bass",
+    "sub": "bass",
+    "guitar": "guitar",
+    "keys": "keys",
+    "chords": "keys",
+    "piano": "keys",
+    "rhodes": "keys",
+    "synth": "synth",
+    "pad": "synth",
+    "lead": "synth",
+    "arp": "synth",
+    "percussion": "percussion",
+    "perc": "percussion",
+    "shaker": "percussion",
+    "sample_loop": "sample_loop",
+    "sample loop": "sample_loop",
+    "sample-loop": "sample_loop",
+    "loop": "sample_loop",
+    "one_shot": "one_shot",
+    "one-shot": "one_shot",
+    "one shot": "one_shot",
+    "oneshot": "one_shot",
+    "hit": "one_shot",
+}
+
+
+def _parse_selection_role(raw: Any) -> str:
+    cleaned = str(raw or "drums").strip().lower()
+    if cleaned in _SELECTION_ROLE_ALIASES:
+        return _SELECTION_ROLE_ALIASES[cleaned]
+    norm = cleaned.replace("-", "_").replace(" ", "_")
+    if norm in _SELECTION_ROLE_ALIASES:
+        return _SELECTION_ROLE_ALIASES[norm]
+    raise ValueError(
+        "role must be one of: " + ", ".join(v["label"] for v in SELECTION_ROLES.values())
+    )
+
+
+def _gen_percussion(
+    bars: int,
+    energy: float,
+    swing: float,
+    rng: random.Random,
+    variant: int,
+    beats_per_bar: float = 4.0,
+) -> list[dict[str, Any]]:
+    """Organic shaker, rim, tambourine, and conga groove locked to the pocket."""
+    notes: list[dict[str, Any]] = []
+    vel_scale = 0.72 + 0.34 * energy
+    for b in range(bars):
+        o = b * 4.0
+        # Subtle 8th-note shaker pulse (or 16ths on higher energy/variant 1)
+        step = 0.25 if (energy > 0.65 and variant == 1) else 0.5
+        count = int(4.0 / step)
+        for i in range(count):
+            pos = i * step
+            accent = 76 if (i % 2 == 0) else 50
+            t = round(o + pos + _swing_offset(pos, swing), 4)
+            v = max(24, min(120, int(accent * vel_scale + rng.randint(-6, 6))))
+            notes.append({"pitch": 70, "start": t, "dur": 0.14, "vel": v})  # Maracas / Shaker
+        # Syncopated rim / woodblock / conga accents
+        accents = [(1.5, 37, 74), (2.75, 63, 78)] if variant != 2 else [(1.5, 37, 68)]
+        if variant == 1:
+            accents.append((3.5, 64, 72))
+        for pos, pitch, vel in accents:
+            t = round(o + pos + _swing_offset(pos, swing), 4)
+            v = max(28, min(122, int(vel * vel_scale + rng.randint(-5, 5))))
+            notes.append({"pitch": pitch, "start": t, "dur": 0.2, "vel": v})
+    return _refit_bars(notes, bars, beats_per_bar)
+
+
+def _gen_sample_loop(
+    bars: int,
+    root_pc: int,
+    ivs: list[int],
+    prog: list[int],
+    energy: float,
+    swing: float,
+    rng: random.Random,
+    variant: int,
+    beats_per_bar: float = 4.0,
+) -> list[dict[str, Any]]:
+    """Sliced melodic/rhythmic sample-flip trigger pattern locked to bar harmony."""
+    notes: list[dict[str, Any]] = []
+    vel_scale = 0.78 + 0.28 * energy
+    patterns = [
+        [(0.0, 0.9, 0), (1.0, 0.45, 2), (1.5, 0.9, 1), (2.5, 0.7, 3), (3.25, 0.65, 2)],
+        [(0.0, 0.45, 0), (0.75, 0.45, 1), (1.5, 0.45, 2), (2.0, 0.9, 0), (3.0, 0.45, 3), (3.5, 0.45, 2)],
+        [(0.0, 1.8, 0), (2.0, 1.4, 2)],
+    ]
+    pat = patterns[variant % len(patterns)]
+    for b in range(bars):
+        deg = prog[b % len(prog)]
+        o = b * 4.0
+        chord_tones = [deg, deg + 2, deg + 4, deg + 7]
+        for st, dur, ci in pat:
+            p = _degree_midi(root_pc, ivs, chord_tones[ci % len(chord_tones)], 3)
+            t = round(o + st + _swing_offset(st, swing), 4)
+            v = max(40, min(122, int(92 * vel_scale + rng.randint(-6, 6))))
+            notes.append({"pitch": p, "start": t, "dur": round(dur, 4), "vel": v})
+    return _refit_bars(notes, bars, beats_per_bar)
+
+
+def _gen_one_shot(
+    bars: int,
+    root_pc: int,
+    ivs: list[int],
+    prog: list[int],
+    energy: float,
+    rng: random.Random,
+    variant: int,
+    beats_per_bar: float = 4.0,
+) -> list[dict[str, Any]]:
+    """Punctuated one-shot accent hit(s) on phrase boundaries."""
+    notes: list[dict[str, Any]] = []
+    vel_base = int(96 + 20 * energy)
+    deg = prog[0]
+    root_pitch = _degree_midi(root_pc, ivs, deg, 3)
+    fifth_pitch = _degree_midi(root_pc, ivs, deg + 4, 3)
+    length = bars * beats_per_bar
+    # The last beat of the selection carries a pickup in take B; the other takes let the hit ring
+    pickup = round(length - 1.0, 4) if variant == 1 and length >= 2.0 else None
+    # Primary impact / stab on bar 1 beat 1, ringing until the pickup or the end
+    notes.append({
+        "pitch": root_pitch,
+        "start": 0.0,
+        "dur": round(pickup if pickup is not None else length, 4),
+        "vel": max(48, min(126, vel_base + rng.randint(-4, 4))),
+    })
+    if pickup is not None:
+        notes.append({
+            "pitch": fifth_pitch,
+            "start": pickup,
+            "dur": 0.9,
+            "vel": max(42, min(122, vel_base - 10 + rng.randint(-4, 4))),
+        })
+    return notes
+
+
+# Words a musician may type, by the change they ask for. "blast" and "double-time" go one step further than "busy".
+_INTENT_WORDS: dict[str, str] = {
+    "sparse": r"sparse(?:ly|r)?|minimal(?:ist|istic)?|brush(?:es|ed)?|simpler?|spacious|stripped",
+    "busy": r"bus(?:y|ier)|driving|blast(?:s|ing)?|double[- ]?time|dense(?:r)?|relentless|frantic",
+    "syncopated": r"syncopat(?:ed|ion)|funk(?:y|ier)?|pocket|loose(?:r)?|laid[- ]back|off[- ]?beats?",
+    "warm": r"warm(?:er|th)?|soft(?:er|ly)?|mellow(?:er)?|gentle(?:r)?|quiet(?:er)?",
+    "bright": r"bright(?:er)?|aggressive(?:ly)?|punch(?:y|ier)|loud(?:er)?|hard[- ]hitting",
+}
+_INTENT_RE = {k: re.compile(rf"\b(?:{v})\b") for k, v in _INTENT_WORDS.items()}
+_DOUBLE_RE = re.compile(r"\b(?:blast(?:s|ing)?|double[- ]?time)\b")
+# "less busy", "not too bright", "don't make it loud": up to three words before the style word
+_NEGATED_RE = re.compile(r"\b(?:less|not|no|without|avoid|never|don'?t|isn'?t|too|fewer)(?:\s+[\w'-]+){0,2}\s*$")
+_OPPOSITE = {"sparse": "busy", "busy": "sparse", "warm": "bright", "bright": "warm"}
+
+
+def _parse_prompt_intent(prompt: str) -> dict[str, Any]:
+    """Read style words from the musician's prompt into numbers that shape the notes.
+
+    Only the typed prompt is read. Learned feedback reaches the notes as numbers through
+    ``dsp_params`` instead: its wording ("less busy", "pocket") is on in nearly every
+    profile and would otherwise count twice.
+    """
+    score = dict.fromkeys(_INTENT_WORDS, 0)
+    matched: list[str] = []
+    double = False
+    text = prompt.lower().replace("\u2019", "'")
+    for clause in re.split(r"[,.;:|\n]|\b(?:and|but)\b", text):
+        for intent, rx in _INTENT_RE.items():
+            for m in rx.finditer(clause):
+                target: str | None = intent
+                if _NEGATED_RE.search(clause[:m.start()]):
+                    target = _OPPOSITE.get(intent)
+                if target is None:
+                    continue
+                score[target] += 1
+                double = double or (target == intent == "busy" and bool(_DOUBLE_RE.fullmatch(m.group())))
+                if target not in matched:
+                    matched.append(target)
+    density = max(-1, min(1, score["busy"] - score["sparse"]))
+    return {
+        "matched": matched,
+        "density": 2 if density == 1 and double else density,   # -1 sparse, 1 busy, 2 double-time
+        "tone": max(-1, min(1, score["bright"] - score["warm"])),   # -1 warm/soft, 1 bright/hard
+        "syncopated": score["syncopated"] > 0,
+    }
+
+
+_PERCUSSIVE_ROLES = ("drums", "percussion")
+_BY_START = itemgetter("start")
+_BY_START_PITCH = itemgetter("start", "pitch")
+
+
+def _dedupe_notes(notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Sorted by time, without a second hit of one pitch on (nearly) the same spot."""
+    out: list[dict[str, Any]] = []
+    last: dict[int, float] = {}
+    for n in sorted(notes, key=_BY_START_PITCH):
+        start, pitch = n["start"], n["pitch"]
+        if start - last.get(pitch, -1.0) >= 0.06:
+            last[pitch] = start
+            out.append(n)
+    return out
+
+
+def _shape_notes_to_intent(
+    notes: list[dict[str, Any]],
+    intent: dict[str, Any],
+    *,
+    role_id: str,
+    bars: int,
+    beats_per_bar: float,
+    rng: random.Random,
+) -> list[dict[str, Any]]:
+    """Turn the parsed prompt into density, accent, velocity, length and register changes."""
+    percussive = role_id in _PERCUSSIVE_ROLES
+    density, tone = intent["density"], intent["tone"]
+    length = bars * beats_per_bar
+    out = [dict(n) for n in notes]
+
+    def in_bar(n: dict[str, Any]) -> float:
+        return n["start"] % beats_per_bar
+
+    def on_beat(n: dict[str, Any]) -> bool:
+        pos = in_bar(n)
+        return abs(pos - round(pos)) < 0.05
+
+    if density < 0:
+        # Keep the beats, each bar's first note, and only a few of the notes in between
+        firsts: dict[int, dict[str, Any]] = {}
+        for n in sorted(out, key=lambda n: n["start"]):
+            firsts.setdefault(int(n["start"] // beats_per_bar), n)
+        out = [
+            n for n in out
+            if on_beat(n) or n is firsts[int(n["start"] // beats_per_bar)] or rng.random() < 0.2
+        ]
+        if percussive:
+            # Hats and shaker every second beat, so kick and snare carry the time
+            out = [n for n in out if n["pitch"] not in (42, 46, 70) or round(in_bar(n)) % 2 == 0]
+    elif density > 0:
+        step = 0.25 if density > 1 else 0.5
+        if role_id == "one_shot":
+            hit = out[0]
+            out = [
+                {**hit, "start": round(b * beats_per_bar, 4), "dur": round(beats_per_bar, 4)}
+                for b in range(bars)
+            ] + out[1:]
+        elif percussive:
+            fill = 70 if role_id == "percussion" else 42
+            for i in range(math.ceil(length / 0.25 - 1e-6)):
+                t = i * 0.25
+                out.append({"pitch": fill, "start": t, "dur": 0.12, "vel": 78 if i % 4 == 0 else 60})
+                if density > 1 and role_id == "drums":
+                    # Blast beat: kick and snare trade 16th notes
+                    out.append({"pitch": 38 if i % 2 else 36, "start": t, "dur": 0.12, "vel": 108})
+        else:
+            split: list[dict[str, Any]] = []
+            for n in out:
+                reps = max(1, int(n["dur"] / step + 0.25))
+                for r in range(reps):
+                    split.append({
+                        **n,
+                        "start": round(n["start"] + r * step, 4),
+                        "dur": round(step * 0.85, 4) if reps > 1 else n["dur"],
+                        "vel": n["vel"] - (8 if r % 2 else 0),
+                    })
+            out = split
+
+    if intent["syncopated"] and role_id != "one_shot":
+        if percussive:
+            ghost = 38 if role_id == "drums" else 63
+            for b in range(bars):
+                for pos in (0.75, 1.75, 2.75, 3.75):
+                    if pos < beats_per_bar and rng.random() < (0.4 if density < 0 else 0.8):
+                        out.append({"pitch": ghost, "start": b * beats_per_bar + pos, "dur": 0.12, "vel": 50})
+        else:
+            # Anticipate odd beats by a 16th; bar downbeats stay put
+            for n in out:
+                if on_beat(n) and round(in_bar(n)) % 2 == 1:
+                    n["start"] = round(n["start"] - 0.25, 4)
+        for n in out:
+            if not on_beat(n) and n["vel"] > 55:
+                n["vel"] += 12
+
+    vel_mult = {-1: 0.78, 0: 1.0, 1: 1.1, 2: 1.16}[density] * {-1: 0.84, 0: 1.0, 1: 1.14}[tone]
+    ceiling = 92 if tone < 0 else 127
+    for n in out:
+        vel = round(n["vel"] * vel_mult)
+        n["vel"] = 20 if vel < 20 else ceiling if vel > ceiling else vel
+        if tone > 0:
+            n["dur"] = round(max(0.05, n["dur"] * 0.7), 4)
+        elif tone < 0:
+            if role_id == "drums":
+                n["pitch"] = {49: 51, 46: 42}.get(n["pitch"], n["pitch"])   # ride and closed hat are gentler
+            elif not percussive and role_id != "bass" and n["pitch"] > 64:
+                n["pitch"] -= 12
+    return _dedupe_notes([n for n in out if n["start"] < length])
+
+
+def _fill_trailing_beats(
+    notes: list[dict[str, Any]],
+    thinned: list[dict[str, Any]],
+    *,
+    role_id: str,
+    bars: int,
+    beats_per_bar: float,
+) -> list[dict[str, Any]]:
+    """Make sure the last beat of every bar still sounds after thinning.
+
+    A thinned-out note from that beat comes back first; otherwise the bar's last pitched
+    note is held to the bar line, or drums get one soft hat.
+    """
+    percussive = role_id in _PERCUSSIVE_ROLES
+    # `notes` and `thinned` come in time order, so each bar is found by bisection instead of a full scan
+    out = list(notes)
+    starts = [n["start"] for n in out]
+    spare_starts = [n["start"] for n in thinned]
+    added: list[dict[str, Any]] = []
+    passed, sounding_until = 0, 0.0   # how far the notes before this beat ring on
+    for b in range(bars):
+        end = (b + 1) * beats_per_bar
+        beat = max(b * beats_per_bar, end - 1.0)
+        first = bisect_left(starts, beat - 0.06)
+        if first < len(starts) and starts[first] < end - 0.01:
+            continue
+        if not percussive:
+            for n in out[passed:first]:
+                sounding_until = max(sounding_until, n["start"] + n["dur"])
+            passed = max(passed, first)
+            if sounding_until > beat + 0.05:
+                continue
+        if any(
+            n["start"] < end - 0.01
+            and (n["start"] >= beat - 0.06 or (not percussive and n["start"] + n["dur"] > beat + 0.05))
+            for n in added
+        ):
+            continue
+        i = bisect_left(spare_starts, beat - 0.01)
+        if i < len(spare_starts) and spare_starts[i] < end - 0.01:
+            spare = thinned[i]
+            added.append({**spare, "vel": max(24, int(spare["vel"] * 0.85))})
+            continue
+        if percussive:
+            added.append({"pitch": 70 if role_id == "percussion" else 42, "start": round(beat, 4), "dur": 0.15, "vel": 44})
+            continue
+        # Hold the last pitched note before the beat (the first of a chord, as written)
+        before = bisect_left(starts, beat)
+        k = bisect_left(starts, starts[before - 1]) if before else -1
+        late = max((n for n in added if n["start"] < beat), key=_BY_START, default=None)
+        if late is not None and (k < 0 or late["start"] > starts[k]):
+            late["dur"] = round(end - late["start"], 4)
+        elif k >= 0:
+            out[k] = {**out[k], "dur": round(end - starts[k], 4)}
+    return sorted(out + added, key=_BY_START_PITCH)
+
+
+def _apply_human_guidance_to_notes(
+    notes: list[dict[str, Any]],
+    guidance: dict[str, Any],
+    *,
+    bpm: float,
+    rng: random.Random,
+    start_beat_offset: float,
+    length_beats: float,
+    follow_human_groove: bool,
+    beats_per_bar: float = 4.0,
+    role_id: str = "drums",
+    intent: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Apply learned HumanFeelProfile DSP/timing/density parameters non-destructively."""
+    intent = intent or {"density": 0, "tone": 0, "syncopated": False}
+    dsp = guidance.get("dsp_params") if isinstance(guidance.get("dsp_params"), dict) else {}
+    density_cap = float(dsp.get("density_cap", 1.0))
+    humanize_ms = float(dsp.get("humanize_ms", 12.0)) if follow_human_groove else 0.0
+    vel_jitter = int(dsp.get("velocity_jitter", 8))
+    dynamics_preserve = float(dsp.get("dynamics_preserve", 0.85))
+    beat_sec = 60.0 / max(20.0, float(bpm))
+    if intent["tone"] > 0:
+        humanize_ms *= 0.5   # bright and punchy parts sit tighter
+    max_jitter_beats = (humanize_ms / 1000.0) / beat_sec
+    # A syncopated pocket sits a touch behind the beat; downbeats stay where they are
+    lay_back_beats = (0.012 / beat_sec) if intent["syncopated"] else 0.0
+    # Learned "warmer tone" feedback (0-3 dB) also takes the hardest hits down
+    vel_ceiling = int(127 - 7 * max(0.0, float(dsp.get("warmth_tilt_db", 0.0))))
+
+    kept: list[dict[str, Any]] = []
+    thinned: list[dict[str, Any]] = []
+    draw = rng.random
+    thins = density_cap < 0.99
+    keep_chance, keep_backbeat = min(1.0, density_cap), min(1.0, density_cap + 0.12)
+    for raw in sorted(notes, key=_BY_START):
+        local_st = raw["start"]
+        if not 0.0 <= local_st < length_beats:
+            continue
+        if not thins:
+            kept.append(raw)
+            continue
+        # Honor learned density_cap (e.g. from too_busy / more_space feedback) while always
+        # keeping bar downbeats, beat 5 of longer bars and the first note, so grooves stay grounded.
+        bar_pos = local_st % beats_per_bar
+        is_strong = bar_pos < 0.05 or abs(bar_pos - 4.0) < 0.05
+        if kept and not is_strong:
+            is_backbeat = abs(bar_pos - 1.0) < 0.05 or abs(bar_pos - 3.0) < 0.05
+            if draw() > (keep_backbeat if is_backbeat else keep_chance):
+                thinned.append(raw)
+                continue
+        kept.append(raw)
+
+    kept = _fill_trailing_beats(
+        kept, thinned, role_id=role_id, bars=max(1, round(length_beats / beats_per_bar)), beats_per_bar=beats_per_bar
+    )
+
+    adapted: list[dict[str, Any]] = []
+    last_start = max(0.0, length_beats - 0.05)
+    # Velocity moves by a whole number from -dyn_span to dyn_span. Drawing the bits here gives exactly
+    # what rng.randint() gives, without its three nested calls for every note.
+    dyn_span = max(0, int(round(vel_jitter * (0.6 + 0.5 * dynamics_preserve))))
+    dyn_width = 2 * dyn_span + 1
+    dyn_bits, bits = dyn_width.bit_length(), rng.getrandbits
+    # Downbeats stay tighter in the pocket; subdivisions breathe more
+    tight = max_jitter_beats * 0.45
+    for raw in kept:
+        local_st = raw["start"]
+        is_downbeat = local_st % beats_per_bar < 0.05
+        if not is_downbeat:
+            local_st += lay_back_beats
+        if max_jitter_beats > 0.0:
+            reach = tight if is_downbeat else max_jitter_beats
+            local_st += -reach + (reach + reach) * draw()   # rng.uniform(-reach, reach)
+        if local_st < 0.0:
+            local_st = 0.0
+        elif local_st > last_start:
+            local_st = last_start
+
+        vel = int(raw["vel"])
+        if follow_human_groove:
+            step = bits(dyn_bits)
+            while step >= dyn_width:
+                step = bits(dyn_bits)
+            vel += step - dyn_span
+        vel = 20 if vel < 20 else vel_ceiling if vel > vel_ceiling else vel
+
+        dur = max(0.05, min(raw["dur"], length_beats - local_st))
+        adapted.append({
+            "pitch": int(raw["pitch"]),
+            "start": round(start_beat_offset + local_st, 4),
+            "local_start": round(local_st, 4),
+            "dur": round(dur, 4),
+            "vel": vel,
+        })
+    return adapted
+
+
+def generate_selection_part(
+    body: dict[str, Any],
+    *,
+    base_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Generate 1-3 non-destructive AI take lanes (+ companion MIDI) for a bar selection.
+
+    Always injects learned guidance from ``HumanFeelProfile.compute_prompt_guidance()``
+    and NEVER overwrites human tracks. ``base_dir`` is for Python callers only: the
+    profile folder is never read from ``body``.
+    """
+    if not isinstance(body, dict):
+        raise ValueError("body must be a JSON object")
+
+    start_bar = _parse_finite_int(body, "start_bar", 1, 1, 999)
+    default_end = start_bar + 3
+    end_bar = _parse_finite_int(body, "end_bar", default_end, start_bar, start_bar + 63)
+    bars = max(1, (end_bar - start_bar) + 1)
+
+    role_id = _parse_selection_role(body.get("role"))
+    role_meta = SELECTION_ROLES[role_id]
+
+    genre_raw = body.get("genre_preset") or body.get("style") or "indie"
+    genre_id = str(genre_raw).strip().lower()
+    if genre_id not in STYLES:
+        genre_id = "indie"
+    style = STYLES[genre_id]
+
+    prompt = str(body.get("prompt") or "").strip()[:500]
+    num_takes = _parse_finite_int(body, "num_takes", 3, 1, 3)
+    follow_human_groove = bool(body.get("follow_human_groove", True))
+    include_midi = bool(body.get("include_midi", True))
+
+    root_name, root_pc = _parse_root(body.get("root"))
+    scale_name, ivs = _parse_scale(body.get("scale"))
+    bpm = _parse_finite_float(body, "bpm", float(style["bpm"]), 40.0, 220.0)
+    beats_per_bar = _parse_finite_float(body, "beats_per_bar", 4.0, 1.0, 16.0)
+    energy = _parse_finite_float(body, "energy", 0.65, 0.0, 1.0)
+    base_swing = _parse_finite_float(body, "swing", float(style["swing"]), 0.0, 0.6)
+
+    # Load Human-First profile guidance (isolated per artist/project)
+    from hypnomix.store.human_profile import HumanFeelProfile
+
+    artist_id = str(body.get("artist_id") or "default")
+    project_id = str(body.get("project_id") or "default")
+    profile = HumanFeelProfile(
+        artist_id=artist_id,
+        project_id=project_id,
+        base_dir=base_dir,
+    )
+    guidance = profile.compute_prompt_guidance(tool="selection_generate", role=role_id)
+    dsp = guidance.get("dsp_params") or {}
+
+    # Blend learned human swing with genre swing when following human groove
+    effective_swing = (
+        round(min(0.6, max(base_swing, float(dsp.get("swing_amount", base_swing)))), 4)
+        if follow_human_groove
+        else round(base_swing, 4)
+    )
+    intent = _parse_prompt_intent(prompt)
+    if intent["syncopated"]:
+        effective_swing = round(min(0.6, effective_swing + 0.12), 4)
+    effective_prompt_parts = [p for p in (prompt, guidance.get("prompt_suffix") or "") if p]
+    effective_prompt = " | ".join(effective_prompt_parts)
+
+    start_beat = round((start_bar - 1) * beats_per_bar, 4)
+    length_beats = round(bars * beats_per_bar, 4)
+    end_beat = round(start_beat + length_beats, 4)
+
+    minor = _is_minor_like(scale_name)
+    base_prog = list(style["prog_minor"] if minor else style["prog_major"])
+    seventh = bool(style["seventh"])
+
+    take_specs = [
+        ("A", "Human Pocket", base_prog),
+        ("B", "Syncopated Lift", base_prog[:2] + [base_prog[3], base_prog[2]]),
+        ("C", "Open / Sparse", [base_prog[0], base_prog[0], base_prog[2], base_prog[3]]),
+    ][:num_takes]
+
+    seed_base = str(
+        body.get("seed")
+        or f"sel|{start_bar}-{end_bar}|{role_id}|{genre_id}|{root_name}|{scale_name}|{prompt}|{guidance.get('feedback_count', 0)}"
+    )
+    action_id = f"selgen_{uuid.uuid4().hex[:10]}"
+
+    take_lanes: list[dict[str, Any]] = []
+    for vi, (code, label, prog) in enumerate(take_specs):
+        h_val = int(hashlib.sha256(f"{seed_base}|{prompt}|{vi}".encode("utf-8", "replace")).hexdigest()[:12], 16)
+        rng = random.Random(h_val)
+
+        if role_id == "percussion":
+            raw_notes = _gen_percussion(bars, energy, effective_swing, rng, vi, beats_per_bar)
+        elif role_id == "sample_loop":
+            raw_notes = _gen_sample_loop(bars, root_pc, ivs, prog, energy, effective_swing, rng, vi, beats_per_bar)
+        elif role_id == "one_shot":
+            raw_notes = _gen_one_shot(bars, root_pc, ivs, prog, energy, rng, vi, beats_per_bar)
+        else:
+            tr = _build_track(
+                role_meta["instrument"],
+                bars,
+                root_pc,
+                ivs,
+                prog,
+                genre_id,
+                energy,
+                effective_swing,
+                rng,
+                vi,
+                beats_per_bar=beats_per_bar,
+            )
+            raw_notes = list(tr["notes"])
+
+        if intent["matched"]:
+            raw_notes = _shape_notes_to_intent(
+                raw_notes, intent, role_id=role_id, bars=bars, beats_per_bar=beats_per_bar, rng=rng
+            )
+
+        notes = _apply_human_guidance_to_notes(
+            raw_notes,
+            guidance,
+            bpm=bpm,
+            rng=rng,
+            start_beat_offset=start_beat,
+            length_beats=length_beats,
+            follow_human_groove=follow_human_groove,
+            beats_per_bar=beats_per_bar,
+            role_id=role_id,
+            intent=intent,
+        )
+        labels = [_chord_label(root_pc, ivs, degree, seventh) for degree in prog[:bars]]
+        chords = [labels[b % len(prog)] for b in range(bars)]
+        lane_name = f"{role_meta['name']} · Bars {start_bar}–{end_bar} · Take {code}"
+
+        # The notes are in this response: nothing is left to fetch or transcribe
+        companion_midi: dict[str, Any] = {
+            "included": include_midi,
+            "ready": include_midi,
+            "track_name": lane_name,
+            "notes": notes if include_midi else [],
+        }
+        if include_midi:
+            companion_midi.update({
+                "format": "note_list",
+                "editable": True,
+                "start_beat": start_beat,
+                "length_beats": length_beats,
+                "note_count": len(notes),
+            })
+
+        track_payload = {
+            "instrument": role_meta["instrument"],
+            "role": role_id,
+            "name": lane_name,
+            "color": role_meta["color"],
+            "plugin": role_meta["plugin"],
+            "kind": "midi",
+            "start_beat": start_beat,
+            "length_beats": length_beats,
+            "notes": notes,
+        }
+
+        take_lanes.append({
+            "id": f"lane_{code.lower()}",
+            "lane_index": vi + 1,
+            "label": f"Take {code} · {label}",
+            "lane_name": lane_name,
+            "non_destructive": True,
+            "overwrite_human_tracks": False,
+            "target_mode": "new_take_lane",
+            "start_bar": start_bar,
+            "end_bar": end_bar,
+            "start_beat": start_beat,
+            "end_beat": end_beat,
+            "bars": bars,
+            "bpm": round(bpm, 2),
+            "root": root_name,
+            "scale": scale_name,
+            "chords": chords,
+            "note_count": len(notes),
+            "track": track_payload,
+            "tracks": [track_payload],
+            "companion_midi": companion_midi,
+        })
+
+    return {
+        "ok": True,
+        "action_id": action_id,
+        "non_destructive": True,
+        "overwrite_human_tracks": False,
+        "target_mode": "new_take_lane",
+        "selection": {
+            "start_bar": start_bar,
+            "end_bar": end_bar,
+            "bars": bars,
+            "start_beat": start_beat,
+            "end_beat": end_beat,
+            "beats_per_bar": beats_per_bar,
+        },
+        "source_track_id": body.get("source_track_id"),
+        "source_track_name": body.get("source_track_name"),
+        "role": role_id,
+        "role_label": role_meta["label"],
+        "genre_preset": genre_id,
+        "bpm": round(bpm, 2),
+        "root": root_name,
+        "scale": scale_name,
+        "num_takes": num_takes,
+        "follow_human_groove": follow_human_groove,
+        "include_midi": include_midi,
+        "prompt": prompt,
+        "effective_prompt": effective_prompt,
+        "prompt_intent": intent,
+        "human_guidance": guidance,
+        "take_lanes": take_lanes,
+        "takes": take_lanes,
+    }
+
+
+def get_selection_roles() -> list[dict[str, str]]:
+    """Return all supported selection-generation roles for UI selectors."""
+    return [{"id": k, **v} for k, v in SELECTION_ROLES.items()]
+
+
+def handle_get(path: str, query: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]] | None:
+    """Dispatch GET /api/daw/generate/selection* helper routes."""
+    del query
+    if path == "/api/daw/generate/selection/roles":
+        return 200, {
+            "ok": True,
+            "roles": get_selection_roles(),
+            "genres": [{"id": k, "label": v["label"], "bpm": v["bpm"]} for k, v in STYLES.items()],
+        }
+    return None
+
+
+def handle_post(
+    path: str,
+    body: Any,
+    *,
+    base_dir: str | Path | None = None,
+) -> tuple[int, dict[str, Any]] | None:
+    """Dispatch POST /api/daw/generate/selection route."""
+    if path == "/api/daw/generate/selection":
+        try:
+            return 200, generate_selection_part(body if isinstance(body, dict) else {}, base_dir=base_dir)
+        except ValueError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+    return None

@@ -1,0 +1,848 @@
+/* HypnoDAW · Amp & Tone Studio (Moises / Hardware-Craft Faceplate)
+   Tactile analog-inspired amp & cabinet IR panel supporting all Light & Dark themes,
+   responsive widths (1440x900, 1280x800, compact drawers), zero clipped text,
+   and full keyboard / ARIA accessibility. */
+
+.hx-amp-drawer {
+  position: fixed;
+  right: 16px;
+  bottom: 38px;
+  width: min(860px, calc(100vw - 32px));
+  max-height: calc(100vh - 96px);
+  z-index: 952;
+  background: var(--bg1);
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  box-shadow: var(--elev-3, 0 18px 54px rgba(0, 0, 0, 0.56));
+  color: var(--tx0);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: var(--ui, system-ui, sans-serif);
+}
+
+.hx-amp-drawer.is-inline {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  width: 100%;
+  max-height: none;
+  z-index: auto;
+  box-shadow: var(--elev-1, 0 2px 8px rgba(0, 0, 0, 0.22));
+}
+
+.hx-amp-drawer[hidden],
+.hx-amp-drawer [hidden] {
+  display: none !important;
+}
+
+.hx-amp-wrap {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: inherit;
+}
+
+/* ── Top Chrome / Amp Head Banner ── */
+.hx-amp-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  background: linear-gradient(180deg, var(--bg2), var(--bg1));
+  border-bottom: 1px solid var(--line2);
+}
+
+.hx-amp-brand {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Tube pilot lamp: unlit amber glass in a metal ring, with the light as a layer on top that fades in and out */
+.hx-amp-jewel {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: radial-gradient(circle at 38% 30%, #a8743a 0%, #5e3410 58%, #331a05 100%);
+  border: 2px solid var(--line2);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+.hx-amp-jewel::before,
+.hx-amp-jewel::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  transition: opacity 0.6s ease;
+}
+
+.hx-amp-jewel::before {
+  inset: 0;
+  box-shadow: 0 0 9px 4px rgba(255, 165, 55, 0.5);
+}
+
+.hx-amp-jewel::after {
+  inset: 0;
+  background: radial-gradient(circle at 38% 30%, #fff3cf 0%, #ffc85e 30%, #f08a1c 68%, #a94f06 100%);
+}
+
+.hx-amp-drawer.is-bypassed .hx-amp-jewel::before,
+.hx-amp-drawer.is-bypassed .hx-amp-jewel::after {
+  opacity: 0;
+}
+
+.hx-amp-title {
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.01em;
+  color: var(--tx0);
+  white-space: nowrap;
+}
+
+.hx-amp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg3);
+  border: 1px solid var(--line2);
+  color: var(--tx1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* What a loaded .nam capture really is: dashed = a tone model shaped by it, solid = its own network */
+.hx-amp-badge {
+  border-style: dashed;
+  border-color: var(--tx2);
+  white-space: nowrap;
+}
+
+.hx-amp-badge.is-neural {
+  border-style: solid;
+  background: var(--acc-bg, rgba(245, 166, 35, 0.16));
+  border-color: var(--acc, #f5a623);
+  color: var(--tx0);
+}
+
+.hx-amp-spacer {
+  flex: 1 1 8px;
+}
+
+.hx-amp-head-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ── Buttons ── */
+.hx-amp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--line2);
+  background: var(--bg3);
+  color: var(--tx0);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+}
+
+.hx-amp-btn:hover {
+  background: var(--bg4);
+  border-color: var(--tx2);
+}
+
+.hx-amp-btn:active {
+  transform: translateY(1px);
+}
+
+.hx-amp-btn:focus-visible {
+  outline: 2px solid var(--focus, #fbbf24);
+  outline-offset: 2px;
+}
+
+.hx-amp-btn[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.hx-amp-btn.is-primary {
+  background: var(--acc, #f5a623);
+  border-color: var(--acc-dim, #d9820b);
+  color: var(--acc-ink, #140d02);
+}
+
+.hx-amp-btn.is-primary:hover {
+  filter: brightness(1.06);
+}
+
+.hx-amp-btn.is-bypass-on {
+  background: rgba(226, 112, 95, 0.22);
+  border-color: var(--bad, #e2705f);
+  color: var(--tx0);
+}
+
+.hx-amp-btn.is-playing {
+  background: var(--btn-blue, #3b82f6);
+  border-color: var(--btn-blue-hi, #60a5fa);
+  color: var(--btn-blue-ink, #ffffff);
+}
+
+.hx-amp-btn-icon {
+  min-width: 30px;
+  padding: 5px 8px;
+}
+
+/* ── Scrollable Body ── */
+.hx-amp-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+/* ── Rig Preset Strip ── */
+.hx-amp-rigs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+  gap: 6px;
+}
+
+.hx-amp-rig-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 10px;
+  min-width: 0;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--tx1);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.hx-amp-rig-btn:hover {
+  background: var(--bg3);
+  border-color: var(--line2);
+}
+
+.hx-amp-rig-btn:focus-visible {
+  outline: 2px solid var(--focus, #fbbf24);
+  outline-offset: 2px;
+}
+
+.hx-amp-rig-btn.is-active {
+  background: var(--acc-bg, rgba(245, 166, 35, 0.16));
+  border-color: var(--acc, #f5a623);
+  color: var(--tx0);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+.hx-amp-rig-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tx0);
+  line-height: 1.25;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.hx-amp-rig-tag {
+  font-size: 10.5px;
+  color: var(--tx2);
+  line-height: 1.25;
+  width: 100%;
+}
+
+/* ── Tactile Brushed Amp Faceplate ── */
+.hx-amp-faceplate {
+  position: relative;
+  border-radius: 10px;
+  border: 1px solid var(--line2);
+  padding: 14px 14px 12px;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.07) 0%, transparent 65%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.022) 0px,
+      rgba(255, 255, 255, 0.022) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.05) 0px,
+      rgba(0, 0, 0, 0.05) 2px,
+      transparent 2px,
+      transparent 7px
+    ),
+    linear-gradient(180deg, var(--bg2), var(--bg0));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.28),
+    0 1px 2px rgba(0, 0, 0, 0.24);
+}
+
+/* Bypassed: the dials and lights dim, the words stay readable */
+.hx-amp-knob-svg,
+.hx-amp-leds {
+  transition: opacity 0.6s ease;
+}
+
+.hx-amp-drawer.is-bypassed .hx-amp-knob-svg,
+.hx-amp-drawer.is-bypassed .hx-amp-leds {
+  opacity: 0.45;
+}
+
+/* Light themes: brushed anodized silver faceplate with crisp ink contrast */
+[data-theme="light"] .hx-amp-faceplate,
+[data-theme="paper"] .hx-amp-faceplate,
+[data-theme="session-classic"] .hx-amp-faceplate {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.55) 0%, transparent 65%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.028) 0px,
+      rgba(0, 0, 0, 0.028) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(180deg, var(--bg3), var(--bg1));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.80),
+    inset 0 -1px 4px rgba(0, 0, 0, 0.12);
+}
+
+.hx-amp-faceplate-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.hx-amp-rig-desc {
+  font-size: 12px;
+  color: var(--tx2);
+  line-height: 1.35;
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hx-amp-feel-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--bg1);
+  border: 1px solid var(--line);
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  color: var(--tx1);
+  box-sizing: border-box;
+  flex: 0 1 auto;
+  /* wide enough for the longest reading, so the readout never resizes while a knob turns */
+  width: calc(43ch + 110px);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.hx-amp-leds {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.hx-amp-led {
+  width: 5px;
+  height: 11px;
+  border-radius: 1.5px;
+  background: var(--bg3);
+  border: 1px solid var(--line2);
+}
+
+.hx-amp-led.is-lit {
+  background: var(--acc, #f5a623);
+  border-color: var(--acc, #f5a623);
+}
+
+/* As wide as its longest text, so the row stays still while the knob turns */
+.hx-amp-feel-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* ── Rotary Knob Grid ── */
+.hx-amp-knobs {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(84px, 1fr));
+  gap: 10px 6px;
+  align-items: start;
+}
+
+@media (max-width: 760px) {
+  .hx-amp-knobs {
+    grid-template-columns: repeat(4, minmax(76px, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .hx-amp-knobs {
+    grid-template-columns: repeat(3, minmax(76px, 1fr));
+  }
+}
+
+.hx-amp-knob-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.hx-amp-knob-cell.is-featured {
+  background: var(--acc-bg, rgba(245, 166, 35, 0.12));
+  border: 1px solid rgba(245, 166, 35, 0.48);   /* Safari 15: no color-mix() */
+}
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  .hx-amp-knob-cell.is-featured {
+    border-color: rgba(245, 166, 35, 0.48);
+    border-color: color-mix(in srgb, var(--acc, #f5a623) 48%, transparent);
+  }
+}
+
+.hx-amp-knob-dial {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  display: grid;
+  place-items: center;
+  cursor: ns-resize;
+  user-select: none;
+  touch-action: none;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 58%, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0.34) 42%, transparent 62%);
+  -webkit-user-select: none;
+}
+
+.hx-amp-knob-dial:focus-visible {
+  outline: 2px solid var(--focus, #fbbf24);
+  outline-offset: 2px;
+}
+
+.hx-amp-knob-svg {
+  display: block;
+  overflow: visible;
+}
+
+.hx-amp-knob-track {
+  fill: none;
+  stroke: var(--line2);
+  stroke-width: 4.5;
+  stroke-linecap: round;
+}
+
+.hx-amp-knob-arc {
+  fill: none;
+  stroke: var(--acc, #f5a623);
+  stroke-width: 4.5;
+  stroke-linecap: round;
+}
+
+.hx-amp-knob-cap {
+  fill: var(--bg3);
+  stroke: var(--line2);
+  stroke-width: 1.5;
+}
+
+.hx-amp-knob-ptr {
+  stroke: var(--tx0);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+.hx-amp-knob-cell.is-featured .hx-amp-knob-ptr {
+  stroke: var(--acc, #f5a623);
+}
+
+.hx-amp-knob-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--tx1);
+  text-align: center;
+  line-height: 1.2;
+}
+
+.hx-amp-knob-val {
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  color: var(--tx1);
+  text-align: center;
+  line-height: 1.15;
+}
+
+/* ── Lower Two-Column Studio Deck (Cab IR + Neural .nam / Tone3000) ── */
+.hx-amp-deck {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 680px) {
+  .hx-amp-deck {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hx-amp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  min-width: 0;
+}
+
+.hx-amp-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hx-amp-card-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tx0);
+  letter-spacing: 0.02em;
+}
+
+.hx-amp-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hx-amp-select {
+  flex: 1 1 160px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line2);
+  background: var(--bg1);
+  color: var(--tx0);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.hx-amp-select:focus-visible {
+  outline: 2px solid var(--focus, #fbbf24);
+  outline-offset: 2px;
+}
+
+.hx-amp-slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.hx-amp-slider-wrap label {
+  font-size: 11.5px;
+  color: var(--tx2);
+  white-space: nowrap;
+}
+
+.hx-amp-range {
+  flex: 1 1 auto;
+  accent-color: var(--acc, #f5a623);
+  cursor: pointer;
+}
+
+.hx-amp-mono {
+  font-family: var(--mono, monospace);
+  font-size: 11.5px;
+  color: var(--tx1);
+  white-space: nowrap;
+}
+
+/* Cabinet response preview */
+.hx-amp-curve-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hx-amp-curve {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg0);
+  overflow: hidden;
+}
+
+.hx-amp-curve-svg {
+  display: block;
+  width: 100%;
+  height: 72px;
+}
+
+.hx-amp-curve-grid {
+  fill: none;
+  stroke: var(--line2);
+  stroke-width: 1;
+  opacity: 0.7;
+  vector-effect: non-scaling-stroke;
+}
+
+.hx-amp-curve-area {
+  fill: var(--acc, #f5a623);
+  opacity: 0.16;
+}
+
+.hx-amp-curve-line {
+  fill: none;
+  stroke: var(--acc, #f5a623);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.hx-amp-curve.is-unknown .hx-amp-curve-area,
+.hx-amp-curve.is-unknown .hx-amp-curve-line {
+  display: none;
+}
+
+.hx-amp-curve-axis {
+  position: relative;
+  height: 15px;
+  border-top: 1px solid var(--line);
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--tx2);
+}
+
+/* 100 Hz, 1 kHz and 10 kHz sit under their grid lines (log scale from 20 Hz to 20 kHz) */
+.hx-amp-curve-axis span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.hx-amp-curve-axis .is-100 { left: 23.3%; }
+.hx-amp-curve-axis .is-1k { left: 56.63%; }
+.hx-amp-curve-axis .is-10k { left: 89.97%; }
+
+.hx-amp-curve-note {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--tx2);
+}
+
+.hx-amp-mix-val {
+  min-width: 4ch; /* the slider keeps its width between 9% and 100% */
+  text-align: right;
+}
+
+/* ── .nam Drag & Drop Loader ── */
+.hx-amp-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1.5px dashed var(--line2);
+  background: var(--bg1);
+  color: var(--tx2);
+  font-size: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.hx-amp-dropzone:focus-visible {
+  outline: 2px solid var(--focus, #fbbf24);
+  outline-offset: 2px;
+}
+
+.hx-amp-dropzone:hover,
+.hx-amp-dropzone.is-dragover {
+  border-color: var(--acc, #f5a623);
+  background: var(--acc-bg, rgba(245, 166, 35, 0.12));
+  color: var(--tx0);
+}
+
+.hx-amp-dropzone-sub {
+  font-size: 11px;
+  color: var(--tx2);
+}
+
+.hx-amp-link {
+  color: var(--hx-acc-tx, var(--acc, #f5a623));
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* mid-gray panels: amber on gray is under 4.5:1 */
+[data-theme="session-mid-dark"] .hx-amp-link,
+[data-theme="session-mid-dark"] .hx-amp-rig-tag,
+[data-theme="session-mid-dark"] .is-featured .hx-amp-knob-label,
+[data-theme="session-mid-dark"] .is-featured .hx-amp-knob-val {
+  color: var(--tx0);
+}
+
+[data-theme="session-mid-dark"] .hx-amp-link {
+  text-decoration: underline;
+}
+
+.hx-amp-link:hover {
+  text-decoration: underline;
+}
+
+/* ── Reference Tone Match Panel ── */
+.hx-amp-tonematch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+}
+
+.hx-amp-tm-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.hx-amp-tm-bands {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 6px;
+}
+
+.hx-amp-tm-band {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 4px;
+  border-radius: 6px;
+  background: var(--bg1);
+  border: 1px solid var(--line);
+}
+
+.hx-amp-tm-band-name {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--tx2);
+  text-transform: uppercase;
+}
+
+.hx-amp-tm-band-val {
+  font-family: var(--mono, monospace);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--tx0);
+}
+
+.hx-amp-tm-note {
+  font-size: 11.5px;
+  color: var(--tx1);
+  line-height: 1.4;
+}
+
+/* ── Footer Status Line ── */
+.hx-amp-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--tx2);
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.hx-amp-folder {
+  font-family: var(--mono, monospace);
+  color: var(--tx1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hx-amp-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* High Contrast gives every button white text; this one is filled with yellow */
+[data-theme="high-contrast"] .hx-amp-drawer .hx-amp-btn.is-primary {
+  color: #000000;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hx-amp-jewel::before,
+  .hx-amp-jewel::after,
+  .hx-amp-knob-svg,
+  .hx-amp-leds,
+  .hx-amp-btn {
+    transition: none;
+  }
+}

@@ -235,6 +235,60 @@ footer.status .ptog.gen-pill.on,
   padding: 4px 6px;
 }
 
+/* Mood / Groove quick tags under the feel note */
+.gs-mood-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 3px;
+}
+.gs-mood {
+  appearance: none;
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: var(--bg3);
+  color: var(--tx0);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms var(--ease), border-color 120ms var(--ease);
+}
+.gs-mood:hover { border-color: var(--acc); }
+.gs-mood.is-on {
+  background: var(--hx-acc-fill, var(--acc));
+  border-color: var(--hx-acc-fill, var(--acc));
+  color: var(--acc-ink);
+}
+.gs-mood:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.gs-groove {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--tx1);
+}
+.gs-groove::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+@media (prefers-reduced-motion: reduce) {
+  .gs-mood { transition: none; }
+}
+
 /* Range sliders */
 .gs-range {
   width: 100%;
@@ -747,6 +801,15 @@ footer.status .ptog.gen-pill.on,
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
+}
+#gsSelectionGenCard .gs-card-h {
+  flex-wrap: wrap;
+}
+#gsBtnHumanFeelOpen {
+  text-transform: capitalize;
+}
+[data-theme="session-mid-dark"] .gs-link-btn {
+  color: var(--tx0);
 }
 .gs-link-btn:hover {
   background: var(--acc-bg);

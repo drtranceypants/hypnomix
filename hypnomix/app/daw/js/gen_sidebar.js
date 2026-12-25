@@ -253,6 +253,19 @@
     exportResult: null,
     blueprint: null,
     remix: null,
+    selectionGen: {
+      start_bar: 1,
+      end_bar: 4,
+      role: 'drums',
+      genre_preset: 'indie',
+      num_takes: 3,
+      follow_human_groove: true,
+      include_midi: true,
+      prompt: '',
+      result: null,
+      busy: false,
+      error: '',
+    },
     auditioning: false,
     activePresetId: 'quick_melodic',
     savingPreset: false,
@@ -354,6 +367,24 @@
       throw new Error(data.error || ('HTTP ' + res.status));
     }
     return data;
+  }
+
+  /* Whose Human Feel profile a request belongs to (human_feel.js owns the rule) */
+  function contextIds() {
+    if (HX.humanFeel && typeof HX.humanFeel.getContextIds === 'function') return HX.humanFeel.getContextIds();
+    const sess = (HX.S && HX.S.session) || {};
+    return {
+      artist_id: String(sess.artist_id || 'default'),
+      project_id: String(sess.path || sess.id || sess.name || 'default'),
+    };
+  }
+
+  /* Bar length in quarter-note beats: 6/8 is 3, 7/8 is 3.5 */
+  function beatsPerBar() {
+    const m = HX.S && HX.S.session && HX.S.session.meter;
+    const num = Array.isArray(m) && Number(m[0]) > 0 ? Number(m[0]) : 4;
+    const den = Array.isArray(m) && Number(m[1]) > 0 ? Number(m[1]) : 4;
+    return (num * 4) / den;
   }
 
   function getSessionContext() {
@@ -2832,10 +2863,16 @@
       }
     }
 
-    // Built tracks preview
+    // Built tracks preview + inline Human-First feedback bar
     if (hasRemix) {
       const autoCurves = state.remix.automation || state.remix.automation_curves || {};
       const curveCount = Object.keys(autoCurves).length;
+      const remixActionId = state.remix.action_id || ('remix_' + state.prefs.genre + '_' + state.prefs.substyle);
+      const fbWidget = renderHumanFeedbackRow('remix', remixActionId, {
+        genre: state.prefs.genre,
+        substyle: state.prefs.substyle,
+        role: 'full_remix',
+      });
       frag.append(h('div.gs-card', { id: 'gsRemixPreview' },
         h('div.gs-card-h', null,
           h('span', null, 'Generated Remix Tracks'),
@@ -2844,14 +2881,142 @@
           state.remix.tracks.map((tr) => h('div.gs-track-row', null,
             h('span.gs-track-name', null, tr.name || tr.role || 'Track'),
             h('span.gs-track-meta', null, ((tr.notes && tr.notes.length) || 0) + ' notes')))),
-        curveCount > 0 ? h('div.gs-hint', null, curveCount + ' continuous automation curves ready (filter, wash, sidechain, wobble, risers).') : null));
+        curveCount > 0 ? h('div.gs-hint', null, curveCount + ' continuous automation curves ready (filter, wash, sidechain, wobble, risers).') : null,
+        fbWidget));
     }
 
     return frag;
   }
 
+  function renderHumanFeedbackRow(tool, actionId, context) {
+    if (HX.humanFeel && typeof HX.humanFeel.renderFeedbackBar === 'function') {
+      return HX.humanFeel.renderFeedbackBar(tool, actionId, { context });
+    }
+    const status = h('span.gs-hint', { id: 'gsFbStatus_' + tool, role: 'status', 'aria-live': 'polite' });
+    const btns = [];
+    const send = async (rating, tags, label) => {
+      btns.forEach((b) => { b.disabled = true; });
+      status.className = 'gs-hint';
+      status.textContent = 'Saving…';
+      let saved = false;
+      try {
+        const data = await apiPost('/api/daw/human-feel/feedback', {
+          ...contextIds(),
+          tool,
+          action_id: actionId,
+          rating,
+          tags,
+          context: context || {},
+        });
+        saved = !!(data && data.ok);
+      } catch (_) { /* refused or no answer: not saved */ }
+      btns.forEach((b) => { b.disabled = false; });
+      status.className = saved ? 'gs-hint' : 'gs-banner err';
+      status.textContent = saved
+        ? 'Saved (' + label + ') — AI will adapt next take'
+        : 'Could not save feedback — retry';
+    };
+    const btn = (id, text, rating, tags, label) => {
+      const b = h('button.gs-btn', { type: 'button', 'data-fb': id, onclick: () => send(rating, tags, label) }, text);
+      btns.push(b);
+      return b;
+    };
+    return h('div.gs-field', { 'data-gs-feedback': tool },
+      h('span.gs-label', null, 'Human Feel Feedback'),
+      h('div.gs-actions', null,
+        btn('love', '♥ Love', 1, ['loved_groove'], 'Love'),
+        btn('tweak', '✎ Tweak', 0, ['more_space'], 'Tweak'),
+        btn('too_robotic', 'Too Robotic', -1, ['too_robotic', 'keep_my_timing'], 'Too Robotic'),
+        btn('too_busy', 'Too Busy', -1, ['too_busy', 'more_space'], 'Too Busy')),
+      status);
+  }
+
+  async function regenerateSelectionPart() {
+    const sg = state.selectionGen;
+    if (sg.busy) return null;
+    sg.busy = true;
+    sg.error = '';
+    render();
+    const ctx = getSessionContext();
+    try {
+      const data = await apiPost('/api/daw/generate/selection', {
+        ...contextIds(),
+        start_bar: Math.max(1, Number(sg.start_bar) || 1),
+        end_bar: Math.max(Number(sg.start_bar) || 1, Number(sg.end_bar) || 4),
+        role: sg.role || 'drums',
+        genre_preset: sg.genre_preset || 'indie',
+        prompt: sg.prompt || '',
+        num_takes: Math.max(1, Math.min(3, Number(sg.num_takes) || 3)),
+        follow_human_groove: !!sg.follow_human_groove,
+        include_midi: !!sg.include_midi,
+        bpm: ctx.bpm,
+        beats_per_bar: beatsPerBar(),
+        root: ctx.root,
+        scale: ctx.scale,
+      });
+      if (!data || !data.ok) throw new Error((data && data.error) || 'Selection generation failed');
+      sg.result = data;
+      return data;
+    } catch (err) {
+      sg.error = (err && err.message) || 'Selection generation failed';
+      return null;
+    } finally {
+      sg.busy = false;
+      render();
+    }
+  }
+
+  /* One builder for both places that add takes: ask_ai_selection.js owns the track shape and undo step */
+  function applySelectionTakeLane(lane) {
+    if (typeof HX.addAiTakeLane === 'function') return HX.addAiTakeLane(lane);
+    if (HX.toast) HX.toast('Take lanes are unavailable right now', 2200);
+    return false;
+  }
+
   function renderComposeTab() {
     const ctx = getSessionContext();
+    const sg = state.selectionGen;
+    const selRoles = [
+      { id: 'drums', label: 'Drums' },
+      { id: 'bass', label: 'Bass' },
+      { id: 'guitar', label: 'Guitar' },
+      { id: 'keys', label: 'Keys' },
+      { id: 'synth', label: 'Synth' },
+      { id: 'percussion', label: 'Percussion' },
+      { id: 'sample_loop', label: 'Sample Loop' },
+      { id: 'one_shot', label: 'One-Shot' },
+    ];
+    const selGenres = [
+      { id: 'indie', label: 'Warm Indie Pop' },
+      { id: 'lofi', label: 'Lo-Fi Chill' },
+      { id: 'neosoul', label: 'Neo-Soul' },
+      { id: 'house', label: 'Deep House' },
+      { id: 'funk', label: 'Funk Groove' },
+      { id: 'trap', label: 'Trap / 808' },
+      { id: 'synthwave', label: 'Synthwave' },
+      { id: 'ambient', label: 'Ambient / Film' },
+      { id: 'dubstep', label: 'Melodic Dubstep' },
+    ];
+    const lanes = (sg.result && Array.isArray(sg.result.take_lanes)) ? sg.result.take_lanes : [];
+    const hfState = HX.humanFeel && typeof HX.humanFeel.getState === 'function' ? HX.humanFeel.getState() : null;
+    const hfBadge = hfState
+      ? ('Human ' + Math.round((Number.isFinite(hfState.human_feel_preserve) ? hfState.human_feel_preserve : 0.85) * 100) + '% · ' + (hfState.ai_support_level || 'bandmate'))
+      : 'Human-First';
+
+    /* The pills, the note box and the groove line change in place: drawing the sidebar again would drop the focus */
+    const promptInput = h('input.gs-input', {
+      id: 'gsSelPrompt',
+      type: 'text',
+      'aria-label': 'Feel note for the new takes',
+      placeholder: 'Optional feel note (e.g. laid-back brush groove)…',
+      value: sg.prompt || '',
+      oninput: (e) => { sg.prompt = e.target.value; },
+    });
+    const ai = HX.aiPrompt;   /* from ask_ai_selection.js */
+    const mood = ai ? ai.buildMoodPills(promptInput, 'gs-mood', (text) => { sg.prompt = text; }) : null;
+    const grooveText = () => (ai ? ai.grooveLine(sg.follow_human_groove) : 'Never overwrites human tracks');
+    const groove = h('div.gs-groove', { id: 'gsSelGroove', role: 'status' }, grooveText());
+
     return h('div.gs-tab-body', null,
       h('div.gs-card', null,
         h('div.gs-card-h', null,
@@ -2877,7 +3042,82 @@
               if (HX.openAiPartModal) HX.openAiPartModal();
               else if (HX.toast) HX.toast('Add Instrument Part tool unavailable', 1800);
             },
-          }, '+ Add Instrument Part at Playhead'))));
+          }, '+ Add Instrument Part at Playhead'))),
+      h('div.gs-card', { id: 'gsSelectionGenCard' },
+        h('div.gs-card-h', null,
+          h('span', null, 'Regenerate Selection (Take Lanes)'),
+          h('button.gs-link-btn', {
+            id: 'gsBtnHumanFeelOpen',
+            type: 'button',
+            onclick: () => { if (HX.humanFeel && HX.humanFeel.open) HX.humanFeel.open(); },
+          }, hfBadge)),
+        h('div.gs-field-row', null,
+          h('label.gs-label', { for: 'gsSelStartBar' }, 'Start Bar'),
+          h('input.gs-input.gs-input-bpm', {
+            id: 'gsSelStartBar',
+            type: 'number',
+            min: '1',
+            max: '999',
+            value: String(sg.start_bar),
+            onchange: (e) => {
+              sg.start_bar = Math.max(1, Number(e.target.value) || 1);
+              if (sg.end_bar < sg.start_bar) sg.end_bar = sg.start_bar;
+            },
+          }),
+          h('label.gs-label', { for: 'gsSelEndBar' }, 'End Bar'),
+          h('input.gs-input.gs-input-bpm', {
+            id: 'gsSelEndBar',
+            type: 'number',
+            min: '1',
+            max: '999',
+            value: String(sg.end_bar),
+            onchange: (e) => {
+              sg.end_bar = Math.max(sg.start_bar, Number(e.target.value) || sg.start_bar);
+            },
+          })),
+        h('div.gs-field', null,
+          h('label.gs-label', { for: 'gsSelRole' }, 'Role'),
+          h('select.gs-select', {
+            id: 'gsSelRole',
+            onchange: (e) => { sg.role = e.target.value; },
+          }, selRoles.map((r) => h('option', { value: r.id, selected: r.id === sg.role }, r.label)))),
+        h('div.gs-field', null,
+          h('label.gs-label', { for: 'gsSelGenre' }, 'Genre Preset'),
+          h('select.gs-select', {
+            id: 'gsSelGenre',
+            onchange: (e) => { sg.genre_preset = e.target.value; },
+          }, selGenres.map((g) => h('option', { value: g.id, selected: g.id === sg.genre_preset }, g.label)))),
+        h('div.gs-field', null,
+          promptInput,
+          mood ? mood.el : null),
+        h('label.gs-check', null,
+          h('input', {
+            id: 'gsSelFollowHuman',
+            type: 'checkbox',
+            checked: !!sg.follow_human_groove,
+            onchange: (e) => { sg.follow_human_groove = !!e.target.checked; groove.textContent = grooveText(); },
+          }),
+          h('span', null, 'Follow Human Groove (non-destructive take lanes)')),
+        groove,
+        h('div.gs-actions-full', null,
+          h('button.gs-btn.primary', {
+            id: 'gsBtnRegenerateSelection',
+            type: 'button',
+            disabled: sg.busy,
+            onclick: () => regenerateSelectionPart(),
+          }, sg.busy ? 'Generating Takes…' : '↻ Regenerate Selection')),
+        sg.error ? h('div.gs-banner.err', null, sg.error) : null,
+        lanes.length ? h('div.gs-track-list', { id: 'gsSelTakeLanes' },
+          lanes.map((lane) => h('div.gs-track-row', null,
+            h('span.gs-track-name', null, lane.label || lane.lane_name),
+            h('button.gs-btn', {
+              type: 'button',
+              onclick: () => applySelectionTakeLane(lane),
+            }, '+ Take Lane')))) : null,
+        lanes.length ? renderHumanFeedbackRow('selection_generate', sg.result.action_id || 'sel_take', {
+          role: sg.role,
+          genre: sg.genre_preset,
+        }) : null));
   }
 
   function renderEnginesTab() {
@@ -3071,6 +3311,20 @@
     return initPromise;
   }
 
+  /* The Human Timing Anchor switch in the Human Feel drawer sets where new takes start from */
+  if (typeof HX.on === 'function') {
+    HX.on('human-feel-nuance', (n) => {
+      const on = !(n && n.timing === false);
+      if (state.selectionGen.follow_human_groove === on) return;
+      state.selectionGen.follow_human_groove = on;
+      const box = $('#gsSelFollowHuman');
+      if (!box) return;
+      box.checked = on;
+      const line = $('#gsSelGroove');
+      if (line && HX.aiPrompt) line.textContent = HX.aiPrompt.grooveLine(on);
+    });
+  }
+
   HX.genSidebar = {
     init,
     open: openSidebar,
@@ -3091,6 +3345,8 @@
     stopAudition,
     applyToStudio,
     exportAls,
+    regenerateSelectionPart,
+    applySelectionTakeLane,
   };
 
   if (typeof document !== 'undefined') {

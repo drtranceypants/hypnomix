@@ -1922,6 +1922,7 @@
         })
       : suggested;
     if (name == null || !String(name).trim()) return;
+    if (state.busy) return;   // another action started while the dialog was open
     state.busy = true;
     state.busyText = 'Creating lean remix version snapshot…';
     state.notice = '';

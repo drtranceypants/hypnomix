@@ -24,6 +24,13 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.hx-aai-card > * {
+  flex-shrink: 0;   /* a short window scrolls the card; it never squashes the buttons */
 }
 
 .hx-aai-head {
@@ -115,6 +122,64 @@
   border-color: var(--acc, #e6a640);
 }
 
+/* Mood / Groove quick tags */
+.hx-aai-mood-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hx-aai-mood {
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line2, #3c4250);
+  background: var(--bg2, #22252e);
+  color: var(--tx0, #f3f5f8);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.hx-aai-mood:hover {
+  border-color: var(--acc, #e6a640);
+}
+
+.hx-aai-mood.is-on {
+  background: var(--hx-acc-fill, var(--acc, #e6a640));
+  border-color: var(--hx-acc-fill, var(--acc, #e6a640));
+  color: var(--acc-ink, #140d02);
+}
+
+.hx-aai-mood:focus-visible,
+.hx-aai-chip:focus-visible,
+.hx-aai-close:focus-visible,
+.hx-aai-sel:focus-visible {
+  outline: 2px solid var(--focus, #fbbf24);
+  outline-offset: 2px;
+}
+
+.hx-aai-groove {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--tx1, #cfd5e0);
+}
+
+.hx-aai-groove::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok, #2dd4bf);
+}
+
 .hx-aai-chips-lbl {
   font-size: 11px;
   font-weight: 600;
@@ -143,6 +208,14 @@
   color: var(--tx0, #f3f5f8);
 }
 
+.hx-aai-card .btn.sm {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 11px;
+  font-size: 12px;
+  line-height: 1;
+}
+
 .hx-aai-foot {
   display: flex;
   align-items: center;
@@ -162,4 +235,125 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* Selection Regeneration (Non-Destructive Take Lanes) */
+.hx-aai-regen-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line, #2c303a);
+  background: var(--bg0, #111318);
+}
+
+.hx-aai-regen-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hx-aai-regen-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hx-aai-sel {
+  font-size: 11.5px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line2, #3c4250);
+  background: var(--bg2, #22252e);
+  color: var(--tx0, #f3f5f8);
+}
+
+.hx-aai-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--tx1, #cfd5e0);
+  cursor: pointer;
+}
+
+.hx-aai-regen-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hx-aai-regen-meta {
+  font-size: 11px;
+  color: var(--tx2, #9aa3b2);
+}
+
+.hx-aai-regen-err {
+  font-size: 11.5px;
+  color: var(--hx-bad-tx, #f08a7e);
+}
+
+.hx-aai-fb-status.is-error {
+  font-weight: 600;
+  color: var(--hx-bad-tx, #f08a7e);
+}
+
+.hx-aai-lane-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line, #2c303a);
+  background: var(--bg2, #22252e);
+}
+
+.hx-aai-lane-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+}
+
+.hx-aai-lane-sub {
+  font-size: 10.5px;
+  color: var(--tx2, #9aa3b2);
+}
+
+.hx-aai-fb-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 4px;
+}
+
+.hx-aai-fb-lbl,
+.hx-aai-fb-status {
+  font-size: 11px;
+  color: var(--tx2, #9aa3b2);
+}
+
+.hx-aai-fb-btn {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #2c303a);
+  background: var(--bg2, #22252e);
+  color: var(--tx1, #cfd5e0);
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hx-aai-mood { transition: none; }
+}
+
+.hx-aai-fb-btn:hover {
+  border-color: var(--acc, #e6a640);
+  color: var(--tx0, #f3f5f8);
 }

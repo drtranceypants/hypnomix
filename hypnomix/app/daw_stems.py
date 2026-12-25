@@ -14,11 +14,14 @@ told to stop and removes whatever it wrote when it next gets a say.
 """
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import os
 import re
 import secrets
 import shutil
+import sys
+import tempfile
 import threading
 import time
 import wave
@@ -36,19 +39,62 @@ STEM_MODES: dict[str, dict[str, Any]] = {
         "model": "htdemucs",
         "label": "4-Stem (Drums / Bass / Vocals / Other)",
         "roles": ("drums", "bass", "vocals", "other"),
+        "stage": 1,
+        "cascade_from": None,
+        "stage1_role": None,
     },
     "6stem": {
         "id": "6stem",
         "model": "htdemucs_6s",
         "label": "6-Stem (+Guitar / Piano)",
         "roles": ("drums", "bass", "vocals", "guitar", "piano", "other"),
+        "stage": 1,
+        "cascade_from": None,
+        "stage1_role": None,
     },
     "vocals": {
         "id": "vocals",
         "model": "bs_roformer",
         "label": "Vocals / Instrumental",
         "roles": ("vocals", "instrumental"),
+        "stage": 1,
+        "cascade_from": None,
+        "stage1_role": None,
     },
+    "drum_explode": {
+        "id": "drum_explode",
+        "model": "MDX23C-DrumSep",
+        "checkpoint": "MDX23C-DrumSep-aufr33-jarredou.ckpt",
+        "label": "Explode Drums (Kick / Snare / Toms / Hi-Hat / Crash / Ride)",
+        "roles": ("kick", "snare", "toms", "hihat", "crash", "ride"),
+        "stage": 2,
+        "cascade_from": "4stem",
+        "stage1_role": "drums",
+    },
+    "vocal_split": {
+        "id": "vocal_split",
+        "model": "Mel-Band-Roformer Karaoke",
+        "checkpoint": "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+        "label": "Split Vocals (Lead Vocal / Backing Vocals)",
+        "roles": ("lead_vocal", "backing_vocals"),
+        "stage": 2,
+        "cascade_from": "vocals",
+        "stage1_role": "vocals",
+    },
+    "de_reverb": {
+        "id": "de_reverb",
+        "model": "UVR De-Reverb",
+        "checkpoint": "Reverb_HQ_By_FoxJoy.onnx",
+        "label": "Remove Room Reverb (Dry Vocal / Room)",
+        "roles": ("dry_vocal", "room"),
+        "stage": 2,
+        "cascade_from": "vocals",
+        "stage1_role": "vocals",
+    },
+}
+
+STAGE2_CHECKPOINTS: dict[str, str] = {
+    k: str(v["checkpoint"]) for k, v in STEM_MODES.items() if v.get("checkpoint")
 }
 
 STEM_COLORS: dict[str, str] = {
@@ -59,6 +105,16 @@ STEM_COLORS: dict[str, str] = {
     "piano": "#8578de",
     "other": "#56b986",
     "instrumental": "#4fb3a9",
+    "kick": "#d94841",
+    "snare": "#ea7a47",
+    "toms": "#d99f41",
+    "hihat": "#e8c547",
+    "crash": "#f0a360",
+    "ride": "#c9884f",
+    "lead_vocal": "#cf72b2",
+    "backing_vocals": "#a678de",
+    "dry_vocal": "#cf72b2",
+    "room": "#6b8fa8",
 }
 
 ROLE_LABELS: dict[str, str] = {
@@ -69,12 +125,57 @@ ROLE_LABELS: dict[str, str] = {
     "piano": "Piano",
     "other": "Other",
     "instrumental": "Instrumental",
+    "kick": "Kick",
+    "snare": "Snare",
+    "toms": "Toms",
+    "hihat": "Hi-Hat",
+    "crash": "Crash",
+    "ride": "Ride",
+    "lead_vocal": "Lead Vocal",
+    "backing_vocals": "Backing Vocals",
+    "dry_vocal": "Dry Vocal",
+    "room": "Room",
 }
 
 _ROLE_ALIASES: dict[str, str] = {
     "drum": "drums",
     "drums": "drums",
     "bass": "bass",
+    "lead vocal": "lead_vocal",
+    "lead_vocal": "lead_vocal",
+    "lead vocals": "lead_vocal",
+    "lead": "lead_vocal",
+    "backing vocal": "backing_vocals",
+    "backing vocals": "backing_vocals",
+    "backing_vocals": "backing_vocals",
+    "backing": "backing_vocals",
+    "karaoke": "backing_vocals",
+    "harmonies": "backing_vocals",
+    "harmony": "backing_vocals",
+    "dry vocal": "dry_vocal",
+    "dry_vocal": "dry_vocal",
+    "no reverb": "dry_vocal",
+    "no_reverb": "dry_vocal",
+    "noreverb": "dry_vocal",
+    "no echo": "dry_vocal",
+    "no_echo": "dry_vocal",
+    "dry": "dry_vocal",
+    "reverb": "room",
+    "room": "room",
+    "echo": "room",
+    "wet": "room",
+    "kick": "kick",
+    "bd": "kick",
+    "snare": "snare",
+    "sd": "snare",
+    "toms": "toms",
+    "tom": "toms",
+    "hi hat": "hihat",
+    "hi-hat": "hihat",
+    "hihat": "hihat",
+    "hh": "hihat",
+    "crash": "crash",
+    "ride": "ride",
     "vocal": "vocals",
     "vocals": "vocals",
     "voice": "vocals",
@@ -89,6 +190,10 @@ _ROLE_ALIASES: dict[str, str] = {
     "no vocals": "instrumental",
     "novocals": "instrumental",
 }
+
+_SORTED_ROLE_ALIASES: tuple[tuple[str, str], ...] = tuple(
+    sorted(_ROLE_ALIASES.items(), key=lambda kv: -len(kv[0]))
+)
 
 AUDIO_EXTENSIONS: frozenset[str] = frozenset({
     ".wav", ".wave", ".bwf",
@@ -354,12 +459,36 @@ def build_output_dir(
     return stems_root / f"{safe_stem}_{mode}_{secrets.token_hex(8)}"
 
 
-def _normalize_role(raw_name: str) -> str:
+def cow_copy_audio(src: str | Path, dst: str | Path) -> str:
+    """Copy an audio file using zero-byte CoW clone (APFS/reflink) when available, else copy2."""
+    src_p = Path(src)
+    dst_p = Path(dst)
+    try:
+        from hypnomix.core.cow import clone_or_copy
+        return clone_or_copy(src_p, dst_p)
+    except Exception:
+        dst_p.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(src_p), str(dst_p))
+        return "copied"
+
+
+def _normalize_role(raw_name: str, mode: str | None = None) -> str:
     key = re.sub(r"[^a-z0-9_ ]+", " ", str(raw_name or "").strip().lower()).strip()
     key = re.sub(r"\s+", " ", key)
+    # Mode-aware disambiguation for Stage 2 UVR models (which often output Vocals / Instrumental)
+    if mode == "vocal_split":
+        if key in ("vocals", "vocal", "lead", "lead vocal", "lead_vocal", "lead vocals"):
+            return "lead_vocal"
+        if key in ("instrumental", "inst", "no vocals", "no_vocals", "backing", "backing vocals", "backing_vocals", "karaoke"):
+            return "backing_vocals"
+    elif mode == "de_reverb":
+        if key in ("no reverb", "no_reverb", "noreverb", "dry", "dry vocal", "dry_vocal", "vocals", "vocal"):
+            return "dry_vocal"
+        if key in ("reverb", "room", "wet", "echo", "instrumental"):
+            return "room"
     if key in _ROLE_ALIASES:
         return _ROLE_ALIASES[key]
-    for alias, canon in _ROLE_ALIASES.items():
+    for alias, canon in _SORTED_ROLE_ALIASES:
         if alias in key:
             return canon
     return key.replace(" ", "_") or "other"
@@ -379,15 +508,88 @@ def _ml_install_hint() -> str:
         )
 
 
-def ml_available() -> bool:
-    """Return True if either audio_separator or demucs is importable in this Python."""
+# The Studio page asks which splitter is installed on every status poll. The answer is kept for
+# BACKEND_CACHE_S at most, and dropped at once when anything that could change it does: a setting,
+# or a folder where the splitter, its models or Python packages are installed.
+BACKEND_CACHE_S = 2.0
+_BACKEND_ENV = (
+    "HYPNOMIX_STEMS_BIN", "HYPNOMIX_STEMS_MODELS_DIR", "HYPNOMIX_STEMS_BACKEND", "HYPNOMIX_HOME", "HOME", "PATH",
+)
+_backend_cache: dict[str | None, tuple[float, tuple[Any, ...], str]] = {}
+
+
+def _mtime_ns(path: Any) -> int:
     try:
-        return (
+        return os.stat(path).st_mtime_ns
+    except (OSError, ValueError, TypeError):
+        return 0
+
+
+def _backend_signature(ears_separate: Any) -> tuple[Any, ...]:
+    """Everything the installed splitter depends on, cheap enough to compare on every poll."""
+    try:
+        models, home = ears_separate.native_models_dir(), ears_separate._hypnomix_home()
+        folders = (_mtime_ns(models), _mtime_ns(home / "bin"), _mtime_ns(os.environ.get("HYPNOMIX_STEMS_BIN") or home))
+    except Exception:
+        folders = ()
+    return (
+        tuple(map(os.environ.get, _BACKEND_ENV)),
+        folders,
+        tuple(map(_mtime_ns, sys.path)),
+        # The functions themselves, so a replaced one is never answered from the old one's result
+        getattr(ears_separate, "native_available", None),
+        importlib.util.find_spec,
+    )
+
+
+def clear_backend_cache() -> None:
+    """Forget which splitter was found (after an install, or in tests)."""
+    _backend_cache.clear()
+
+
+def active_backend(mode: str | None = None, *, fresh: bool = False) -> str:
+    """Return the active stem separation backend: 'stems.cpp', 'audio-separator', or 'none'.
+
+    ``fresh=True`` looks again instead of using the answer kept from the last couple of seconds.
+    """
+    try:
+        from hypnomix.ears import separate as ears_separate
+    except Exception:
+        return _detect_backend(mode)
+    now = time.monotonic()
+    signature = _backend_signature(ears_separate)
+    kept = _backend_cache.get(mode)
+    if kept is not None:
+        if not fresh and now - kept[0] < BACKEND_CACHE_S and kept[1] == signature:
+            return kept[2]
+        if kept[1] != signature:
+            importlib.invalidate_caches()   # a package installed a moment ago must be seen now
+    found = _detect_backend(mode)
+    _backend_cache[mode] = (now, signature, found)
+    return found
+
+
+def _detect_backend(mode: str | None = None) -> str:
+    try:
+        from hypnomix.ears import separate as ears_separate
+        if callable(getattr(ears_separate, "native_available", None)) and ears_separate.native_available(mode):
+            return "stems.cpp"
+    except Exception:
+        pass
+    try:
+        if (
             importlib.util.find_spec("audio_separator") is not None
             or importlib.util.find_spec("demucs") is not None
-        )
+        ):
+            return "audio-separator"
     except Exception:
-        return False
+        pass
+    return "none"
+
+
+def ml_available() -> bool:
+    """Return True if native stems.cpp or Python audio_separator/demucs is available."""
+    return active_backend() != "none"
 
 
 def _read_wav_float(path: Path) -> tuple[np.ndarray, int, int, int]:
@@ -491,6 +693,7 @@ def _package_stems(
     raw_outputs: dict[str, str | Path],
     mode: str,
     clip_label: str,
+    companion_outputs: dict[str, str | Path] | None = None,
 ) -> list[dict[str, Any]]:
     """Normalize backend stem outputs into ordered UI/API stem entries."""
     by_role: dict[str, Path] = {}
@@ -498,7 +701,14 @@ def _package_stems(
         p = Path(raw_p)
         if not p.is_file():
             continue
-        role = _normalize_role(raw_key or p.stem)
+        role = _normalize_role(raw_key or p.stem, mode=mode)
+        if role not in by_role:
+            by_role[role] = p.resolve()
+    for comp_role, comp_p in (companion_outputs or {}).items():
+        p = Path(comp_p)
+        if not p.is_file():
+            continue
+        role = _normalize_role(comp_role, mode=None)
         if role not in by_role:
             by_role[role] = p.resolve()
 
@@ -510,7 +720,7 @@ def _package_stems(
         p = by_role.get(role)
         if p is None:
             continue
-        role_label = ROLE_LABELS.get(role, role.capitalize())
+        role_label = ROLE_LABELS.get(role, role.replace("_", " ").title())
         stems.append({
             "role": role,
             "label": role_label,
@@ -521,6 +731,89 @@ def _package_stems(
     return stems
 
 
+def _call_separate_to(
+    src_str: str,
+    dest_str: str,
+    target_mode: str,
+    cancel_event: threading.Event | None = None,
+    progress_cb: Callable[[float, str], None] | None = None,
+) -> dict[str, Any]:
+    """Run one model through hypnomix.ears.separate, which picks the native or the Python runner."""
+    from hypnomix.ears import separate as ears_separate
+
+    try:
+        return ears_separate.separate_to(
+            src_str,
+            dest_str,
+            model=target_mode,
+            cancel_event=cancel_event,
+            progress_cb=progress_cb,
+        )
+    except TypeError as exc:
+        # Only for older callables taking (src, dest, model=...): a TypeError from inside a model is a
+        # real failure and must not start the whole split again.
+        if "unexpected keyword argument" not in str(exc):
+            raise
+        return ears_separate.separate_to(src_str, dest_str, model=target_mode)
+
+
+def _stage2_unavailable_reason(mode: str) -> str | None:
+    """Why the second-step model for `mode` cannot run on this computer, or None when it can.
+
+    A quick look-up only (no model is loaded or downloaded), so a two-step split that could never
+    finish is refused at once instead of after minutes of first-step work.
+    """
+    from hypnomix.ears import separate as ears_separate
+
+    if ears_separate.runner_available(mode):
+        return None
+    if ears_separate.python_runner_installed():
+        return (
+            f"{STEM_MODES[mode]['label']} needs the ML audio extra, which is installed but switched off by "
+            "HYPNOMIX_STEMS_BACKEND=native. Set it to auto and try again."
+        )
+    return _ml_install_hint()
+
+
+def _run_stage2_audio_separator(
+    src_str: str,
+    dest_str: str,
+    target_mode: str,
+    cancel_event: threading.Event | None = None,
+    progress_cb: Callable[[float, str], None] | None = None,
+) -> dict[str, Path]:
+    """Run a second-step model (registered in hypnomix.ears.separate.STAGE2_MODELS) and give its files
+    readable names (Kick.wav, Lead_Vocal.wav, ...). Returns {role: path}.
+
+    Stops with a RuntimeError when `cancel_event` is set before, during or after the model runs.
+    """
+    if target_mode not in STAGE2_CHECKPOINTS:
+        raise ValueError(f"{target_mode!r} is not a second-step stem mode")
+
+    def _check_cancel() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError(CANCELLED_MESSAGE)
+
+    _check_cancel()
+    raw = _call_separate_to(src_str, dest_str, target_mode, cancel_event=cancel_event, progress_cb=progress_cb)
+    _check_cancel()
+
+    dest = Path(dest_str)
+    out: dict[str, Path] = {}
+    for raw_tag, raw_path in (raw or {}).items():
+        p = Path(raw_path)
+        role = _normalize_role(raw_tag, mode=target_mode)
+        if role in out or not p.is_file():
+            continue
+        nice_name = ROLE_LABELS.get(role, str(raw_tag).capitalize()).replace(" ", "_")
+        target = dest / f"{nice_name}{p.suffix or '.wav'}"
+        if target != p and (not target.exists() or os.path.samefile(p, target)):
+            p.replace(target)
+            p = target
+        out[role] = p
+    return out
+
+
 def run_separation(
     src_path: str | Path,
     mode: str = "4stem",
@@ -529,18 +822,22 @@ def run_separation(
     clip_name: str | None = None,
     progress_cb: Callable[[float, str], None] | None = None,
     cancel_event: threading.Event | None = None,
+    skip_stage1: bool = False,
+    include_companion_stems: bool = False,
+    preserve_source_copy: bool = False,
 ) -> dict[str, Any]:
-    """Synchronously run AI stem separation into a new non-destructive folder.
+    """Synchronously run AI stem separation (single-stage or 2-stage cascade) into a new non-destructive folder.
 
-    Never raises for missing ML extras or runtime model failures; instead returns
-    a clean dict with ``status == "error"`` and a plain-English ``error`` message.
-    When `cancel_event` is set (the user cancelled, or the time limit ran out)
-    the run stops at its next step, removes the folder it made and returns a
+    Never overwrites or modifies the original human audio file. Never raises for missing ML extras
+    or runtime model failures; instead returns a clean dict with ``status == "error"`` and a
+    plain-English ``error`` message. When `cancel_event` is set (the user cancelled, or the time
+    limit ran out) the run stops at its next step, removes the folder it made and returns a
     ``cancelled`` error.
     """
     if mode not in STEM_MODES:
         raise ValueError(f"unsupported stem mode {mode!r}; expected one of {tuple(STEM_MODES)}")
 
+    mode_spec = STEM_MODES[mode]
     sdir = _normalize_session_dir(session_dir=session_dir)
     resolved_src = resolve_audio_path(src_path, session_dir=sdir)
     clip_label = (clip_name or resolved_src.stem).strip() or resolved_src.stem
@@ -559,8 +856,12 @@ def run_separation(
             except Exception:
                 pass
 
-    model_used = STEM_MODES[mode]["model"]
+    model_used = mode_spec["model"]
     fallback_used = False
+    cascade_from: str | None = mode_spec.get("cascade_from")
+    stage1_role: str | None = mode_spec.get("stage1_role")
+    is_cascade = bool(cascade_from and stage1_role and not skip_stage1)
+    stages_run: list[str] = []
 
     def _stopped() -> bool:
         return cancel_event is not None and cancel_event.is_set()
@@ -587,7 +888,7 @@ def run_separation(
     _report(0.15, "running")
 
     try:
-        from hypnomix.ears import separate as ears_separate
+        from hypnomix.ears import separate as _ears_separate  # noqa: F401  (is it there at all?)
     except ImportError:
         return {
             "ok": False,
@@ -604,14 +905,134 @@ def run_separation(
 
     if _stopped():
         return _cancelled(0.15, False)
+
+    # A two-step split is only started when its second step can run.
+    if mode_spec.get("stage") == 2:
+        unavailable = _stage2_unavailable_reason(mode)
+        if unavailable:
+            return {
+                "ok": False,
+                "status": "error",
+                "progress": 0.15,
+                "mode": mode,
+                "model": model_used,
+                "source_path": str(resolved_src),
+                "output_dir": str(out_dir),
+                "stems": [],
+                "error": unavailable,
+                "missing_ml": True,
+            }
+
     # Only a folder this call created may be removed again after a failure.
     created_here = not out_dir.exists()
     out_dir.mkdir(parents=True, exist_ok=True)
     _report(0.3, "running")
 
+    def _within(lo: float, hi: float) -> Callable[[float, str], None]:
+        """Show a runner's own 0.30-0.85 progress as lo-hi, so the bar never jumps back between the two steps."""
+        def _cb(val: float, state: str = "running") -> None:
+            frac = max(0.0, min(1.0, (float(val) - 0.30) / 0.55))
+            _report(lo + (hi - lo) * frac, state)
+        return _cb
+
+    stage1_progress = _within(0.32, 0.58) if is_cascade else _report
+    stage2_progress = _within(0.58, 0.85) if is_cascade else _report
+
+    def _call_separate(src_str: str, dest_str: str, target_mode: str) -> dict[str, Any]:
+        if target_mode in STAGE2_CHECKPOINTS:
+            return _run_stage2_audio_separator(
+                src_str, dest_str, target_mode, cancel_event=cancel_event, progress_cb=stage2_progress)
+        return _call_separate_to(
+            src_str, dest_str, target_mode, cancel_event=cancel_event, progress_cb=stage1_progress)
+
+    def _run_vocals_with_fallback(src_str: str, dest_dir: Path) -> tuple[dict[str, Any], bool]:
+        """Run vocals separation with automatic 4-stem + mixdown fallback."""
+        try:
+            return _call_separate(src_str, str(dest_dir), "vocals"), False
+        except ImportError:
+            raise
+        except Exception as exc:
+            if _stopped():
+                raise
+            _report(0.45, "running")
+            if created_here:                   # never clear a folder that was there before this run
+                _clear_dir_files(dest_dir)
+            four_out = _call_separate(src_str, str(dest_dir), "4stem")
+            norm_map = {_normalize_role(k): Path(v) for k, v in (four_out or {}).items() if Path(v).is_file()}
+            vocal_wav = norm_map.get("vocals")
+            inst_wav = norm_map.get("instrumental")
+            non_vocals = [p for role, p in norm_map.items() if role != "vocals"]
+            if inst_wav is None and non_vocals:
+                inst_wav = _mix_wav_stems(non_vocals, dest_dir / "Instrumental.wav")
+            fb_out: dict[str, Any] = {}
+            if vocal_wav is not None:
+                fb_out["Vocals"] = vocal_wav
+            if inst_wav is not None:
+                fb_out["Instrumental"] = inst_wav
+            if not fb_out:
+                raise RuntimeError(f"2-stem fallback produced no audio stems (after: {exc})") from exc
+            return fb_out, True
+
+    backend_used = active_backend(mode if not is_cascade else cascade_from, fresh=True)
+    if backend_used == "stems.cpp" and mode == "vocals":
+        model_used = "mel_band_roformer_kim"
+
     raw_out: dict[str, Any] = {}
+    stage1_dir: Path | None = None
+    companion_outputs: dict[str, Path] = {}
+    cow_ops: list[str] = []
+
     try:
-        raw_out = ears_separate.separate_to(str(resolved_src), str(out_dir), model=mode)
+        if is_cascade and cascade_from and stage1_role:
+            # Stage 1: isolate the parent stem (e.g. Drums or Vocals) in a temp subfolder
+            stage1_dir = Path(tempfile.mkdtemp(prefix="hypnomix-work-", dir=str(out_dir)))
+            _report(0.32, "running")
+            stages_run.append(cascade_from)
+            if cascade_from == "vocals":
+                s1_raw, s1_fb = _run_vocals_with_fallback(str(resolved_src), stage1_dir)
+                if s1_fb:
+                    fallback_used = True
+            else:
+                s1_raw = _call_separate(str(resolved_src), str(stage1_dir), cascade_from)
+
+            if _stopped():
+                return _cancelled(0.55, created_here)
+
+            s1_norm = {
+                _normalize_role(k, mode=cascade_from): Path(v)
+                for k, v in (s1_raw or {}).items()
+                if Path(v).is_file()
+            }
+            stage2_input = s1_norm.get(stage1_role)
+            if stage2_input is None or not stage2_input.is_file():
+                raise RuntimeError(
+                    f"Stage 1 ({cascade_from}) did not produce the expected '{stage1_role}' stem for {mode}"
+                )
+
+            _report(0.58, "running")
+            stages_run.append(mode)
+            raw_out = _call_separate(str(stage2_input), str(out_dir), mode)
+
+            # Optionally preserve companion stems from Stage 1 via zero-byte CoW copy
+            # (copied AFTER Stage 2 so raw filenames like Instrumental.wav never collide!)
+            if include_companion_stems:
+                for comp_role, comp_path in s1_norm.items():
+                    if comp_role == stage1_role:
+                        continue
+                    comp_label = ROLE_LABELS.get(comp_role, comp_role.capitalize()).replace(" ", "_")
+                    dest_comp = out_dir / f"{comp_label}{comp_path.suffix or '.wav'}"
+                    if dest_comp.exists():
+                        dest_comp = out_dir / f"Stage1_{comp_label}{comp_path.suffix or '.wav'}"
+                    cow_ops.append(cow_copy_audio(comp_path, dest_comp))
+                    companion_outputs[comp_role] = dest_comp
+        else:
+            stages_run.append(mode)
+            if mode == "vocals":
+                raw_out, fallback_used = _run_vocals_with_fallback(str(resolved_src), out_dir)
+                if fallback_used:
+                    model_used = "htdemucs_2stem_fallback"
+            else:
+                raw_out = _call_separate(str(resolved_src), str(out_dir), mode)
     except ImportError as exc:
         _cleanup_failed_dir(out_dir, created_here)
         hint_msg = str(exc).strip() or _ml_install_hint()
@@ -632,79 +1053,34 @@ def run_separation(
     except Exception as exc:
         if _stopped():
             return _cancelled(0.3, created_here)
-        # 2-stem fallback for vocals mode if bs_roformer is unavailable.
-        if mode == "vocals":
-            try:
-                _report(0.45, "running")
-                if created_here:
-                    # Files half-written by the model that just failed must not
-                    # sit next to the fallback's stems in this run's folder.
-                    _clear_dir_files(out_dir)
-                four_out =ears_separate.separate_to(str(resolved_src), str(out_dir), model="4stem")
-                norm_map = {_normalize_role(k): Path(v) for k, v in (four_out or {}).items() if Path(v).is_file()}
-                vocal_wav = norm_map.get("vocals")
-                inst_wav = norm_map.get("instrumental")
-                non_vocals = [p for role, p in norm_map.items() if role != "vocals"]
-                if inst_wav is None and non_vocals:
-                    inst_wav = _mix_wav_stems(non_vocals, out_dir / "Instrumental.wav")
-                raw_out = {}
-                if vocal_wav is not None:
-                    raw_out["Vocals"] = vocal_wav
-                if inst_wav is not None:
-                    raw_out["Instrumental"] = inst_wav
-                if not raw_out:
-                    raise RuntimeError("2-stem fallback produced no audio stems")
-                model_used = "htdemucs_2stem_fallback"
-                fallback_used = True
-            except ImportError as fb_imp:
-                _cleanup_failed_dir(out_dir, created_here)
-                return {
-                    "ok": False,
-                    "status": "error",
-                    "progress": 0.3,
-                    "mode": mode,
-                    "model": model_used,
-                    "source_path": str(resolved_src),
-                    "output_dir": str(out_dir),
-                    "stems": [],
-                    "error": str(fb_imp).strip() or _ml_install_hint(),
-                    "missing_ml": True,
-                }
-            except Exception as fb_exc:
-                _cleanup_failed_dir(out_dir, created_here)
-                return {
-                    "ok": False,
-                    "status": "error",
-                    "progress": 0.3,
-                    "mode": mode,
-                    "model": model_used,
-                    "source_path": str(resolved_src),
-                    "output_dir": str(out_dir),
-                    "stems": [],
-                    "error": f"Stem separation failed ({exc}; 2-stem fallback failed: {fb_exc})",
-                    "missing_ml": False,
-                }
-        else:
-            _cleanup_failed_dir(out_dir, created_here)
-            return {
-                "ok": False,
-                "status": "error",
-                "progress": 0.3,
-                "mode": mode,
-                "model": model_used,
-                "source_path": str(resolved_src),
-                "output_dir": str(out_dir),
-                "stems": [],
-                "error": f"Stem separation failed: {exc}",
-                "missing_ml": False,
-            }
+        _cleanup_failed_dir(out_dir, created_here)
+        return {
+            "ok": False,
+            "status": "error",
+            "progress": 0.3,
+            "mode": mode,
+            "model": model_used,
+            "source_path": str(resolved_src),
+            "output_dir": str(out_dir),
+            "stems": [],
+            "error": f"Stem separation failed: {exc}",
+            "missing_ml": False,
+        }
+    finally:
+        if stage1_dir is not None and stage1_dir.is_dir():
+            shutil.rmtree(stage1_dir, ignore_errors=True)
 
     if _stopped():
         # The model came back after the job was cancelled or timed out: its
         # stems are not wanted, so nothing is left behind.
         return _cancelled(0.85, created_here)
+
+    if preserve_source_copy:
+        src_ref = out_dir / f"_source_original{resolved_src.suffix or '.wav'}"
+        cow_ops.append(cow_copy_audio(resolved_src, src_ref))
+
     _report(0.85, "running")
-    stems = _package_stems(raw_out, mode=mode, clip_label=clip_label)
+    stems = _package_stems(raw_out, mode=mode, clip_label=clip_label, companion_outputs=companion_outputs)
     if not stems:
         _cleanup_failed_dir(out_dir, created_here)
         return {
@@ -729,23 +1105,22 @@ def run_separation(
         "progress": 1.0,
         "mode": mode,
         "model": model_used,
+        "backend": backend_used,
         "source_path": str(resolved_src),
         "output_dir": str(out_dir),
         "stems": stems,
         "error": None,
         "missing_ml": False,
+        "non_destructive": True,
+        "parent_action": "mute_and_group",
+        "cascade_stages": stages_run,
+        "skip_stage1": bool(skip_stage1),
     }
+    if cow_ops:
+        result["cow_copies"] = cow_ops
     if fallback_used:
         result["fallback"] = True
     return result
-
-
-def _cleanup_empty_dir(path: Path) -> None:
-    try:
-        if path.is_dir() and not any(path.iterdir()):
-            path.rmdir()
-    except OSError:
-        pass
 
 
 def _clear_dir_files(path: Path) -> None:
@@ -767,16 +1142,15 @@ def _cleanup_failed_dir(path: Path, created_here: bool) -> None:
 
     A folder this run created holds only its own partial files, so the whole
     folder goes (half-written stems can be hundreds of MB). A folder that
-    already existed is only removed when it is empty.
+    already existed is left alone.
     """
-    if created_here:
-        try:
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path, ignore_errors=True)
-        except OSError:
-            pass
+    if not created_here:
         return
-    _cleanup_empty_dir(path)
+    try:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+    except OSError:
+        pass
 
 
 def _job_snapshot(job: dict[str, Any]) -> dict[str, Any]:
@@ -807,6 +1181,9 @@ def start_separation_job(
     clip_name: str | None = None,
     sync: bool = False,
     timeout_s: float | None = None,
+    skip_stage1: bool = False,
+    include_companion_stems: bool = False,
+    preserve_source_copy: bool = False,
 ) -> dict[str, Any]:
     """Create and run (async background thread or sync) a stem separation job.
 
@@ -891,6 +1268,9 @@ def start_separation_job(
                 clip_name=clip_name,
                 progress_cb=_progress,
                 cancel_event=cancel_event,
+                skip_stage1=skip_stage1,
+                include_companion_stems=include_companion_stems,
+                preserve_source_copy=preserve_source_copy,
             )
             res = dict(res) if isinstance(res, dict) else {}
             stems = [dict(s) for s in (res.get("stems") or []) if isinstance(s, dict)]
@@ -1024,11 +1404,21 @@ def handle_get(path: str, query: dict[str, Any] | None = None) -> tuple[int, dic
             if snap is None:
                 return 404, {"ok": False, "error": f"unknown stem separation job: {job_id}"}
             return 200, snap
+        backend = active_backend()
         return 200, {
             "ok": True,
-            "ml_available": ml_available(),
+            "ml_available": backend != "none",
+            "backend": backend,
             "modes": {
-                k: {"id": v["id"], "model": v["model"], "label": v["label"], "roles": list(v["roles"])}
+                k: {
+                    "id": v["id"],
+                    "model": v["model"],
+                    "label": v["label"],
+                    "roles": list(v["roles"]),
+                    "stage": v.get("stage", 1),
+                    "cascade_from": v.get("cascade_from"),
+                    "stage1_role": v.get("stage1_role"),
+                }
                 for k, v in STEM_MODES.items()
             },
         }
@@ -1074,6 +1464,15 @@ def handle_post(
     output_base_raw = payload.get("output_dir") or payload.get("output_base")
     clip_name = payload.get("clip_name")
     sync = bool(payload.get("sync", False))
+    # The first split is skipped only when the user asked for that, or when the clip carries the exact stem
+    # role an earlier split gave it. Never from words in a name: "Lead Guitar" is not a vocal stem.
+    clip_role = str(payload.get("clip_role") or "").strip().lower()
+    stage1_role = STEM_MODES[mode].get("stage1_role")
+    skip_stage1 = payload.get("skip_stage1") in (True, "true", "1") or (
+        bool(stage1_role) and clip_role == stage1_role
+    )
+    include_companion_stems = bool(payload.get("include_companion_stems", False))
+    preserve_source_copy = bool(payload.get("preserve_source_copy", False))
 
     try:
         sdir = _normalize_session_dir(session_dir=session_dir_raw, engine=engine)
@@ -1096,6 +1495,9 @@ def handle_post(
             output_base=output_base_raw,
             clip_name=str(clip_name).strip() if isinstance(clip_name, str) and clip_name.strip() else None,
             sync=sync,
+            skip_stage1=skip_stage1,
+            include_companion_stems=include_companion_stems,
+            preserve_source_copy=preserve_source_copy,
         )
         return 200, job
     except PathValidationError as exc:

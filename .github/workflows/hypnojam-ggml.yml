@@ -1,0 +1,132 @@
+name: Build HypnoJam GGML Daemon (mrt.cpp CUDA)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'packaging/hypnojam-ggml/hypnomix_mrt3d_ggml.cpp'
+      - 'packaging/hypnojam-ggml/mrt_c_api_v1.h'
+      - 'packaging/hypnojam-ggml/hx_mrt3_shm.h'
+      - '.github/workflows/hypnojam-ggml.yml'
+  pull_request:
+    paths:
+      - 'packaging/hypnojam-ggml/hypnomix_mrt3d_ggml.cpp'
+      - 'packaging/hypnojam-ggml/mrt_c_api_v1.h'
+      - 'packaging/hypnojam-ggml/hx_mrt3_shm.h'
+      - '.github/workflows/hypnojam-ggml.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypnojam-ggml-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MRT_CPP_VERSION: v0.4.0
+  MRT_WIN_CORE_SHA256: 27b77fc2bbb97818e274f8a97029710299aaa07448726c3d91938b5659224e5e
+  MRT_WIN_CUDA_SHA256: 66b25574066f101183d194db8171bff6862366b6172902a154b952d1e3bd8dd0
+  MRT_LINUX_CORE_SHA256: 7cb8b32f91b04800dc1f7412246a0fac459a753d13c0261bf237ff707b3c5e88
+
+jobs:
+  windows-x64-cuda:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+
+      - name: Compile hypnomix-mrt3d-ggml.exe
+        shell: cmd
+        run: |
+          mkdir dist\win-x64-cuda
+          cl /nologo /std:c++17 /O2 /W3 /EHsc /D_CRT_SECURE_NO_WARNINGS ^
+            packaging\hypnojam-ggml\hypnomix_mrt3d_ggml.cpp ^
+            /Fe:dist\win-x64-cuda\hypnomix-mrt3d-ggml.exe ws2_32.lib
+
+      - name: Fetch and verify mrt.cpp Windows CUDA runtime
+        shell: pwsh
+        run: |
+          $base = "https://github.com/betweentwomidnights/mrt.cpp/releases/download/$env:MRT_CPP_VERSION"
+          $files = @(
+            @{ Name = "darius-$env:MRT_CPP_VERSION-windows-x64-core.zip"; Sha = $env:MRT_WIN_CORE_SHA256 },
+            @{ Name = "darius-$env:MRT_CPP_VERSION-windows-x64-cuda.zip"; Sha = $env:MRT_WIN_CUDA_SHA256 }
+          )
+          New-Item -ItemType Directory -Force -Path _rt | Out-Null
+          foreach ($f in $files) {
+            $dst = "_rt\$($f.Name)"
+            Invoke-WebRequest -Uri "$base/$($f.Name)" -OutFile $dst
+            $got = (Get-FileHash -Algorithm SHA256 $dst).Hash.ToLower()
+            if ($got -ne $f.Sha.ToLower()) {
+              throw "SHA-256 mismatch for $($f.Name): got $got expected $($f.Sha)"
+            }
+            Expand-Archive -Path $dst -DestinationPath _rt\unpacked -Force
+          }
+          Get-ChildItem -Path _rt\unpacked -Recurse -Include *.dll | ForEach-Object {
+            Copy-Item $_.FullName -Destination dist\win-x64-cuda\ -Force
+          }
+
+      - name: Probe mrt-runtime.dll C ABI v1
+        shell: pwsh
+        run: |
+          $rt = Get-ChildItem -Path dist\win-x64-cuda -Filter "*mrt-runtime*.dll" | Select-Object -First 1
+          if (-not $rt) { throw "mrt-runtime.dll not found in dist\win-x64-cuda" }
+          .\dist\win-x64-cuda\hypnomix-mrt3d-ggml.exe --probe --runtime $rt.FullName
+
+      - name: Package Windows x64 CUDA artifact
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\win-x64-cuda\* -DestinationPath hypnomix-mrt3d-ggml-windows-x64-cuda.zip -Force
+          $hash = (Get-FileHash -Algorithm SHA256 hypnomix-mrt3d-ggml-windows-x64-cuda.zip).Hash.ToLower()
+          "$hash  hypnomix-mrt3d-ggml-windows-x64-cuda.zip" | Out-File -Encoding ascii SHA256SUMS-win-x64-cuda.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hypnomix-mrt3d-ggml-windows-x64-cuda
+          if-no-files-found: error
+          path: |
+            hypnomix-mrt3d-ggml-windows-x64-cuda.zip
+            SHA256SUMS-win-x64-cuda.txt
+
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Compile hypnomix-mrt3d-ggml
+        run: |
+          mkdir -p dist/linux-x64
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror \
+            packaging/hypnojam-ggml/hypnomix_mrt3d_ggml.cpp \
+            -o dist/linux-x64/hypnomix-mrt3d-ggml -lpthread -ldl
+
+      - name: Fetch and verify mrt.cpp Linux core runtime
+        run: |
+          mkdir -p _rt/unpacked
+          URL="https://github.com/betweentwomidnights/mrt.cpp/releases/download/${MRT_CPP_VERSION}/darius-${MRT_CPP_VERSION}-linux-x64-core.zip"
+          curl -fsSL "$URL" -o _rt/core.zip
+          echo "${MRT_LINUX_CORE_SHA256}  _rt/core.zip" | sha256sum -c -
+          unzip -q _rt/core.zip -d _rt/unpacked
+          find _rt/unpacked -type f \( -name "*.so" -o -name "*.so.*" \) -exec cp -P {} dist/linux-x64/ \;
+
+      - name: Probe libmrt-runtime.so C ABI v1
+        run: |
+          RT=$(find dist/linux-x64 -name "libmrt-runtime*.so*" | head -n 1)
+          test -n "$RT"
+          LD_LIBRARY_PATH="$PWD/dist/linux-x64" ./dist/linux-x64/hypnomix-mrt3d-ggml --probe --runtime "$RT"
+
+      - name: Package Linux x64 artifact
+        run: |
+          (cd dist/linux-x64 && zip -q -r ../../hypnomix-mrt3d-ggml-linux-x64.zip .)
+          sha256sum hypnomix-mrt3d-ggml-linux-x64.zip > SHA256SUMS-linux-x64.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hypnomix-mrt3d-ggml-linux-x64
+          if-no-files-found: error
+          path: |
+            hypnomix-mrt3d-ggml-linux-x64.zip
+            SHA256SUMS-linux-x64.txt

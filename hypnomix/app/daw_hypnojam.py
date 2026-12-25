@@ -102,6 +102,44 @@ def is_apple_silicon() -> bool:
     return sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64")
 
 
+def has_cuda_gpu(min_vram_mb: int = 7500) -> bool:
+    """True on Windows/Linux machines with an NVIDIA CUDA GPU meeting the 8 GB VRAM real-time threshold."""
+    if sys.platform == "darwin":
+        return False
+    nvsmi = shutil.which("nvidia-smi")
+    if not nvsmi:
+        return False
+    try:
+        r = subprocess.run(
+            [nvsmi, "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=3, stdin=subprocess.DEVNULL, **tools.no_window_kwargs(),
+        )
+        if r.returncode != 0:
+            return False
+        for line in (r.stdout or "").splitlines():
+            try:
+                if float(line.strip()) >= float(min_vram_mb):
+                    return True
+            except ValueError:
+                continue
+    except Exception:
+        return False
+    return False
+
+
+def preferred_backend() -> str:
+    """Select the local HypnoJam inference backend: 'mlx' (Apple Silicon), 'ggml' (CUDA/mrt.cpp), or 'unsupported'."""
+    override = os.environ.get("HYPNOMIX_MRT3_BACKEND", "").strip().lower()
+    if override in ("mlx", "ggml"):
+        return override
+    if is_apple_silicon():
+        return "mlx"
+    if has_cuda_gpu():
+        return "ggml"
+    return "unsupported"
+
+
 def daemon_port() -> int:
     """Configured loopback port for hypnomix-mrt3d (default 17393)."""
     raw = os.environ.get("HYPNOMIX_MRT3D_PORT", "").strip()
@@ -157,35 +195,43 @@ def _hypnomix_home() -> Path:
 
 
 def find_daemon_binary() -> str | None:
-    """Locate the `hypnomix-mrt3d` binary across env override, app bundle, PATH, and App Support."""
+    """Locate the `hypnomix-mrt3d` or `hypnomix-mrt3d-ggml` binary across env override, app bundle, PATH, and App Support."""
     candidates: list[Path] = []
 
     env_bin = os.environ.get("HYPNOMIX_MRT3D_BIN", "").strip()
     if env_bin:
         candidates.append(_env_path(env_bin))
 
+    is_win = sys.platform == "win32"
+    bin_names = (
+        ("hypnomix-mrt3d-ggml.exe", "hypnomix-mrt3d.exe")
+        if is_win else
+        ("hypnomix-mrt3d", "hypnomix-mrt3d-ggml")
+    )
+
     try:
         exe_parent = Path(sys.executable).resolve().parent
-        candidates.append(exe_parent / "hypnomix-mrt3d")
-        candidates.append(exe_parent / "bin" / "hypnomix-mrt3d")
-        candidates.append(exe_parent.parent / "Resources" / "bin" / "hypnomix-mrt3d")
+        for bn in bin_names:
+            candidates.append(exe_parent / bn)
+            candidates.append(exe_parent / "bin" / bn)
+            candidates.append(exe_parent.parent / "Resources" / "bin" / bn)
     except OSError:
         pass
 
     try:
-        repo_bin = Path(__file__).resolve().parents[2] / "bin" / "hypnomix-mrt3d"
-        candidates.append(repo_bin)
+        for bn in bin_names:
+            candidates.append(Path(__file__).resolve().parents[2] / "bin" / bn)
     except (IndexError, OSError):
         pass
 
-    which_bin = shutil.which("hypnomix-mrt3d")
-    if which_bin:
-        candidates.append(Path(which_bin))
+    for bn in bin_names:
+        which_bin = shutil.which(bn)
+        if which_bin:
+            candidates.append(Path(which_bin))
 
-    candidates.append(
-        Path.home() / "Library" / "Application Support" / "HypnoMix" / "bin" / "hypnomix-mrt3d"
-    )
-    candidates.append(_hypnomix_home() / "bin" / "hypnomix-mrt3d")
+    for bn in bin_names:
+        candidates.append(Path.home() / "Library" / "Application Support" / "HypnoMix" / "bin" / bn)
+        candidates.append(_hypnomix_home() / "bin" / bn)
 
     for cand in candidates:
         try:
@@ -197,7 +243,7 @@ def find_daemon_binary() -> str | None:
 
 
 def _weights_dir_valid(path: Path) -> bool:
-    """True when `path` is a directory containing Magenta RealTime 3 model files."""
+    """True when `path` is a directory containing Magenta RealTime 3 model files (MLX or GGUF)."""
     try:
         if not path.is_dir():
             return False
@@ -209,7 +255,7 @@ def _weights_dir_valid(path: Path) -> bool:
         if models_sub.is_dir() and any(models_sub.iterdir()):
             return True
         for child in path.iterdir():
-            if child.is_file() and child.suffix.lower() in (".mlxfn", ".tflite", ".safetensors", ".bin"):
+            if child.is_file() and child.suffix.lower() in (".mlxfn", ".gguf", ".tflite", ".safetensors", ".bin"):
                 return True
     except OSError:
         return False
@@ -217,13 +263,14 @@ def _weights_dir_valid(path: Path) -> bool:
 
 
 def find_weights_dir() -> str | None:
-    """Locate the Magenta RealTime 3 weights directory."""
+    """Locate the Magenta RealTime 3 weights directory (MLX or GGUF)."""
     candidates: list[Path] = []
     env_weights = os.environ.get("HYPNOMIX_MRT3_WEIGHTS", "").strip()
     if env_weights:
         candidates.append(_env_path(env_weights))
     candidates.append(Path.home() / "Documents" / "Magenta" / "magenta-rt-v3")
     candidates.append(_hypnomix_home() / "models" / "magenta-rt-v3")        # where the optional HypnoJam download puts it
+    candidates.append(_hypnomix_home() / "models" / "mrt3")
 
     for cand in candidates:
         if _weights_dir_valid(cand):
@@ -235,18 +282,30 @@ def _unavailable_details(
     apple_silicon: bool,
     binary: str | None,
     weights_dir: str | None,
+    backend: str | None = None,
 ) -> tuple[str, str]:
-    if not apple_silicon:
+    eff_backend = backend if backend is not None else ("mlx" if apple_silicon else "unsupported")
+    if eff_backend == "unsupported":
         return (
-            "HypnoJam real-time accompaniment requires an Apple Silicon Mac (M1/M2/M3/M4) for local MLX inference.",
+            "HypnoJam real-time accompaniment requires an Apple Silicon Mac (M1/M2/M3/M4) or a Windows/Linux PC with an NVIDIA CUDA GPU (8 GB+ VRAM).",
             "Explore the HypnoJam workflow in Demo mode on this computer, or use Groove Drummer and Studio instruments.",
         )
     if not binary:
+        if eff_backend == "ggml":
+            return (
+                "HypnoJam GGML sidecar binary (hypnomix-mrt3d-ggml) was not found.",
+                "Install hypnomix-mrt3d-ggml and libmrt-runtime into ~/.hypnomix/bin/ or set HYPNOMIX_MRT3D_BIN.",
+            )
         return (
             "HypnoJam sidecar binary (hypnomix-mrt3d) was not found.",
             "Install hypnomix-mrt3d into ~/Library/Application Support/HypnoMix/bin/hypnomix-mrt3d or set HYPNOMIX_MRT3D_BIN.",
         )
     if not weights_dir:
+        if eff_backend == "ggml":
+            return (
+                "Magenta RealTime 3 GGUF weights were not found.",
+                "Place Magenta RealTime 3 GGUF files in ~/.hypnomix/models/mrt3/ or set HYPNOMIX_MRT3_WEIGHTS.",
+            )
         return (
             "Magenta RealTime 3 weights were not found.",
             "Place Magenta RealTime 3 weights in ~/Documents/Magenta/magenta-rt-v3/ or set HYPNOMIX_MRT3_WEIGHTS.",
@@ -527,9 +586,68 @@ def _safe_float_or_none(val: Any) -> float | None:
     return round(f, 2) if math.isfinite(f) else None
 
 
-def get_status() -> dict[str, Any]:
-    """Return structured HypnoJam daemon availability, state, config, and telemetry."""
+def apply_human_profile_guidance(
+    artist_id: str = "default",
+    project_id: str = "default",
+    role_slug: str | None = None,
+    base_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Compute HypnoJam conditioning defaults from the project's HumanFeelProfile."""
+    from hypnomix.store.human_profile import HumanFeelProfile
+
+    profile = HumanFeelProfile(artist_id=artist_id, project_id=project_id, base_dir=base_dir)
+    guidance = profile.compute_prompt_guidance(tool="hypnojam", role=role_slug)
+    dsp = guidance.get("dsp_params") or {}
+    return {
+        "ok": True,
+        "artist_id": profile.artist_id,
+        "project_id": profile.project_id,
+        "human_feel_preserve": profile.human_feel_preserve,
+        "ai_support_level": profile.ai_support_level,
+        "learned_summary": list(guidance.get("learned_summary") or []),
+        "prompt_modifiers": list(guidance.get("prompt_modifiers") or []),
+        "recommended_config": {
+            "audio_follow": float(dsp.get("hypnojam_audio_follow", DEFAULT_CONFIG["audio_follow"])),
+            "creativity": float(dsp.get("hypnojam_creativity", DEFAULT_CONFIG["creativity"])),
+            "temperature": float(dsp.get("hypnojam_creativity", DEFAULT_CONFIG["temperature"])),
+            "role_strength": float(dsp.get("hypnojam_role_strength", DEFAULT_CONFIG["role_strength"])),
+        },
+        "guidance": guidance,
+    }
+
+
+def _safe_human_feel_snapshot(
+    artist_id: str = "default",
+    project_id: str = "default",
+    base_dir: str | Path | None = None,
+) -> dict[str, Any] | None:
+    try:
+        info = apply_human_profile_guidance(artist_id=artist_id, project_id=project_id, base_dir=base_dir)
+        return {
+            "artist_id": info["artist_id"],
+            "project_id": info["project_id"],
+            "human_feel_preserve": info["human_feel_preserve"],
+            "ai_support_level": info["ai_support_level"],
+            "learned_summary": info["learned_summary"],
+            "recommended_config": info["recommended_config"],
+        }
+    except Exception:
+        return None
+
+
+def get_status(
+    artist_id: str = "default",
+    project_id: str = "default",
+    *,
+    base_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Return structured HypnoJam daemon availability, state, config, and telemetry.
+
+    ``artist_id`` and ``project_id`` pick whose Human Feel profile the snapshot shows.
+    """
     apple_silicon = is_apple_silicon()
+    backend = preferred_backend()
+    platform_ok = apple_silicon or (backend == "ggml")
     binary = find_daemon_binary()
     weights_dir = find_weights_dir()
     base_url = daemon_base_url()
@@ -542,11 +660,11 @@ def get_status() -> dict[str, Any]:
 
     remote = _probe_daemon(timeout=0.8)
     running = remote is not None
-    available = bool(running or (apple_silicon and binary and weights_dir))
+    available = bool(running or (platform_ok and binary and weights_dir))
     reason = ""
     setup_hint = ""
     if not available:
-        reason, setup_hint = _unavailable_details(apple_silicon, binary, weights_dir)
+        reason, setup_hint = _unavailable_details(apple_silicon, binary, weights_dir, backend=backend)
 
     busy_ms: float | None = None
     frame_ms: float | None = None
@@ -618,6 +736,7 @@ def get_status() -> dict[str, Any]:
         "starting": starting,
         "managed": bool(managed),
         "state": state,
+        "backend": backend,
         "apple_silicon": apple_silicon,
         "binary": binary,
         "weights_dir": weights_dir,
@@ -642,6 +761,7 @@ def get_status() -> dict[str, Any]:
         "busy_ms": busy_ms,
         "frame_ms": frame_ms,
         "latency_ms": latency_ms,
+        "human_feel": _safe_human_feel_snapshot(artist_id, project_id, base_dir),
         "error": last_err,
     }
 
@@ -720,9 +840,11 @@ def ensure_started(
 
     # 2. Check platform + binary + weights before attempting spawn
     apple_silicon = is_apple_silicon()
+    backend = preferred_backend()
+    platform_ok = apple_silicon or (backend == "ggml")
     binary = find_daemon_binary()
     weights_dir = find_weights_dir()
-    if not (apple_silicon and binary and weights_dir):
+    if not (platform_ok and binary and weights_dir):
         return get_status()
 
     base_url = daemon_base_url()
@@ -1320,13 +1442,20 @@ def handle_get(
     path: str,
     query: dict[str, Any] | None = None,
     engine: Any = None,
+    *,
+    base_dir: str | Path | None = None,
 ) -> tuple[int, dict[str, Any]] | None:
-    """Dispatch GET /api/daw/hypnojam/* routes."""
-    del query
+    """Dispatch GET /api/daw/hypnojam/* routes. ``base_dir`` is for Python callers only."""
     if not path.startswith("/api/daw/hypnojam"):
         return None
     if path == "/api/daw/hypnojam/status":
-        return 200, get_status()
+        from hypnomix.store.human_profile import _q_param
+
+        return 200, get_status(
+            artist_id=_q_param(query, "artist_id", "default"),
+            project_id=_q_param(query, "project_id", "default"),
+            base_dir=base_dir,
+        )
     if path == "/api/daw/hypnojam/tracks":
         return 200, list_tracks(engine=engine)
     return 404, {"ok": False, "error": "not found"}
@@ -1336,8 +1465,13 @@ def handle_post(
     path: str,
     body: Any,
     engine: Any = None,
+    *,
+    base_dir: str | Path | None = None,
 ) -> tuple[int, dict[str, Any]] | None:
-    """Dispatch POST /api/daw/hypnojam/* routes."""
+    """Dispatch POST /api/daw/hypnojam/* routes.
+
+    ``base_dir`` is for Python callers only. The storage folder is never read from ``body``.
+    """
     if not path.startswith("/api/daw/hypnojam"):
         return None
     if body is None:
@@ -1364,5 +1498,22 @@ def handle_post(
 
     if path == "/api/daw/hypnojam/setup":
         return run_setup(body, engine=engine)
+
+    if path == "/api/daw/hypnojam/human-feel-sync":
+        artist_id = str(body.get("artist_id") or "default")
+        project_id = str(body.get("project_id") or "default")
+        role_id = int(_CONFIG.get("role", DEFAULT_CONFIG["role"]))
+        role_entry = next((r for r in ROLE_CATALOG if r["id"] == role_id), ROLE_CATALOG[2])
+        hf = apply_human_profile_guidance(
+            artist_id=artist_id,
+            project_id=project_id,
+            role_slug=str(body.get("role_slug") or role_entry["slug"]),
+            base_dir=base_dir,
+        )
+        code, cfg_res = apply_config(hf["recommended_config"])
+        return code, {
+            **cfg_res,
+            "human_feel": hf,
+        }
 
     return 404, {"ok": False, "error": "not found"}

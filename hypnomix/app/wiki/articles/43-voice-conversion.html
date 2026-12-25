@@ -1,0 +1,67 @@
+<!--
+title: Voice conversion: your performance, another voice
+sub: How AI voice conversion works on your own computer, what it needs, and how to use it fairly
+group: DAW: HypnoMix Studio
+teaser: Voice conversion changes who seems to be singing and keeps how it was sung. Your timing, vibrato and breaths lead. It runs on your own computer, always makes a new take, and needs a free voice engine that you install yourself.
+-->
+<div class="prose paper">
+  <p class="lead">Voice conversion takes a vocal you sang and gives it a different voice. The performance is still yours: the phrasing, the slides, the breaths. Only the colour of the voice changes. People use it for harmonies that don't sound like five copies of one singer, for demos, and for characters.</p>
+  <p><b>Before you start.</b> This is an early feature for people who are happy to install extra software. The voice converter is a separate free project. The <b>Voice Convert</b> window tells you whether one is ready on your computer, and what to install if not.</p>
+</div>
+
+<h3 class="sub-h">Convert a vocal</h3>
+<div class="prose paper">
+  <ol>
+    <li>Open <b>Tools</b>, then <b>Voice Convert…</b>.</li>
+    <li>Check the file next to <b>Your vocal</b>. Click <b>Choose…</b> to pick a different one.</li>
+    <li>Pick a <b>Converter</b> (see the table), then choose the new voice.</li>
+    <li>Leave <b>Keep my vibrato</b>, <b>Keep my breaths</b> and <b>Pitch</b> as they are the first time.</li>
+    <li>Click <b>Convert to a New Track</b>. You can close the window and keep working.</li>
+  </ol>
+</div>
+
+<h3 class="sub-h">Two ways to give it a voice</h3>
+<div class="prose paper">
+  <div class="tablewrap"><table>
+    <tr><th></th><th>Seed-VC</th><th>RVC v2</th></tr>
+    <tr><td><b>You give it</b></td><td>A short, clean recording of the voice</td><td>A trained voice model (a <code>.pth</code> file)</td></tr>
+    <tr><td><b>Best when</b></td><td>You want to try an idea quickly</td><td>You will use the same voice many times</td></tr>
+  </table></div>
+  <p>Both are free projects made by other people. HypnoMix never downloads or installs them on its own.</p>
+</div>
+
+<h3 class="sub-h">What it keeps from your singing</h3>
+<div class="prose paper">
+  <ul>
+    <li><b>Vibrato and slides:</b> the new voice follows your pitch closely (90% to start with, or 50% if <b>Keep Vibrato</b> is off for this song).</li>
+    <li><b>Breaths and consonants:</b> these are protected, so words stay clear (85% to start with, or 50% if <b>Keep Breath</b> is off for this song). Not every voice engine has a control for this, and HypnoDAW says so when it doesn't.</li>
+    <li><b>Your original:</b> every conversion is a new file. Your take, the reference recording and earlier conversions are never replaced.</li>
+    <li><b>Pitch:</b> you can shift up or down by as much as 12 semitones (one octave) to suit the new voice.</li>
+  </ul>
+</div>
+
+<h3 class="sub-h">It remembers what you like for each song</h3>
+<div class="prose paper">
+  <p>The two <b>Keep</b> sliders start from switches you set once per song. Open <b>Tools</b>, then <b>Human Feel Profile…</b>, and look under <b>Vocal Nuance</b>:</p>
+  <ul>
+    <li><b>Keep Vibrato</b> sets where <b>Keep my vibrato</b> starts.</li>
+    <li><b>Keep Breath</b> sets where <b>Keep my breaths</b> starts.</li>
+    <li><b>Human Timing Anchor</b> is for new AI parts, such as drums or bass. It doesn't change a converted vocal, which always follows the timing you sang.</li>
+  </ul>
+  <p>The switches are saved with the song on your computer. You can still move the sliders for a single conversion; that doesn't change the switches. More in <a data-wiki="human-feel" href="#">Human Feel</a>.</p>
+</div>
+
+<h3 class="sub-h">Get a better result</h3>
+<div class="prose paper">
+  <ul>
+    <li>Use a dry vocal with no echo or music behind it. <a data-wiki="deep-stems" href="#">Stem separation</a> can help if you only have a mix.</li>
+    <li>Convert one singer at a time, not a stack of harmonies.</li>
+    <li>Fix the notes you want to fix before you convert. See <a data-wiki="tune-align" href="#">Tune &amp; Align</a>.</li>
+    <li>A whole song can take many minutes on a computer without a fast graphics chip. Try one line first.</li>
+  </ul>
+</div>
+
+<h3 class="sub-h">Ask first</h3>
+<div class="prose paper">
+  <p>A voice belongs to a person. Use your own, or one you have clear permission to use, and tell listeners when a voice is AI-made. Many countries and streaming services have rules about copying a real singer's voice.</p>
+</div>

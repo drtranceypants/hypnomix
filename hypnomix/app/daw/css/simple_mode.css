@@ -421,3 +421,32 @@
     display: inline-flex;
   }
 }
+
+/* ── Focus rings in the top bar ──
+   Only focus is styled here. The top bar, readouts, hover and Play/Record colours belong to app.css and the
+   chosen theme, so every theme and custom colour shows as designed. */
+:root[data-emulator="default"] #transport .tbtn,
+:root[data-emulator="default"] #viewTabs button,
+:root[data-emulator="default"] .simple-quick-btn {
+  white-space: nowrap;
+}
+
+:root[data-emulator="default"] #transport .tbtn:focus-visible,
+:root[data-emulator="default"] #viewTabs button:focus-visible,
+:root[data-emulator="default"] .simple-quick-btn:focus-visible,
+:root[data-emulator="default"] #btnTheme:focus-visible,
+:root[data-emulator="default"] .tools-menu-btn:focus-visible {
+  outline: 2px solid var(--focus, var(--acc));
+  outline-offset: 1px;
+}
+
+/* Clean pill spacing at 1280x800 and 1440x900 so zero buttons clip */
+@media (min-width: 1200px) and (max-width: 1460px) {
+  :root[data-layout-mode="simple"][data-emulator="default"] #btnSimpleMode.simple-mode-btn {
+    padding: 0 7px;
+    flex-shrink: 0;
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #topbarRight #btnTheme {
+    flex-shrink: 0;
+  }
+}

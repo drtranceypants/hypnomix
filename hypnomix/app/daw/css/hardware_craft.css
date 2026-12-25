@@ -444,3 +444,61 @@
   border-color: var(--line2);
   box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
 }
+
+/* ── 7. Focus polish ──
+   Colours come from the theme's own tokens, so every theme, colour scheme and custom colour keeps its look.
+   Pop-up surfaces (.theme-pop) are left to app.css and each theme's --glass-pop. */
+:root {
+  --hx-human-ring: rgba(245, 166, 35, 0.36);   /* Safari 15: no color-mix() */
+}
+
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card {
+  border-radius: calc(var(--r2, 5px) + 2px);
+  transition: border-color 140ms ease;
+}
+
+/* The ring is an outline, so the faceplate keeps its own inset and shadow, and the category colour stays on top */
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card:focus-within {
+  border-color: var(--acc);
+  border-color: color-mix(in srgb, var(--acc) 56%, var(--line2));
+  border-top-color: var(--dev-cat, var(--acc));
+  outline: 2px solid var(--hx-human-ring);
+  outline-offset: 0;
+}
+
+/* Keyboard focus adds a ring around the knob and keeps its recessed well */
+:root:not([data-hw-craft="0"]) .dev .knob:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.55),
+    0 0 0 2px var(--focus, var(--acc)),
+    0 0 0 4px var(--hx-human-ring);
+}
+
+/* Browsers with color-mix(): both rings follow the theme's focus colour */
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  :root:not([data-hw-craft="0"]) .dev.hx-hw-card:focus-within {
+    outline-color: var(--hx-human-ring);
+    outline-color: color-mix(in srgb, var(--focus, var(--acc)) 36%, transparent);
+  }
+  :root:not([data-hw-craft="0"]) .dev .knob:focus-visible {
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55), 0 0 0 2px var(--focus, var(--acc)), 0 0 0 4px var(--hx-human-ring);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55), 0 0 0 2px var(--focus, var(--acc)), 0 0 0 4px color-mix(in srgb, var(--focus, var(--acc)) 36%, transparent);
+  }
+}
+
+.theme-pop .theme-opt,
+.theme-pop .scheme-chip,
+.theme-pop .scale-preset-btn,
+.theme-pop .scale-step-btn {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.theme-pop .theme-opt:focus-visible,
+.theme-pop .scheme-chip:focus-visible,
+.theme-pop .scale-preset-btn:focus-visible,
+.theme-pop .scale-step-btn:focus-visible {
+  outline: 2px solid var(--focus, var(--acc));
+  outline-offset: 1px;
+}

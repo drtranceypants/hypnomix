@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="theme-color" content="#0f1217" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f5f1ea" media="(prefers-color-scheme: light)" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="HypnoDAW" />
+  <title>HypnoDAW Mobile Companion</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icons/icon-192.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./mobile.css" />
+  <!-- In the head and before the first paint, so a chosen Light or Dark never flashes the other one -->
+  <script type="module" src="./mobile.js" blocking="render"></script>
+</head>
+<body>
+  <div class="m-app" id="mobileApp">
+    <!-- Top Studio Header (safe-area aware) -->
+    <header class="m-header">
+      <div class="m-brand-row">
+        <div class="m-brand">
+          <span class="m-brand-dot" aria-hidden="true"></span>
+          <div class="m-brand-text">
+            <div class="m-title" id="mSessionTitle">HypnoDAW Studio</div>
+            <div class="m-sub" id="mSessionMeta">Ready to play</div>
+          </div>
+        </div>
+        <div class="m-status-badges">
+          <span class="m-pill m-conn-pill" id="mConnBadge">Studio Ready</span>
+          <button type="button" class="m-theme-btn" id="mBtnTheme" aria-label="Colours: Auto (matches this phone). Tap for Light">
+            <svg class="m-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path class="m-theme-full" d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor"/></svg>
+            <span id="mThemeLabel">Auto</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Session Info Pill -->
+      <div class="m-info-row">
+        <dl class="m-info-pill" id="mInfoPill" aria-label="Song details">
+          <div><dt>Tempo</dt><dd class="mono" id="mInfoBpm">120 BPM</dd></div>
+          <div><dt>Key</dt><dd id="mInfoKey">Key not set</dd></div>
+          <div><dt>Time signature</dt><dd class="mono" id="mInfoSig">4/4</dd></div>
+          <div class="m-human-badge"><dt>Approach</dt><dd>Human-First</dd></div>
+        </dl>
+      </div>
+
+      <!-- Live Collaborator Presence + Mini Transport -->
+      <div class="m-transport-strip">
+        <button type="button" class="m-tbtn" id="mBtnRewind" aria-label="Return to start"><svg class="m-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2.4v14H5zM19 5v14l-10-7z" fill="currentColor"/></svg></button>
+        <button type="button" class="m-tbtn m-play-btn" id="mBtnPlay">▶︎ Play</button>
+        <div class="m-clock mono" id="mClock">00:00.0</div>
+        <div class="m-bar mono" id="mBar">Bar 1.1</div>
+        <button type="button" class="m-tbtn m-click-btn active" id="mBtnClick" aria-pressed="true">Click</button>
+      </div>
+
+      <div class="m-people-row">
+        <span class="m-pill m-queue-pill hidden" id="mQueueBadge">0 waiting</span>
+        <div class="m-presence-row" id="mPresenceRow" role="group" aria-label="Who is here"></div>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Tab Panels -->
+    <main class="m-main">
+      <!-- 1. RECORD OVERDUB -->
+      <section class="m-panel active" id="panel-record" role="tabpanel" aria-labelledby="tab-record">
+        <div class="m-card m-notice hidden" id="mMicNotice" role="note">
+          <h2>Recording needs the Remote Bandmates link</h2>
+          <p class="m-subcopy">Phones only allow the microphone on secure (https) links, and this one is not. Here you can play, practise and leave notes. To record, ask for a Remote Bandmates link.</p>
+        </div>
+
+        <div class="m-card m-rec-hero">
+          <div class="m-rec-meta">
+            <label class="m-field-inline">
+              <span>Your Name</span>
+              <input id="mPerformer" type="text" placeholder="Alex" autocomplete="name" />
+            </label>
+            <label class="m-field-inline">
+              <span>Track</span>
+              <input id="mTrackName" type="text" value="Vocal Overdub" placeholder="Guitar / Vocals" />
+            </label>
+          </div>
+
+          <div class="m-rec-stage">
+            <!-- The ring grows with what the microphone hears. The bar below says the same in dB. -->
+            <canvas class="m-rec-ring" id="mRecRing" aria-hidden="true"></canvas>
+            <button type="button" class="m-rec-trigger" id="mBtnRecord">
+              <span class="m-rec-core" aria-hidden="true"></span>
+              <span class="m-rec-label" id="mRecLabel">TAP TO RECORD</span>
+              <span class="m-rec-sub">24-bit WAV</span>
+            </button>
+          </div>
+
+          <div class="m-meter-wrap" role="group" aria-label="Microphone input level">
+            <div class="m-meter-top">
+              <span>Mic / Interface Input</span>
+              <span class="mono" id="mMeterDb">-∞ dB</span>
+            </div>
+            <div class="m-meter-bar">
+              <div class="m-meter-fill" id="mMeterFill"></div>
+            </div>
+          </div>
+
+          <div class="m-controls-grid">
+            <label class="m-control-box">
+              <span>Count-In</span>
+              <select id="mCountIn">
+                <option value="0">Off</option>
+                <option value="1" selected>1 Bar</option>
+                <option value="2">2 Bars</option>
+              </select>
+            </label>
+            <label class="m-control-box">
+              <span>Input Channel</span>
+              <select id="mInputMode">
+                <option value="mono-1" selected>Mic / In 1</option>
+                <option value="mono-2">In 2 (Guitar)</option>
+                <option value="stereo">Stereo 1+2</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="m-slider-box">
+            <div class="m-slider-head">
+              <span>Timing Nudge</span>
+              <strong class="mono" id="mLatencyLabel">0 ms</strong>
+            </div>
+            <input id="mLatencySlider" type="range" min="-150" max="150" step="1" value="0" />
+          </label>
+
+          <div class="m-toggle-row">
+            <button type="button" class="m-chip-btn" id="mBtnArm">Arm Mic</button>
+            <label class="m-switch">
+              <input id="mMonitorToggle" type="checkbox" />
+              <span>Headphone Monitor</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="m-card" id="mTakesCard">
+          <div class="m-card-head">
+            <h2>Captured Takes</h2>
+            <button type="button" class="m-link-btn" id="mBtnSyncQueue">Sync Now</button>
+          </div>
+          <div class="m-takes-list" id="mTakesList">
+            <p class="m-empty">No takes yet. Tap the round button to record. Takes recorded without a connection are kept and sent when it is back.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. STEM PRACTICE MIXER -->
+      <section class="m-panel" id="panel-mixer" role="tabpanel" aria-labelledby="tab-mixer" hidden>
+        <div class="m-card m-loop-card">
+          <div class="m-card-head">
+            <h2>Practice Loop</h2>
+            <button type="button" class="m-chip-btn" id="mBtnLoopToggle" aria-pressed="false">Loop: OFF</button>
+          </div>
+          <div class="m-loop-grid">
+            <label class="m-control-box">
+              <span>Start Bar</span>
+              <input id="mLoopStartBar" type="number" inputmode="numeric" min="1" max="512" value="1" />
+            </label>
+            <label class="m-control-box">
+              <span>End Bar</span>
+              <input id="mLoopEndBar" type="number" inputmode="numeric" min="2" max="512" value="9" />
+            </label>
+          </div>
+          <div class="m-marker-pills" id="mMixerMarkers"></div>
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-head">
+            <h2>Stems &amp; Overdubs</h2>
+            <label class="m-link-btn m-file-btn">+ Add Audio
+              <input id="mLocalStemFile" type="file" accept="audio/*" multiple />
+            </label>
+          </div>
+          <div class="m-stems-list" id="mStemsList">
+            <p class="m-empty">Connect to a HypnoDAW share link or tap <strong>+ Add Audio</strong> to practice with stems.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. TIME TRAVEL & COMMENTS -->
+      <section class="m-panel" id="panel-timetravel" role="tabpanel" aria-labelledby="tab-timetravel" hidden>
+        <div class="m-card">
+          <div class="m-card-head">
+            <h2>Time Travel Snapshots</h2>
+            <span class="m-hint-pill">Audition versions</span>
+          </div>
+          <div class="m-snapshots-list" id="mSnapshotsList">
+            <p class="m-empty">Snapshots saved from HypnoDAW desktop appear here so you can compare arrangement versions anywhere.</p>
+          </div>
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-head">
+            <h2>Timestamped Notes</h2>
+            <span class="mono m-time-tag" id="mNoteTimeTag">@ 00:00.0</span>
+          </div>
+          <form class="m-note-form" id="mNoteForm">
+            <input id="mNoteInput" type="text" aria-label="Note" placeholder="Pin a note at this bar…" maxlength="500" />
+            <div class="m-note-actions">
+              <button type="button" class="m-chip-btn" id="mBtnVoiceNote">🎙 Voice Note</button>
+              <button type="submit" class="m-chip-btn primary">Pin Note</button>
+            </div>
+          </form>
+          <div class="m-comments-list" id="mCommentsList">
+            <p class="m-empty">No notes yet. Drop feedback at any moment in the song.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. HUMAN-FIRST AI FEEDBACK -->
+      <section class="m-panel" id="panel-feedback" role="tabpanel" aria-labelledby="tab-feedback" hidden>
+        <div class="m-card m-human-hero">
+          <h2>Human-First AI Feedback</h2>
+          <p class="m-subcopy">Guide HypnoDAW's AI companions with your real musicianship. Every rating syncs straight back to the desktop session.</p>
+
+          <label class="m-control-box">
+            <span>Select Take / Section</span>
+            <select id="mFeedbackTake">
+              <option value="">Current Playhead / Active Mix</option>
+            </select>
+          </label>
+
+          <div class="m-feedback-pills" role="group" aria-label="Rate feel of take">
+            <button type="button" class="m-feel-pill feel-warm" data-rating="keep-my-feel" aria-pressed="false">
+              <span class="m-feel-icon" aria-hidden="true">🫶</span>
+              <strong>Keep My Feel</strong>
+              <small>Preserve my pocket &amp; timing</small>
+            </button>
+            <button type="button" class="m-feel-pill feel-robot" data-rating="too-robotic" aria-pressed="false">
+              <span class="m-feel-icon" aria-hidden="true">🤖</span>
+              <strong>Too Robotic</strong>
+              <small>Loosen grid &amp; add dynamics</small>
+            </button>
+            <button type="button" class="m-feel-pill feel-love" data-rating="love-it" aria-pressed="false">
+              <span class="m-feel-icon" aria-hidden="true">✨</span>
+              <strong>Love It</strong>
+              <small>Lock this take into the mix</small>
+            </button>
+          </div>
+
+          <label class="m-control-box">
+            <span>Optional Producer Note</span>
+            <input id="mFeedbackNote" type="text" placeholder="e.g. Keep the snare laid back" maxlength="300" />
+          </label>
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-head">
+            <h2>Synced Feel History</h2>
+            <span class="m-hint-pill" id="mFeedbackCount">0 ratings</span>
+          </div>
+          <div class="m-comments-list" id="mFeedbackList">
+            <p class="m-empty">Tap any pill above to send instant human-first feel guidance back to HypnoDAW desktop.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom 4-Workflow Navigation Bar (44px+ touch targets, safe-area inset) -->
+    <nav class="m-tabbar" role="tablist" aria-label="Mobile Companion Workflows">
+      <button type="button" class="m-tab active" id="tab-record" role="tab" aria-selected="true" aria-controls="panel-record" data-tab="record">
+        <svg class="m-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4.5" fill="currentColor"/></svg>
+        <span>Record</span>
+      </button>
+      <button type="button" class="m-tab" id="tab-mixer" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-mixer" data-tab="mixer">
+        <svg class="m-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16M12 4v16M18 4v16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M3.5 15h5M9.5 8.5h5M15.5 13h5" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>
+        <span>Mixer</span>
+      </button>
+      <button type="button" class="m-tab" id="tab-timetravel" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-timetravel" data-tab="timetravel">
+        <svg class="m-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H11l-4.5 4v-4H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 9h8M8 12.5h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span>Notes</span>
+      </button>
+      <button type="button" class="m-tab" id="tab-feedback" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-feedback" data-tab="feedback">
+        <svg class="m-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.2 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+        <span>AI Feel</span>
+      </button>
+    </nav>
+
+    <!-- Passcode Modal -->
+    <div class="m-modal hidden" id="mPasscodeModal" role="dialog" aria-modal="true" aria-label="Unlock session">
+      <div class="m-modal-card">
+        <h2>Session Passcode</h2>
+        <p class="m-subcopy">Enter the studio passcode from your bandmate.</p>
+        <form id="mPasscodeForm" class="m-note-form">
+          <input id="mPasscodeInput" type="password" placeholder="Passcode" aria-label="Passcode" aria-describedby="mPasscodeError" autocomplete="off" autocapitalize="off" required />
+          <p class="m-form-error" id="mPasscodeError" role="alert"></p>
+          <button type="submit" class="m-chip-btn primary">Unlock</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="m-toast hidden" id="mToast" role="status" aria-live="polite"></div>
+  </div>
+
+</body>
+</html>
