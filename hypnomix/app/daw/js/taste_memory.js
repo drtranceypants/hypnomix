@@ -17,14 +17,14 @@
     const box = h('div.taste-rate', { role: 'group', 'aria-label': 'Rate ' + o.about });
     async function send(stars, words) {
       const old = { stars: st.stars, words: st.words };
-      st.stars = stars; st.words = words; st.note = ''; draw();
+      st.stars = stars; st.words = words; st.note = ''; st.draw();
       try {
         const res = await HX.api.post(URL_, { action: 'rate', what: o.what, id: String(o.id), about: o.about, stars, words });
         st.note = res && res.ok ? (words ? 'Kept, with your words' : 'Kept') : (res && res.off ? 'Not kept: remembering is off' : 'Could not keep it');
       } catch (e) {
         Object.assign(st, old); st.note = 'Could not keep it: ' + ((e && e.message) || e);
       }
-      draw();
+      st.draw();                                               /* the card may have been drawn again while this was on its way */
     }
     function draw() {
       const had = box.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
@@ -40,6 +40,7 @@
         h('span.taste-note', { role: 'status' }, st.note));
       if (had) { const again = [...box.querySelectorAll('[aria-label]')].find((x) => x.getAttribute('aria-label') === had); if (again) again.focus(); }
     }
+    st.draw = draw;
     draw();
     return box;
   };
@@ -98,7 +99,7 @@
         h('input', { type: 'checkbox', 'aria-label': label, checked: set[name] ? 'checked' : null,
           onchange: (ev) => { const on = ev.target.checked; act(ev.target, { action: 'setting', name, on }, 'Could not change it').then((ok) => { if (ok === false) ev.target.checked = !on; }); } }),
         h('span', null, label, h('small', null, help)))),
-      h('div', null, h('button.btn.sm', { type: 'button', onclick: exportAll }, 'Export as one file')),
+      h('div', null, h('button.btn.sm.taste-export', { type: 'button', onclick: exportAll }, 'Export as one file')),
     ];
   };
   async function exportAll() {

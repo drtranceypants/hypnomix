@@ -157,7 +157,7 @@ class TestProposals(Home):
         self.assertEqual(TM.used(), [])
         self.assertTrue(AM.approve_learning(p["id"])["lesson"])
         self.assertEqual((AM.list_proposals(), len(TM.used()), AM.load_memory()["global"]), ([], 1, []))
-        self.assertIn("Bass: less (twice)", AM.memory_prompt_block())
+        self.assertIn("Less bass (twice)", AM.memory_prompt_block())
 
     def test_no_and_forget(self):
         for _ in range(2):
@@ -207,7 +207,7 @@ class TestProposals(Home):
     def test_export_reads_as_text(self):
         AM.learn("rating", "bass", "less", words="bass too loud", about="Remix 1")
         text = AM.export_text()
-        self.assertIn("Bass: less (guess, once)", text)
+        self.assertIn("Less bass (guess, once)", text)
         self.assertIn("bass too loud", text)
 
 

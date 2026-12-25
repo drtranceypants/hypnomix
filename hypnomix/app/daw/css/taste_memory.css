@@ -10,7 +10,8 @@
 .taste-fold > .taste-row { margin-top: 3px; }
 .taste-empty { margin: 0; font-size: var(--fs-xs); color: var(--tx2); line-height: 1.45; }
 .taste-switch { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fs-xs); color: var(--tx0); cursor: pointer; }
-.taste-switch input { flex: none; margin-top: 0.2em; }
+.taste-switch input { flex: none; width: 1em; height: 1em; margin: 0.2em 0 0; }
+.taste-export { max-width: 100%; height: auto; white-space: normal; }
 .taste-switch small { display: block; }
 
 .taste-rate { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: var(--fs-xs); }

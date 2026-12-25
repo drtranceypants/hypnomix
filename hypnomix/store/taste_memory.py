@@ -494,11 +494,10 @@ def times(n: int) -> str:
 
 def lesson_text(x: dict) -> str:
     where = f" in {x['project']}" if x.get("project") else ""
-    name = x["subject"].capitalize()
     if x["state"] == "mixed":
-        return f"{name}{where}: sometimes less, sometimes more"
+        return f"{x['subject'].capitalize()}{where}: sometimes less, sometimes more"
     verb = {"tuning": ("gentler", "stronger"), "timing": ("looser", "tighter")}.get(x["subject"], ("less", "more"))
-    return f"{name}{where}: {verb[0] if x['direction'] == 'less' else verb[1]}"
+    return f"{verb[0 if x['direction'] == 'less' else 1].capitalize()} {x['subject']}{where}"
 
 
 def digest(project: str = "", home: Path | None = None) -> str:
