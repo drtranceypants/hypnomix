@@ -2764,10 +2764,7 @@ def make_handler(port):
                         return self.send(403, {"error": "open the app's own page to do this"})
                     from hypnomix.app import daw_tempo_map as DTM
                     if u.path == "/api/daw/tempo-map/audio":
-                        pv = DTM.preview_audio_file(q.get("f") if isinstance(q, dict) else None)
-                        if pv is None:
-                            return self.send(404, {"error": "that click preview is gone: press Check with click again"})
-                        return self.send(200, pv.read_bytes(), "audio/wav", {"Accept-Ranges": "bytes"})
+                        return self.send(*DTM.preview_audio_response(q.get("f") if isinstance(q, dict) else None, self.headers.get("Range")))
                     r = DTM.handle("GET", u.path, dict(q) if isinstance(q, dict) else {})
                     if r:
                         return self.send(*r)
