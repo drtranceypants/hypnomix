@@ -613,7 +613,7 @@ class WindowsCommand(unittest.TestCase):
             # (a module that exists only on Windows): the lookup of "hypnomix" on the PATH is not what this test is about
             with mock.patch.object(sys, "platform", "win32"), mock.patch.object(SU, "shim_path", return_value=shim), \
                     mock.patch.object(SU, "agent_dir", return_value=Path(td) / "agent"), mock.patch.object(SU, "_bin_dir", return_value=None), \
-                    mock.patch.object(SU, "copy_skills", return_value=([], [])), mock.patch.object(SU.shutil, "which", return_value=None):
+                    mock.patch("hypnomix.app.agent_files.refresh"), mock.patch.object(SU.shutil, "which", return_value=None):
                 SU.make_cli()
             data = shim.read_bytes()
             self.assertIn(b"hypnomix.cli %*\r\n", data)

@@ -291,9 +291,8 @@ def windows_shim_text(py, bin_dir):
 
 def make_cli():
     """A `hypnomix` command that runs this app's own Python, and a folder an AI agent can be opened in."""
-    py = Path(sys.executable).absolute()          # not resolved: a venv's python is a link to a Python without HypnoMix
-    if sys.platform == "win32":
-        py = py.with_name("python.exe") if py.name.lower() == "pythonw.exe" else py
+    from hypnomix.app import agent_files as AF
+    py = AF.python()
     shim = shim_path()
     note = ""
     if (shim.exists() or shim.is_symlink()) and not shim_is_ours(shim):
@@ -310,53 +309,18 @@ def make_cli():
                    (f'PATH="{_sh_quoted(b)}:$PATH"; export PATH\n' if b else "") + f'exec "{_sh_quoted(py)}" -m hypnomix.cli "$@"\n'
             shim.write_text(text, encoding="utf-8")
             shim.chmod(0o755)
-    d = agent_dir()
-    d.mkdir(parents=True, exist_ok=True)
-    here = Path(__file__).resolve()
-    for name in ("AGENTS.md", "GUIDE.md"):
-        for src in (here.parents[2] / name, here.with_name("wiki") / "docs" / name):
-            if src.exists():
-                shutil.copyfile(src, d / name)
-                break
-    skills, agents = copy_skills(d, here)
-    cmd = str(shim)
-    (d / "CLAUDE.md").write_text(
-        "# HypnoMix (installed app)\n\n"
-        "This folder is for an AI agent (Claude Code, Codex, Cursor…) working with HypnoMix, a mixing and mastering\n"
-        "assistant for Ableton Live, REAPER and HypnoDAW. Read AGENTS.md first: the loop every job follows, the safety rules\n"
-        "and the command map. GUIDE.md is the user's guide.\n\n"
-        f"Run HypnoMix as `hypnomix <command>` (or by its full path, `{cmd}`). Start with `hypnomix doctor`.\n"
-        "Every change that writes a set needs the person's OK first; HypnoMix never overwrites the original.\n"
-        "The songs' scans are in the folder above this one.\n"
-        + (f"\nClaude Code skills (in .claude/skills): {', '.join(skills)}. For a whole new song, use first-pass.\n" if skills else "")
-        + (f"Subagents (in .claude/agents): {', '.join(agents)}.\n" if agents else ""), encoding="utf-8")
-    shutil.copyfile(d / "CLAUDE.md", d / "README.txt")
+    AF.refresh(agent_dir(), str(shim))
+    remember_agent_dir(agent_dir())
     return dict(cli_status(), note=note)
 
 
-def _first(*dirs):
-    return next((x for x in dirs if x.is_dir()), None)
-
-
-def copy_skills(d, here):
-    """The repository's Claude Code skills and subagents, into the folder's .claude/ (where Claude Code finds them).
-    They ship inside the app (the Wiki shows them), from the source checkout or the installed package."""
-    skills, agents = [], []
-    src = _first(here.parents[2] / "skills", here.with_name("wiki") / "skills")
-    if src:
-        dest = d / ".claude" / "skills"
-        for s in sorted(p for p in src.iterdir() if (p / "SKILL.md").exists()):
-            shutil.rmtree(dest / s.name, ignore_errors=True)
-            shutil.copytree(s, dest / s.name)
-            skills.append(s.name)
-    src = _first(here.parents[2] / "agents", here.with_name("wiki") / "agents")
-    if src:
-        dest = d / ".claude" / "agents"
-        dest.mkdir(parents=True, exist_ok=True)
-        for a in sorted(src.glob("*.md")):
-            shutil.copyfile(a, dest / a.name)
-            agents.append(a.stem)
-    return skills, agents
+def remember_agent_dir(d):
+    """Where the folder was made: one the person deletes later is not made again by itself (agent_files.at_start)."""
+    with STATE_LOCK:
+        s = load()
+        if s.get("agent_dir") != str(d):
+            s["agent_dir"] = str(d)
+            save(s)
 
 
 LEVELS = ("tour", "101", "az")                 # the teacher-mode courses (hypnomix/app/teacher.py LEVELS)
@@ -495,6 +459,9 @@ def handle_get(path, q):
     if path == "/api/setup/engine":                   # HypnoDAW: what is added, what could be, the job's progress
         from hypnomix.app import engine_addon as EA
         return 200, EA.state()
+    if path == "/api/setup/agent":                    # "Connect my agent": the text for each AI program
+        from hypnomix.app import agent_files as AF
+        return 200, AF.connect_view()
     if path == "/setup.js":
         return 200, Path(__file__).with_name("setup.js").read_bytes(), "text/javascript; charset=utf-8"
     return None
@@ -524,6 +491,9 @@ def handle_post(path, body):
         return engine_post(path.rsplit("/", 1)[1], body)
     if path == "/api/setup/cli":
         return 200, make_cli()
+    if path == "/api/setup/agent/test":
+        from hypnomix.app import agent_files as AF
+        return 200, AF.test_server()
     if path == "/api/setup/extra":
         from hypnomix import extras as X
         try:

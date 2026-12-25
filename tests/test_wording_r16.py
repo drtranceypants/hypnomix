@@ -104,7 +104,9 @@ class Terms(unittest.TestCase):
         self.assertLessEqual(js.count("HypnoMix Studio"), 7)
         self.assertNotIn("Remove HypnoMix Studio", js)
         py = read(APP / "setup.py")
-        self.assertIn("REAPER and HypnoDAW. Read AGENTS.md first", py)          # the agent folder's CLAUDE.md
+        from hypnomix.app import agent_files
+        said = " ".join(agent_files.wanted()["CLAUDE.md"].decode("utf-8").replace("*", "").split())
+        self.assertIn("REAPER and HypnoDAW. Read AGENTS.md first", said)        # the agent folder's CLAUDE.md
         self.assertLessEqual(py.count("HypnoMix Studio"), 2)                     # the DAW card's title, and the button's name in the docstring
 
 

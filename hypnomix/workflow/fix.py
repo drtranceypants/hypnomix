@@ -810,6 +810,10 @@ def main():
                  "Record the new decision with --decide first.")
     chosen = [by_key[w] for w in sorted(want)]
     amounts = {f["id"]: O.effective_amount(f, dec.get(f["id"])) for f in chosen}
+    from hypnomix.store import taste_memory as TM
+    for n in TM.start_notes([dict(tool=f.get("tool"), default_amount=amounts[f["id"]]) for f in chosen
+                             if not isinstance(dec.get(f["id"]), dict) or dec[f["id"]].get("amount") is None]):
+        print(f"note: {n['text']} Undo this lesson in the app: Memory & Tastes.")
     zero = [f for f in chosen if amounts[f["id"]] == 0]
     chosen = [f for f in chosen if amounts[f["id"]] > 0]
     for f in chosen:

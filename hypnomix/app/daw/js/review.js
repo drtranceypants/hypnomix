@@ -2335,6 +2335,7 @@
     const renderLines = R.data && Array.isArray(R.data.render_warnings) ? R.data.render_warnings.filter(Boolean) : [];
     const renderWarn = renderLines.length ? h('div.rv-confirm.rv-render-warn', { role: 'alert', style: { borderColor: 'var(--warn)', background: 'transparent', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' } },
       ...renderLines.map((t) => h('span', { style: { color: 'var(--warn)' } }, String(t)))) : null;
+    const tasteLines = (R.data && Array.isArray(R.data.taste_notes) && HX.tasteUsed ? R.data.taste_notes : []).map((n) => HX.tasteUsed(n, () => refresh(true)));
     const clipWarn = (silentWarn || clipWarn0 || renderWarn) ? h('div.rv-warns', null, silentWarn, clipWarn0, renderWarn) : null;
     if (R.busy === 'scan' || (!L.length && (R.confirm === 'scan' || !R.data))) {
       const box = h('div.rv-empty.hx-empty', { style: { maxWidth: '460px' } });
@@ -2579,6 +2580,7 @@
     const curGroup = groups.find((g) => g.items.some((x) => x.idx === R.cur)) || null;
     if (err) det.append(err);
     if (clipWarn) det.append(clipWarn);
+    tasteLines.forEach((x) => x && det.append(x));
     /* live apply / undo report no steps: a moving bar says it is working (the word alone looked stuck on a long list) */
     if (R.busy === 'liveapply' || R.busy === 'liveundo') det.append(h('div.rv-confirm.rv-live-busy', { role: 'status' }, h('span', null, busyWord), h('div.scanbar.rv-indet', null, h('i', { style: { width: '35%' } }))));
     if (R.busy === 'apply' || R.busy === 'ab' || R.busy === 'abset' || R.busy === 'open') {

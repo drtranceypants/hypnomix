@@ -5623,7 +5623,11 @@ def _human_first_post(path, body, headers, host_context, client_addr):
     payload = body if isinstance(body, dict) else {}
     if _under(path, "/api/daw/human-feel"):
         from hypnomix.store import human_profile as HP
-        return HP.handle_post(path, payload)
+        res = HP.handle_post(path, payload)
+        if path == "/api/daw/human-feel/feedback" and res[1].get("entry"):
+            from hypnomix.app import taste_signals as SIG
+            SIG.feedback(res[1]["entry"])
+        return res
     if path == "/api/daw/generate/selection":
         blocked = _generative_reaper_gate(payload)
         if blocked is not None:

@@ -2,6 +2,7 @@
 
 Everything stays local on the user's computer:
 - User & project memory: <HYPNOMIX_HOME>/memory.json (and human-readable memory.md)
+- What the person did, and the lessons from it: <HYPNOMIX_HOME>/memory/ (hypnomix/store/taste_memory.py)
 - Past chat archive:     <songs folder>/assistant/chats/<id>.json
 - Bundled skills & docs: repo checkout (skills/, docs/, agents/) or installed wheel (hypnomix/app/wiki/)
 """
@@ -14,13 +15,15 @@ import json
 import os
 from pathlib import Path
 import re
-import threading
 import uuid
+
+from hypnomix.store import taste_memory as TM
 
 MEMORY_SCHEMA_VERSION = 2
 MAX_GLOBAL_MEMORIES = 80
 MAX_PROJECT_MEMORIES = 30
 MAX_PROPOSALS = 20
+MAX_AGENT_PROPOSALS = 8           # of those 20: another program can never push the app's own out of the list
 MAX_MEMORY_CHARS = 500
 MAX_MEMORY_PROMPT_CHARS = 3500
 MAX_ARCHIVED_CHATS = 120
@@ -47,19 +50,17 @@ CURATED_DOCS = (
     ("GUIDE.md", "Complete HypnoDAW & HypnoMix user guide"),
 )
 
-_MEM_LOCK = threading.Lock()
 _CHAT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,40}$")
-_SECRET_RE = re.compile(
-    r"(?:sk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{16,})"
-)
+_scrub = TM.scrub
+
+
+def _mem_lock(home: Path | None = None):
+    """One writer at a time, whichever program it is: the app, the command line, `hypnomix mcp`."""
+    return TM.lock(Path(home) if home is not None else _home_dir())
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _scrub(text: str) -> str:
-    return _SECRET_RE.sub("[redacted]", str(text or ""))
 
 
 def _home_dir() -> Path:
@@ -166,7 +167,7 @@ def _clean_proposal(raw: object) -> dict | None:
     pid = str(raw.get("id") or "").strip() or ("prop_" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:8])
     proj = str(raw.get("project") or "").strip()[:120]
     reason = _scrub(str(raw.get("reason") or "")).strip()[:240]
-    return {
+    out = {
         "id": pid,
         "category": "project" if proj else cat,
         "project": proj,
@@ -174,6 +175,11 @@ def _clean_proposal(raw: object) -> dict | None:
         "reason": reason,
         "created_at": str(raw.get("created_at") or _now_iso()),
     }
+    if raw.get("source") == "agent":
+        out["source"] = "agent"
+    if raw.get("lesson"):
+        out["lesson"] = str(raw["lesson"])[:300]
+    return out
 
 
 def _unique_ids(out: dict) -> None:
@@ -301,15 +307,125 @@ def remember(
     if cat not in VALID_CATEGORIES:
         cat = "general"
     proj = str(project or "").strip()[:120]
-    with _MEM_LOCK:
+    with _mem_lock(home):
         mem = load_memory(home)
         entry = _add_entry(mem, clean_text, cat, proj, source)
         save_memory(mem, home)
+    said = TM.read_words(clean_text) if source == "user" else []
+    norm = hashlib.sha1(" ".join(clean_text.lower().split()).encode("utf-8")).hexdigest()[:12]
+    for subject, direction in said or [("", "")]:
+        learn("note", subject, direction, words=clean_text, source="person" if source == "user" else "assistant",
+              where="note", project=proj, signal=f"note:{norm}", ref=entry["id"], home=home)
     return entry
 
 
+# ---------------------------------------------------------------- what the person did (hypnomix/store/taste_memory.py)
+def learn(kind: str, subject: str = "", value: object = "", home: Path | None = None, **more) -> dict | None:
+    """Record one thing that happened, and ask about a lesson when there is a new one. Called from the middle of an undo, a
+    rating, a review click: whatever goes wrong here (a full disk, a busy file) must never disturb that, so nothing is raised."""
+    try:
+        h = Path(home) if home is not None else _home_dir()
+        with TM.lock(h, timeout=1.0):
+            ev = TM.record(kind, subject, value, home=h, **more)
+            if ev is not None and ev["source"] == "person" and ev["value"] in TM.DIRECTIONS:
+                sync_lessons(h)
+        return ev
+    except Exception:
+        return None
+
+
+def learn_words(kind: str, words: str, home: Path | None = None, value: object = "", subject: str = "", **more) -> list[dict]:
+    """The person's own sentence: one event for each thing it plainly says ("bass too loud" -> bass, less), else one that
+    keeps the words. Only for what the person typed, never for a model's text, a file or a tool's answer."""
+    said = TM.read_words(words)
+    got = [learn(kind, s, d, words=words, home=home, **more) for s, d in said]
+    if not said or value != "":
+        got.append(learn(kind, subject, value, words="" if said else words, home=home, **more))
+    return [e for e in got if e]
+
+
+STARTS = {"timing": "taste.timing_amount", "tuning": "taste.tuning_amount"}
+
+
+def _start_amount(x: dict, prefs: dict) -> tuple[int, int] | None:
+    """(where timing or tuning fixes start now, where this lesson would start them), None when it moves nothing. A lesson
+    about one project only is not a preference for all of them."""
+    from hypnomix.workflow import prefs as P
+    if x["subject"] not in STARTS or x["project"]:
+        return None
+    now = P.get(prefs, STARTS[x["subject"]])
+    at = 100 if now is None or isinstance(now, bool) else int(round(float(now)))
+    new = min(at, max(25, at - 25)) if x["direction"] == "less" else min(100, at + 25)
+    return None if new == at else (at, new)
+
+
+def _sync_starts(home: Path | None) -> None:
+    """Timing and tuning fixes start at a saved preference already (`hypnomix prefs`, the amount slider): a lesson in use
+    moves that one value, and it goes back when the lesson is gone and nobody has changed it since."""
+    from hypnomix.workflow import prefs as P
+    path = (Path(home) if home is not None else _home_dir()) / "preferences.json"
+    now = {x["key"]: x for x in TM.used(home=home) if x["subject"] in STARTS and not x["project"]}
+    table = TM.starts(home)
+    if set(now) == set(table):
+        return
+    prefs = P.load(path)
+    for key in [k for k in table if k not in now]:
+        e = table.pop(key)
+        if P.get(prefs, e["pref"]) == e["set"]:
+            P.put(prefs, e["pref"], e["was"])
+    for key in [k for k in now if k not in table]:
+        pref, move = STARTS[now[key]["subject"]], _start_amount(now[key], prefs)
+        if move:
+            table[key] = {"pref": pref, "was": P.get(prefs, pref), "set": move[1]}
+            P.put(prefs, pref, move[1])
+    P.save(prefs, path)
+    TM.set_starts(table, home)
+
+
+def sync_lessons(home: Path | None = None) -> None:
+    """Lessons in use move the starting amounts. With "Use what you learn without asking me" off, new ones become proposals that
+    wait for the person's OK, and a proposal whose lesson no longer holds goes away."""
+    with _mem_lock(home):
+        waiting = TM.waiting(home)
+        _sync_starts(home)
+        mem = load_memory(home)
+        old, before = mem["proposals"], json.dumps(mem["proposals"])
+        keys = {x["key"]: x for x in waiting}
+        props = [p for p in old if not p.get("lesson") or p["lesson"] in keys]
+        have = {p.get("lesson"): p for p in props}
+        for key, x in keys.items():
+            reason = f"You showed this {TM.times(x['count'])}, last on {x['last'][:10]}. It only moves where the app starts."
+            if x["subject"] in STARTS:
+                from hypnomix.workflow import prefs as P
+                move = _start_amount(x, P.load((Path(home) if home is not None else _home_dir()) / "preferences.json"))
+                if move:
+                    reason += f" Fixes would start at {move[1]}% instead of {move[0]}%."
+            if key in have:
+                have[key]["reason"] = reason
+                continue
+            props.append({"id": "prop_" + uuid.uuid4().hex[:8], "category": "project" if x["project"] else "taste",
+                          "project": x["project"], "text": TM.lesson_text(x), "reason": reason, "created_at": _now_iso(),
+                          "lesson": key})
+        props = _cap_proposals(props)
+        if json.dumps(props) != before:
+            mem["proposals"] = props
+            save_memory(mem, home)
+
+
+def _cap_proposals(props: list[dict]) -> list[dict]:
+    """At most MAX_PROPOSALS, the oldest go first, and no more than MAX_AGENT_PROPOSALS of them from other programs."""
+    extra = max(0, sum(1 for p in props if p.get("source") == "agent") - MAX_AGENT_PROPOSALS)
+    out = []
+    for p in props:
+        if p.get("source") == "agent" and extra:
+            extra -= 1
+            continue
+        out.append(p)
+    return out[-MAX_PROPOSALS:]
+
+
 def _add_entry(mem: dict, clean_text: str, cat: str, proj: str, source: str) -> dict:
-    """Add (or refresh) one note in mem, in place. The caller holds _MEM_LOCK and saves."""
+    """Add (or refresh) one note in mem, in place. The caller holds the lock and saves."""
     norm = re.sub(r"\s+", " ", clean_text.lower())
     bucket = mem["projects"].setdefault(proj, []) if proj else mem["global"]
     cap = MAX_PROJECT_MEMORIES if proj else MAX_GLOBAL_MEMORIES
@@ -356,7 +472,7 @@ def forget_detail(query_or_id: str, project: str = "", home: Path | None = None,
         return out
     proj = str(project or "").strip()
 
-    with _MEM_LOCK:
+    with _mem_lock(home):
         mem = load_memory(home)
         if not proj:
             scopes = [("", mem["global"])] + [(k, v) for k, v in mem["projects"].items()]
@@ -385,12 +501,17 @@ def forget_detail(query_or_id: str, project: str = "", home: Path | None = None,
                 del mem["projects"][k]
         out["removed"] = len(hits)
         save_memory(mem, home)
+        for _, e in hits:
+            TM.forget(ref=e["id"], home=home)
+        sync_lessons(home)
     return out
 
 
 def clear_memory(home: Path | None = None) -> None:
-    with _MEM_LOCK:
+    with _mem_lock(home):
         save_memory(_empty_memory(), home)
+        TM.clear(home)
+        _sync_starts(home)
 
 
 def propose_learning(
@@ -399,6 +520,7 @@ def propose_learning(
     project: str = "",
     reason: str = "",
     home: Path | None = None,
+    source: str = "assistant",
 ) -> dict:
     """Queue an opt-in /learn preference or workflow suggestion for the producer to approve."""
     clean_text = _scrub(str(text or "")).strip()[:MAX_MEMORY_CHARS]
@@ -411,7 +533,7 @@ def propose_learning(
     clean_reason = _scrub(str(reason or "")).strip()[:240]
     norm = re.sub(r"\s+", " ", clean_text.lower())
 
-    with _MEM_LOCK:
+    with _mem_lock(home):
         mem = load_memory(home)
         props = mem.setdefault("proposals", [])
         existing = next(
@@ -433,9 +555,10 @@ def propose_learning(
                 "reason": clean_reason,
                 "created_at": _now_iso(),
             }
+            if source == "agent":
+                prop["source"] = "agent"
             props.append(prop)
-            if len(props) > MAX_PROPOSALS:
-                del props[:-MAX_PROPOSALS]
+            mem["proposals"] = _cap_proposals(props)
         save_memory(mem, home)
     return prop
 
@@ -450,7 +573,7 @@ def approve_learning(proposal_id: str, home: Path | None = None) -> dict | None:
     if not pid:
         return None
     target = None
-    with _MEM_LOCK:
+    with _mem_lock(home):
         mem = load_memory(home)
         props = mem.get("proposals") or []
         kept = []
@@ -462,6 +585,11 @@ def approve_learning(proposal_id: str, home: Path | None = None) -> dict | None:
         if target is None:
             return None
         mem["proposals"] = kept
+        if target.get("lesson"):              # a lesson is not a note: the yes is kept with the lessons
+            ok = TM.approve(target["lesson"], home)
+            save_memory(mem, home)
+            _sync_starts(home)
+            return {"id": target["lesson"], "category": target["category"], "text": target["text"], "lesson": True} if ok else None
         # one load, one save: the proposal leaves the list and the note joins memory together, or neither happens
         cat = str(target.get("category") or "preference").strip().lower()
         entry = _add_entry(mem, target["text"], cat if cat in VALID_CATEGORIES else "general",
@@ -475,15 +603,127 @@ def dismiss_learning(proposal_id: str, home: Path | None = None) -> bool:
     pid = str(proposal_id or "").strip().lower()
     if not pid:
         return False
-    with _MEM_LOCK:
+    with _mem_lock(home):
         mem = load_memory(home)
         props = mem.get("proposals") or []
         kept = [p for p in props if p.get("id", "").lower() != pid]
         if len(kept) == len(props):
             return False
         mem["proposals"] = kept
+        for p in props:
+            if p.get("lesson") and p.get("id", "").lower() == pid:
+                TM.dismiss(p["lesson"], home)
         save_memory(mem, home)
     return True
+
+
+def decide_lesson(key: str, yes: bool, home: Path | None = None) -> bool:
+    """The person's yes or no to a lesson, from the tab. A no also stops a lesson that was in use."""
+    with _mem_lock(home):
+        ok = TM.approve(key, home) if yes else True
+        if not yes:
+            TM.dismiss(key, home)
+        sync_lessons(home)
+    return ok
+
+
+def forget_events(ids: list | tuple = (), key: str = "", home: Path | None = None) -> int:
+    """Forget what the person did (one event, or everything behind a lesson), in every file that holds it: the record, the
+    notes it came from, the proposal it led to and the rating kept with the human-feel profile."""
+    h = Path(home) if home is not None else _home_dir()
+    with _mem_lock(home):
+        subject, _, rest = key.partition("|")
+        project = rest.partition("|")[2]
+        gone = [e for e in TM.events(home) if e["id"] in {str(i) for i in ids} or
+                (key and e["subject"] == subject and e["value"] in TM.DIRECTIONS and (not project or e["project"] == project))]
+        # what a click said about two things sits in two events with the same words: both go
+        both = {(e["signal"], e["words"]) for e in gone if e["words"]}
+        n = TM.forget([e["id"] for e in TM.events(home) if e in gone or (e["signal"], e["words"]) in both], key=key, home=home)
+        refs = {e["ref"] for e in gone if e["ref"]}
+        if refs:
+            mem = load_memory(home)
+            mem["global"] = [e for e in mem["global"] if e["id"] not in refs]
+            mem["projects"] = {k: kept for k, v in mem["projects"].items() if (kept := [e for e in v if e["id"] not in refs])}
+            save_memory(mem, home)
+        sync_lessons(home)
+    if any(r.startswith("fb_") for r in refs):
+        from hypnomix.store import human_profile as HP
+        HP.forget_feedback(refs, base_dir=h)
+    return n
+
+
+def taste_view(home: Path | None = None) -> dict:
+    """What the Memory & Tastes tab shows beside the notes."""
+    evs = TM.events(home)
+    keep = ("id", "t", "source", "where", "project", "kind", "subject", "about", "value", "words")
+    return {
+        "lessons": [dict({k: x[k] for k in ("key", "subject", "direction", "state", "count", "less", "more", "project", "last",
+                                            "approved", "undone", "used")},
+                         text=TM.lesson_text(x), evidence=[{k: e[k] for k in keep} for e in x["evidence"][-20:]])
+                    for x in TM.lessons(home)],
+        "events": [{k: e[k] for k in keep} for e in evs[-60:]][::-1], "event_count": len(evs),
+        "settings": TM.settings(home),
+    }
+
+
+def tab_view(home: Path | None = None) -> dict:
+    """Notes, proposals, lessons, the record and the switches: everything the Memory & Tastes tab draws."""
+    return dict(load_memory(home), **taste_view(home))
+
+
+def tab_post(act: str, body: dict, home: Path | None = None) -> dict | None:
+    """What the tab can do beside adding and forgetting a note. None for an action it does not know."""
+    if act == "edit":
+        return {"ok": True, "entry": edit_note(str(body.get("id") or ""), body.get("text") or "", home)}
+    if act == "decide_lesson":
+        return {"ok": decide_lesson(str(body.get("key") or ""), body.get("yes") is True, home)}
+    if act == "forget_lesson":
+        return {"ok": True, "removed": forget_events(key=str(body.get("key") or ""), home=home)}
+    if act == "forget_event":
+        return {"ok": True, "removed": forget_events([str(body.get("id") or "")], home=home)}
+    if act == "setting":
+        if not isinstance(body.get("on"), bool):
+            raise ValueError("on must be true or false")
+        TM.set_setting(str(body.get("name") or ""), body["on"], home)
+        sync_lessons(home)
+        return {"ok": True}
+    if act == "export":
+        return {"ok": True, "name": "HypnoMix - Memory and Tastes.md", "text": export_text(home)}
+    return None
+
+
+def goes_along(home: Path | None = None) -> bool:
+    """There is something of the person's in memory_prompt_block: a note, a lesson in use or a saved taste."""
+    h = Path(home) if home is not None else _home_dir()
+    mem = load_memory(h)
+    return bool(mem["global"] or mem["projects"] or TM.used(home=h) or _summarize_taste_files(h))
+
+
+def edit_note(note_id: str, text: str, home: Path | None = None) -> dict:
+    """The person rewrites a note: the old words go from the record too, and the new ones are theirs."""
+    clean = _scrub(str(text or "")).strip()[:MAX_MEMORY_CHARS]
+    if not clean:
+        raise ValueError("memory text cannot be empty")
+    with _mem_lock(home):
+        mem = load_memory(home)
+        found = [(k, e) for k, v in [("", mem["global"]), *mem["projects"].items()] for e in v if e["id"] == note_id]
+        if not found:
+            raise ValueError("that note is gone")
+        forget_detail(note_id, home=home, by_id=True)
+        return remember(clean, category=found[0][1]["category"], project=found[0][0], source="user", home=home)
+
+
+def export_text(home: Path | None = None) -> str:
+    """Everything the memory holds, as one file a person can read."""
+    view = taste_view(home)
+    out = [_render_memory_md(load_memory(home)).rstrip(), "", "## What I learned"]
+    out += [f"- {x['text']} ({x['state']}, {TM.times(x['count'])}" + (", used" if x["used"] else "") + ")" for x in view["lessons"]]
+    out += ([] if view["lessons"] else ["- _(nothing yet)_"]) + ["", "## What you said and did"]
+    for e in TM.events(home):
+        what = " ".join(str(x) for x in (e["kind"].replace("_", " "), e["subject"], e["value"]) if x != "")
+        out.append(f"- {e['t'][:16].replace('T', ' ')} · {e['source']} · {what}" + (f" · {e['about']}" if e["about"] else "")
+                   + (f" · {e['project']}" if e["project"] else "") + (f": {' '.join(e['words'].split())}" if e["words"] else ""))
+    return "\n".join(out) + "\n"
 
 
 def _summarize_taste_files(home: Path) -> list[str]:
@@ -588,9 +828,11 @@ def memory_prompt_block(project_name: str = "", home: Path | None = None) -> str
         for line in taste_lines:
             tail.append(f"- {line}")
 
-    if mem.get("proposals"):
-        tail.append(f"Pending /learn proposals awaiting user approval ({len(mem['proposals'])}):")
-        for pr in mem["proposals"][-5:]:
+    # What another program suggested stays out of the prompt until the person approves it: it could be a web page's words.
+    own = [p for p in mem.get("proposals") or [] if p.get("source") != "agent"]
+    if own:
+        tail.append(f"Pending /learn proposals awaiting user approval ({len(own)}):")
+        for pr in own[-5:]:
             scope = f"project:{pr['project']}" if pr.get("project") else pr.get("category", "preference")
             tail.append(f"- [{scope}] {pr['text']} (id={pr['id']})")
 
@@ -600,6 +842,13 @@ def memory_prompt_block(project_name: str = "", home: Path | None = None) -> str
     if not proj_notes and mem["projects"]:
         recent_projs = list(mem["projects"].keys())[-5:]
         head.append("Projects with saved notes: " + ", ".join(recent_projs))
+
+    learned = [f"- {TM.lesson_text(x)} ({TM.times(x['count'])})" for x in reversed(TM.used(proj, home))]
+    if learned:
+        title = ("Learned from what this producer said and did (starting points only: what they ask for now wins, and you still "
+                 "ask about taste. When you start from one, say so in one short line; they can undo it in Memory & Tastes):")
+        fits = _fit(learned, min(500, MAX_MEMORY_PROMPT_CHARS - len("\n".join(parts + head + tail)) - len(title) - 2))
+        tail.extend([title] + fits if fits else [])
 
     # 140 for the global heading and its "older notes" line; the project heading and its line at their real length
     proj_head = f"Remembered notes for current project ({proj}):"

@@ -38,6 +38,10 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 - **Voice Convert (early feature):** your performance in another voice, on your own computer, with a free voice engine you install yourself.
 - **Share & Mobile Collab:** bandmates on your Wi-Fi scan a code and hear the song in their phone's browser, mute parts to practise, and leave notes, while HypnoDAW is open. Recording on the phone needs a Remote Bandmates link, through a collab site you have a host key for.
 - **Next-step suggestions:** the Assistant offers up to three things worth doing now, read from your song.
+- **Taste Memory:** rate a remix, undo a change or say "less bass". Said twice, it becomes a lesson, and the next remix or
+  timing fix starts there. The app says so, and one click undoes it.
+- **Connect my agent:** Setup shows the exact line for Claude Code, Codex, Gemini CLI, Antigravity and Cursor, so your AI
+  program knows your taste too.
 
 ## What's new in v2.2.0
 
@@ -600,7 +604,7 @@ Open the repo in Claude Code and ask for what you want:
 >
 > "Master this for Spotify and check it'll survive on a phone."
 
-Eight skills ship in `skills/`: **first-pass** (ask your preferences once, scan a whole song with parallel subagents, then review and apply fixes one at a time), **mix-engineer**, **mastering-engineer**, **tracking-session**, **live-mixing**, **create-parts** (build the lead sheet first, show its questions, make takes by rule, hear them before landing), **harmony-balance** (`voices --learn` measures how far your harmonies sit under the lead and from each other in your own finished songs; `--tame` then only corrects what falls outside your habits), and the on-demand **remix-production** playbook (non-destructive remix snapshots, vocal/harmony preservation, short-section auditioning, and pre-flight bounce checks). `agents/` holds the **hypnomix-scanner** subagent the first pass uses. They teach Claude the workflows, the safety rules (snapshot before touching your set, respect automation, ask before taste calls), and how to explain each move.
+Nine skills ship in `skills/`: **first-pass** (ask your preferences once, scan a whole song with parallel subagents, then review and apply fixes one at a time), **mix-engineer**, **mastering-engineer**, **tracking-session**, **live-mixing**, **create-parts** (build the lead sheet first, show its questions, make takes by rule, hear them before landing), **harmony-balance** (`voices --learn` measures how far your harmonies sit under the lead and from each other in your own finished songs; `--tame` then only corrects what falls outside your habits), and the on-demand **remix-production** playbook (non-destructive remix snapshots, vocal/harmony preservation, short-section auditioning, and pre-flight bounce checks), and **taste-memory** (read what HypnoMix learned about your taste, start from it, and add to it in your own words). `agents/` holds the **hypnomix-scanner** subagent the first pass uses. They teach Claude the workflows, the safety rules (snapshot before touching your set, respect automation, ask before taste calls), and how to explain each move.
 
 To use the skills from any project, add the repo as a plugin marketplace: `/plugin marketplace add drtranceypants/hypnomix`.
 
