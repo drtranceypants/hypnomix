@@ -79,7 +79,7 @@ class StepSequencerBrowserTest(unittest.TestCase):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: m.type == "error" and errors.append(m.text))
-        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));")
 
         page.goto(self.srv.base + "/daw/", wait_until="load")
         page.wait_for_function("() => window.HX && HX.stepSequencer && document.getElementById('togStepSeq')", timeout=30000)

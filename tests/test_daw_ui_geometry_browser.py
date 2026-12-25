@@ -494,7 +494,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             try:
                 ctx = browser.new_context(viewport={"width": 1440, "height": 900})
                 page = ctx.new_page()
-                page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}")
                 page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
                 page.wait_for_function("() => window.HX && HX.emulator", timeout=15000)
                 page.evaluate("() => { HX.emulator.set('default', { silent: true }); if (HX.layoutMode) HX.layoutMode.set('advanced'); }")
@@ -553,7 +553,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             browser = p.chromium.launch(headless=True)
         ctx = browser.new_context(viewport={"width": width, "height": height})
         page = ctx.new_page()
-        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}")
         page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
         page.wait_for_function("() => window.HX && HX.emulator", timeout=15000)
         page.evaluate("() => { document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove()); if (HX.layoutMode) HX.layoutMode.set('advanced'); }")
@@ -967,7 +967,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
 
         hook = """(() => { window.__ls = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__ls += e.value; })
             .observe({ type: 'layout-shift', buffered: true }); } catch (e) {}
-            try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {} })()"""
+            try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {} })()"""
         with sync_playwright() as p:
             try:
                 browser = p.chromium.launch(channel="chrome", headless=True)
@@ -1291,7 +1291,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 for css_w, css_h, zoom, short in ((683, 427, 1.5, True), (640, 480, 1.25, True), (1440, 900, 1.0, False)):
                     ctx = browser.new_context(viewport={"width": css_w, "height": css_h}, device_scale_factor=zoom)
                     page = ctx.new_page()
-                    page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                    page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}")
                     page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
                     page.wait_for_function("() => window.HX && HX.emulator && HX.enterDemo", timeout=15000)
                     page.evaluate("() => HX.enterDemo()")
@@ -1352,7 +1352,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 for css_w, css_h, zoom in ((533, 400, 1.5), (512, 320, 2.0)):
                     ctx = browser.new_context(viewport={"width": css_w, "height": css_h}, device_scale_factor=zoom)
                     page = ctx.new_page()
-                    page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                    page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}")
                     page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
                     page.wait_for_function("() => window.HX && HX.emulator && HX.enterDemo", timeout=15000)
                     page.evaluate("() => { HX.enterDemo(); HX.setView('session'); }")
@@ -1393,7 +1393,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 for css_w, css_h, zoom in ((640, 480, 1.25), (640, 400, 2.0)):
                     ctx = browser.new_context(viewport={"width": css_w, "height": css_h}, device_scale_factor=zoom)
                     page = ctx.new_page()
-                    page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                    page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}")
                     page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
                     page.wait_for_function("() => window.HX && HX.emulator && HX.enterDemo && HX.toggleAssistantBottomDock", timeout=15000)
                     page.evaluate("() => { HX.enterDemo(); HX.setView('mixer'); HX.toggleAssistantBottomDock(false, true); const a = document.getElementById('app'); if (a.classList.contains('dock-min')) HX.toggleDock(); }")
@@ -1411,7 +1411,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
 
     # ── Review fixes for the folded Assistant bar and the Mixer bar (both engines) ──────────────────────────────
 
-    _NO_TOUR = "try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}"
+    _NO_TOUR = "try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}"
     _ROOM_JS = """() => {
         document.querySelectorAll('.tour-offer, .tour-nudge, .toast, #su-banner').forEach(e => e.remove());
         const a = document.getElementById('app'), m = document.getElementById('main'), b = document.getElementById('bottomRow');
@@ -1970,7 +1970,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
         window reaches another window without being cleared by the old size key."""
         from playwright.sync_api import sync_playwright
 
-        seed = "try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}"
+        seed = "try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}"
         assistant_js = """() => {
             const el = document.getElementById('assistant');
             const cs = getComputedStyle(el), r = el.getBoundingClientRect();
@@ -2167,7 +2167,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                         for kind, port in (("real", self.port), ("sim", sim.server_address[1])):
                             ctx = browser.new_context(viewport={"width": 1440, "height": 900})
                             page = ctx.new_page()
-                            page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                            page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}")
                             page.goto(f"http://127.0.0.1:{port}/index.html", wait_until="load", timeout=20000)
                             page.wait_for_function("() => window.HX && HX.emulator && HX.renderDevices", timeout=15000)
                             snaps[kind] = {}

@@ -146,7 +146,7 @@ INIT = """
 (() => {
   const cfg = null; /*__CFG__*/
   try {
-    localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done');
+    localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));
     if (cfg && !sessionStorage.getItem('__hxChaosSeeded')) {
       sessionStorage.setItem('__hxChaosSeeded', '1');
       localStorage.setItem('hx_layout_mode', cfg.layout);

@@ -290,7 +290,7 @@ class DawUiFullMatrixBrowserChecks(unittest.TestCase):
                         page.wait_for_function("() => window.HX && HX.emulator && HX.renderDevices", timeout=15000)
                         page.evaluate("""() => {
                             localStorage.setItem('hx.tourPrompted', '1');
-                            localStorage.setItem('hx.tour', 'done');
+                            localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));
                             document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove());
                             if (HX.layoutMode) HX.layoutMode.set('advanced');
                             const t = HX.S && HX.S.session && HX.S.session.tracks && HX.S.session.tracks[0];
@@ -519,7 +519,7 @@ class DawUiFullMatrixBrowserChecks(unittest.TestCase):
                     for vw, vh in CHROME_VIEWPORTS:
                         ctx = browser.new_context(viewport={"width": vw, "height": vh})
                         page = ctx.new_page()
-                        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}")
                         page_errors: list[str] = []
                         page.on("pageerror", lambda err: page_errors.append(str(err)))
                         page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
@@ -587,7 +587,7 @@ class DawUiFullMatrixBrowserChecks(unittest.TestCase):
     def _desktop_page(self, browser, vw: int, vh: int, page_errors: list[str]):
         ctx = browser.new_context(viewport={"width": vw, "height": vh})
         page = ctx.new_page()
-        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}")
         page.on("pageerror", lambda err: page_errors.append(str(err)))
         page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
         page.wait_for_function("() => window.HX && HX.emulator && HX.renderDevices && HX.setScale && HX.setTheme && HX.layoutMode", timeout=15000)
@@ -707,7 +707,7 @@ class DawUiFullMatrixBrowserChecks(unittest.TestCase):
                     ctx = browser.new_context(viewport={"width": 1280, "height": 800})
                     page = ctx.new_page()
                     page.add_init_script(
-                        "try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done');"
+                        "try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));"
                         f" localStorage.setItem('hx_ui_scale', '{scale}'); localStorage.removeItem('hx.uiZoom'); }} catch (e) {{}}"
                     )
                     page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)

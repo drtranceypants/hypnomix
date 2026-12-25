@@ -79,7 +79,7 @@ class ArrangerVcaNotesBrowserTest(unittest.TestCase):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: m.type == "error" and errors.append(m.text))
-        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));")
 
         page.goto(self.srv.base + "/daw/", wait_until="load")
         page.wait_for_function("() => window.HX && HX.arrangeSections && HX.vcaGang && HX.mixNotes", timeout=30000)
@@ -149,7 +149,7 @@ class ArrangerVcaNotesBrowserTest(unittest.TestCase):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: m.type == "error" and errors.append(m.text))
-        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));")
 
         page.goto(self.srv.base + "/daw/", wait_until="load")
         page.wait_for_function("() => window.HX && HX.arrangeSections && HX.createSceneFromRange", timeout=30000)
@@ -188,7 +188,7 @@ class ArrangerVcaNotesBrowserTest(unittest.TestCase):
         errors = []
         p.on("pageerror", lambda e: errors.append(str(e)))
         p.on("console", lambda m: m.type == "error" and errors.append(m.text))
-        p.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+        p.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));")
 
         p.goto(self.srv.base + "/daw/", wait_until="load")
         p.wait_for_function("() => window.HX && HX.mixSnapshots", timeout=30000)

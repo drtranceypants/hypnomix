@@ -100,7 +100,7 @@ class FxChainsAndFirstPartyBrowser(unittest.TestCase):
             route.continue_()
         page.route("**/api/daw/fx-chains**", chains)
         page.route("**/api/store/state", lambda r: r.fulfill(json=STORE))
-        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}")
         page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
         page.wait_for_function("() => window.HX && HX.emulator && document.getElementById('btnFxChains')", timeout=15000)
         page.evaluate("(th) => { HX.emulator.set('default', { silent: true }); if (HX.layoutMode) HX.layoutMode.set('advanced'); document.documentElement.setAttribute('data-theme', th); }", theme)

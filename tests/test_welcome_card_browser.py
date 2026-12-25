@@ -117,7 +117,7 @@ class WelcomeCardLeavesTheAssistantFree(unittest.TestCase):
     def _open(self, vw, vh, layout=None):
         ctx = self.browser.new_context(viewport={"width": vw, "height": vh})
         page = ctx.new_page()
-        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));")
         page.goto(self.srv.base + "/daw/", wait_until="load")
         page.wait_for_function("() => !!(window.HX && document.getElementById('app'))", timeout=30000)
         # the same wait as test_remix_mode_browser: #noEngine can appear well after load on a slow runner

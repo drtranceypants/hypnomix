@@ -479,6 +479,9 @@
       if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
       const offer = document.querySelector && document.querySelector('.tour-offer');
       if (!offer) return;
+      const at = document.activeElement;       // somebody in an open panel means that panel: the offer is not theirs to answer by Escape
+      const panel = at && at.closest && !offer.contains(at) && at.closest('aside:not(#browser), [role="dialog"]');
+      if (panel) return;
       if (document.querySelector('.overlay:not([hidden]), .tour-card:not([hidden]), .hx-app-ov, .hx-scene-fa-pop, .hx-quant-pop, .dj-edit-pop')) return;
       if (typeof e.preventDefault === 'function') e.preventDefault();
       if (typeof e.stopPropagation === 'function') e.stopPropagation();

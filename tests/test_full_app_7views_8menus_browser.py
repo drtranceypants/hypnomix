@@ -148,7 +148,7 @@ class FullApp7Views8MenusAndCamelotTest(unittest.TestCase):
         page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
         page.on("console", lambda m: m.type == "error" and errors.append(f"console.error: {m.text}"))
         page.on("response", lambda r: r.status >= 500 and errors.append(f"HTTP {r.status}: {r.url}"))
-        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));")
 
         page.goto(self.srv.base + "/daw/", wait_until="load")
         page.wait_for_function("() => window.HX && HX.camelotWheel && HX.layoutMode && HX.emulator && HX.setUiZoomPct", timeout=30000)
@@ -371,7 +371,7 @@ class FullApp7Views8MenusAndCamelotTest(unittest.TestCase):
             try:
                 ctx = browser.new_context(viewport={"width": 1440, "height": 900})
                 page = ctx.new_page()
-                page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+                page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));")
                 page.goto(self.srv.base + "/daw/", wait_until="load")
                 page.wait_for_function("() => window.HX && HX.emulator && HX.setTheme", timeout=30000)
                 demo = page.locator("#noEngine button", has_text="demo song").first

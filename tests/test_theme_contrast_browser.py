@@ -195,7 +195,7 @@ class ThemeContrastBrowserTest(unittest.TestCase):
         ctx = self.browser.new_context(viewport={"width": 1440, "height": 900})
         self.addCleanup(ctx.close)
         page = ctx.new_page()
-        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'}));")
         page.goto(self.srv.base + "/daw/", wait_until="load")
         page.wait_for_function("() => window.HX && HX.setView && document.getElementById('app')", timeout=30000)
         page.wait_for_timeout(800)
