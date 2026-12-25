@@ -99,7 +99,7 @@ def measure(res, song):
         for (a, b, n, d) in song.bars:
             k = int(np.argmin(np.abs(lines - a))) if len(lines) else -1
             ok += k >= 0 and abs(lines[k] - a) <= TOL and tuple(bars[k][2:4]) == (n, d)
-        row["meter"] = ok / len(song.bars)
+        row["meter"] = ok / len(song.bars) if song.bars[0][2] else None       # (0: nobody wrote the meter down)
     else:
         row["meter"] = None
     if free:                                             # share of the free seconds that are marked, and of the marks that are right
@@ -119,7 +119,7 @@ def measure(res, song):
                     or any(a + 0.12 < x < b - 0.12 for a, b in free))
         row["stray"] = int(stray)
     else:
-        row["stray"] = len(beats)
+        row["stray"] = None                              # only bar lines are known
     row["n"], row["dur"] = len(tb), dur
     if res.get("conf") is not None and len(res["conf"]) == len(beats) and len(tb):
         good = np.zeros(len(beats), bool)
@@ -143,8 +143,8 @@ def old(path):
 
 
 def new(path):
-    from hypnomix.session import tempo_map as TM
-    return flat(TM.analyse(path))
+    from hypnomix.session import tempo_solve as TS
+    return flat(TS.analyse(path))
 
 
 def flat(r):
@@ -155,7 +155,7 @@ def flat(r):
 
 
 def follow(path):
-    from hypnomix.session import tempo_live as TL
+    from hypnomix.session import tempo_follow as TL
     r = TL.follow_file(path)
     return dict(beats=r["beats"], bars=[], free=[], conf=None)
 

@@ -1,26 +1,33 @@
 <!--
-title: Follow the tempo of a drummer
-sub: tempofollower · how fast is the human playing, and where does it drift? · reads only, changes nothing
+title: Map and follow human tempo
+sub: tempomap & tempofollower · map tempo, meters and free time of songs played without a click · never stretches your audio by default
 group: Tools
-teaser: Point it at a drum stem or a live take. It finds the hits, works out the tempo and how it moves over the song, and writes a tempo map you can read or save.
+teaser: Point it at a song, a take, or a multitrack project. It maps human tempo drift, meter changes and free time, writes a click check for your ears, and makes Live, HypnoDAW or REAPER follow the players.
 -->
 <div class="prose paper">
-      <p>People who play live drift. <code>tempofollower</code> listens to a drum stem or a take and follows the tempo as it moves, the way a tempo follower in a DAW does. It only reads the file.</p>
+      <p>People who play without a click breathe: they drift, push into choruses, slow down for endings, hold chords, and sometimes drop a 2/4 bar before a chorus. <code>tempomap</code> maps the beats, bar lines, meters and free-time passages of a whole song or take—and writes a single exact tempo when the song already sits on a fixed grid.</p>
     </div>
-    <div class="term" data-label="tempofollower"><pre><span class="p">$</span> hypnomix tempofollower "Drums.wav"
-<span class="p">$</span> hypnomix tempofollower "Drums.wav" --out "Drums-tempo.json"   <span class="c"># the tempo map as JSON</span>
-<span class="p">$</span> hypnomix tempofollower "Drums.wav" --json                    <span class="c"># the whole report on stdout</span></pre></div>
-    <p class="lead">It reads WAV, FLAC and AIFF files. It finds the onsets (the hits), works out the beat spacing between them, and keeps only tempos inside its range.</p>
-    <h3 class="sub-h">What you get</h3>
+    <div class="term" data-label="tempomap"><pre><span class="p">$</span> hypnomix tempomap "Song.wav" --click "check.wav" --unsure-click "unsure.wav"
+<span class="p">$</span> hypnomix tempomap "Song.als" --follow --apply "Song (tempo map).als"
+<span class="p">$</span> hypnomix tempomap "Song/Song.ardour" --follow --engine
+<span class="p">$</span> hypnomix tempomap "Song.rpp" --follow --apply "Song (tempo map).rpp"
+<span class="p">$</span> hypnomix tempomap "Song.wav" --live --feel tight --json "live.json"</pre></div>
+    <p class="lead">Always check by ear first. <code>--click</code> puts a high ping on bar lines, a lower tick on beats, and stays silent during free time. <code>--unsure-click</code> writes a short second file with only the low-confidence spots.</p>
+    <h3 class="sub-h">What it handles</h3>
     <ul>
-      <li>The <b>median</b> tempo, the lowest and highest tempo it saw, and the <b>final</b> tempo at the end of the file.</li>
-      <li><b>LOCKED</b> or <b>UNLOCKED</b>, with a confidence from 0 to 1. Locked means the hits agree on one tempo; unlocked means the file has no steady tempo it can trust.</li>
-      <li>A <b>tempo map</b>: a list of (time in seconds, BPM) points, one for each frame it followed. With <code>--out</code> it is written as JSON.</li>
+      <li><b>Whole songs or multitrack projects:</b> a stereo mix, a single take (<code>--track</code>), or every rhythmic track in a Live, HypnoDAW or REAPER project weighted automatically (<code>--guide TRACK</code> names the leader).</li>
+      <li><b>Tempo changes &amp; resolution:</b> slow drift, section tempo jumps, accelerando and ritardando—choosing per-beat points where hits are crisp and moving, or per-bar points to keep the feel inside each bar natural.</li>
+      <li><b>Free time &amp; silence:</b> silences, fermatas, held chords and rubato intros are marked as free time. Tempo is held with no invented beats, and the grid locks again on the next downbeat.</li>
+      <li><b>Meters &amp; odd bars:</b> 4/4, 3/4, 6/8, 5/4, 7/8, 2/4 bars before a chorus, pickups and meter changes between sections—written into Live <code>.als</code>, HypnoDAW <code>.ardour</code> and REAPER <code>.rpp</code>.</li>
+      <li><b>Fixed-grid songs:</b> detected automatically and given one exact tempo (to 0.01 BPM) instead of a hundred points.</li>
+      <li><b>Follow vs conform:</b> <code>--follow</code> (the default) leaves your audio untouched and moves the grid to fit it. <code>--conform</code> warps or stretches one take onto a steady grid.</li>
     </ul>
-    <h3 class="sub-h">Options</h3>
+    <h3 class="sub-h">Correcting a map</h3>
     <ul>
-      <li><code>--min-bpm</code> and <code>--max-bpm</code> (60 and 180 by default) set the range. A tempo that is a power of two away from it is folded into the range, so a half-time or double-time reading is not reported as wrong.</li>
-      <li><code>--smooth</code> (0.35 by default, 0 to 0.98) sets how slowly the tempo may move. Higher is steadier and slower to follow a real change.</li>
+      <li>Use <code>--downbeat SECONDS</code>, <code>--half</code>, <code>--double</code>, <code>--meter 3/4</code>, <code>--bpm</code>, or a <code>--fixes JSON</code> file (pins, taps, half/double or meter over a range, or free ranges). Re-solving takes a fraction of a second and never moves your pins.</li>
     </ul>
-    <p>The REAPER version of the same follower ships as a JSFX plug-in (<b>hypnomix_tempofollower.jsfx</b>).</p>
-    <p><b>Measured, not heard.</b> The numbers show what the hits say. Check the tempo map against the song by ear before you use it to set a grid or a tempo change.</p>
+    <h3 class="sub-h">Live causal follower (<code>tempomap --live</code> &amp; <code>tempofollower</code>)</h3>
+    <div class="term" data-label="tempofollower"><pre><span class="p">$</span> hypnomix tempofollower "Drums.wav" --out "Drums-tempo.json"
+<span class="p">$</span> hypnomix tempomap "Drums.wav" --live --feel relaxed --json "follow.json"</pre></div>
+    <p>Tracks incoming audio block by block with no lookahead (<code>--feel tight</code> or <code>relaxed</code>), drops lock cleanly in stops, and re-locks on re-entry. The REAPER version ships as a JSFX plug-in (<b>hypnomix_tempofollower.jsfx</b>).</p>
+    <p><b>Measured, not heard.</b> Confidence scores tell you where the map is sure and where to listen closely. Always check with <code>--click</code> before applying.</p>

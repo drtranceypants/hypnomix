@@ -53,6 +53,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   waits for your OK, and never counts as your word. New commands: `hypnomix memory` and `hypnomix mcp`.
 - **The AI agent folder comes with the app:** instructions, skills and the MCP file for your AI program are in
   `AI agent` inside your songs folder after the first start, and are brought up to date with the app. A file you changed is kept.
+- **Tempo map for human-played songs (`hypnomix tempomap`):** maps whole mixes, single takes, or multitrack Live,
+  HypnoDAW Studio and REAPER projects (`--guide TRACK` picks the leader). Follows drift, section tempo shifts,
+  accelerando and ritardando (choosing per-beat or per-bar resolution automatically), detects meter changes and odd
+  bars (4/4, 3/4, 6/8, 5/4, 7/8, 2/4, pickups), marks free-time passages and silences without inventing beats, gives
+  fixed-grid songs one tempo exact to 0.01 BPM, calibrates beat and bar confidence, supports fast data corrections
+  (`solve(evidence, fixes)` where pins never move), writes REAPER `.rpp` tempo ramps and time-signature markers plus
+  meter changes in Live `.als` and Studio `.ardour`, adds `--unsure-click` for ear checks on low-confidence spots only,
+  and includes a causal live tempo-follower core (`tempo_follow.py`, `--live --feel tight|relaxed`).
 
 ### Fixed
 - **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took
