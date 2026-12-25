@@ -41,6 +41,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   in a project folder you choose on this computer. The agent reports with the new `hypnomix remix-desk` command, and its
   version waits for your approval. No sound file is changed or deleted. See docs/APP.md.
 
+### Fixed
+- **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took
+  about two seconds each time, and the page looked again every three.
+- **A music model you just added is noticed at once on Windows**, too.
+
 ## [2.2.0] - 2026-12-21
 
 ### Added

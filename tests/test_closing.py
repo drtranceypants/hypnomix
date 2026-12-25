@@ -258,6 +258,21 @@ class Attach(unittest.TestCase):
         self.assertIn("left alone", st["error"])
         self.assertFalse(DW.is_engine(url))
 
+    def test_nobody_there_is_known_at_once(self):
+        """Windows takes seconds to refuse a connection: here a connection that is never answered stands for it."""
+        from hypnomix.app import daw as DW
+        asked = []
+
+        def nobody(address, timeout=None, *a, **k):
+            asked.append(timeout)
+            raise TimeoutError("timed out")
+        eng = DW.Engine(attach_url="http://127.0.0.1:4820/mcp")
+        with mock.patch.object(DW, "find_engine", lambda: None), mock.patch.object(DW.socket, "create_connection", nobody), \
+                mock.patch.object(DW, "post_json", side_effect=AssertionError("nobody is there to ask")):
+            st = eng.attach()
+        self.assertEqual((st["mode"], st["state"], st["connected"]), (None, "stopped", False))
+        self.assertTrue(asked and None not in asked and sum(asked) <= 0.5, asked)
+
     def test_the_right_name_without_the_engines_tools_is_not_enough(self):
         from hypnomix.app import daw as DW
         eng, st, url = self.run_attach(DW.SERVER_NAME, ["hello_world"])
