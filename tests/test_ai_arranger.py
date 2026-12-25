@@ -432,7 +432,7 @@ class RedoTests(Env):
 class RegisterTests(Env):
     def test_register(self):
         self.m.register()
-        self.assertEqual(set(self.runners), {"add_part", "redo_section"})
+        self.assertEqual(set(self.runners), {"add_part", "redo_section", "make_part", "remix_clip"})
         self.assertIs(self.runners["add_part"], self.m.add_part)
 
     def test_constants(self):

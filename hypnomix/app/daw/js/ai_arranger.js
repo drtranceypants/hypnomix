@@ -1,5 +1,7 @@
 /* HypnoDAW · AI Arranger panel (js/ai_arranger.js).
    "Add a part": pick an instrument, describe it, press Generate; 2 to 4 variants come back, each on its own new track.
+   "Make a part": one instrument from words, a number of bars long, at the playhead or the loop range (1 to 4 variants).
+   "Remix": the selected clip, or the mix of the ticked tracks, played again in another style.
    "Redo a section": the model rewrites the loop range of one track; the variants land under it and the original is never
    edited. Nothing runs until the person presses Generate. The app (hypnomix/app/ai_models.py, ai_arranger.py) does the
    work; this file collects the clips, submits the job, polls it, and lands the variants in ONE undo step through HX.commit.
@@ -29,7 +31,7 @@
   const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
   const st = {
-    open: false, mode: 'add', part: 'bass', desc: {}, lyrics: '', count: 2, ticked: null, redoTrack: null, redoDesc: '',
+    open: false, mode: 'add', bars: null, makeDesc: {}, remixDesc: '', remixLyrics: '', strength: 'close', remixFrom: null, size: null, part: 'bass', desc: {}, lyrics: '', count: 2, ticked: null, redoTrack: null, redoDesc: '',
     models: null, jobs: [], otherActive: 0, error: '', busy: false, allowed: true, probed: false,
     engine: 'ace-step', lyriaKey: null, keyError: '',
   };
@@ -46,8 +48,12 @@
   const sess = () => (getS() && getS().session) || {};
   const tempo = () => Number(sess().tempo || sess().bpm) || 120;
   const sampleRate = () => Number(sess().sampleRate) || 48000;
-  const b2s = (b) => (Number(b) || 0) * 60 / tempo();
-  const s2b = (s) => (Number(s) || 0) * tempo() / 60;
+  /* the song's own tempo map when the page has one, so a part starts on its bar after a tempo change too */
+  const b2s = (b) => (typeof HX.beatsToSec === 'function' ? Number(HX.beatsToSec(Number(b) || 0)) : (Number(b) || 0) * 60 / tempo());
+  const s2b = (s) => (typeof HX.secToBeats === 'function' ? Number(HX.secToBeats(Number(s) || 0)) : (Number(s) || 0) * tempo() / 60);
+  const clipLenS = (c) => b2s((Number(c.start) || 0) + (Number(c.len) || 0)) - b2s(c.start);
+  const meter = () => { const m = sess().meter || sess().sig || [4, 4]; return [Number(m[0]) || 4, Number(m[1]) || 4]; };
+  const barBeats = () => { const m = meter(); return Math.max(1, m[0] * 4 / m[1]); };
   const fmtT = (s) => { s = Math.max(0, Math.round(Number(s) || 0)); const m = Math.floor(s / 60); return m + ':' + String(s - m * 60).padStart(2, '0'); };
   const partById = (id) => PARTS.find((p) => p.id === id) || PARTS[1];
   const inApp = () => !!(HX.api && HX.api.inApp && typeof HX.api.get === 'function' && typeof HX.api.post === 'function');
@@ -108,7 +114,7 @@
   }
   function clipSource(c) {
     const files = clipFiles(c);
-    const out = { path: files[0] || '', position_s: b2s(c.start), source_offset_s: clipOffsetS(c), length_s: b2s(c.len),
+    const out = { path: files[0] || '', position_s: b2s(c.start), source_offset_s: clipOffsetS(c), length_s: clipLenS(c),
       gain_db: Number(c.gainDb) || 0, muted: !!c.muted };
     if (files.length > 1) out.paths = files.slice();
     return out;
@@ -147,7 +153,7 @@
   }
   function songEndS(tracks) {
     let end = 0;
-    tracks.forEach((t) => (t.clips || []).forEach((c) => { if (c.kind === 'audio') end = Math.max(end, b2s(c.start) + b2s(c.len)); }));
+    tracks.forEach((t) => (t.clips || []).forEach((c) => { if (c.kind === 'audio') end = Math.max(end, b2s(c.start) + clipLenS(c)); }));
     return end;
   }
   function tickedTracks() {
@@ -166,7 +172,7 @@
     return isLyria() ? 'Whole song (up to 5 min)' : 'Whole song (up to 10 min)';
   }
   function overlapS(c, r) {
-    const a = b2s(c.start), b = a + b2s(c.len);
+    const a = b2s(c.start), b = a + clipLenS(c);
     return Math.max(0, Math.min(b, r.end_s) - Math.max(a, r.start_s));
   }
   function songKey() {
@@ -176,8 +182,90 @@
     return NOTE_NAMES[((k.root % 12) + 12) % 12] + ' ' + (minor ? 'minor' : 'major');
   }
 
+  /* ── Make a part: where it starts and how long it is ── */
+  const BARS = [2, 4, 8, 16];
+  const barsChoice = () => (st.bars === 'loop' && !loopRange() ? 8 : st.bars || (loopRange() ? 'loop' : 8));
+  function makeRegion() {
+    const lp = loopRange(), pick = barsChoice();
+    if (pick === 'loop') return lp;
+    const bb = barBeats();
+    const at = lp ? Number(sess().loop.start) : Math.max(0, Math.round((Number(getS() && getS().transport && getS().transport.beat) || 0) / bb) * bb);
+    return { start_s: b2s(at), end_s: b2s(at + pick * bb), bars: pick, bar: Math.floor(at / bb + 1e-6) + 1, loop: false };
+  }
+  /* ── Remix: the selected audio clip, else the ticked tracks ── */
+  const STRENGTHS = [
+    { id: 'closest', label: 'Closest', say: 'Nearly the same music, with a new colour.' },
+    { id: 'close', label: 'Close', say: 'The same music, played in the new style.' },
+    { id: 'free', label: 'Free', say: 'The outline stays; melody and chords may change.' },
+    { id: 'freest', label: 'Freest', say: 'Only a hint of the original is left.' },
+  ];
+  function selectedClip() {
+    let ids = [];
+    try { ids = typeof HX.selectedClipIds === 'function' ? HX.selectedClipIds() : []; } catch (e) { ids = []; }
+    const ui0 = (getS() && getS().ui) || {};
+    if (!ids.length && ui0.clipId) ids = [ui0.clipId];
+    const tracks = audioTracks();
+    for (const id of ids) {
+      for (const t of tracks) {
+        const c = (t.clips || []).find((x) => x && x.kind === 'audio' && String(x.id) === String(id));
+        if (c) return { clip: c, track: t };
+      }
+    }
+    return null;
+  }
+  const remixFrom = () => (st.remixFrom === 'mix' || !selectedClip() ? 'mix' : 'clip');
+  function maxSeconds() {
+    const o = (nativeModel() || {}).offer;
+    return (o && Number(o.max_s)) || MAX_SONG_S;
+  }
+  function tooLong(r) {
+    const m = maxSeconds();
+    return r.end_s - r.start_s > m + 0.01 ? 'With the memory of this computer the limit is ' + fmtT(m) + ' at a time. Set a shorter loop range.' : '';
+  }
+  function hearing(r) {
+    const out = [];
+    tickedTracks().forEach((t) => (t.clips || []).forEach((c) => {
+      if (c.kind === 'audio' && clipPath(c) && overlapS(c, r) > 0) out.push(clipSource(c));
+    }));
+    return out;
+  }
+  function musicParams(r) {
+    return { bpm: tempo(), key: songKey(), timesignature: String(meter()[0]), start_s: r.start_s, end_s: r.end_s, count: st.count,
+      session_dir: sessionDir() || null, seed: null, engine: 'ace-step' };
+  }
+  function buildMake() {
+    const p = partById(st.part), words = (st.makeDesc[p.id] || '').trim(), r = makeRegion();
+    if (p.lyrics) return { why: 'For singing, use Add a part: it takes lyrics.' };
+    if (!words) return { why: 'Describe the part in a few words.' };
+    if (tooLong(r)) return { why: tooLong(r) };
+    /* what surrounds the range is sent too: a short part fits better when the model hears more of the song */
+    const wide = { start_s: Math.max(0, r.start_s - 24), end_s: r.end_s + 24 };
+    return { kind: 'make_part', params: Object.assign(musicParams(r), { part: p.id, caption: words, bars: r.bars || null,
+      sources: hearing(r).length ? hearing(wide) : [] }), region: r };
+  }
+  function buildRemix() {
+    const words = (st.remixDesc || '').trim();
+    const sel = remixFrom() === 'clip' ? selectedClip() : null;
+    let r, sources, name;
+    if (sel) {
+      r = { start_s: b2s(sel.clip.start), end_s: b2s(sel.clip.start) + clipLenS(sel.clip), loop: false };
+      if (!clipPath(sel.clip)) return { why: resolving ? 'Reading the clips on your tracks…' : 'The file of that clip was not found.' };
+      sources = [Object.assign(clipSource(sel.clip), { muted: false })]; name = sel.clip.name || sel.track.name;
+    } else {
+      r = region(tickedTracks()); sources = hearing(r); name = 'Mix';
+      if (!sources.length) return { why: resolving ? 'Reading the clips on your tracks…' : 'Select an audio clip, or tick at least one track that has audio in this range.' };
+    }
+    if (!words) return { why: 'Describe the new style in a few words.' };
+    if (!(r.end_s - r.start_s > 0.5)) return { why: 'The range is too short.' };
+    if (tooLong(r)) return { why: tooLong(r) };
+    return { kind: 'remix_clip', params: Object.assign(musicParams(r), { caption: words, strength: st.strength, sources: sources,
+      lyrics: (st.remixLyrics || '').trim() || null, track_name: name, src_track_id: sel ? String(sel.track.id) : null }), region: r };
+  }
+
   /* ── what Generate would send (null and a reason when it cannot) ── */
   function buildRequest() {
+    if (st.mode === 'make') return buildMake();
+    if (st.mode === 'remix') return buildRemix();
     if (st.mode === 'redo') {
       const t = audioTracks().find((x) => x.id === st.redoTrack);
       const lp = loopRange();
@@ -228,7 +316,7 @@
     if (hit) writeLanded(all);
   }
   function trackSpec(job, v, i, ctx) {
-    const lenBeats = Math.max(0.5, s2b(Number(ctx.lenS) || 1));
+    const lenBeats = Math.max(0.5, s2b((Number(v.position_s) || 0) + (Number(ctx.lenS) || 1)) - s2b(Number(v.position_s) || 0));
     const n = Math.max(16, Math.min(24000, Math.ceil(lenBeats * (Number(HX.PEAK_RES) || 48))));
     const peaks = new Float32Array(n); peaks.fill(0.12);
     const part = job.params && job.params.part ? partById(job.params.part) : null;
@@ -372,13 +460,15 @@
       const p = job.params || {};
       const lenS = Math.max(0.5, (Number(p.end_s) || 0) - (Number(p.start_s) || 0)) || 1;
       const specs = res.variants.map((v, i) => trackSpec(job, v, i, { lenS: lenS }));
-      const src = job.kind === 'redo_section' ? audioTracks().find((t) => t.name === p.track_name) : null;
+      const src = job.kind === 'redo_section' ? audioTracks().find((t) => t.name === p.track_name)
+        : (job.kind === 'remix_clip' && p.src_track_id ? liveTrack(p.src_track_id) : null);
       const rec = { tracks: specs.map(recEntry), srcTrackId: src ? src.id : null, muted: [], t: Date.now() };
       setLanded(job.id, rec);                              /* remembered before the commit: a second poll can never add them again */
       const op = { trackId: src ? src.id : '', param: 'aiArrangerTracks', key: 'ai:' + job.id, srcTrackId: src ? src.id : null,
         before: null, after: specs, tracks: specs };
       try {
-        await commit('AI Arranger: ' + (job.kind === 'redo_section' ? 'redo ' + (p.track_name || 'section') : partById(p.part).label) + ' (' + specs.length + ' variants)', [op]);
+        await commit('AI Arranger: ' + (job.kind === 'redo_section' ? 'redo ' + (p.track_name || 'section') : job.kind === 'remix_clip' ? 'remix ' + (p.track_name || 'clip') : partById(p.part).label) +
+          ' (' + specs.length + (specs.length === 1 ? ' variant)' : ' variants)'), [op]);
       } catch (e) {
         const r2 = readLanded(); delete r2[job.id]; writeLanded(r2);
         throw e;
@@ -387,7 +477,7 @@
       now.tracks = specs.map(recEntry);
       rec.tracks = now.tracks;
       setLanded(job.id, now);
-      toast('Added ' + specs.length + ' variants. Press Play solo to hear each one.', 4500);
+      toast('Added ' + specs.length + (specs.length === 1 ? ' variant' : ' variants') + '. Press Play solo to hear each one.', 4500);
       render();
       return true;
     } catch (e) {
@@ -515,6 +605,7 @@
   }
   async function setEngine(id) {
     st.engine = id; st.error = ''; st.keyError = '';
+    if (isLyria() && NATIVE_MODES[st.mode]) st.mode = 'add';
     try { window.localStorage.setItem(ENGINE_LS, id); } catch (e) { /* the choice just is not remembered */ }
     render();
     if (isLyria() && inApp()) { await loadLyriaKey(); render(); }
@@ -551,10 +642,18 @@
     try { await HX.api.post('/api/daw/ai/jobs/' + encodeURIComponent(id) + '/cancel', {}); } catch (e) { st.error = (e && e.message) || ''; }
     await loadJobs(); render(); schedule();
   }
-  async function installModel(id) {
+  async function installModel(id, size) {
     st.error = '';
-    try { await HX.api.post('/api/daw/ai/models/install', { model: id }); } catch (e) { st.error = (e && e.message) || 'Could not start the install'; }
+    try { await HX.api.post('/api/daw/ai/models/install', size ? { model: id, size: size } : { model: id }); } catch (e) { st.error = (e && e.message) || 'Could not start the install'; }
     await loadModels(); render(); schedule();
+  }
+  async function modelAction(what, id) {                 /* 'cancel-install' or 'remove' */
+    st.error = '';
+    try { await HX.api.post('/api/daw/ai/models/' + what, { model: id }); } catch (e) { st.error = (e && e.body && e.body.error) || (e && e.message) || ''; }
+    await loadModels(); render(); schedule();
+  }
+  async function removeModel(m) {
+    if (await HX.confirm('Remove the music model from this computer?', 'Your parts and songs stay. You can download it again later.', 'Remove')) await modelAction('remove', m.id);
   }
   async function unload() {
     try { await HX.api.post('/api/daw/ai/models/stop', {}); } catch (e) { st.error = (e && e.message) || ''; }
@@ -566,6 +665,11 @@
     const ms = (st.models && st.models.models) || [];
     return ms.find((m) => m.installed && (m.state === 'running' || m.state === 'starting')) || ms.find((m) => m.installed) || null;
   }
+  const models = () => (st.models && st.models.models) || [];
+  const NATIVE = 'ace-step-native', PYTHON = 'ace-step-1.5';
+  const NATIVE_MODES = { make: 1, remix: 1 };
+  function nativeModel() { return models().find((m) => m.id === NATIVE) || null; }
+  const nativeReady = () => { const m = nativeModel(); return !!(m && m.installed); };
   const gb = (mb) => (Number(mb) >= 1024 ? (Number(mb) / 1024).toFixed(1) + ' GB' : Math.round(Number(mb) || 0) + ' MB');
   function updateChip() {
     if (!chipEl) return;
@@ -573,7 +677,7 @@
     const show = !!(st.allowed && m);
     chipEl.chip.hidden = !show;
     if (!show) return;
-    const name = String(m.name || m.id || 'Model').replace(/\s*[\d.]+$/, '');
+    const name = String(m.name || m.id || 'Model').replace(/\s*\(.*\)$/, '').replace(/\s*[\d.]+$/, '');
     const state = m.state === 'running' ? 'running · ' + gb(m.rss_mb) : (m.state === 'error' ? 'needs attention' : m.state);
     chipEl.label.textContent = name + ' · ' + state;
     chipEl.unload.hidden = !(m.state === 'running' || m.state === 'starting');
@@ -600,31 +704,96 @@
   const STATE_TEXT = { queued: 'Waiting', running: 'Working', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
   function jobTitle(j) {
     const p = j.params || {};
-    return j.kind === 'redo_section' ? 'Redo: ' + (p.track_name || 'a section') : partById(p.part).label + ' part';
+    if (j.kind === 'redo_section') return 'Redo: ' + (p.track_name || 'a section');
+    if (j.kind === 'remix_clip') return 'Remix: ' + (p.track_name || 'a clip');
+    return partById(p.part).label + ' part';
   }
   function droppedNote(res) {
     const d = (res && res.dropped) || [];
     if (!d.length) return '';
-    const why = d.every((x) => x.reason === 'noise') ? 'it was mostly noise' : d.every((x) => x.reason === 'copy') ? 'it sounded too much like a copy of your mix' : 'it was mostly noise or a copy of your mix';
+    const why = d.every((x) => x.reason === 'noise') ? 'it was mostly noise' : d.every((x) => x.reason === 'copy') ? 'it sounded too much like a copy of your mix'
+      : d.every((x) => x.reason === 'silent') ? 'it was silent' : 'it was silent, mostly noise or a copy of your mix';
     return d.length + (d.length === 1 ? ' variant was dropped: ' : ' variants were dropped: ') + why + '.';
   }
 
-  function renderInstall() {
-    ui.install.innerHTML = '';
-    if (isLyria()) { ui.install.hidden = true; return; }
-    const ms = (st.models && st.models.models) || [];
-    const m = ms.find((x) => x.state === 'not_installed' || x.state === 'installing') || null;
-    ui.install.hidden = !m;
-    if (!m) return;
-    const free = st.models && st.models.free_disk_gb != null ? Number(st.models.free_disk_gb) : null;
+  const gbytes = (b) => ((Number(b) || 0) / 1e9).toFixed(1) + ' GB';
+  function pythonCard(m, free) {
     const isInstalling = m.state === 'installing';
     const tail = Array.isArray(m.install_log_tail) ? m.install_log_tail.join('\n') : String(m.install_log_tail || '');
-    ui.install.append(h('div.aia-card', null,
-      h('div.aia-card-h', { text: 'Install the AI model' }),
-      h('p', { text: 'ACE-Step 1.5, a free open-source music model that runs on this Mac.' }),
+    return h('div.aia-card', { 'data-role': 'python-card' },
+      h('div.aia-card-h', { text: nativeModel() ? 'The Python version' : 'Install the AI model' }),
+      h('p', { text: nativeModel() ? 'The same model with its makers\u2019 own Python programs, for people who already work with those. Add a part and Redo a section work with it.'
+        : 'ACE-Step 1.5, a free open-source music model that runs on this computer.' }),
       h('p.aia-dim', { text: 'It needs about 20 GB of disk space' + (free != null ? ' (you have ' + free.toFixed(0) + ' GB free).' : '.') + ' Nothing leaves your computer.' }),
+      m.error ? h('p.aia-warn', { text: m.error }) : null,
       isInstalling ? h('pre.aia-log', { 'data-role': 'install-log', text: tail || 'Starting…' })
-        : h('button.btn.primary', { type: 'button', 'data-act': 'install', onclick: () => installModel(m.id || 'ace-step-1.5') }, 'Install')));
+        : h('button.btn' + (nativeModel() ? '' : '.primary'), { type: 'button', 'data-act': nativeModel() ? 'install-python' : 'install', onclick: () => installModel(m.id || PYTHON) }, 'Install'));
+  }
+  function licenceBlock(o) {
+    const pre = h('pre.aia-log', { 'data-role': 'licence-text', hidden: true });
+    return h('div.aia-field', { 'data-role': 'licences' }, h('span.aia-lab', { text: 'Licences' }),
+      (o.licences || []).map((l) => h('p.aia-dim', null, h('a', { href: l.url, target: '_blank', rel: 'noopener' }, l.what), ': ' + l.licence + ', by ' + l.owner)),
+      h('button.btn.sm', { type: 'button', 'data-act': 'licence-text', onclick: async () => {
+        if (!pre.hidden) { pre.hidden = true; return; }
+        try { const r = await HX.api.get('/api/daw/ai/models/licences'); pre.textContent = r.text || ''; } catch (e) { pre.textContent = (e && e.message) || ''; }
+        pre.hidden = false;
+      } }, 'Show the full texts'), pre);
+  }
+  function nativeCard(m, free) {
+    const o = m.offer || {}, d = m.download || {}, sizes = o.sizes || [];
+    const head = h('div.aia-card-h', { text: 'Download the music model' });
+    if (m.state === 'installing') {
+      const pct = d.total ? Math.min(100, Math.floor(100 * d.done / d.total)) : 0;
+      const log = m.install_log_tail || [];
+      return h('div.aia-card', { 'data-role': 'native-card' }, h('div.aia-card-h', { text: 'Downloading the music model' }),
+        h('div.aia-bar', { role: 'progressbar', 'aria-valuenow': String(pct), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('i', { style: { width: pct + '%' } })),
+        h('p.aia-dim', { 'data-role': 'dl-progress', text: gbytes(d.done) + ' of ' + gbytes(d.total) + ' · ' + pct + '%' }),
+        log.length ? h('p.aia-dim', { text: log[log.length - 1] }) : null,
+        h('button.btn.sm', { type: 'button', 'data-act': 'dl-cancel', onclick: () => modelAction('cancel-install', m.id) }, 'Stop'),
+        h('p.aia-dim', { text: 'If you stop, the next download continues from here.' }));
+    }
+    if (!o.supported) return h('div.aia-card', { 'data-role': 'native-card' }, head, h('p.aia-warn', { 'data-role': 'too-small', text: o.why || 'This computer cannot run the music model.' }));
+    if (!o.program) return h('div.aia-card', { 'data-role': 'native-card' }, head, h('p.aia-warn', { 'data-role': 'no-program', text: o.program_help || '' }));
+    const pick = sizes.find((x) => x.id === st.size) || sizes.find((x) => x.recommended) || sizes[0] || { bytes: 0, left: 0 };
+    const begun = pick.left > 0 && pick.left < pick.bytes;
+    return h('div.aia-card', { 'data-role': 'native-card' }, head,
+      h('p', { text: 'ACE-Step 1.5 makes parts and remixes on this computer. It needs the internet for this download only; your music is not sent anywhere.' }),
+      sizes.length > 1 ? h('div.aia-row', { role: 'group', 'aria-label': 'Download size' }, sizes.map((x) => h('button.aia-chip' + (x.id === pick.id ? '.on' : ''),
+        { type: 'button', 'data-act': 'size-' + x.id, onclick: () => { st.size = x.id; render(); } }, x.label + ' · ' + gbytes(x.bytes)))) : null,
+      h('p.aia-dim', { 'data-role': 'size', text: gbytes(pick.bytes) + ' in 4 files from ' + (o.from || 'huggingface.co') + (free != null ? '. You have ' + free.toFixed(0) + ' GB free.' : '.') }),
+      licenceBlock(o),
+      m.error ? h('p.aia-warn', { 'data-role': 'dl-error', text: m.error }) : null,
+      h('div.aia-row', null,
+        h('button.btn.primary', { type: 'button', 'data-act': 'install', onclick: () => installModel(m.id, pick.id) },
+          begun ? 'Continue (' + gbytes(pick.left) + ' left)' : 'Download ' + gbytes(pick.bytes)),
+        begun ? h('button.btn.sm', { type: 'button', 'data-act': 'dl-discard', onclick: () => modelAction('remove', m.id) }, 'Delete what has arrived') : null));
+  }
+  function installedLine(m) {
+    const o = m.offer || {};
+    const s = (o.sizes || []).find((x) => x.id === o.set), better = (o.sizes || []).find((x) => x.recommended && x.id !== o.set && x.left > 0);
+    return h('div.aia-row', { 'data-role': 'native-installed' },
+      h('span.aia-dim', { text: 'Music model: ACE-Step 1.5' + (s ? ', ' + s.label.toLowerCase() + ', ' + gbytes(s.bytes) : '') }),
+      better && o.set === 'small' ? h('button.btn.sm', { type: 'button', 'data-act': 'dl-better', onclick: () => installModel(m.id, better.id) }, 'Get full quality (' + gbytes(better.left) + ')') : null,
+      h('button.btn.sm', { type: 'button', 'data-act': 'model-remove', onclick: () => removeModel(m) }, 'Remove'));
+  }
+  /* The native model first; the Python one folded away below it, for who wants that. */
+  function renderInstall() {
+    ui.install.innerHTML = ''; ui.model.innerHTML = '';
+    if (isLyria() || !st.models) { ui.install.hidden = true; return; }
+    const free = st.models.free_disk_gb != null ? Number(st.models.free_disk_gb) : null;
+    const nat = nativeModel(), py = models().find((x) => x.id === PYTHON) || null;
+    const any = models().some((m) => m.installed);
+    const cards = [];
+    if (nat && nat.state === 'installing') cards.push(nativeCard(nat, free));
+    else if (nat && !nat.installed && (!any || NATIVE_MODES[st.mode])) cards.push(nativeCard(nat, free));
+    if (nat && nat.installed && nat.state !== 'installing') ui.model.append(installedLine(nat));
+    if (nat && nat.installed && nat.offer && !nat.offer.program) cards.push(h('p.aia-warn', { 'data-role': 'no-program', text: nat.offer.program_help || '' }));
+    if (py && py.state === 'installing') cards.push(pythonCard(py, free));
+    else if (py && !any && !nat) cards.push(pythonCard(py, free));
+    else if (py && !any && nat.state !== 'installing') cards.push(h('details.aia-more', { 'data-role': 'python-more', open: st.pyOpen || undefined,
+      ontoggle: (e) => { st.pyOpen = !!(e && e.target && e.target.open); } }, h('summary', { text: 'Other ways to install it' }), pythonCard(py, free)));
+    ui.install.hidden = !cards.length;
+    cards.forEach((c) => ui.install.append(c));
   }
 
   function renderLyriaKey(f) {
@@ -647,19 +816,79 @@
     f.append(h('p.aia-dim', { text: 'Your audio is sent to Google. Google adds an inaudible SynthID watermark to what it makes.' }));
   }
 
+  function hearList() {
+    const tr = audioTracks();
+    return tr.length ? tr.map((t) => h('label.aia-check', null,
+      h('input', { type: 'checkbox', 'data-role': 'hear', 'data-track': t.id, checked: st.ticked ? st.ticked[t.id] !== false : true,
+        onchange: (e) => { st.ticked = st.ticked || {}; st.ticked[t.id] = !!e.target.checked; renderForm(); } }), ' ' + t.name))
+      : [h('span.aia-dim', { text: 'No audio tracks yet.' })];
+  }
+  function renderNativeForm(f, counts) {
+    let where;
+    if (st.mode === 'make') {
+      const usable = PARTS.filter((x) => !x.lyrics);
+      if (partById(st.part).lyrics) st.part = 'bass';
+      const p = partById(st.part), pick = barsChoice(), lp = loopRange();
+      f.append(h('div.aia-chips', { role: 'group', 'aria-label': 'Instrument' }, usable.map((x) =>
+        h('button.aia-chip' + (x.id === st.part ? '.on' : ''), { type: 'button', 'data-act': 'part-' + x.id, onclick: () => { st.part = x.id; renderForm(); } }, x.label))));
+      f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Describe the part' }),
+        h('textarea.aia-text', { rows: '2', 'data-role': 'desc', placeholder: 'For example: ' + p.hint, text: st.makeDesc[p.id] || '', oninput: (e) => { st.makeDesc[p.id] = e.target.value; } })));
+      f.append(h('div.aia-row', { role: 'group', 'aria-label': 'Length' }, h('span.aia-lab', { text: 'Length' }),
+        (lp ? ['loop'] : []).concat(BARS).map((n) => h('button.aia-chip' + (n === pick ? '.on' : ''), { type: 'button', 'data-act': 'bars-' + n,
+          onclick: () => { st.bars = n; renderForm(); } }, n === 'loop' ? 'Loop range' : n + ' bars'))));
+      const r = makeRegion();
+      where = r.loop ? regionText(r) : 'Starts at bar ' + r.bar + (lp ? ' (the loop start)' : ' (the playhead)') + ', ' + r.bars + ' bars, ' + (r.end_s - r.start_s).toFixed(1) + ' s';
+      f.append(h('div.aia-field', null, h('span.aia-lab', { text: 'It plays along with' }), hearList()));
+    } else {
+      const sel = selectedClip(), from = remixFrom();
+      f.append(h('div.aia-row', { role: 'group', 'aria-label': 'What to remix' }, h('span.aia-lab', { text: 'Remix' }),
+        h('button.aia-chip' + (from === 'clip' ? '.on' : ''), { type: 'button', 'data-act': 'from-clip', disabled: !sel || undefined, onclick: () => { st.remixFrom = null; renderForm(); } },
+          sel ? 'Clip: ' + (sel.clip.name || sel.track.name) : 'Selected clip'),
+        h('button.aia-chip' + (from === 'mix' ? '.on' : ''), { type: 'button', 'data-act': 'from-mix', onclick: () => { st.remixFrom = 'mix'; renderForm(); } }, 'Ticked tracks')));
+      f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Describe the new style' }),
+        h('textarea.aia-text', { rows: '2', 'data-role': 'desc', placeholder: 'For example: slow dub reggae, deep bass, tape echo', text: st.remixDesc || '', oninput: (e) => { st.remixDesc = e.target.value; } })));
+      f.append(h('div.aia-row', { role: 'group', 'aria-label': 'How close to the original' }, h('span.aia-lab', { text: 'How close to the original' }),
+        STRENGTHS.map((x) => h('button.aia-chip' + (x.id === st.strength ? '.on' : ''), { type: 'button', 'data-act': 'strength-' + x.id, onclick: () => { st.strength = x.id; renderForm(); } }, x.label))));
+      f.append(h('p.aia-dim', { 'data-role': 'strength-help', text: (STRENGTHS.find((x) => x.id === st.strength) || STRENGTHS[1]).say }));
+      f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Lyrics (only when somebody sings in it)' }),
+        h('textarea.aia-text', { rows: '2', 'data-role': 'lyrics', placeholder: 'Leave empty for an instrumental remix', text: st.remixLyrics || '', oninput: (e) => { st.remixLyrics = e.target.value; } })));
+      if (from === 'clip') where = 'The whole clip, ' + fmtT(b2s(sel.clip.start)) + '-' + fmtT(b2s(sel.clip.start) + clipLenS(sel.clip));
+      else {
+        f.append(h('div.aia-field', null, h('span.aia-lab', { text: 'Tracks to remix, as one sound' }), hearList()));
+        where = regionText(region(tickedTracks()));
+      }
+    }
+    f.append(counts);
+    f.append(h('p.aia-dim', { 'data-role': 'region', text: where }));
+    f.append(h('p.aia-dim', { text: 'Every variant is a new file on a new track. Nothing is written over your audio.' }));
+    f.append(h('button.btn.primary', { type: 'button', 'data-act': 'generate', disabled: st.busy || !inApp() || undefined, onclick: generate }, st.busy ? 'Starting…' : 'Generate'));
+    if (st.error) f.append(h('p.aia-warn', { 'data-role': 'error', text: st.error }));
+  }
+
   function renderForm(engineOnly) {
     const f = ui.form; f.innerHTML = '';
     f.append(h('div.aia-row', { 'data-role': 'engine' }, h('span.aia-lab', { text: 'Engine' }),
-      h('button.aia-chip' + (!isLyria() ? '.on' : ''), { type: 'button', 'data-act': 'engine-ace', onclick: () => setEngine('ace-step') }, 'On this Mac (free)'),
+      h('button.aia-chip' + (!isLyria() ? '.on' : ''), { type: 'button', 'data-act': 'engine-ace', onclick: () => setEngine('ace-step') }, 'On this computer (free)'),
       h('button.aia-chip' + (isLyria() ? '.on' : ''), { type: 'button', 'data-act': 'engine-lyria', onclick: () => setEngine('lyria-4') }, 'Google Lyria 4 (your key)')));
     if (engineOnly) return;                              /* ACE-Step not installed: only the engine row, next to the install card */
     if (isLyria()) renderLyriaKey(f);
-    const tabs = h('div.aia-tabs', { role: 'tablist' },
-      h('button.aia-tab' + (st.mode === 'add' ? '.on' : ''), { type: 'button', role: 'tab', 'data-act': 'tab-add', onclick: () => { st.mode = 'add'; st.error = ''; renderForm(); } }, 'Add a part'),
-      h('button.aia-tab' + (st.mode === 'redo' ? '.on' : ''), { type: 'button', role: 'tab', 'data-act': 'tab-redo', onclick: () => { st.mode = 'redo'; st.error = ''; renderForm(); } }, 'Redo a section'));
-    f.append(tabs);
+    const TABS = [['add', 'Add a part'], ['make', 'Make a part'], ['redo', 'Redo a section'], ['remix', 'Remix']];
+    f.append(h('div.aia-tabs', { role: 'tablist' }, TABS.filter((t) => !(isLyria() && NATIVE_MODES[t[0]])).map((t) =>
+      h('button.aia-tab' + (st.mode === t[0] ? '.on' : ''), { type: 'button', role: 'tab', 'aria-selected': st.mode === t[0] ? 'true' : 'false', 'data-act': 'tab-' + t[0],
+        onclick: () => { st.mode = t[0]; st.error = ''; render(); } }, t[1]))));
+    f.append(h('p.aia-dim', { 'data-role': 'mode-help', text: { add: 'A new instrument for the loop range or the whole song, made to fit the tracks you tick.',
+      make: 'One instrument, as many bars long as you choose, from your own words.', redo: 'One stretch of one track, played again.',
+      remix: 'A clip or a mix of tracks, played again in another style.' }[st.mode] }));
+    if (NATIVE_MODES[st.mode] && !nativeReady()) {
+      f.append(h('p.aia-dim', { 'data-role': 'needs-native', text: 'This works with the music model above. Download it first.' }));
+      if (st.error) f.append(h('p.aia-warn', { 'data-role': 'error', text: st.error }));
+      return;
+    }
+    const least = NATIVE_MODES[st.mode] ? 1 : 2;
+    if (st.count < least) st.count = least;
     const counts = h('div.aia-row', null, h('span.aia-lab', { text: 'Variants' }),
-      [2, 3, 4].map((n) => h('button.aia-chip' + (st.count === n ? '.on' : ''), { type: 'button', 'data-act': 'count-' + n, onclick: () => { st.count = n; renderForm(); } }, String(n))));
+      [1, 2, 3, 4].filter((n) => n >= least).map((n) => h('button.aia-chip' + (st.count === n ? '.on' : ''), { type: 'button', 'data-act': 'count-' + n, onclick: () => { st.count = n; renderForm(); } }, String(n))));
+    if (NATIVE_MODES[st.mode]) { renderNativeForm(f, counts); return; }
     const reqNow = buildRequest();
     if (st.mode === 'add') {
       const p = partById(st.part);
@@ -671,12 +900,7 @@
         f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Lyrics (optional)' }),
           h('textarea.aia-text', { rows: '3', 'data-role': 'lyrics', placeholder: 'Type the words to sing, or leave empty for a wordless part', text: st.lyrics || '', oninput: (e) => { st.lyrics = e.target.value; } })));
       }
-      const tr = audioTracks();
-      f.append(h('div.aia-field', null, h('span.aia-lab', { text: 'The model hears' }),
-        tr.length ? tr.map((t) => h('label.aia-check', null,
-          h('input', { type: 'checkbox', 'data-role': 'hear', 'data-track': t.id, checked: st.ticked ? st.ticked[t.id] !== false : true,
-            onchange: (e) => { st.ticked = st.ticked || {}; st.ticked[t.id] = !!e.target.checked; renderForm(); } }), ' ' + t.name))
-          : h('span.aia-dim', { text: 'No audio tracks yet.' })));
+      f.append(h('div.aia-field', null, h('span.aia-lab', { text: 'The model hears' }), hearList()));
     } else {
       const tr = audioTracks();
       if (!st.redoTrack && tr.length) st.redoTrack = tr[0].id;
@@ -746,8 +970,7 @@
     ui.body.hidden = !inApp();
     renderInstall();
     if (inApp()) resolveSources();
-    const m = activeModel();
-    const noModel = !isLyria() && !!(st.models && (st.models.models || []).some((x) => x.state === 'not_installed'));
+    const noModel = !isLyria() && models().length > 0 && !models().some((x) => x.installed);
     /* the job poll re-renders every 1.5 s: never rebuild the form under someone who is typing in it */
     const ae = typeof document !== 'undefined' ? document.activeElement : null;
     const typing = !!(ae && ui.form.contains && ui.form.contains(ae) && /^(TEXTAREA|INPUT)$/.test(String(ae.tagName || '')));
@@ -762,8 +985,9 @@
       install: h('div.aia-install', { hidden: true }),
       form: h('div.aia-form'),
       jobs: h('div.aia-jobs'),
+      model: h('div.aia-model'),
     };
-    ui.body = h('div.aia-body', null, ui.install, ui.form, h('div.aia-sub', { text: 'Your parts' }), ui.jobs);
+    ui.body = h('div.aia-body', null, ui.install, ui.form, h('div.aia-sub', { text: 'Your parts' }), ui.jobs, ui.model);
     root = h('section.aia-panel#aiaPanel', { role: 'dialog', 'aria-label': 'AI Arranger', hidden: true },
       h('div.aia-head', null, h('span.aia-title', { text: 'AI Arranger' }),
         h('button.btn.sm.aia-x', { type: 'button', 'aria-label': 'Close the AI Arranger', 'data-act': 'close', onclick: close }, '×')),
@@ -771,7 +995,11 @@
     document.body.append(root);
   }
 
-  function open() {
+  function open(mode) {
+    if (mode === 'add' || mode === 'make' || mode === 'redo' || mode === 'remix') {
+      st.mode = mode;
+      if (NATIVE_MODES[mode]) st.engine = 'ace-step';
+    }
     if (!st.allowed) { toast('The AI Arranger is not available in REAPER.', 3500); return false; }
     build();
     st.open = true; root.hidden = false;

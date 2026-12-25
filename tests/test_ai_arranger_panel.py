@@ -212,7 +212,7 @@ const install = byAct(panel, 'install');
 await click(install[0]);
 console.log(JSON.stringify({ text, hasInstall: install.length, generate: byAct(panel, 'generate').length, posted: posts }));
 """)
-        self.assertIn("ACE-Step 1.5, a free open-source music model that runs on this Mac", out["text"])
+        self.assertIn("ACE-Step 1.5, a free open-source music model that runs on this computer", out["text"])
         self.assertIn("20 GB", out["text"])
         self.assertIn("80 GB free", out["text"])
         self.assertEqual(out["hasInstall"], 1)
@@ -314,7 +314,7 @@ await click(byAct(panel, 'engine-ace')[0]);
 console.log(JSON.stringify({ before, stored, labels, after: HX.aiArranger.state.engine, stored2: store['hx.aiArranger.engine'], gen: byAct(panel, 'generate')[0].textContent }));
 """)
         self.assertEqual((out["before"], out["stored"], out["after"], out["stored2"]), ("ace-step", "lyria-4", "ace-step", "ace-step"))
-        self.assertEqual(out["labels"], ["On this Mac (free)", "Google Lyria 4 (your key)"])
+        self.assertEqual(out["labels"], ["On this computer (free)", "Google Lyria 4 (your key)"])
         self.assertEqual(out["gen"], "Generate")
 
     def test_lyria_without_local_model_shows_form_and_hides_install(self):

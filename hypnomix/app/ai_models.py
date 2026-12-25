@@ -4,12 +4,15 @@ One AI model runs at a time, as a server process in its own process group. Start
 queue survives a page reload and an app restart. Nothing starts at import: threads begin on first use, and
 everything is safe with nothing installed.
 
-    REGISTRY                        {"ace-step-1.5": ModelSpec}
+    REGISTRY                        {"ace-step-native": ModelSpec, "ace-step-1.5": ModelSpec}; the first one is offered first
     status()                        what the top-bar chip shows (models, active, free memory and disk, idle stop)
-    install(model_id)               clone + set up in a background thread (needs 25 GB free)
+    install(model_id, choice=None)  set up in a background thread: the native engine downloads checked files (ace_native.py),
+                                    the Python one is cloned and set up (needs 25 GB free)
+    cancel_install(id), remove(id)  native engine only: stop its download (it can continue later), delete its files
     ensure_running(id, dit=None)    start (or restart for another dit), wait for health, return the base URL
     stop(id=None)                   SIGTERM to the process group, SIGKILL after 10 s; None = the active model
     touch(id)                       mark the model used (resets the idle timer)
+    shutdown()                      the app quits: stop every model server (runs by itself at exit)
 
     submit(kind, params)            queue a job; jobs(limit), job(id), cancel(id)
     register_runner(kind, fn)       fn(job, progress) -> result dict; progress(frac, label)
@@ -17,6 +20,7 @@ everything is safe with nothing installed.
 
 Files: <HYPNOMIX_HOME>/models/<id> (the install), <HYPNOMIX_HOME>/ai/jobs.json, <HYPNOMIX_HOME>/ai/settings.json.
 """
+import atexit
 import collections
 import json
 import os
@@ -76,6 +80,8 @@ class ModelSpec:
     # install_steps(spec) -> [(argv, cwd)]; a test can override
     install_steps: Optional[Callable] = None
     extra: dict = field(default_factory=dict)
+    # the module that downloads, checks and removes a native engine's files (ace_native); None = install_steps
+    native: Optional[object] = None
 
     def install_dir(self):
         return models_dir() / self.id
@@ -149,7 +155,13 @@ def _ace_launch(spec, port, dit):
     return argv, str(spec.install_dir()), env
 
 
+def _native_spec():
+    from hypnomix.app import ace_native
+    return ace_native.spec()
+
+
 REGISTRY = {
+    "ace-step-native": None,        # filled in below: ace_native needs ModelSpec from this file
     "ace-step-1.5": ModelSpec("ace-step-1.5", "ACE-Step 1.5", "MIT", ACE_STEP_REPO, ACE_STEP_PIN, default_dit=DEFAULT_DIT),
 }
 
@@ -220,8 +232,8 @@ def _ensure_watchdog():
 
 # ---------------------------------------------------------------- start / stop
 
-def _kill_group(proc):
-    """SIGTERM to the process group, SIGKILL after KILL_AFTER_S; reaps the child."""
+def _kill_group(proc, grace_s=None):
+    """SIGTERM to the process group, SIGKILL after KILL_AFTER_S (or grace_s); reaps the child."""
     if proc is None:
         return
     pgid = proc.pid
@@ -236,7 +248,7 @@ def _kill_group(proc):
         os.killpg(pgid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
         pass
-    deadline = time.time() + KILL_AFTER_S
+    deadline = time.time() + (KILL_AFTER_S if grace_s is None else grace_s)
     while time.time() < deadline:
         try:
             proc.wait(0.05)
@@ -263,8 +275,88 @@ def _stop_locked(model_id, error=None):
     with _S:
         proc = rt["proc"]
     _kill_group(proc)
+    _note_server(model_id, None)
     with _S:
         rt.update(proc=None, port=None, state="error" if error else "stopped", error=error, dit=None, started_at=None)
+
+
+# A server outlives an app that is killed, and would hold its gigabytes for good. Its process number is written down, and
+# the next start of a model ends one that was left over.
+
+def _servers_file():
+    return ai_dir() / "servers.json"
+
+
+def _note_server(model_id, proc, argv=None):
+    try:
+        with _S:
+            d = atomic.load_json(_servers_file(), {})
+            d = d if isinstance(d, dict) else {}
+            if proc is None:
+                if d.pop(model_id, None) is None:
+                    return
+            else:
+                d[model_id] = {"pid": proc.pid, "app": os.getpid(), "port": argv[argv.index("--port") + 1] if "--port" in argv else None}
+            ai_dir().mkdir(parents=True, exist_ok=True)
+            atomic.write_json(_servers_file(), d)
+    except Exception:
+        pass
+
+
+def _command_of(pid):
+    """The command line of a running process, or "" (gone, or it cannot be asked on this computer)."""
+    try:
+        import psutil
+        return " ".join(psutil.Process(pid).cmdline())
+    except ImportError:
+        pass
+    except Exception:
+        return ""
+    if sys.platform == "win32":
+        return ""
+    try:
+        return subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=3,
+                              encoding="utf-8", errors="replace").stdout.strip()
+    except Exception:
+        return ""
+
+
+def _reap_left_over():
+    """End servers of an app that is gone. Only a process that still runs with the port we gave it is touched."""
+    try:
+        d = atomic.load_json(_servers_file(), {})
+    except Exception:
+        return
+    for mid, e in list(d.items()) if isinstance(d, dict) else []:
+        try:
+            pid, app, port = int(e["pid"]), int(e["app"]), str(e["port"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if app == os.getpid() or (_command_of(app) and app != pid):
+            continue                                    # this app's own, or another copy of the app is still running
+        if port.isdigit() and ("--port %s" % port) in _command_of(pid):
+            try:
+                if sys.platform == "win32":
+                    os.kill(pid, signal.SIGTERM)
+                else:
+                    os.killpg(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        _note_server(mid, None)
+
+
+def shutdown():
+    """The app quits: no model server stays behind, and a download stops (its parts stay, so it can continue)."""
+    for mid, rt in list(_RT.items()):
+        rt["cancel_install"] = True
+        proc = rt["proc"]
+        if proc is not None:
+            _kill_group(proc, grace_s=2.0)
+            _note_server(mid, None)
+            rt["proc"] = None
+
+
+atexit.register(shutdown)
 
 
 def stop(model_id=None):
@@ -284,6 +376,7 @@ def ensure_running(model_id, dit=None, timeout_s=900):
         if not spec.is_installed():
             raise RuntimeError(f"{spec.name} is not installed yet")
         _ensure_watchdog()
+        _reap_left_over()
         for other, orr in list(_RT.items()):
             if other != model_id and orr["proc"] is not None:
                 _stop_locked(other)
@@ -311,6 +404,7 @@ def ensure_running(model_id, dit=None, timeout_s=900):
                 rt.update(state="error", error=f"could not start {spec.name}: {e}"[:300], proc=None)
             raise RuntimeError(rt["error"])
         now = time.time()
+        _note_server(model_id, proc, [str(a) for a in argv])
         with _S:
             rt.update(proc=proc, port=port, dit=want, state="starting", error=None, started_at=now, last_used_at=now)
         deadline = time.time() + timeout_s
@@ -347,13 +441,16 @@ def _free_disk_gb():
         return 0.0
 
 
-def install(model_id):
-    """Start the install in a background thread. Returns the model's status entry."""
+def install(model_id, choice=None):
+    """Start the install in a background thread. Returns the model's status entry. `choice` is the size of a native
+    engine's download ("full" or "small"); without it, the one that suits this computer."""
     spec = _spec(model_id)
     rt = _rt(model_id)
     with _S:
         if rt["installing"]:
             return _entry(model_id)
+        if spec.native is not None:
+            return _install_native(spec, rt, choice)
         if spec.is_installed():
             return _entry(model_id)
         free = _free_disk_gb()
@@ -364,6 +461,82 @@ def install(model_id):
         rt.update(installing=True, error=None)
         rt["log"].clear()
     threading.Thread(target=_install_run, args=(spec,), name="ai-install", daemon=True).start()
+    return _entry(model_id)
+
+
+def _install_native(spec, rt, choice):
+    """The checks before a native engine's download, and its thread. Call with _S held."""
+    offer = spec.native.offer(spec.install_dir())
+    sizes = [s["id"] for s in offer["sizes"]]
+    if not offer["supported"]:
+        rt["error"] = offer["why"]
+        return _entry(spec.id)
+    choice = choice or next(s["id"] for s in offer["sizes"] if s["recommended"])
+    if choice not in sizes:
+        raise ValueError("Choose one of these sizes: %s." % ", ".join(sizes))
+    if next(s for s in offer["sizes"] if s["id"] == choice)["left"] == 0 and spec.is_installed():
+        return _entry(spec.id)
+    err = spec.native.check_room(spec.install_dir(), choice, _free_disk_gb() * 1e9)
+    if err:
+        rt["error"] = err
+        return _entry(spec.id)
+    rt.update(installing=True, error=None, cancel_install=False, download={"done": 0, "total": 0, "choice": choice})
+    rt["log"].clear()
+    threading.Thread(target=_native_run, args=(spec, choice), name="ai-install", daemon=True).start()
+    return _entry(spec.id)
+
+
+def _native_run(spec, choice):
+    rt = _rt(spec.id)
+    err = None
+
+    def say(line):
+        with _S:
+            rt["log"].append(str(line)[:300])
+
+    def progress(done, total):
+        rt["download"] = {"done": int(done), "total": int(total), "choice": choice}
+    try:
+        spec.native.download(spec, choice, say, progress, lambda: bool(rt.get("cancel_install")))
+    except spec.native.Cancelled:
+        say("Stopped. Press Download to continue where it stopped.")
+    except Exception as e:
+        err = str(e)[:300] or type(e).__name__
+    with _S:
+        rt.update(installing=False, error=err, download=None)
+
+
+def cancel_install(model_id):
+    """Stop a native engine's download. What has arrived stays, and the next Download continues there."""
+    spec = _spec(model_id)
+    if spec.native is None:
+        raise ValueError("This install cannot be stopped halfway.")
+    with _S:
+        _rt(model_id)["cancel_install"] = True
+    return _entry(model_id)
+
+
+def remove(model_id):
+    """Delete a native engine's files, also the parts of a download that was stopped."""
+    spec = _spec(model_id)
+    if spec.native is None:
+        raise ValueError("Remove this model by deleting its folder: %s" % spec.install_dir())
+    rt = _rt(model_id)
+    with _L:
+        with _S:
+            if rt["installing"]:
+                raise ValueError("Stop the download first.")
+            if _busy_jobs():
+                raise ValueError("The music model is working. Cancel the job first, or wait until it is done.")
+        if rt["proc"] is not None:
+            _stop_locked(model_id)
+        try:
+            spec.native.remove(spec)
+        except OSError as e:
+            raise ValueError("Some files could not be deleted: %s" % (e.strerror or e))
+        with _S:
+            rt.update(error=None, state="stopped")
+            rt["log"].clear()
     return _entry(model_id)
 
 
@@ -469,6 +642,9 @@ def _entry(model_id):
         e = {"id": spec.id, "name": spec.name, "license": spec.license, "state": state, "installed": installed,
              "port": rt["port"], "dit": rt["dit"], "rss_mb": _rss_mb(proc), "started_at": rt["started_at"],
              "last_used_at": rt["last_used_at"], "error": rt["error"], "install_log_tail": list(rt["log"])}
+        if spec.native is not None:
+            e["offer"] = spec.native.offer(spec.install_dir())
+            e["download"] = rt.get("download")
     return e
 
 
@@ -674,3 +850,6 @@ def _worker():
                 nxt.update(state="done", result=result, progress=1.0, label="Done")
             nxt["finished_at"] = time.time()
             _save_jobs()
+
+
+REGISTRY["ace-step-native"] = _native_spec()
