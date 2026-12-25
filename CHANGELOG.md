@@ -40,6 +40,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   at a second, stars and recordings, and order a fix or a new remix. A second switch lets an order start an AI agent (T3 Code)
   in a project folder you choose on this computer. The agent reports with the new `hypnomix remix-desk` command, and its
   version waits for your approval. No sound file is changed or deleted. See docs/APP.md.
+- **Taste Memory:** the app remembers what you say and do about the sound, on your computer: stars on remixes and on the
+  Assistant's changes, undos, what you approve or skip in Review, and what you say in the chat. The same thing twice, on
+  separate occasions, becomes a lesson, such as "less bass". The next remix, timing or tuning fix then starts there and says why,
+  with **Undo this lesson** beside it. A lesson never changes your song, and never answers a question of taste for you.
+- **Memory & Tastes shows all of it:** every lesson with how often you said it, what you said and did, and three switches.
+  You can edit or forget each entry, or export everything as one file. An undone lesson stays undone until you say it twice again.
+- **A note in the chat when your notes go along:** with a cloud AI, your notes and lessons are part of what is sent. That is
+  on by default, the Assistant says so once per conversation, and one switch turns it off.
+- **Connect my agent (Setup):** what to paste so that Claude Code, Codex, Gemini CLI, Antigravity or Cursor knows your taste
+  and can read your scan reports. It works over MCP without opening a port and can't change a song. What an agent suggests
+  waits for your OK, and never counts as your word. New commands: `hypnomix memory` and `hypnomix mcp`.
+- **The AI agent folder comes with the app:** instructions, skills and the MCP file for your AI program are in
+  `AI agent` inside your songs folder after the first start, and are brought up to date with the app. A file you changed is kept.
 
 ## [2.2.0] - 2026-12-21
 

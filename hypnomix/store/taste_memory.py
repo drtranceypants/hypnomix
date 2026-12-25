@@ -474,7 +474,7 @@ SUBJECTS = {
     "delay": ("delays", "delay", "echoes", "echo"),
     "compression": ("compression", "compressor", "pumping", "limiting"),
     "brightness": ("top end", "treble", "highs", "brightness", "high end"),
-    "tuning": ("auto-tune", "autotune", "pitch correction", "tuning"),
+    "tuning": ("pitch correction", "pitch fix", "tuning"),
     "timing": ("quantizing", "quantize", "quantise", "timing"),
 }
 _NAMES = {name: subject for subject, names in SUBJECTS.items() for name in names}

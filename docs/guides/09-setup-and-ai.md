@@ -266,10 +266,10 @@ usage limits; the work happens in the agent's chat, not inside the app.
    - a `hypnomix` command that runs the app's own copy (Mac: `~/.local/bin/hypnomix`; Windows: in your user's
      WindowsApps folder, which is already on your PATH). A command that is already there and was not made by
      this setup (pipx and `pip --user` leave one) is never replaced: the setup says so and leaves it as it is
-   - a folder `Documents/Hypnomix/AI agent` with `CLAUDE.md`, `AGENTS.md` and `GUIDE.md`: the instructions
-     the agent reads first
+   - a folder `Documents/Hypnomix/AI agent` with `CLAUDE.md`, `GEMINI.md`, `AGENTS.md` and `GUIDE.md`: the instructions
+     the agent reads first. The app also makes this folder by itself, a few seconds after its first start
    - the repository's **Claude Code skills** in that folder's `.claude/skills` (first-pass, mix-engineer,
-     mastering-engineer, live-mixing, harmony-balance, tracking-session) and the scanner subagent in
+     mastering-engineer, live-mixing, harmony-balance, tracking-session, taste-memory and more) and the scanner subagent in
      `.claude/agents`. Claude Code finds them on its own. For a new song, ask for a *first pass*: it scans with
      parallel subagents, then walks you through the fixes one at a time. Clicking the button again updates them
      to the app's version.
@@ -293,8 +293,8 @@ The Assistant keeps your tastes and project notes between chats, on your compute
 **Memory & Tastes** tab (the × beside a note). Notes for one song are shown to the Assistant only while that
 HypnoDAW session is open. **New Chat** saves the old conversation to **Past Chats**, where you can open it again.
 
-When the Assistant thinks something is worth remembering for good, it asks first: the idea waits on the
-**Memory & Tastes** tab under **Waiting for your OK**. Click **Remember** to keep it, or × to drop it. Nothing
+When you tell the Assistant something lasting, it can save it as a note, and says so. When it only thinks something is
+worth remembering for good, it asks first: the idea waits on the **Memory & Tastes** tab under **Waiting for your OK**. Click **Remember** to keep it, or × to drop it. Nothing
 waiting there is saved until you say so. If a click doesn't work (for example the disk is full), a message says
 why and the note stays as it was.
 
@@ -345,7 +345,8 @@ REAPER needs nothing installed: see the guide "HypnoMix in REAPER". HypnoMix Stu
 
 - The app runs on your computer and talks only to your own computer (`127.0.0.1`).
 - Your audio never leaves the computer unless you turn on Listening and click **Send it** for a listen.
-- With an AI key or a desktop AI app, the text reports and your messages go to that AI company, under its terms.
+- With an AI key or a desktop AI app, the text reports and your messages go to that AI company, under its terms. So do your
+  notes and lessons, unless you switch that off (see Taste Memory below).
 - With a local model, nothing leaves your computer.
 - Your keys are stored in `~/.hypnomix/ai.json`, readable only by you. Delete a key from the Assistant tab's
   settings, or delete that file.
@@ -353,3 +354,55 @@ REAPER needs nothing installed: see the guide "HypnoMix in REAPER". HypnoMix Stu
   saves a crash record in `~/.hypnomix/crashes` (the newest 20; nothing in it is sent), and **Report a problem** in
   the app (or `hypnomix report`) writes a report you read first, with paths, names and keys hidden as far as HypnoMix can tell. You copy it, save
   it, or open the project's public issue page and paste it yourself. Nothing is posted for you.
+
+## Taste Memory: the app learns what you like
+
+New in 2.3.0. HypnoMix remembers what you say and do about the sound, so you don't have to say it every time.
+
+**What counts.** Stars and a few words on a remix (beside it in Remix mode) or on the Assistant's last changes. What you undo,
+approve or skip in Review. What you tell the Assistant about the sound, such as "less bass" or "the drums are too loud".
+
+**How a lesson is made.** Once is only a guess. Twice, on separate occasions, is a lesson. If you said both ways, the app uses
+neither. Stars without words are kept, but they make no lesson, because they don't say what you liked.
+
+**What a lesson does.** It moves where the app starts, nothing more. A remix can start with less bass, or timing fixes at
+75% instead of 100%. The app says so in one line, for example "Started with less bass, because you asked for that twice", with
+**Undo this lesson** beside it. It never changes your song by itself, and it still asks you about taste. What you ask for now
+always wins.
+
+**Undo it.** Click **Undo this lesson**, or **Undo** beside it in the Assistant's **Memory & Tastes** tab. It stays undone until
+you say the same thing twice again. A remix that is already in your song stays as it is: the next one starts without the lesson.
+
+**The switches**, at the bottom of **Memory & Tastes**. All three are on until you turn them off:
+
+| switch | when it is off |
+|---|---|
+| Remember what I do | nothing new is kept |
+| Use my notes with cloud AI | your notes and lessons go only to an AI that runs on this computer |
+| Use what you learn without asking me | every lesson waits for your OK first |
+
+While the second switch is on and you use a cloud AI, your notes and lessons are part of what is sent to it. The Assistant says
+so once in each conversation, with a button to the switches.
+
+**Your data.** Everything is in `~/.hypnomix`, on this computer: `memory.json` and the folder `memory`. You can edit a note,
+remove a single entry with ×, or save all of it with **Export as one file**.
+
+### Give your AI program the same memory
+
+1. In HypnoMix: **Setup → A desktop AI app → Connect my agent**.
+2. Choose your program: Claude Code, Codex, Gemini CLI, Antigravity, Cursor or another one that takes MCP servers.
+3. Copy the text and put it where the page says. HypnoMix never writes into another program's settings.
+4. Click **Test**. It starts HypnoMix's side once and shows what your agent will get. Then start your AI program again.
+
+Your agent can now read your taste, your scanned songs and their reports. It can suggest a note, which waits for your OK, and
+pass on a rating, which is kept as a record. It can't change a song this way, and what it writes never makes a lesson. It gets
+nothing of your taste while **Use my notes with cloud AI** is off.
+
+In a terminal, `hypnomix memory digest` shows the same. `hypnomix memory --help` lists the rest.
+
+**Only an API key, no agent program?** Then use the Assistant in the app. It has the same instructions and the same memory.
+
+**The AI agent folder.** It is in your songs folder (`Documents/Hypnomix/AI agent` unless you moved it) and holds the instructions,
+the skills and the MCP file. The app updates it when a new version brings new text. A file you changed is left alone, and the new
+one is put beside it with `.new` at the end. If you delete the folder, it stays deleted until you click **Make the command and
+folder**.

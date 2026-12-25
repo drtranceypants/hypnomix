@@ -505,7 +505,7 @@ class Claims(unittest.TestCase):
         lo, hi = min(counts), max(counts)
         n_commands = sum(len(cmds) for _, cmds in cli.GROUPS)
         n_skills = len([p for p in (REPO / "skills").iterdir() if (p / "SKILL.md").is_file()])
-        words = {"six": 6, "seven": 7, "five": 5, "four": 4, "eight": 8}
+        words = {"six": 6, "seven": 7, "five": 5, "four": 4, "eight": 8, "nine": 9}
         seen = 0
         for rel, text in FILES:
             if not rel.endswith((".md", ".html")) or rel.startswith(("hypnomix/app/lessons/", "tests/")):
@@ -521,7 +521,7 @@ class Claims(unittest.TestCase):
             for m in re.finditer(r"\b(\d+) commands\b", t):
                 seen += 1
                 self.assertEqual(int(m.group(1)), n_commands, f"{rel}: hypnomix has {n_commands} commands")
-            for m in re.finditer(r"\b(Four|Five|Six|Seven|Eight) skills ship", t):
+            for m in re.finditer(r"\b(Four|Five|Six|Seven|Eight|Nine) skills ship", t):
                 seen += 1
                 self.assertEqual(words[m.group(1).lower()], n_skills, rel)
         self.assertGreater(seen, 5, "the number check found nothing to check: has the wording changed?")
