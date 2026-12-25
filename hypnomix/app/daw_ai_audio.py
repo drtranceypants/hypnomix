@@ -248,7 +248,7 @@ def render_local_ai_audio_stem(
             "message": (
                 "No local audio-conditioned AI model is installed yet. "
                 "Install ACE-Step 1.5 or MusicGen-Melody into your ML venv to enable this experimental mode, "
-                "or use Pro VST3 Presets (Vital / Surge XT / Equator2) right now."
+                "or use Pro VST3 Stems (your installed synths) right now."
             ),
             "models": status["models"],
         }

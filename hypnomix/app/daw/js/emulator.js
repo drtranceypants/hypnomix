@@ -2389,7 +2389,7 @@
       createEl('div', { className: 'emu-grp emu-gb-right', role: 'group', 'aria-label': 'Master Volume and Media' }, [
         masterVol,
         mkIconBtn('btnGbNotes', 'notepad', 'Notepad',       'emu-gb-btn', (ev) => toggleEmuNotepad(ev && ev.currentTarget, 'Notepad')),
-        mkIconBtn('btnGbLoops', 'loops',   'Loop Browser',  'emu-gb-btn', () => openBrowserCategory(/sample|loop|groove/i, 'Apple Loops')),
+        mkIconBtn('btnGbLoops', 'loops',   'Loop Browser',  'emu-gb-btn', () => openBrowserCategory(/sample|loop|groove/i, 'Loop Browser')),
         mkIconBtn('btnGbMedia', 'browser', 'Media Browser', 'emu-gb-btn', () => openBrowserCategory(/file|all|audio|user/i, 'Media Browser')),
       ]),
     ]);

@@ -32,7 +32,7 @@
       id: 'melodic_chill',
       label: 'Chill / Atmospheric Melodic Dubstep',
       bpm: 140,
-      desc: '140 BPM half-time, lush pads, ValhallaSupermassive washout, smooth Reese/sub, 80% original preservation.',
+      desc: '140 BPM half-time, lush pads, long reverb washout, smooth Reese/sub, 80% original preservation.',
     },
     {
       id: 'deep_atmospheric',
@@ -78,8 +78,8 @@
   const DELIVERY_MODES = [
     {
       id: 'vst_stems',
-      label: 'Pro VST3 Stems (Vital / Surge XT) ★',
-      desc: 'Renders stems headlessly through your installed Vital/Surge XT/OB-Xd synths with strict key-lock, LUFS auto-blending & vocal pocket carving.',
+      label: 'Pro VST3 Stems (Your Synths) ★',
+      desc: 'Renders stems headlessly through a supported synth plug-in you have installed (the built-in synths if there is none) with strict key-lock, LUFS auto-blending & vocal pocket carving.',
     },
     {
       id: 'blended_stems',
@@ -94,12 +94,12 @@
     {
       id: 'live_midi',
       label: 'Live MIDI + Synth Folders',
-      desc: 'Creates editable MIDI tracks + foldable A/B synth folders (Vital, Surge XT, Equator2 MPE).',
+      desc: 'Creates editable MIDI tracks + foldable A/B folders of your installed synths (MPE where the synth supports it).',
     },
     {
       id: 'transform_existing_fx',
       label: 'Transform Existing Tracks (Insert FX)',
-      desc: 'Transforms your existing bass, guitar, keys, vocals & drums with installed FX plugins (BassRift wobble/sub-split, ValhallaSupermassive, GATE-12, FILT-R) — no new tracks added.',
+      desc: 'Transforms your existing bass, guitar, keys, vocals & drums with installed FX plugins (bass wobble/sub-split, reverb, gate, filter) — no new tracks added.',
     },
   ];
 
@@ -107,14 +107,14 @@
   const DRUM_TRACK_RX = /drum|kick|snare|hat|perc|kit|beat|tom|cym/i;
   const VOCAL_TRACK_RX = /vox|vocal|lead|harm|choir|sing|backing/i;
 
+  // Shown only until a scan answers: kinds of plug-in, not products. A scan lists what is really installed, by name.
   const DEFAULT_SYNTHS = [
     'Ableton Live 12 Suite',
-    'Surge XT',
-    'Equator2',
-    'ValhallaSupermassive',
-    'FILT-R',
-    'GATE-12',
-    'Vital',
+    'Wavetable synth',
+    'MPE synth',
+    'Reverb',
+    'Filter',
+    'Gate / volume shaper',
   ];
 
   const DEFAULT_AI_MODELS = [
@@ -1347,7 +1347,7 @@
       const baseDb = trRole === 'pad' ? -18 : -15;
       await writeCurve('gain', curves.sidechain_duck_db, (db) => Math.round((Math.max(-10, Math.min(0, db)) + baseDb) * 100) / 100);
     }
-    // Reverb wash mix on Pad / Risers (prefer Starlight Shimmer / ValhallaSupermassive / Reverb Mix over synth internal mix)
+    // Reverb wash mix on Pad / Risers (prefer a reverb plug-in's own mix over the synth's internal mix)
     if (curves.reverb_wash_send && (trRole === 'pad' || trRole === 'riser')) {
       const mixCtrl = pickControlObj(/starlight.*mix|supermassive.*mix|reverb.*mix/i)
         || pickControlObj(/\bmix\b|wet|dry\/wet/i);
@@ -1511,7 +1511,7 @@
         state.busyLabel = state.prefs.delivery_mode === 'local_ai_audio'
           ? 'Running experimental Local AI Audio model…'
           : (state.prefs.delivery_mode === 'vst_stems'
-            ? 'Rendering Pro VST3 stems (Vital / Surge XT) & matching LUFS…'
+            ? 'Rendering Pro VST3 stems with your installed synths & matching LUFS…'
             : 'Rendering studio-blended WAV stems & matching LUFS…');
         state.error = '';
         state.notice = '';
@@ -1661,7 +1661,7 @@
             _warnPush(warnings, 'plugin_list_available: ' + (err && err.message ? err.message : String(err)));
           }
 
-          // Strictly split instruments vs audio FX so FX plugins (e.g. BassRift) are NEVER passed as track_add_midi instruments
+          // Strictly split instruments vs audio FX so FX plugins (e.g. a bass splitter) are NEVER passed as track_add_midi instruments
           const availInstruments = availPlugins.filter((p) => p && p.isInstrument !== false);
           const availFx = availPlugins.filter((p) => p && p.isInstrument !== true);
 
@@ -1827,7 +1827,7 @@
                   }
                 }
 
-                // Enable MPE (Lower Zone, 15 member channels, 48-semitone bend) on Equator2 / Vital / MPE tracks
+                // Enable MPE (Lower Zone, 15 member channels, 48-semitone bend) on tracks whose synth plays MPE
                 if (opt.isMpe && (!HX.mcp.tools || HX.mcp.tools.includes('track_set_mpe'))) {
                   const mpeCfg = (tr.mpe && typeof tr.mpe === 'object') ? tr.mpe : {};
                   try {
@@ -2695,7 +2695,7 @@
           checked: !!state.prefs.mpe_enabled,
           onchange: (e) => { state.prefs.mpe_enabled = !!e.target.checked; },
         }),
-        h('span', null, 'MPE Expressive Clips (Equator2 / Vital)')),
+        h('span', null, 'MPE Expressive Clips (MPE synths)')),
       h('label.gs-check', null,
         h('input', {
           id: 'gsGroupedAlts',

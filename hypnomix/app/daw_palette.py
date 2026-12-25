@@ -581,7 +581,7 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
         "roles": ["space_fx"],
         "genres": ["dubstep", "ambient", "synthwave", "dnb", "lofi"],
         "why": (
-            "Chaos Audio Night Sky shimmer reverb plugin for octave-lifted ethereal "
+            "Shimmer reverb plugin for octave-lifted ethereal "
             "pads, melodic dubstep breakdowns, and lush ambient swells."
         ),
     },
@@ -605,7 +605,7 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
         "roles": ["space_fx", "color_fx"],
         "genres": ["dubstep", "dnb", "ambient", "lofi"],
         "why": (
-            "Bode frequency-shifter + analog echo ideal for dub delays, psychedelic "
+            "Frequency shifter + analog echo ideal for dub delays, psychedelic "
             "buildup risers, and dark ear-candy throws."
         ),
     },
@@ -641,7 +641,7 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
         "roles": ["sidechain_fx"],
         "genres": ["dubstep", "house", "dnb", "synthwave", "trap"],
         "why": (
-            "Curve-based volume shaper (LFOTool/ShaperBox alternative) for surgical "
+            "Curve-based volume shaper for surgical "
             "kick/snare sidechain pumping and trance gating."
         ),
     },
@@ -689,7 +689,7 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
         "roles": ["color_fx"],
         "genres": ["dubstep", "dnb", "house", "trap"],
         "why": (
-            "Xfer's iconic multiband upward/downward compressor — essential at 15–35% "
+            "Multiband upward/downward compressor — essential at 15–35% "
             "depth for glossy dubstep mid-bass and supersaw presence."
         ),
     },
@@ -738,7 +738,7 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
         "genres": ["rock", "alternative", "metal", "country", "funk"],
         "why": (
             "Open-source neural guitar & bass amplifier modeler delivering studio-grade "
-            "tube crunch, clean Fender twang, and high-gain metal tone."
+            "tube crunch, clean twang, and high-gain metal tone."
         ),
     },
     "avl_drumkits": {
@@ -749,8 +749,8 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
         "roles": ["drums"],
         "genres": ["rock", "alternative", "country", "jazz", "funk", "metal", "hiphop", "pop"],
         "why": (
-            "Open-source multi-sampled acoustic drum kits (Black Pearl Rock, Red Zeppelin, "
-            "Blonde Bop Jazz) for authentic live band drum tracks."
+            "Open-source multi-sampled acoustic drum kits (rock, heavy rock "
+            "and jazz) for authentic live band drum tracks."
         ),
     },
     "mt_power_drumkit": {
@@ -773,7 +773,7 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
         "roles": ["sub_bass", "mid_bass"],
         "genres": ["rock", "alternative", "country", "jazz", "funk", "pop", "rnb", "metal"],
         "why": (
-            "Free realistic Fender Precision electric bass instrument for authentic "
+            "Free realistic P-style electric bass instrument for authentic "
             "rock, indie, country, funk, pop, and R&B basslines."
         ),
     },
@@ -785,7 +785,7 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
         "roles": ["chords_pad", "lead_arp"],
         "genres": ["country", "alternative", "rock", "pop"],
         "why": (
-            "Free realistic Martin D-41 acoustic guitar instrument for country, "
+            "Free realistic dreadnought acoustic guitar instrument for country, "
             "alternative, folk-rock, and acoustic pop strumming & picking."
         ),
     },
@@ -838,7 +838,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             (
                 "strobe2",
                 "licensed",
-                "FXpansion/ROLI MPE analog-modeled synth delivers massive warm sub-bass with expressive per-note MPE glide",
+                "MPE analog-modeled synth delivers massive warm sub-bass with expressive per-note MPE glide",
                 "Strobe2 Sub Osc + Clean Lowpass 110Hz, MPE Lower Zone ±48st",
             ),
             (
@@ -1066,8 +1066,8 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             (
                 "starlight_shimmer",
                 "free",
-                "Chaos Audio Night Sky shimmer reverb for ethereal octave-lifted melodic dubstep pads & breakdown swells",
-                "Night Sky Shimmer, Warm Tail, 32% Mix -> Hard-Cut 0% on Drop",
+                "Shimmer reverb for ethereal octave-lifted melodic dubstep pads & breakdown swells",
+                "Octave Shimmer, Warm Tail, 32% Mix -> Hard-Cut 0% on Drop",
             ),
             (
                 "supermassive",
@@ -1128,7 +1128,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             (
                 "gate_12",
                 "free",
-                "Precision curve-based volume shaper delivering LFOTool-grade sidechain pump for free",
+                "Precision curve-based volume shaper delivering a surgical sidechain pump for free",
                 "1/2-Bar Duck Curve (-10 dB on Beat 1 & Beat 3)",
             ),
             (
@@ -1180,14 +1180,14 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
     "house": {
         "sub_bass": [
             ("bass_xxl", "licensed", "Tight, punchy 4-on-the-floor club sub weight", "Punchy Club Sub 55 Hz"),
-            ("diva", "licensed", "Moog-style analog ladder sub-bass with unmistakable club warmth", "Minimoog Pluck Sub, Short Decay"),
+            ("diva", "licensed", "Analog ladder-filter sub-bass with unmistakable club warmth", "Ladder Pluck Sub, Short Decay"),
             ("ableton_operator", "stock", "Clean FM house sub & organ-bass fundamentals", "FM House Sub + Subtle 2nd Harmonic"),
             ("vital", "free", "Punchy wavetable/sine house bass with crisp transient click", "Deep House Sub Pluck"),
             ("surge_xt", "free", "Tight analog-modeled house sub-bass", "Analog Ladder Sub, Mono"),
             ("stock_sub_synth", "stock", "Built-in house sub fallback", "Warm Sine Sub"),
         ],
         "mid_bass": [
-            ("diva", "licensed", "Authentic analog filter-envelope house basslines", "SH/Moog Plucky House Bass"),
+            ("diva", "licensed", "Authentic analog filter-envelope house basslines", "Analog Plucky House Bass"),
             ("bassrift", "licensed", "Mono-sub / wide-mid split keeps club basslines centered and punchy", "House Bass Split 120 Hz"),
             ("ableton_wavetable", "stock", "Tight resonant house bass stabs with native filter drive", "Wavetable Pluck Bass"),
             ("vital", "free", "Punchy FM & wavetable bass-house grooves", "FM Tech-House Bass"),
@@ -1196,7 +1196,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_bass_synth", "stock", "Built-in mid-bass fallback", "Plucky House Bass"),
         ],
         "chords_pad": [
-            ("diva", "licensed", "Warm analog poly stabs and lush deep-house minor 7th/9th chords", "Juno-Style Minor 9th Stab"),
+            ("diva", "licensed", "Warm analog poly stabs and lush deep-house minor 7th/9th chords", "Chorus Poly Minor 9th Stab"),
             ("equator2", "licensed", "Rich atmospheric house pads & electric piano layers", "Warm Deep-House Pad"),
             ("ableton_drift", "stock", "Warm drifting analog house chords native to Ableton Live 12", "Drift Warm Poly Chord"),
             ("ob_xd", "free", "Classic analog house chord stabs and warm string pads", "Analog House Pad"),
@@ -1374,7 +1374,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
     },
     "synthwave": {
         "sub_bass": [
-            ("diva", "licensed", "Iconic 80s Moog/Prophet rolling 1/8th-note analog bass", "Rolling 80s Minimoog 1/8th Sub"),
+            ("diva", "licensed", "Iconic 80s rolling 1/8th-note analog bass", "Rolling 80s Ladder 1/8th Sub"),
             ("bass_xxl", "licensed", "Solidifies retro analog basslines for modern speakers", "Warm Retro Sub Reinforcement"),
             ("ableton_drift", "stock", "Classic analog drifting 80s bass", "Drift 80s Rolling Bass"),
             ("ob_xd", "free", "Fat vintage-style analog bass fundamentals", "Fat 80s Analog Sub"),
@@ -1382,7 +1382,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_sub_synth", "stock", "Built-in sub fallback", "Warm Analog Sub"),
         ],
         "mid_bass": [
-            ("diva", "licensed", "Authentic 80s Juno/Prophet driving 1/8th-note arp bass", "Prophet/Juno 1/8th Driving Bass"),
+            ("diva", "licensed", "Authentic 80s driving 1/8th-note arp bass", "80s Poly 1/8th Driving Bass"),
             ("pigments", "licensed", "Rich virtual-analog + wavetable modern synthwave bass", "Modern Retrowave Saw Bass"),
             ("ableton_drift", "stock", "Punchy analog 80s basslines native to Live 12", "Drift Driving 1/8th Bass"),
             ("ob_xd", "free", "Lush vintage-style driving analog bass", "OB-Xd 80s Driving Bass"),
@@ -1391,7 +1391,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_bass_synth", "stock", "Built-in mid-bass fallback", "80s Saw Bass"),
         ],
         "chords_pad": [
-            ("diva", "licensed", "Authentic Juno/Jupiter 80s poly brass and lush chorus pads", "Juno-60 Chorus Pad"),
+            ("diva", "licensed", "Authentic 80s poly brass and lush chorus pads", "80s Chorus Pad"),
             ("equator2", "licensed", "Wide cinematic 80s soundtrack brass & nostalgic pads", "Cinematic 80s Brass Pad"),
             ("ableton_drift", "stock", "Warm vintage analog polysynth pads", "Drift 80s Poly Brass"),
             ("ob_xd", "free", "Iconic vintage analog brass stabs and wide 80s string pads", "Warm Brass Pad"),
@@ -1576,7 +1576,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_sub", "stock", "Built-in sub bass", "Clean Bass Foundation"),
         ],
         "mid_bass": [
-            ("ample_bass_p_lite", "free", "Gritty picked electric rock bass", "Ampeg Rock Bass"),
+            ("ample_bass_p_lite", "free", "Gritty picked electric rock bass", "Picked Rock Bass"),
             ("vital", "free", "Driven rock synth-bass layer", "Rock Grit Bass"),
             ("stock_mid_bass", "stock", "Built-in bass fallback", "Rock Bass"),
         ],
@@ -1592,7 +1592,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_lead", "stock", "Built-in lead fallback", "Rock Lead"),
         ],
         "drums": [
-            ("avl_drumkits", "free", "Open-source Black Pearl / Red Zeppelin acoustic rock kit", "Acoustic Rock Kit"),
+            ("avl_drumkits", "free", "Open-source acoustic rock kit", "Acoustic Rock Kit"),
             ("mt_power_drumkit", "free", "Mix-ready punchy acoustic rock drum kit", "Arena Rock Kit"),
             ("stock_drums", "stock", "Built-in drum kit", "Rock Backbeat Kit"),
         ],
@@ -1610,7 +1610,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_sidechain", "stock", "Built-in sidechain", "Subtle Duck"),
         ],
         "color_fx": [
-            ("neural_amp_modeler", "free", "Open-source tube guitar & bass amp crunch", "Marshall / Ampeg Crunch"),
+            ("neural_amp_modeler", "free", "Open-source tube guitar & bass amp crunch", "Tube Guitar / Bass Crunch"),
             ("chow_tape", "free", "Analog studio tape glue & warmth", "2-Inch Rock Tape"),
             ("wolf_shaper", "free", "Harmonic overdrive grit", "Tube Drive"),
             ("stock_saturator", "stock", "Built-in saturation", "Warm Overdrive"),
@@ -1657,7 +1657,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_sidechain", "stock", "Built-in sidechain", "Light Duck"),
         ],
         "color_fx": [
-            ("neural_amp_modeler", "free", "Fender Twin / Vox AC30 indie guitar chime", "Edge-of-Breakup Amp"),
+            ("neural_amp_modeler", "free", "Clean-to-chimey indie guitar tube amp tone", "Edge-of-Breakup Amp"),
             ("chow_tape", "free", "Warm indie cassette/reel-to-reel saturation", "Indie Tape Saturation"),
             ("stock_saturator", "stock", "Built-in saturation", "Warm Grit"),
         ],
@@ -1674,7 +1674,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_mid_bass", "stock", "Built-in bass", "Country Bass"),
         ],
         "chords_pad": [
-            ("ample_guitar_m_lite", "free", "Realistic Martin D-41 acoustic guitar strumming", "Acoustic Dreadnought"),
+            ("ample_guitar_m_lite", "free", "Realistic dreadnought acoustic guitar strumming", "Acoustic Dreadnought"),
             ("decent_sampler", "free", "Pedal steel, mandolin, banjo & Nashville piano", "Nashville Acoustic & Steel"),
             ("stock_pad", "stock", "Built-in pad", "Warm Acoustic Chords"),
         ],
@@ -1702,7 +1702,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_sidechain", "stock", "Transparent dynamic leveling", "Gentle Leveling"),
         ],
         "color_fx": [
-            ("neural_amp_modeler", "free", "Clean Fender Deluxe twang & country amp warmth", "Clean Fender Twang"),
+            ("neural_amp_modeler", "free", "Clean twang & country amp warmth", "Clean Country Twang"),
             ("chow_tape", "free", "Warm Nashville analog console tape glue", "Analog Tape Glue"),
             ("stock_saturator", "stock", "Built-in saturation", "Warm Console"),
         ],
@@ -1803,7 +1803,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         ],
         "mid_bass": [
             ("ample_bass_p_lite", "free", "Smooth pocket R&B bass guitar", "Neo-Soul Bass"),
-            ("surge_xt", "free", "Warm Moog-style R&B synth bass", "Moog R&B Bass"),
+            ("surge_xt", "free", "Warm ladder-style R&B synth bass", "Ladder R&B Bass"),
             ("stock_mid_bass", "stock", "Built-in bass", "R&B Bass"),
         ],
         "chords_pad": [
@@ -1842,7 +1842,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
     "funk": {
         "sub_bass": [
             ("ample_bass_p_lite", "free", "Tight slapped/fingered funk electric bass", "Funk P-Bass"),
-            ("surge_xt", "free", "Punchy Minimoog funk synth bass", "Minimoog Funk Bass"),
+            ("surge_xt", "free", "Punchy analog-style funk synth bass", "Ladder Funk Bass"),
             ("stock_sub", "stock", "Built-in bass", "Funk Sub"),
         ],
         "mid_bass": [
@@ -1904,7 +1904,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         ],
         "drums": [
             ("mt_power_drumkit", "free", "Explosive double-kick rock/metal acoustic kit", "Modern Metal Kit"),
-            ("avl_drumkits", "free", "Heavy acoustic Red Zeppelin drum kit", "Heavy Acoustic Kit"),
+            ("avl_drumkits", "free", "Heavy acoustic rock drum kit", "Heavy Acoustic Kit"),
             ("stock_drums", "stock", "Built-in drums", "Metal Double-Kick Kit"),
         ],
         "filter_fx": [
@@ -1961,7 +1961,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_reverb", "stock", "Built-in reverb", "Studio Room"),
         ],
         "sidechain_fx": [
-            ("gate_12", "free", "Classic J Dilla / boom-bap kick pump", "Boom-Bap Pump"),
+            ("gate_12", "free", "Classic boom-bap kick pump", "Boom-Bap Pump"),
             ("stock_sidechain", "stock", "Built-in sidechain", "Kick Pump"),
         ],
         "color_fx": [
