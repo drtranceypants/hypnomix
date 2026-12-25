@@ -168,6 +168,7 @@
 
   async function poll() {
     if (polling) return false;
+    if (HX.reopening) return false;
     if (!HX.mcp || !HX.mcp.connected) return false;
     if (performance.now() - lastStreamAt < STREAM_FRESH_MS) return true;
     polling = true;

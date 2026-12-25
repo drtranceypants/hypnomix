@@ -1763,7 +1763,7 @@
   async function openSnap() {
     const path = R.lastOut; R.confirm = null; R.busy = 'open'; draw();
     try {
-      if (!(await HX.guardedPost('/api/daw/open', { path }, 'Opening the new snapshot closes this one.', { before: () => { HX.reopening = true; } }))) { R.busy = ''; return draw(); }   // null: cancelled at Save / Don't save / Cancel
+      if (!(await HX.guardedPost('/api/daw/open', { path }, 'Opening the new snapshot closes this one.', { before: () => { HX.reopening = true; } }))) { R.busy = ''; HX.reopening = false; return draw(); }   // null: cancelled at Save / Don't save / Cancel
       await HX.connectEngine();
       R.opened = path.split(/[\\/]/).pop();
       HX.toast('Opened ' + R.opened.replace(/\.ardour$/, ''), 3000);
