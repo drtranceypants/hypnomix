@@ -73,6 +73,7 @@ RELEASE_SUITES = (
     "tests/test_feat_stem_separation.py",
     "tests/test_human_first_ai_gen.py",
     "tests/test_human_first_automix_and_mobile_polish.py",
+    "tests/test_hypnoamp_installer_packaging.py",
     "tests/test_repo_rules.py",
     "tests/test_review_intake.py",
     "tests/test_wave2_human_first_integration.py",

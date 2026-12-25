@@ -52,6 +52,25 @@ jobs:
             echo "$f: $archs"
             case "$archs" in *arm64*x86_64*|*x86_64*arm64*) ;; *) echo "::error::$f is not universal ($archs)"; exit 1 ;; esac
           done
+      # The compiled amp engine (native/hypnoamp, C11, no dependencies) travels in the same artifact, in lib/. build_dmg.sh puts
+      # it beside the app's code; the mac job fails when it is not there or does not play.
+      - name: Build HypnoAmp (universal, macOS 12 or newer) and run its tests
+        run: |
+          cmake -S native/hypnoamp -B build/hypnoamp-mac -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+          cmake --build build/hypnoamp-mac --config Release
+          ctest --test-dir build/hypnoamp-mac -C Release --output-on-failure --no-tests=error
+          mkdir -p build/native-plugins/lib
+          cp build/hypnoamp-mac/libhypnoamp.dylib build/native-plugins/lib/libhypnoamp.dylib
+      - name: Check HypnoAmp has both Mac slices, each for macOS 12
+        run: |
+          lib=build/native-plugins/lib/libhypnoamp.dylib
+          archs="$(lipo -archs "$lib")"
+          echo "$lib: $archs"
+          for a in arm64 x86_64; do
+            case " $archs " in *" $a "*) ;; *) echo "::error::$lib has no $a slice ($archs)"; exit 1 ;; esac
+            python3 packaging/mac/check_minos.py --max-minos 12.0 --arch "$a" "$lib"
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: native-plugins-mac
@@ -96,6 +115,19 @@ jobs:
           $files = Get-ChildItem build/native-plugins/CLAP -Filter *.clap | ForEach-Object { $_.FullName }
           & build\hosttest\clap_load_test.exe @files
           if ($LASTEXITCODE) { throw "a plug-in failed the load test" }
+      # The compiled amp engine (native/hypnoamp) travels in the same artifact, in lib\. build.ps1 puts it beside the app's code;
+      # the windows job fails when it is not there or does not play. hypnoamp_exports looks up every public function in the DLL.
+      - name: Build HypnoAmp (MSVC) and run its tests
+        shell: pwsh
+        run: |
+          cmake -S native/hypnoamp -B build/hypnoamp-win
+          if ($LASTEXITCODE) { throw "HypnoAmp: cmake configure failed" }
+          cmake --build build/hypnoamp-win --config Release
+          if ($LASTEXITCODE) { throw "HypnoAmp: build failed" }
+          ctest --test-dir build/hypnoamp-win -C Release --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) { throw "HypnoAmp: tests failed" }
+          New-Item -ItemType Directory -Force build/native-plugins/lib | Out-Null
+          Copy-Item build/hypnoamp-win/Release/hypnoamp.dll build/native-plugins/lib/hypnoamp.dll -ErrorAction Stop
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: native-plugins-windows
@@ -185,6 +217,10 @@ jobs:
             echo "::error::Crash smoke: no bundled python3 at $py (did the app layout change? update this path)"
             exit 1
           fi
+          # HARD GATE: the compiled amp engine is in the app, for both processors, macOS 12 and signed. It only reads the
+          # files, so it also runs where the app itself cannot (no Rosetta).
+          app="$PWD/packaging/build/mac-$ARCH-$EDITION/dmg/Hypnomix.app"
+          python3 native/hypnoamp/check_installed.py --arch "$ARCH" --static-only "$app"
           if [ "$ARCH" != "$(uname -m)" ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
             echo "::warning::Crash smoke SKIPPED: cross-arch $ARCH build on $(uname -m) without Rosetta"
             exit 0
@@ -193,6 +229,8 @@ jobs:
           # the app's own Rubber Band (Resources/bin) must be the one it finds, with its GPL text beside it
           "$py" -c "from hypnomix.core import tools; p = tools.rubberband_path(); print('rubberband:', p); assert p and '/Contents/Resources/bin/' in p"
           test -f "$(dirname "$py")/../../licenses/rubberband/COPYING" || { echo "::error::Rubber Band's GPL text is missing"; exit 1; }
+          # HARD GATE: the app's own Python loads that library and a preview says "engine": "hypnoamp-native", not the NumPy fallback
+          python3 native/hypnoamp/check_installed.py --arch "$ARCH" "$app"
           # the smoke script itself uses only the standard library; the commands run in the bundled Python
           python3 tools/smoke_cli.py --quick --python "$py" --require-rubberband   # the app bundles Rubber Band
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -282,6 +320,10 @@ jobs:
           if (-not (Test-Path "$env:RUNNER_TEMP\hx\licenses\rubberband\COPYING.txt")) { throw "Rubber Band's GPL text is missing" }
           & "$env:RUNNER_TEMP\hx\python\python.exe" -c "import hypnomix, sys; p = hypnomix.__file__; print(p); sys.exit(0 if 'hx' in p else 1)"
           if ($LASTEXITCODE) { throw "hypnomix was imported from somewhere other than the install folder" }
+          # HARD GATE: hypnomix\app\native\hypnoamp.dll is installed, the app's own Python loads it, and a preview says
+          # "engine": "hypnoamp-native", not the NumPy fallback
+          python "$env:GITHUB_WORKSPACE\native\hypnoamp\check_installed.py" "$env:RUNNER_TEMP\hx"
+          if ($LASTEXITCODE) { throw "the installed app has no working HypnoAmp library (hypnoamp-native)" }
           python "$env:GITHUB_WORKSPACE\tools\smoke_cli.py" --quick --python "$env:RUNNER_TEMP\hx\python\python.exe" --require-rubberband
           if ($LASTEXITCODE) { throw "Windows CLI crash smoke test failed" }
           $tokPath = "$env:USERPROFILE\.hypnomix\app-token"

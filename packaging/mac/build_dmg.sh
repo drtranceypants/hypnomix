@@ -11,6 +11,8 @@
 #   packaging/mac/build_dmg.sh x86_64 --app-only DIR   # just DIR/Hypnomix.app, no disk image
 #   packaging/mac/build_dmg.sh --bundle-native-plugins DIR   # put HypnoMix's own plug-ins (from tools/build_native_plugins.sh) inside
 #                                                             # Hypnomix.app/Contents/Resources/plugins/{CLAP,VST3,Components}
+#                                                             # (and DIR/lib/libhypnoamp.dylib, the amp engine, beside the app's code)
+#   packaging/mac/build_dmg.sh --hypnoamp-lib FILE           # that amp engine from another place (built from native/hypnoamp)
 #
 # Optional native plug-ins staging (zero effect when unset):
 #   HYPNOMIX_NATIVE_PLUGINS_DIR=/path/to/plugins   same as --bundle-native-plugins (plug-ins go INSIDE the app; the app offers to install them)
@@ -23,7 +25,7 @@
 #   HYPNOMIX_NOTARY_PROFILE=hypnomix                             then notarise and staple, using a profile saved
 #                                                               with: xcrun notarytool store-credentials hypnomix
 set -euo pipefail
-arch="" appout="" edition="standalone" engine_kit="" engine_archive="" native_plugins_dir="${HYPNOMIX_NATIVE_PLUGINS_DIR:-}"
+arch="" appout="" edition="standalone" engine_kit="" engine_archive="" native_plugins_dir="${HYPNOMIX_NATIVE_PLUGINS_DIR:-}" hypnoamp_lib=""
 here="$(cd "$(dirname "$0")" && pwd)"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -45,7 +47,9 @@ while [ $# -gt 0 ]; do
       fi
       ;;
     --bundle-native-plugins=*) native_plugins_dir="${1#--bundle-native-plugins=}"; shift ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    --hypnoamp-lib) hypnoamp_lib="${2:?--hypnoamp-lib needs a file}"; shift 2 ;;
+    --hypnoamp-lib=*) hypnoamp_lib="${1#--hypnoamp-lib=}"; shift ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     -*) echo "unknown option $1"; exit 1 ;;
     *) arch="$1"; shift ;;
   esac
@@ -124,6 +128,23 @@ bundle_native_plugins_into_app() {
   [ "$count" -gt 0 ] || { echo "no plug-in bundles in $src_dir"; exit 1; }
   echo "   $count plug-in bundle(s) inside the app ($(du -sh "$dst" | cut -f1))"
 }
+# >>> hypnoamp-stage (tests/test_hypnoamp_installer_packaging.py runs this block on its own)
+# The compiled amp engine (native/hypnoamp) goes beside the app's own code, where hypnomix/app/daw_amp_modeler.py looks first.
+# Without it previews still work, on the slower NumPy version, so installers.yml checks each app (check_installed.py).
+stage_hypnoamp_into_app() {
+  local lib="$1" py_lib="$2" pkg count=0 dst=""
+  [ -f "$lib" ] || { echo "no HypnoAmp library at $lib"; return 1; }
+  for pkg in "$py_lib"/python*/site-packages/hypnomix/app; do
+    [ -d "$pkg" ] || continue
+    dst="$pkg/native"; count=$((count + 1))
+  done
+  [ "$count" = 1 ] || { echo "expected one hypnomix/app folder under $py_lib, found $count"; return 1; }
+  mkdir -p "$dst"
+  cp "$lib" "$dst/libhypnoamp.dylib"
+  chmod 755 "$dst/libhypnoamp.dylib"
+  echo "   $dst/libhypnoamp.dylib"
+}
+# <<< hypnoamp-stage
 arch="${arch:-$(uname -m)}"
 case "$arch" in arm64|aarch64) arch=arm64; pyarch=aarch64; target=arm64-apple-macos12; plat=aarch64-apple-darwin ;;
                 x86_64)        pyarch=x86_64; target=x86_64-apple-macos12; plat=x86_64-apple-darwin ;;
@@ -253,6 +274,16 @@ fi
 if [ -n "$native_plugins_dir" ]; then
   echo "-- HypnoMix plug-ins inside the app"
   bundle_native_plugins_into_app "$native_plugins_dir" "$res/plugins"
+fi
+
+if [ -z "$hypnoamp_lib" ] && [ -n "$native_plugins_dir" ] && [ -f "$native_plugins_dir/lib/libhypnoamp.dylib" ]; then
+  hypnoamp_lib="$native_plugins_dir/lib/libhypnoamp.dylib"
+fi
+if [ -n "$hypnoamp_lib" ]; then
+  echo "-- HypnoAmp, the compiled amp engine"      # before the slice check and the signing below: both cover it
+  stage_hypnoamp_into_app "$hypnoamp_lib" "$res/python/lib" || exit 1
+else
+  echo "-- no HypnoAmp library given: amp previews in this app use the slower NumPy version"
 fi
 
 echo "-- verifying macOS minimum OS and $arch slices"
