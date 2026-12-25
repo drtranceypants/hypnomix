@@ -483,7 +483,22 @@ def main():
     ap.add_argument("--mode", default="deep")
     a = ap.parse_args()
     from hypnomix.app import guided_review as GR
-    GR.run_worker(a.job, Path(a.dir), a.mode)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", str(a.job or "")):
+        print(f"invalid --job id: {a.job!r}", file=sys.stderr)
+        sys.exit(2)
+    mode = str(a.mode or "").strip().lower()
+    if mode not in (set(GR.DEEPER_MODES) | {"deep"}):
+        print(f"invalid --mode: {a.mode!r}", file=sys.stderr)
+        sys.exit(2)
+    try:
+        sd = GR._resolve_scan_dir(a.dir)
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(2)
+    if not sd:
+        print("refusing directory: not one of this app's scan folders", file=sys.stderr)
+        sys.exit(2)
+    GR.run_worker(a.job, sd, mode)
 
 
 if __name__ == "__main__":

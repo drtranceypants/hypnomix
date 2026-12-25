@@ -604,5 +604,37 @@ class RealScanTests(Base):
         self.assertFalse(list((sd / "guided_deep").glob("*")) if (sd / "guided_deep").exists() else [])
 
 
+class WorkerAndInputValidationTests(GuidedReviewBase):
+    """L1 & L2 from Fable 5.2 verification of D2 fixes: finite numeric HTTP inputs and strict worker CLI checks."""
+
+    def test_non_finite_or_non_scalar_amount_and_since_return_400(self):
+        sd = _make_scan_dir(self.work_dir, name="SongL1")
+        sess = GR.quick_listen(sd)
+        fid = sess["findings"][0]["id"]
+        for bad_since in ([1], {"a": 1}, True, "nan", "Infinity", float("inf"), float("-inf")):
+            code, body = GR.handle_get("/api/review/guided/findings", {"dir": str(sd), "since": bad_since})
+            self.assertEqual(code, 400, (bad_since, code, body))
+        for bad_amount in ([1], {"a": 1}, True, "nan", "Infinity", float("inf"), float("-inf")):
+            code, body = GR.handle_post("/api/review/guided/action", {"dir": str(sd), "id": fid, "action": "change", "amount": bad_amount})
+            self.assertEqual(code, 400, (bad_amount, code, body))
+
+    def test_guided_hooks_cli_refuses_outside_dir_and_bad_args(self):
+        outside = self.work_dir / "outside_not_a_scan"
+        outside.mkdir()
+        sd = _make_scan_dir(self.work_dir, name="SongL2")
+        env = dict(os.environ, HOME=str(self.root), HYPNOMIX_HOME=str(self.home),
+                   HYPNOMIX_APP_HOME=str(self.work_dir), HYPNOMIX_WORK=str(self.work_dir))
+        cases = (
+            (["--job", "gr12345678", "--dir", str(outside), "--mode", "deep"], "outside dir"),
+            (["--job", "../escape", "--dir", str(sd), "--mode", "deep"], "bad job id"),
+            (["--job", "gr12345678", "--dir", str(sd), "--mode", "bogus"], "bad mode"),
+        )
+        for args, label in cases:
+            r = subprocess.run([sys.executable, "-m", "hypnomix.app.guided_hooks", *args],
+                               capture_output=True, text=True, env=env, timeout=30)
+            self.assertNotEqual(r.returncode, 0, f"{label}: expected failure, got {r.stdout} {r.stderr}")
+        self.assertEqual(list(outside.iterdir()), [], "worker must not write inside a non-scan directory")
+
+
 if __name__ == "__main__":
     unittest.main()

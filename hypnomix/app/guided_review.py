@@ -21,6 +21,7 @@ import contextlib
 import copy
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -2279,9 +2280,14 @@ def _get(path: str, q: dict):
             return 200, {"dir": "", "count": 0, "findings": [], "snapshot_stale": False}
         since = None
         if q.get("since") not in (None, ""):
+            raw_since = q["since"]
+            if isinstance(raw_since, bool):
+                return 400, {"error": "since must be a unix timestamp"}
             try:
-                since = float(q["since"])
-            except ValueError:
+                since = float(raw_since)
+            except (TypeError, ValueError, OverflowError):
+                return 400, {"error": "since must be a unix timestamp"}
+            if not math.isfinite(since):
                 return 400, {"error": "since must be a unix timestamp"}
         return 200, findings_since(sd, since=since)
 
@@ -2343,10 +2349,20 @@ def _post(path: str, body: dict):
         act = str(body.get("action") or "").strip()
         if not sd or not fid or not act:
             return 400, {"error": "dir, id, and action are required"}
+        amount = body.get("amount")
+        if amount is not None:
+            if isinstance(amount, bool):
+                return 400, {"error": "amount must be a finite number"}
+            try:
+                amount_f = float(amount)
+            except (TypeError, ValueError, OverflowError):
+                return 400, {"error": "amount must be a finite number"}
+            if not math.isfinite(amount_f):
+                return 400, {"error": "amount must be a finite number"}
         try:
             res = record_decision(
                 sd, fid, act,
-                amount=body.get("amount"),
+                amount=amount,
                 note=str(body.get("note") or ""),
                 words=str(body.get("words") or body.get("note") or ""),
                 source=str(body.get("source") or "assistant"),
