@@ -71,7 +71,10 @@
     if (card && HX._dragChatCard && HX._dragChatCard.cardId === (card.id || '')) HX._dragChatCard = null;
   }
 
+  /* The card being dragged, or null. Only what the drag itself carries says so: HX._dragChatCard can be left over from
+     an earlier drag, and must never turn a file dropped from the Finder into that old card. */
   function readDragPayload(dt) {
+    if (!dt || !Array.from(dt.types || []).includes(DRAG_TYPE)) return null;
     if (dt && typeof dt.getData === 'function') {
       try {
         const raw = dt.getData(DRAG_TYPE);
@@ -365,11 +368,13 @@
     if (data.badge) meta.append(h('span.hx-ab-pill.hx-ab-badge', null, data.badge));
     if (data.where) meta.append(h('span.hx-ab-where', null, data.where));
     if (data.matched) meta.append(h('span.hx-ab-pill', null, data.matched));
+    if (data.guided_review && data.clips === false) meta.append(h('span.hx-ab-pill.hx-ab-noclips', { title: 'hypnomix ab makes them' }, 'No A/B clips yet'));
     if (data.range && typeof data.range.from === 'number' && typeof data.range.to === 'number') {
       meta.append(h('span.hx-ab-range.mono', null, fmtSec(data.range.from) + ' – ' + fmtSec(data.range.to)));
     }
     if (meta.childNodes.length) body.append(meta);
     if (data.why) body.append(h('p.hx-ab-why', null, data.why));
+    if (data.stale_note) body.append(h('p.hx-ab-why.hx-ab-stale', null, data.stale_note));
 
     let playing = '';
     const btnA = h('button.hx-ab-side', { type: 'button', 'aria-pressed': 'false', 'data-ab-side': 'a' },
@@ -387,7 +392,27 @@
       btnA.setAttribute('aria-pressed', String(side === 'a'));
       btnB.setAttribute('aria-pressed', String(side === 'b'));
       btnStop.disabled = !side;
+      if (side && keep) keep.hidden = false;
     };
+    /* Which side the person keeps, asked once they have played one. It goes to Taste Memory; playing alone never does. */
+    const pick = data.guided_review && data.clips && HX.guidedReview && HX.guidedReview.pickAB;
+    const keepSide = (side) => h('button.btn.sm.quiet', {
+      type: 'button',
+      'data-ab-pick': side,
+      onclick: async () => {
+        const btns = Array.from(keep.querySelectorAll('button'));
+        btns.forEach((x) => { x.disabled = true; });
+        try {
+          await pick(side, card);
+          said.textContent = 'Noted: you prefer ' + side.toUpperCase();
+        } catch (e) {
+          btns.forEach((x) => { x.disabled = false; });
+          said.textContent = (e && e.message) || 'That was not saved';
+        }
+      },
+    }, 'I prefer ' + side.toUpperCase());
+    const said = h('span.hx-ab-picked', { role: 'status' });
+    const keep = pick ? h('div.hx-ab-keep', { hidden: true, role: 'group', 'aria-label': 'Which one do you prefer?' }, keepSide('a'), keepSide('b'), said) : null;
     const triggerPlay = (side) => {
       if (playing === side) {
         if (ctx && typeof ctx.stopAB === 'function') ctx.stopAB(card);
@@ -408,6 +433,7 @@
     });
 
     body.append(h('div.hx-ab-sides', { role: 'group', 'aria-label': 'Compare A and B' }, btnA, btnB, btnStop));
+    if (keep) body.append(keep);
 
     const changeBox = h('div.hx-ab-change', { hidden: true });
     const startAmt = Number.isFinite(Number(data.amount)) ? Math.max(5, Math.min(100, Math.round(Number(data.amount)))) : 65;

@@ -266,7 +266,7 @@
     {
       id: 'rev_quick_listen',
       label: 'Quick Listen & top 3 fixes',
-      why: 'Scan quickly, start background deep scan, and walk through top fixes with A/B cards',
+      why: 'Rank what the scan found, run the checks it left out in the background, and walk through the top fixes',
       run: () => (HX.guidedReview && HX.guidedReview.startQuickListen ? HX.guidedReview.startQuickListen() : (HX.assistantAsk && HX.assistantAsk('Run Quick Listen and walk me through the top 3 fixes.'))),
     },
     {

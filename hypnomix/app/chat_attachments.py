@@ -1298,7 +1298,8 @@ def handle_get(path: str, q: dict):
 
 def byte_range(header: str, size: int):
     """One `Range` header (RFC 9110) against a file of `size` bytes -> (first, last), None for the whole file (no header,
-    or one that is not understood), or False when the range lies outside the file (416)."""
+    one that is not understood, or one that ends before it starts, like `bytes=5-2`: the RFC says to ignore it), or
+    False when the range lies outside the file (416). The same answers as daw_tempo_map._parse_range."""
     m = re.match(r"^bytes=(\d*)-(\d*)$", str(header or "").strip())
     if m is None or not (m[1] or m[2]):
         return None
@@ -1306,8 +1307,9 @@ def byte_range(header: str, size: int):
         last = int(m[2])
         return (max(0, size - last), size - 1) if last and size else False
     a = int(m[1])
-    b = min(int(m[2]), size - 1) if m[2] else size - 1
-    return False if a >= size or b < a else (a, b)
+    if m[2] and int(m[2]) < a:                        # not a valid range at all, wherever it points
+        return None
+    return False if a >= size else (a, min(int(m[2]), size - 1) if m[2] else size - 1)
 
 
 def serve_audio(handler, q: dict) -> None:

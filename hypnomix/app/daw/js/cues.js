@@ -2548,7 +2548,9 @@
   /* a drop on a slot: a region from the strip (application/x-hx-region), a chat audio card, or audio files from the Finder */
   HX.cueDrop = async function (trackId, n, e) {
     const rid = e.dataTransfer && e.dataTransfer.getData ? e.dataTransfer.getData('application/x-hx-region') : '';
-    const chatCard = HX.chatCards && HX.chatCards.readDragPayload ? HX.chatCards.readDragPayload(e.dataTransfer) : null;
+    const isChatCard = Array.from((e.dataTransfer && e.dataTransfer.types) || []).includes('application/x-hypnomix-chat-card');
+    const chatCard = isChatCard && HX.chatCards && HX.chatCards.readDragPayload ? HX.chatCards.readDragPayload(e.dataTransfer) : null;
+    HX._dragChatCard = null;                                 // whatever was dropped, that drag is over
     const t = HX.track(trackId), was = slotRegion(trackId, n);
     try {
       if (rid) {

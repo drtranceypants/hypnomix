@@ -72,11 +72,13 @@ the address. Their clicks are saved to `decisions.json`; stay available to expla
 ## 3. Review, one item at a time (Guided Review / Quick Listen first)
 
 Start with Quick Listen (`hypnomix review quick "<SCAN_DIR>" --json`, or `review_quick` over MCP) so the person gets
-an immediate ranked list (local scan + Listener merged and verified, ordered by Taste Memory without hiding anything)
-while a deeper snapshot scan can run in the background (`hypnomix review start "<SCAN_DIR>" --background --json`,
-checked with `review status <job>` and `review findings --since <ts>`). Present the top 3 fixes one at a time with
-their level-matched A/B clip paths (`hypnomix review ab <id> "<SCAN_DIR>" --json`), and log every decision with
-`hypnomix review apply|skip|undo <id> "<SCAN_DIR>"` so Taste Memory records the signal. Never auto-apply without
+what the scan found as one ranked list (ordered by Taste Memory without hiding anything). It scans nothing itself; the
+checks the scan left out can run in the background meanwhile (`hypnomix review start "<SCAN_DIR>" --background --json`,
+checked with `review status <job>` and `review findings --since <ts>`). It waits only while `daw.lock` is held: do not
+start it while the person records. Say so when a finding is marked as changed since the snapshot. Present the top 3 fixes
+one at a time with their A/B clip paths (`hypnomix review ab <id> "<SCAN_DIR>" --json`; if it says there are none, make
+them with `hypnomix ab`), and log every decision with `hypnomix review apply|skip|undo <id> "<SCAN_DIR>"`. It is
+recorded as yours, not the person's; leave `--source person` to them. Never auto-apply without
 explicit approval.
 
 Do not read `REVIEW.md` from top to bottom on a long scan: it costs the person's money and your attention. Read

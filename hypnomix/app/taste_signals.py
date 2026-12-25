@@ -149,11 +149,11 @@ def chose(what, picked, about="", project="", signal=""):
 
 
 @quiet
-def guided_event(kind, fix_id, fix_kind="", value="", *, words="", source="assistant", project="", subject="", signal="", home=None):
+def guided_event(kind, fix_id, fix_kind="", value="", *, words="", source="assistant", actor="person", project="", subject="", signal="", home=None):
     """Record one Guided Review interaction in Taste Memory (accept|reject|ab_choice|undo|user_edit).
 
-    `source` names the surface ('assistant', 'm4l', 'studio'); Taste Memory's own actor stays 'person' when triggered by
-    a real click in the app so the event can teach lessons via the >=2-signals rule.
+    `source` names the surface ('assistant', 'm4l', 'studio', 'cli'). `actor` says who did it: 'person' for a real click in the
+    app, which can teach lessons (the >=2-signals rule), 'agent' for a program, whose events are kept but never teach.
     """
     k = str(kind or "").strip().lower()
     if k not in ("accept", "reject", "ab_choice", "undo", "user_edit"):
@@ -176,8 +176,8 @@ def guided_event(kind, fix_id, fix_kind="", value="", *, words="", source="assis
         else:
             val = k
     ev = AM.learn(k, subj, val, words=str(words or "").strip(), where=where, project=str(project or ""),
-                  about=about, signal=sig, home=home)
-    if words and str(words).strip() and TM.read_words(words):
+                  about=about, signal=sig, source=actor, home=home)
+    if actor == "person" and words and str(words).strip() and TM.read_words(words):
         AM.learn_words("note", str(words).strip(), where=where, project=str(project or ""),
                        about=about, signal=f"{sig}:words", home=home)
     return ev
