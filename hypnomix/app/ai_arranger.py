@@ -52,6 +52,10 @@ MAX_REGION_S = 600.0              # ACE-Step's limit
 REDO_CONTEXT_S = 10.0
 NOISE_LIMIT = 0.10                # drop at >= this
 COPY_LIMIT = 0.30                 # drop at > this
+KEY_RANK_LIMIT = 7                # native engine: a part that more than this many of the 12 keys fit better is out of key
+KEY_SURE = 0.6                    # how well the notes must match a key before the app names it (correlation, 1 = perfect)
+LOW_LIMIT = 0.5                   # and one with more than this share of its energy under 120 Hz is a rumble, not one of
+HIGH_PARTS = ("guitar", "keyboard", "strings", "brass", "woodwinds")
 MAX_RETRIES = 2
 POLL_S = 2.0
 TASK_TIMEOUT_S = 3600.0
@@ -435,8 +439,7 @@ class _NativeServer:
             out["keyscale"] = str(req["key_scale"])
         if req.get("track_name"):
             out["track"] = req["track_name"]
-        for k in ("guidance_scale", "repainting_start", "repainting_end", "duration", "audio_cover_strength",
-                  "cover_noise_strength"):
+        for k in ("guidance_scale", "repainting_start", "repainting_end", "duration", "audio_cover_strength"):
             if req.get(k) is not None:
                 out[k] = float(req[k])
         return out
@@ -449,8 +452,6 @@ class _NativeServer:
             buf = io.BytesIO()
             _sf().write(buf, np.clip(y, -1.0, 1.0), sr, format="WAV", subtype="PCM_16")
             parts["audio"] = buf.getvalue()
-            if req.get("source_is_reference"):
-                parts["ref_audio"] = parts["audio"]
         seed = random.randint(1, 2 ** 31 - 1 - n) if seed is None else int(seed)
         out, step = [], max(1, int(self.tier["batch"] or 1))
         while len(out) < n:
@@ -535,6 +536,92 @@ def _loud_as(y, ref):
     return _to_peak(y, only_down=True)
 
 
+NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+_FLATS = {"DB": "C#", "EB": "D#", "GB": "F#", "AB": "G#", "BB": "A#", "CB": "B", "FB": "E"}
+
+
+def _scale(key):
+    """The seven pitch classes of a key such as "F# minor" (natural minor), or None."""
+    m = re.match(r"^\s*([A-Ga-g])\s*([#b\u266f\u266d]?)\s*(.*)$", str(key or ""))
+    if not m:
+        return None
+    name = (m.group(1) + m.group(2).replace("\u266f", "#").replace("\u266d", "b")).upper()
+    name = _FLATS.get(name, {"E#": "F", "B#": "C"}.get(name, name))
+    root = NOTE_NAMES.index(name)
+    steps = (0, 2, 3, 5, 7, 8, 10) if m.group(3).strip().lower() in ("m", "min", "minor") else (0, 2, 4, 5, 7, 9, 11)
+    return [(root + k) % 12 for k in steps]
+
+
+def _pitches(y, sr):
+    """How much each of the 12 notes sounds, C first: the spectral peaks from 55 to 2000 Hz, every moment weighing the
+    same. None when nothing has a pitch."""
+    from scipy.signal import resample_poly
+    g = math.gcd(int(sr), 12000)
+    m = resample_poly(_mono(y), 12000 // g, int(sr) // g)
+    size = 8192
+    if m.shape[0] < size:
+        m = np.concatenate([m, np.zeros(size - m.shape[0])])
+    f = np.fft.rfftfreq(size, 1.0 / 12000)
+    lo, hi = np.searchsorted(f, 55.0), np.searchsorted(f, 2000.0)
+    note = np.round(69 + 12 * np.log2(f[lo:hi] / 440.0)).astype(int) % 12
+    win, total, frames = np.hanning(size), np.zeros(12), 0
+    for a in range(0, m.shape[0] - size + 1, size // 2):
+        p = np.abs(np.fft.rfft(m[a:a + size] * win))[lo - 1:hi + 1]
+        mid = p[1:-1]
+        mid = mid * ((mid > p[:-2]) & (mid >= p[2:]) & (mid > 0.05 * p.max()))
+        if mid.sum() > 1e-6:
+            v = np.bincount(note, weights=mid, minlength=12)
+            total += v / v.sum()
+            frames += 1
+    return total / frames if frames else None
+
+
+def key_rank(y, sr, key):
+    """1: no other key's notes fit this sound better, 12: all others do. None without a key or a pitch."""
+    scale = _scale(key)
+    v = _pitches(y, sr) if scale else None
+    if v is None:
+        return None
+    fits = [float(v[[(n + k) % 12 for n in scale]].sum()) for k in range(12)]
+    return 1 + sum(1 for x in fits[1:] if x > fits[0] + 1e-9)
+
+
+_MAJOR = (6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)      # Krumhansl and Kessler, 1982
+_MINOR = (6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
+
+
+def heard_key(y, sr):
+    """The key this music seems to be in ("A major"), or None when that is not clear. It often names the relative key
+    (A major for F# minor): the same seven notes."""
+    v = _pitches(y, sr)
+    if v is None or float(np.ptp(v)) < 1e-9:
+        return None
+    best, name = max((float(np.corrcoef(np.roll(prof, k), v)[0, 1]), "%s %s" % (NOTE_NAMES[k], mode))
+                     for prof, mode in ((_MAJOR, "major"), (_MINOR, "minor")) for k in range(12))
+    return name if best >= KEY_SURE else None
+
+
+def low_share(y, sr) -> float:
+    """The share of the energy under 120 Hz."""
+    p = np.abs(np.fft.rfft(_mono(y))) ** 2
+    t = float(p.sum())
+    return float(p[:int(120.0 * len(_mono(y)) / sr) + 1].sum()) / t if t > 1e-12 else 0.0
+
+
+def _misfit(y, part, key):
+    """Why this part does not fit, as (reason, score), or None. Only for the native engine: 7 of 16 parts it made for
+    the demo song were in another key, or a rumble in place of the instrument."""
+    if part in HIGH_PARTS:
+        low = low_share(y, SR)
+        if low > LOW_LIMIT:
+            return "rumble", round(low, 3)
+    if part not in NOISE_EXEMPT:
+        k = key_rank(y, SR, key)
+        if k and k > KEY_RANK_LIMIT:
+            return "key", k
+    return None
+
+
 # ---------------------------------------------------------------- runners
 
 def _engine(p):
@@ -585,19 +672,21 @@ def _lego(job, progress, p, ai, eng, part, count, start_s, end_s, caption, lyric
     progress(0.08, "Starting the AI model (the first time takes a few minutes)")
     eng.start(eng.dit_add)
 
+    native = eng.id == NATIVE_ID
+    key = str(p.get("key") or "") or (heard_key(_read(ctx_path), SR) if native else None)
     req = {"task_type": "lego", "track_name": part, "lyrics": lyrics, "caption": caption,
            "src_audio_path": str(Path(ctx_path).resolve()), "inference_steps": 50, "guidance_scale": 7.0,
            "audio_format": "wav", "thinking": False}
     if p.get("bpm"):
         req["bpm"] = int(round(float(p["bpm"])))
-    if p.get("key"):
-        req["key_scale"] = str(p["key"])
+    if key:
+        req["key_scale"] = key
     if p.get("timesignature"):
         req["timesignature"] = str(p["timesignature"])
     rng = random.Random(p.get("seed"))
     exempt = part in NOISE_EXEMPT
 
-    kept, dropped = [], []
+    kept, dropped, spare = [], [], []
     retries = 0
     need = count
     seed = p.get("seed")
@@ -624,8 +713,11 @@ def _lego(job, progress, p, ai, eng, part, count, start_s, end_s, caption, lyric
                 dropped.append({"reason": "noise", "score": round(ns, 3)})
             elif cs > COPY_LIMIT:
                 dropped.append({"reason": "copy", "score": round(cs, 3)})
+            elif not native:
+                kept.append((y, ns, cs, sd))
             else:
-                kept.append((_to_peak(y) if eng.id == NATIVE_ID else y, ns, cs, sd))
+                bad = _misfit(y, part, key)
+                (spare if bad else kept).append((_to_peak(y), ns, cs, sd) + ((bad,) if bad else ()))
         need = count - len(kept)
         if need > 0:
             if retries >= MAX_RETRIES:
@@ -634,6 +726,11 @@ def _lego(job, progress, p, ai, eng, part, count, start_s, end_s, caption, lyric
             rnd += 1
             seed = _new_seed(rng)
     ai.touch(eng.id)
+    # The key can be set wrong, and a low part can be meant: what did not fit still beats an empty hand.
+    spare.sort(key=lambda v: v[4][0] == "rumble")
+    unsure = [v[4][0] for v in spare[:count - len(kept)]]
+    dropped += [{"reason": v[4][0], "score": v[4][1]} for v in spare[len(unsure):]]
+    kept += [v[:4] for v in spare[:len(unsure)]]
 
     if not kept:
         why = ", ".join("%s %.2f" % (d["reason"], d["score"]) for d in dropped) or "none came back"
@@ -651,11 +748,13 @@ def _lego(job, progress, p, ai, eng, part, count, start_s, end_s, caption, lyric
              "noise": round(ns, 3), "copy": round(cs, 3)}
         if sd is not None:
             v["seed"] = sd
+        if i > len(kept) - len(unsure):
+            v["unsure"] = unsure[i - len(kept) + len(unsure) - 1]
         variants.append(v)
     shutil.rmtree(work, ignore_errors=True)
     progress(1.0, "Done")
     return {"variants": variants, "dropped": dropped, "retries": retries, "model": eng.id, "dit": eng.dit_add,
-            "seconds": round(time.time() - t_begin, 1)}
+            "key": key or None, "seconds": round(time.time() - t_begin, 1)}
 
 
 def _redo_section(job, progress):
@@ -745,14 +844,15 @@ def _make_part(job, progress):
     return _lego(job, progress, p, ai, _native_only(ai), part, count, start_s, end_s, words)
 
 
-# "How far from the original", in the order the person sees it. cover-nofsq gives the model the clip itself, cover only a
-# rough sketch of it; audio_cover_strength is the share of the steps that hear it, cover_noise_strength how much of the
-# clip's own sound is left in the starting noise.
+# "How far from the original", in the order the person sees it. cover-nofsq gives the model the clip itself for a share of
+# its eight steps (audio_cover_strength) and lets it finish alone; cover gives it only a rough sketch, all the way. Measured
+# on the demo song's mix and its arpeggio, chroma likeness to the original: 0.94 and 0.99, 0.84 and 0.99, 0.79 and 0.90,
+# 0.67 and 0.38. With all eight steps the clip itself came back (0.99), so that is not offered.
 REMIX_STRENGTHS = {
-    "closest": {"label": "Closest", "task_type": "cover-nofsq", "audio_cover_strength": 1.0, "cover_noise_strength": 0.3, "source_is_reference": True},
-    "close": {"label": "Close", "task_type": "cover-nofsq", "audio_cover_strength": 1.0, "cover_noise_strength": 0.0, "source_is_reference": False},
-    "free": {"label": "Free", "task_type": "cover", "audio_cover_strength": 1.0, "cover_noise_strength": 0.0, "source_is_reference": False},
-    "freest": {"label": "Freest", "task_type": "cover", "audio_cover_strength": 0.5, "cover_noise_strength": 0.0, "source_is_reference": False},
+    "closest": {"label": "Closest", "task_type": "cover-nofsq", "audio_cover_strength": 0.75},
+    "close": {"label": "Close", "task_type": "cover-nofsq", "audio_cover_strength": 0.63},
+    "free": {"label": "Free", "task_type": "cover-nofsq", "audio_cover_strength": 0.5},
+    "freest": {"label": "Freest", "task_type": "cover", "audio_cover_strength": 1.0},
 }
 REMIX_COLOR = "#c77dd8"
 
@@ -762,7 +862,7 @@ def _remix_clip(job, progress):
     words = " ".join(str(p.get("caption") or "").split())
     if not words:
         _fail("Describe the new style in a few words.")
-    strength = p.get("strength") or "close"
+    strength = p.get("strength") or "free"
     if strength not in REMIX_STRENGTHS:
         _fail("Choose how close the remix stays: %s." % ", ".join(v["label"].lower() for v in REMIX_STRENGTHS.values()))
     how = {k: v for k, v in REMIX_STRENGTHS[strength].items() if k != "label"}
@@ -794,10 +894,11 @@ def _remix_clip(job, progress):
     progress(0.12, label)
     req = dict(how, caption=words, lyrics=str(p.get("lyrics") or "").strip() or "[Instrumental]",
                src_audio_path=str(Path(src_path).resolve()), inference_steps=8)
+    key = str(p.get("key") or "") or heard_key(_read(src_path), SR)
     if p.get("bpm"):
         req["bpm"] = int(round(float(p["bpm"])))
-    if p.get("key"):
-        req["key_scale"] = str(p["key"])
+    if key:
+        req["key_scale"] = key
     if p.get("timesignature"):
         req["timesignature"] = str(p["timesignature"])
     got = eng.generate(req, count, p.get("seed"), job_id, work, "remix", tick=lambda f: progress(0.12 + 0.7 * f, label))
@@ -823,7 +924,7 @@ def _remix_clip(job, progress):
         raise RuntimeError("The model returned nothing that can be used. Try again, or another description.")
     progress(1.0, "Done")
     return {"variants": variants, "dropped": dropped, "retries": 0, "model": eng.id, "dit": eng.dit_redo,
-            "strength": strength, "seconds": round(time.time() - t_begin, 1)}
+            "strength": strength, "key": key or None, "seconds": round(time.time() - t_begin, 1)}
 
 
 def _cleaning(fn):

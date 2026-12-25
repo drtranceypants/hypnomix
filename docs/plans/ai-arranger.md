@@ -203,6 +203,14 @@ registry, `ace-step-native`, offered first. `ai_arranger._ace()` picks the insta
 - **`make_part`** `{part, caption, start_s, end_s, count 1-4, sources, bpm, key, timesignature}`: the `lego` task on the base
   model, with the ticked tracks (or silence) as what it hears. The turbo model cannot do `lego`; every download has the base one.
   A part shorter than 24 s hears some of the song around it, and is cut to length afterwards.
+- **Does it give one instrument?** Measured on the demo song (bars 9 to 16, four instruments, four seeds each, htdemucs as the
+  judge, at least 90 % of the energy in the right stem): turbo `text2music` asked for one instrument 10 of 16, base `lego` with
+  no track to hear 15 of 16, base `lego` hearing the song 3 of 16. The last follows the song's rhythm best but often plays some
+  drums or bass of its own, so the app never calls a result a clean stem. guidance 7 and shift 1 were the best of six settings.
+- **Checks of the native engine only** (`_misfit`): a pitched part that more than 7 of the 12 keys fit better is out of key; a
+  guitar, keyboard, strings, brass or woodwind part with over half its energy under 120 Hz is a rumble. 7 of those last 16 parts were
+  one or the other. They are tried again like the other drops; if nothing better comes, they are kept and marked `unsure`. With
+  no key set, `heard_key` reads one from the tracks the model hears.
 - **`remix_clip`** `{caption, strength, start_s, end_s, count 1-4, sources, lyrics, track_name}`: `cover-nofsq` or `cover` on the
   turbo model. `REMIX_STRENGTHS` maps the four words to the model's settings. The result gets the loudness of the original.
 - **Routes:** `POST /api/daw/ai/models/install` takes `size` (`full`, `small`); `cancel-install` and `remove` take `model`;

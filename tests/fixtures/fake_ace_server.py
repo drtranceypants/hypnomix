@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 JOBS, SEEN, LOCK = {}, [], threading.Lock()
 SR = 48000
+NOTES = (146.83, 164.81, 196.0, 130.81)        # D, E, G, C: in A minor, and none of them in the tests' source sound
 
 
 def say(line):
@@ -69,7 +70,7 @@ def work(jid, req, frames):
         return
     say("[VAE-Decode] tile 1/1")
     silent = "SILENT" in cap and not ("ONCE-SILENT" in cap and jid != "1")
-    job["wavs"] = [tone(frames, 151 + 13 * i, 0 if silent else 16000) for i in range(int(req.get("synth_batch_size", 1)))]
+    job["wavs"] = [tone(frames, {'RUMBLE': 47, 'OFFKEY': 155.56}.get(cap.split()[0] if cap else '', NOTES[i % 4]), 0 if silent else 16000) for i in range(int(req.get("synth_batch_size", 1)))]
     job["status"] = "done"
 
 

@@ -31,7 +31,7 @@
   const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
   const st = {
-    open: false, mode: 'add', bars: null, makeDesc: {}, remixDesc: '', remixLyrics: '', strength: 'close', remixFrom: null, size: null, part: 'bass', desc: {}, lyrics: '', count: 2, ticked: null, redoTrack: null, redoDesc: '',
+    open: false, mode: 'add', bars: null, makeDesc: {}, remixDesc: '', remixLyrics: '', strength: 'free', remixFrom: null, size: null, part: 'bass', desc: {}, lyrics: '', count: 2, ticked: null, redoTrack: null, redoDesc: '',
     models: null, jobs: [], otherActive: 0, error: '', busy: false, allowed: true, probed: false,
     engine: 'ace-step', lyriaKey: null, keyError: '',
   };
@@ -194,10 +194,10 @@
   }
   /* ── Remix: the selected audio clip, else the ticked tracks ── */
   const STRENGTHS = [
-    { id: 'closest', label: 'Closest', say: 'Nearly the same music, with a new colour.' },
-    { id: 'close', label: 'Close', say: 'The same music, played in the new style.' },
-    { id: 'free', label: 'Free', say: 'The outline stays; melody and chords may change.' },
-    { id: 'freest', label: 'Freest', say: 'Only a hint of the original is left.' },
+    { id: 'closest', label: 'Closest', say: 'Nearly the same music. Only the sound changes a little.' },
+    { id: 'close', label: 'Close', say: 'The same notes and beat, with more of the new style.' },
+    { id: 'free', label: 'Free', say: 'Most of the music stays; some notes and sounds change.' },
+    { id: 'freest', label: 'Freest', say: 'New music in the new style, at the same tempo. Only a hint of the original is left.' },
   ];
   function selectedClip() {
     let ids = [];
@@ -711,9 +711,14 @@
   function droppedNote(res) {
     const d = (res && res.dropped) || [];
     if (!d.length) return '';
-    const why = d.every((x) => x.reason === 'noise') ? 'it was mostly noise' : d.every((x) => x.reason === 'copy') ? 'it sounded too much like a copy of your mix'
-      : d.every((x) => x.reason === 'silent') ? 'it was silent' : 'it was silent, mostly noise or a copy of your mix';
-    return d.length + (d.length === 1 ? ' variant was dropped: ' : ' variants were dropped: ') + why + '.';
+    const WHY = { noise: 'mostly noise', copy: 'too much like a copy of your mix', silent: 'silent', broken: 'broken sound', key: 'out of key', rumble: 'only a low rumble' };
+    const why = Object.keys(WHY).filter((k) => d.some((x) => x.reason === k)).map((k) => WHY[k]);
+    return d.length + (d.length === 1 ? ' variant was dropped: ' : ' variants were dropped: ') + 'it was ' + (why.join(', ') || 'not usable') + '.';
+  }
+  function unsureNote(res) {
+    const v = ((res && res.variants) || []).filter((x) => x.unsure);
+    if (!v.length) return '';
+    return v.map((x) => x.name).join(', ') + (v.some((x) => x.unsure === 'key') ? ' may not be in the key of the song.' : ' may be too low for this instrument.') + ' Listen before you keep it.';
   }
 
   const gbytes = (b) => ((Number(b) || 0) / 1e9).toFixed(1) + ' GB';
@@ -849,7 +854,7 @@
         h('textarea.aia-text', { rows: '2', 'data-role': 'desc', placeholder: 'For example: slow dub reggae, deep bass, tape echo', text: st.remixDesc || '', oninput: (e) => { st.remixDesc = e.target.value; } })));
       f.append(h('div.aia-row', { role: 'group', 'aria-label': 'How close to the original' }, h('span.aia-lab', { text: 'How close to the original' }),
         STRENGTHS.map((x) => h('button.aia-chip' + (x.id === st.strength ? '.on' : ''), { type: 'button', 'data-act': 'strength-' + x.id, onclick: () => { st.strength = x.id; renderForm(); } }, x.label))));
-      f.append(h('p.aia-dim', { 'data-role': 'strength-help', text: (STRENGTHS.find((x) => x.id === st.strength) || STRENGTHS[1]).say }));
+      f.append(h('p.aia-dim', { 'data-role': 'strength-help', text: (STRENGTHS.find((x) => x.id === st.strength) || STRENGTHS[2]).say }));
       f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Lyrics (only when somebody sings in it)' }),
         h('textarea.aia-text', { rows: '2', 'data-role': 'lyrics', placeholder: 'Leave empty for an instrumental remix', text: st.remixLyrics || '', oninput: (e) => { st.remixLyrics = e.target.value; } })));
       if (from === 'clip') where = 'The whole clip, ' + fmtT(b2s(sel.clip.start)) + '-' + fmtT(b2s(sel.clip.start) + clipLenS(sel.clip));
@@ -947,6 +952,8 @@
         }
         const note = droppedNote(j.result);
         if (note) card.append(h('p.aia-dim', { 'data-role': 'dropped', text: note }));
+        const unsure = unsureNote(j.result);
+        if (unsure) card.append(h('p.aia-dim', { 'data-role': 'unsure', text: unsure }));
         const rec = readLanded()[j.id];
         const vs = variantTracks(j.id);
         if (!rec) card.append(h('p.aia-dim', { text: 'Adding the variants to your session…' }));

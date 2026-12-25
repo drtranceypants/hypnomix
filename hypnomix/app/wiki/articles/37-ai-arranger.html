@@ -49,7 +49,7 @@ teaser: The AI Arranger listens to the tracks you choose and writes one new part
 <ol>
 <li>Select an audio clip, then choose <b>Remix</b>. In Remix mode, the same tool opens with <b>Remix a clip…</b>. To remix several tracks as one sound, choose <b>Ticked tracks</b>.</li>
 <li>Describe the new style, for example "slow dub reggae, deep bass, tape echo".</li>
-<li>Choose how close it stays to the original: <b>Closest</b>, <b>Close</b>, <b>Free</b> or <b>Freest</b>.</li>
+<li>Choose how close it stays to the original: <b>Closest</b>, <b>Close</b>, <b>Free</b> or <b>Freest</b>. Closest and Close keep the notes and the beat. Freest is new music with only a hint of the original.</li>
 <li>If somebody sings in the clip, type the words under <b>Lyrics</b>. Without them the model makes an instrumental.</li>
 <li>Choose 1 to 4 variants, and press <b>Generate</b>.</li>
 </ol>
@@ -67,6 +67,8 @@ teaser: The AI Arranger listens to the tracks you choose and writes one new part
 </ul>
 <p>Each of these is one undo step. Undo brings the variants back with their audio, in the same place.</p>
 <p>The model sometimes returns hiss instead of an instrument, or a copy of what it heard. The Arranger checks every variant for both. The free engine quietly tries again, up to two times. Lyria 4 does not retry on its own, because every try costs money. Either way, the panel tells you if a variant was dropped. Drums, percussion and FX are not checked for hiss, because noisy sounds are normal there.</p>
+<p>The new engine also checks that a part is in the key of your song, and that a guitar, keyboard, strings, brass or woodwind part is more than a low rumble. If you have not set a key, it listens for one in the ticked tracks. When nothing better comes after two more tries, you still get the part, and the panel says it may not fit.</p>
+<p>You ask for one instrument, but the model sometimes adds a little of another, such as drums under a bass. If you hear that, make another take. With no track ticked the part is usually cleaner, but it only knows the tempo and the key of your song, not what the tracks play.</p>
 
 <h3>One model at a time</h3>
 <p>Music models use a lot of memory, so only one runs at a time. (Lyria 4 runs on Google's servers and uses no memory on your computer, but its runs wait in the same queue.) While it runs, the top bar shows a chip with the memory it uses and an <b>Unload</b> button. It also unloads on its own after 10 minutes with nothing to do, and when you quit the app. Your runs wait in a queue that survives closing the page or restarting the app. Each run belongs to the song it was made for: its variants only ever land in that song.</p>

@@ -146,6 +146,17 @@ class JobTests(Base):
         self.assertEqual(j["result"]["retries"], 1)
         self.assertEqual(self.run_job("make_part", part="bass", caption="SILENT", sources=[self.source()])["state"], "failed")
 
+    def test_a_part_that_does_not_fit_is_tried_again_and_marked(self):
+        for part, words, why in (("synth", "OFFKEY", "key"), ("guitar", "RUMBLE", "rumble")):
+            j = self.run_job("make_part", part=part, caption=words, sources=[self.source()])
+            self.assertEqual(j["state"], "done", j.get("error"))
+            r = j["result"]
+            self.assertEqual((r["retries"], [v["unsure"] for v in r["variants"]]), (A.MAX_RETRIES, [why]))
+            self.assertEqual([d["reason"] for d in r["dropped"]], [why] * A.MAX_RETRIES)
+        j = self.run_job("make_part", part="bass", caption="RUMBLE", key=None)        # a bass may be that low
+        self.assertEqual(j["result"]["retries"], 0)
+        self.assertNotIn("unsure", j["result"]["variants"][0])
+
     def test_add_a_part_and_redo_a_section_use_the_same_engine(self):
         j = self.run_job("add_part", part="guitar", count=2, sources=[self.source()])
         self.assertEqual(j["state"], "done", j.get("error"))
@@ -215,6 +226,32 @@ class JobTests(Base):
         M.shutdown()
         self.assertIsNotNone(wait_for(lambda: proc.poll() is not None or None))
         self.assertNotIn(N.MODEL_ID, json.loads((self.home / "ai" / "servers.json").read_text(encoding="utf-8")))
+
+
+class FitTests(unittest.TestCase):
+    """Is a sound in a key, and which key is it?"""
+
+    def chords(self, *chords):
+        t = np.arange(SR * 2) / SR
+        y = np.concatenate([sum(np.sin(2 * np.pi * 440 * 2 ** ((n - 69) / 12) * t) for n in c) for c in chords])
+        return np.stack([y, y], axis=1).astype(np.float32) * 0.1
+
+    def test_key(self):
+        y = self.chords((54, 57, 61), (50, 57, 66), (57, 61, 64), (52, 59, 68))         # F#m D A E
+        self.assertLessEqual(A.key_rank(y, SR, "F# minor"), 3)
+        self.assertEqual(A.key_rank(y, SR, "F# minor"), A.key_rank(y, SR, "A major"))     # the same seven notes
+        self.assertEqual(A.key_rank(y, SR, "Gb minor"), A.key_rank(y, SR, "F#m"))
+        self.assertGreater(A.key_rank(y, SR, "F minor"), A.KEY_RANK_LIMIT)
+        self.assertIn(A.heard_key(y, SR), ("A major", "F# minor"))
+
+    def test_no_key(self):
+        y = self.chords((54, 57, 61))
+        self.assertIsNone(A.key_rank(y, SR, ""))
+        self.assertIsNone(A.key_rank(y, SR, "H dorian"))
+        silent = np.zeros((SR, 2), np.float32)
+        self.assertIsNone(A.key_rank(silent, SR, "C major"))
+        self.assertIsNone(A.heard_key(silent, SR))
+        self.assertEqual(A.low_share(silent, SR), 0.0)
 
 
 class ChoiceTests(Base):
