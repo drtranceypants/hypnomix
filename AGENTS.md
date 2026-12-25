@@ -539,3 +539,8 @@ The repository's GitHub wiki is a third copy of the same articles, built by `hyp
 
 More: `docs/WORKFLOW.md` (the loop in detail), `docs/LESSONS.md` (the mistakes these rules come from),
 `docs/ROADMAP.md` (what to build next, other DAWs).
+
+## Daily Self-Improvement & Housekeeping
+
+- Every T3 Code environment running this repo must maintain a daily `04:00` scheduled task (`freshSession: true`, `allProjects: true`) titled **`Keep 5 most recent sessions + archive, /learn, cleanup & memory audit`**.
+- If missing in a new environment, create it via `schedule_task` (`fixed_time` `04:00`, `freshSession: true`) covering all 4 pillars: (A) keep the 5 most recent sessions per project plus any session active in the last 24h, verify & digest open to-dos before archiving eligible threads; (B) `/learn` scan to auto-apply small low-risk skill/runbook/`.md` fixes (pathspec commit + push, never forbidden paths/root guardrails) and surface major proposals for approval; (C) safe scratch/temp cleanup and verified external-volume artifact backup (flag if unmounted); (D) chat-log backup, memory index, and repo git sync health audit.
