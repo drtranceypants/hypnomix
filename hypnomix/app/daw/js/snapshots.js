@@ -260,13 +260,18 @@
   async function ttList() {
     let unsaved = false;
     if (usesApp()) {
-      const res = await ttCall('list', () => HX.api.get('/api/daw/timetravel/list?session_dir=' + encodeURIComponent(ttSessionDir())));
-      unsaved = !!res.unsaved;
-      if (!res.ok && !unsaved) return Object.assign(res, { snapshots: [], count: 0, active_id: null });
-      if (!unsaved) {
-        if (!Array.isArray(res.snapshots)) res.snapshots = [];
-        HX.emit('timetravel', res);
-        return res;
+      const dir = ttSessionDir();
+      if (!dir) {
+        unsaved = true;
+      } else {
+        const res = await ttCall('list', () => HX.api.get('/api/daw/timetravel/list?session_dir=' + encodeURIComponent(dir)));
+        unsaved = !!res.unsaved;
+        if (!res.ok && !unsaved) return Object.assign(res, { snapshots: [], count: 0, active_id: null });
+        if (!unsaved) {
+          if (!Array.isArray(res.snapshots)) res.snapshots = [];
+          HX.emit('timetravel', res);
+          return res;
+        }
       }
     }
     const demo = loadDemoTimeline();
@@ -288,8 +293,10 @@
     const editsRaw = Math.floor(Number(humanEditsCount));
     const edits = Number.isFinite(editsRaw) ? Math.max(0, editsRaw) : 0;
     if (usesApp()) {
+      const dir = ttSessionDir();
+      if (!dir) return { ok: false, code: 'session_unsaved', unsaved: true, error: TT_UNSAVED_SAVE };
       const payload = Object.assign({
-        session_dir: ttSessionDir(),
+        session_dir: dir,
         trigger: trig,
         summary: sum,
         human_edits_count: edits,
@@ -352,12 +359,17 @@
     if (!snapshotId) return { ok: false, error: 'snapshot_id is required' };
     if (isPracticeId(snapshotId)) return practiceRestore(snapshotId);
     if (usesApp()) {
+      const dir = ttSessionDir();
+      if (!dir) {
+        HX.toast('Could not restore: ' + TT_UNSAVED_SAVE, 6000);
+        return { ok: false, code: 'session_unsaved', unsaved: true, error: TT_UNSAVED_SAVE };
+      }
       const wasConnected = !!HX.mcp.connected;
       if (wasConnected) HX.reopening = true;   /* the engine goes away and comes back on purpose: no "engine stopped" screen */
       let res;
       try {
         res = await ttCall('restore', () => HX.api.post('/api/daw/timetravel/restore', {
-          session_dir: ttSessionDir(),
+          session_dir: dir,
           snapshot_id: String(snapshotId),
         }));
         /* also after a version that would not open: the engine was started again on the old one */
@@ -413,8 +425,13 @@
     if (!snapshotId || !cleanName) return { ok: false, error: 'snapshot_id and new_name are required' };
     if (isPracticeId(snapshotId)) return practiceBranch(snapshotId, cleanName);
     if (usesApp()) {
+      const dir = ttSessionDir();
+      if (!dir) {
+        HX.toast('Could not make the new version: ' + TT_UNSAVED_SAVE, 6000);
+        return { ok: false, code: 'session_unsaved', unsaved: true, error: TT_UNSAVED_SAVE };
+      }
       const res = await ttCall('branch', () => HX.api.post('/api/daw/timetravel/branch', {
-        session_dir: ttSessionDir(),
+        session_dir: dir,
         snapshot_id: String(snapshotId),
         new_name: cleanName,
       }));

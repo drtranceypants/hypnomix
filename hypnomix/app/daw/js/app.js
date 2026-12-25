@@ -6305,6 +6305,10 @@
     voiceConvert: () => HX.openVoiceConvert(),
     deepStems: (role) => {
       if (!HX.stemSeparate || !HX.stemSeparate.openModeSelector) return missing('Stem separation');
+      if (HX.noEngineScreen && HX.noEngineScreen()) {
+        HX.toast('Open a song and select an audio clip first to split stems.', 4000);
+        return null;
+      }
       const hit = findAudioClip(role) || findAudioClip();
       if (!hit) { HX.toast('Add or record an audio clip first, then split it into stems.', 4000); return null; }
       return HX.stemSeparate.openModeSelector(hit.track, hit.clip);

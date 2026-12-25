@@ -318,15 +318,24 @@ class RigsAndPreview(FixtureCase):
 
 
 # ---------------------------------------------------------------- Shared set-up for the tests below
-AMP_SOURCE = Path(
-    os.environ.get("HYPNOAMP_SOURCE")
-    or Path(__file__).resolve().parents[2] / "ai-producer" / "plugins" / "hypnoamp"
-)
+def _find_amp_source() -> Path:
+    env = os.environ.get("HYPNOAMP_SOURCE")
+    if env:
+        return Path(env)
+    vendored = Path(__file__).resolve().parents[1] / "native" / "hypnoamp"
+    if (vendored / "src" / "hx_hypnoamp_core.c").is_file():
+        return vendored
+    return Path(__file__).resolve().parents[2] / "ai-producer" / "plugins" / "hypnoamp"
+
+
+AMP_SOURCE = _find_amp_source()
 
 
 @functools.lru_cache(maxsize=None)
 def _build_native_engine():
     """The real C engine, built once from the plug-in's source."""
+    if os.name == "nt":
+        raise unittest.SkipTest("native C build test runs via CMake/MSVC on Windows")
     cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
     source = AMP_SOURCE / "src" / "hx_hypnoamp_core.c"
     if not cc or not source.is_file():

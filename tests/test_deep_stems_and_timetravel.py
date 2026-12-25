@@ -1211,11 +1211,15 @@ __BODY__
       branch: await TT.branch('tt_1', 'Alt'),
     });
   }
-  HX.S.session = { name: 'Never saved', tracks: [] };   /* no folder yet: still the app's answer, not the demo's */
-  reply = () => new Error('open a session first');
-  out.noFolder = await TT.list();
+  out.runsEmitted = emitted.filter((n) => n === 'timetravel').length;
   out.stored = Object.keys(store).length;
-  out.emitted = emitted.filter((n) => n === 'timetravel').length;
+  HX.S.session = { name: 'Never saved', tracks: [] };   /* no folder yet: short-circuit cleanly without firing a doomed HTTP 400 */
+  posted.length = 0;
+  reply = () => new Error('should not be called');
+  out.noFolder = await TT.list();
+  out.noFolderSnap = await TT.createSnapshot('manual', 'Take', 1, null);
+  out.noFolderCalls = posted.length;
+  out.storedAfter = Object.keys(store).length;
 """)
         for i, run in enumerate(out["runs"]):
             for what, res in run.items():
@@ -1227,8 +1231,13 @@ __BODY__
                     if i < 2:
                         self.assertEqual(res["error"], "disk full")
             self.assertEqual(run["list"]["snapshots"], [])
-        self.assertEqual((out["noFolder"]["ok"], out["noFolder"]["error"]), (False, "open a session first"))
-        self.assertEqual((out["stored"], out["emitted"]), (0, 0))
+        self.assertEqual((out["stored"], out["runsEmitted"]), (0, 0))
+        self.assertEqual(out["noFolderCalls"], 0)
+        self.assertIs(out["noFolder"]["unsaved"], True)
+        self.assertIn("Save your song first", out["noFolder"]["notice"])
+        self.assertIs(out["noFolderSnap"]["ok"], False)
+        self.assertEqual(out["noFolderSnap"]["code"], "session_unsaved")
+        self.assertEqual(out["storedAfter"], 0)
 
     def test_an_unsaved_song_gets_a_next_step_and_never_a_parameter_name(self):
         """The app's own answers for a song with no folder, shown in the drawer: friendly words, no `session_dir`."""

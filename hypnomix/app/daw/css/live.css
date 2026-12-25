@@ -223,7 +223,7 @@ button.pg-h:hover .pg-chev { color: var(--dev-cat, var(--acc)); }
 .vc-status.warn { border-color: var(--warn); }
 .vc-status strong { color: var(--tx0); }
 .vc-setup { margin-top: 4px; border-top: 1px solid var(--line2); padding-top: 6px; }
-.vc-setup summary { cursor: pointer; color: var(--tx0); font-weight: 600; font-size: var(--fs-s); user-select: none; }
+.vc-setup summary { cursor: pointer; color: var(--tx0); font-weight: 600; font-size: var(--fs-s); -webkit-user-select: none; user-select: none; }
 .vc-setup-steps { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--tx1); font-size: var(--fs-xs); line-height: 1.45; }
 .vc-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .vc-lbl { flex: 0 0 38%; color: var(--tx1); font-size: var(--fs-s); }
