@@ -96,6 +96,31 @@
   var sessionBound = false;
   var nuanceSave = null;   // the save on its way: { key, promise }. One at a time, so two quick presses arrive in order
   var nuanceRev = 0;       // goes up with every answered save; an answer asked for before that is out of date
+  var marksRaf = 0;        // pending animation frame handle for SVG drift-mark transform coalescing
+  var pendingMarksPct = null;
+
+  function applyKeepMarks(pct) {
+    if (!refs.keepMarks) return;
+    refs.keepMarks.forEach(function (mark, n) {
+      mark.style.transform = 'translateX(' + (DRIFT[n] * pct / 100).toFixed(2) + 'px)';
+    });
+  }
+
+  function scheduleKeepMarks(pct) {
+    pendingMarksPct = pct;
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      pendingMarksPct = null;
+      applyKeepMarks(pct);
+      return;
+    }
+    if (marksRaf) return;
+    marksRaf = window.requestAnimationFrame(function () {
+      marksRaf = 0;
+      var nextPct = pendingMarksPct;
+      pendingMarksPct = null;
+      if (nextPct !== null) applyKeepMarks(nextPct);
+    });
+  }
 
   function clamp(n, lo, hi) {
     var v = Number(n);
@@ -429,9 +454,7 @@
       refs.keepBar.setAttribute('aria-label', 'Human imperfection preserved: set to ' + pct + '%');
       refs.keepFill.style.width = pct + '%';
       refs.keepVal.textContent = pct + '% \u00b7 your setting';
-      refs.keepMarks.forEach(function (mark, n) {
-        mark.style.transform = 'translateX(' + (DRIFT[n] * pct / 100).toFixed(2) + 'px)';
-      });
+      scheduleKeepMarks(pct);
     }
 
     if (refs.pulse) {

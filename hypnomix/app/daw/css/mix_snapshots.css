@@ -452,6 +452,8 @@
   right: 20px;
   top: 72px;
   width: min(380px, calc(100vw - 32px));
+  max-height: calc(100vh - 88px);
+  overflow-y: auto;
   z-index: 950;
   background: var(--bg1);
   color: var(--tx0);

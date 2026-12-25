@@ -962,3 +962,29 @@ class NewcomerPolishRegressions(unittest.TestCase):
         self.assertIsNone(res["ret"])
         self.assertEqual(res["opened"], [])
         self.assertTrue(any("Open a song" in t for t in res["toasts"]), res["toasts"])
+
+    def test_stem_picker_overflow_guard_and_amp_rigs_tablet_grid(self):
+        snap_css = code_only(text("css/mix_snapshots.css"))
+        m_pop = re.search(r"\.hx-stem-picker-popover\s*\{([^}]*)\}", snap_css, flags=re.S)
+        self.assertIsNotNone(m_pop)
+        pop_body = m_pop.group(1)
+        self.assertIn("max-height: calc(100vh - 88px)", pop_body)
+        self.assertIn("overflow-y: auto", pop_body)
+
+        amp_css = code_only(text("css/amp_modeler.css"))
+        m_tab = re.search(
+            r"@media\s*\(max-width:\s*820px\)\s*\{\s*\.hx-amp-rigs\s*\{([^}]*)\}\s*\}",
+            amp_css,
+            flags=re.S,
+        )
+        self.assertIsNotNone(m_tab)
+        self.assertIn("grid-template-columns: repeat(3, minmax(0, 1fr))", m_tab.group(1))
+
+    def test_human_feel_raf_coalescing_and_sync_top_menu_layer(self):
+        hf_js = code_only(text("js/human_feel.js"))
+        self.assertIn("scheduleKeepMarks(pct)", hf_js)
+        self.assertIn("window.requestAnimationFrame", hf_js)
+
+        app_js = code_only(text("js/app.js"))
+        self.assertIn("HX.syncTopMenuLayer = syncTopMenuLayer", app_js)
+        self.assertIn("syncTopMenuLayer()", app_js)

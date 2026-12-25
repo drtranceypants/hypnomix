@@ -314,9 +314,10 @@ def genre_id(name):
 
 
 def list_automix_genres():
-    """The twenty genre presets for a menu, in order: id, label, family, description."""
+    """The twenty genre presets for a menu, in order: id, label, family, description, human_dynamics, target_lufs."""
     return [{"id": g["id"], "label": g["label"], "family": g["family"], "description": g["description"],
-             "human_dynamics": HUMAN_DYNAMICS_DEFAULT} for g in GENRE_PRESETS.values()]
+             "human_dynamics": HUMAN_DYNAMICS_DEFAULT,
+             "target_lufs": round(g["loud"][1] - 2.0 * HUMAN_DYNAMICS_DEFAULT, 1)} for g in GENRE_PRESETS.values()]
 
 
 def _learned(guidance):

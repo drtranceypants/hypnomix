@@ -1039,6 +1039,13 @@
     }
     document.body.appendChild(m.pop);
   };
+  const syncTopMenuLayer = () => {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return;
+    document.querySelectorAll('#appNav, #app .topbar').forEach((bar) => {
+      bar.classList.toggle('hx-menu-open', !!bar.querySelector('.top-pop:not([hidden])'));
+    });
+  };
+  HX.syncTopMenuLayer = syncTopMenuLayer;
   const closeAllTopMenus = (exceptPop) => {
     topMenus.forEach((m) => {
       if (m._leaveTimer) { clearTimeout(m._leaveTimer); m._leaveTimer = 0; }
@@ -1048,6 +1055,7 @@
         restoreTopMenuPortal(m);
       }
     });
+    syncTopMenuLayer();
   };
   const positionTopMenu = (m) => {
     if (!m || !m.pop || m.pop.hidden || !m.btn || !m.btn.getBoundingClientRect) return;
@@ -1068,6 +1076,7 @@
       m.pop.hidden = true;
       m.btn.setAttribute('aria-expanded', 'false');
       restoreTopMenuPortal(m);
+      syncTopMenuLayer();
       return;
     }
     const inMorePop = !!(m._portalParent
@@ -1130,8 +1139,10 @@
     closeAllTopMenus(m.pop);
     m.pop.hidden = false;
     m.btn.setAttribute('aria-expanded', 'true');
+    syncTopMenuLayer();
     watchTopMenuContent(m);
     positionTopMenu(m);
+    syncTopMenuLayer();
     if (m.pop.hidden || !m.onOpen) return;
     let res = null;
     try { res = m.onOpen(); } catch (e) { if (typeof console !== 'undefined') console.warn('top menu onOpen failed', e); }
@@ -6248,6 +6259,7 @@
     const tools = HX.$('#toolsPop'), btn = HX.$('#btnToolsMenu');         // layout_mode.js runs this one on its own
     if (tools) tools.hidden = true;
     if (btn) btn.setAttribute('aria-expanded', 'false');
+    syncTopMenuLayer();
   };
   /* A menu cannot rise out of its own bar's layer, and both bars sit below the studio drawers. So a bar is lifted while
      one of its menus is open, and only then: dialogs still cover the bars. */
@@ -6257,6 +6269,17 @@
       new MutationObserver(lift).observe(bar, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
       lift();
     });
+  }
+  const bindExternalMenuSync = () => {
+    ['#btnToolsMenu', '#btnEmulatorMenu', '#toolsPop'].forEach((sel) => {
+      const el = HX.$(sel);
+      if (el) el.addEventListener('click', syncTopMenuLayer);
+    });
+  };
+  if (typeof document !== 'undefined' && document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => setTimeout(bindExternalMenuSync, 0));
+  } else {
+    setTimeout(bindExternalMenuSync, 0);
   }
   /* Escape closes an open menu first: a drawer that hears the key before the menu does asks here */
   HX.topMenuOpen = () => !!document.querySelector('.hx-menu-open');
