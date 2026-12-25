@@ -5386,7 +5386,8 @@
       if (activeSlotDrag && activeSlotDrag.kind && t && t.kind && activeSlotDrag.kind !== t.kind) return false;
       return true;
     }
-    return ty.includes('application/x-hx-region') || (ty.includes('Files') && t.kind === 'audio');
+    return ty.includes('application/x-hx-region')
+      || ((ty.includes('Files') || ty.includes('application/x-hypnomix-chat-card') || !!HX._dragChatCard) && t.kind === 'audio');
   };
   const quantWords = (q) => ({ none: 'at once', bar: 'on the next bar', '2bars': 'on the next 2 bars', '4bars': 'on the next 4 bars', '8bars': 'on the next 8 bars', half: 'on the next half bar', beat: 'on the next beat', eighth: 'on the next eighth', sixteenth: 'on the next sixteenth' })[q] || 'quantised';
   const styleWords = (st) => ({ oneshot: 'one-shot', retrigger: 'retrigger', gate: 'gate', toggle: 'toggle', repeat: 'repeat' })[st] || '';

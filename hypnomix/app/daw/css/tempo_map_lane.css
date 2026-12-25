@@ -1,0 +1,291 @@
+/* HypnoDAW · Human Tempo Map lane & Live Follow controls (v2.3.0 D3-d).
+   Calm, accessible, wrap-safe at 960 px and 200 % text, respects prefers-reduced-motion. */
+
+.tm-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  background: var(--bg1, #191a1f);
+  border-bottom: 1px solid var(--line, #2a2c34);
+  font-size: var(--fs-xs, 12px);
+  color: var(--tx1, #d6d9e0);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.tm-bar[hidden] {
+  display: none !important;
+}
+
+.tm-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tm-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--line2, #343742);
+  flex-shrink: 0;
+}
+
+.tm-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--tx0, #f4f6fa);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.9em;
+  font-weight: 600;
+  background: var(--bg2, #23252d);
+  border: 1px solid var(--line2, #343742);
+  color: var(--tx0, #f4f6fa);
+  white-space: nowrap;
+}
+
+.tm-badge.is-follow {
+  border-color: rgba(63, 208, 139, 0.55);
+  color: #6ce5aa;
+}
+
+.tm-badge.is-steady {
+  border-color: rgba(94, 194, 255, 0.55);
+  color: #8fd4ff;
+}
+
+.tm-badge.is-live {
+  border-color: rgba(240, 179, 84, 0.65);
+  color: #f6c978;
+}
+
+.tm-badge.is-frozen {
+  border-color: rgba(110, 185, 255, 0.7);
+  color: #93ccff;
+}
+
+.tm-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tx2, #8d93a1);
+  flex-shrink: 0;
+}
+
+.tm-dot.high { background: #3fd08b; }
+.tm-dot.mid { background: #f0b354; }
+.tm-dot.low { background: #f06a6a; }
+.tm-dot.live { background: #f0b354; }
+
+.tm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: var(--r2, 5px);
+  border: 1px solid var(--line2, #343742);
+  background: var(--bg2, #22242c);
+  color: var(--tx0, #eef0f6);
+  font: 500 inherit/1.2 var(--sans, system-ui, sans-serif);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tm-btn:hover:not(:disabled) {
+  border-color: var(--acc, #d4a24e);
+  background: var(--bg3, #2b2e38);
+}
+
+.tm-btn:focus-visible,
+.tm-select:focus-visible {
+  outline: 2px solid var(--acc, #d4a24e);
+  outline-offset: 1px;
+}
+
+.tm-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.tm-btn.on,
+.tm-btn[aria-pressed="true"] {
+  background: rgba(212, 162, 78, 0.22);
+  border-color: var(--acc, #d4a24e);
+  color: var(--tx0, #fff);
+}
+
+.tm-btn.pri {
+  background: var(--acc, #d4a24e);
+  border-color: var(--acc, #d4a24e);
+  color: #121317;
+  font-weight: 600;
+}
+
+.tm-btn.pri:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.tm-btn.rec.on {
+  background: rgba(240, 106, 106, 0.24);
+  border-color: #f06a6a;
+  color: #ff9c9c;
+}
+
+.tm-select {
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: var(--r2, 5px);
+  border: 1px solid var(--line2, #343742);
+  background: var(--bg0, #121318);
+  color: var(--tx0, #eef0f6);
+  font: 500 inherit/1.2 var(--sans, system-ui, sans-serif);
+}
+
+.tm-seg {
+  display: inline-flex;
+  border-radius: var(--r2, 5px);
+  overflow: hidden;
+  border: 1px solid var(--line2, #343742);
+}
+
+.tm-seg .tm-btn {
+  border: 0;
+  border-radius: 0;
+  min-height: 24px;
+}
+
+.tm-seg .tm-btn + .tm-btn {
+  border-left: 1px solid var(--line2, #343742);
+}
+
+.tm-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--tx2, #9aa0ae);
+  font-size: 0.92em;
+}
+
+.tm-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+/* Track header for Tempo Map lane */
+.th.tempo-map {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 8px;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line, #2a2c34);
+  background: var(--bg1, #191a1f);
+}
+
+.th.tempo-map .tm-hdr-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.th.tempo-map .tm-hdr-top b {
+  font-size: var(--fs-sm, 12px);
+  color: var(--tx0, #f4f6fa);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.th.tempo-map .tm-hdr-sub {
+  font-size: var(--fs-xs, 11px);
+  color: var(--tx2, #9aa0ae);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.th.tempo-map .tm-hdr-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.th.tempo-map .tm-hdr-btns .tm-btn {
+  min-height: 22px;
+  padding: 1px 6px;
+  font-size: 11px;
+}
+
+/* Light theme readability overrides */
+:root[data-theme="light"] .tm-bar,
+:root[data-theme="paper"] .tm-bar {
+  background: var(--bg1, #f3f4f7);
+  color: var(--tx0, #1c1e24);
+}
+
+:root[data-theme="light"] .tm-btn,
+:root[data-theme="paper"] .tm-btn {
+  background: #ffffff;
+  color: #1c1e24;
+  border-color: rgba(24, 28, 36, 0.22);
+}
+
+:root[data-theme="light"] .tm-badge.is-follow,
+:root[data-theme="paper"] .tm-badge.is-follow {
+  color: #147a4b;
+  border-color: rgba(20, 122, 75, 0.45);
+}
+
+:root[data-theme="light"] .tm-badge.is-steady,
+:root[data-theme="paper"] .tm-badge.is-steady {
+  color: #15629a;
+  border-color: rgba(21, 98, 154, 0.45);
+}
+
+:root[data-theme="light"] .tm-badge.is-live,
+:root[data-theme="paper"] .tm-badge.is-live {
+  color: #9b6000;
+  border-color: rgba(155, 96, 0, 0.45);
+}
+
+/* Drop ghost preview & insert line */
+.hx-drop-ghost {
+  box-sizing: border-box;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tm-btn,
+  .tm-badge,
+  .tm-dot {
+    transition: none !important;
+    animation: none !important;
+  }
+}

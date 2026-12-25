@@ -2545,16 +2545,31 @@
   hookSend();
   HX.on('live', hookSend);
 
-  /* a drop on a slot: a region from the strip (application/x-hx-region) or audio files from the Finder */
+  /* a drop on a slot: a region from the strip (application/x-hx-region), a chat audio card, or audio files from the Finder */
   HX.cueDrop = async function (trackId, n, e) {
-    const rid = e.dataTransfer.getData('application/x-hx-region');
+    const rid = e.dataTransfer && e.dataTransfer.getData ? e.dataTransfer.getData('application/x-hx-region') : '';
+    const chatCard = HX.chatCards && HX.chatCards.readDragPayload ? HX.chatCards.readDragPayload(e.dataTransfer) : null;
     const t = HX.track(trackId), was = slotRegion(trackId, n);
     try {
       if (rid) {
         HX.toast('Putting the clip into ' + t.name + ' · slot ' + (n + 1) + '…', 3000);
         await HX.cueSetClip(trackId, n, { regionId: rid });
         recordSlot(trackId, n, was, rid, 'Put a clip into ' + t.name + ' slot ' + (n + 1));
-      } else if (e.dataTransfer.files && e.dataTransfer.files.length) {
+      } else if (chatCard && (chatCard.path || chatCard.url)) {
+        let filePath = chatCard.path || '';
+        if (!filePath && chatCard.url && HX.uploadForImport) {
+          const resp = await fetch(chatCard.url, { credentials: 'same-origin' });
+          if (!resp.ok) throw new Error('could not read audio from chat card');
+          const blob = await resp.blob();
+          const fname = /\.[a-z0-9]{2,5}$/i.test(chatCard.name || '') ? chatCard.name : ((chatCard.name || 'chat-audio').replace(/[^a-z0-9._-]+/gi, '_') + '.wav');
+          const fObj = typeof File === 'function' ? new File([blob], fname, { type: blob.type || 'audio/wav' }) : Object.assign(blob, { name: fname });
+          const up = await HX.uploadForImport(fObj);
+          filePath = up.path;
+        }
+        if (!filePath) return;
+        HX.toast('Loading ' + (chatCard.name || 'chat audio') + ' into slot ' + (n + 1) + '…', 3000);
+        await HX.cueSetClip(trackId, n, { file: filePath });
+      } else if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
         const f = e.dataTransfer.files[0];
         const up = await HX.uploadForImport(f, (p) => HX.toast('Sending ' + f.name + ' to the app · ' + Math.round(p * 100) + '%', 3000));
         HX.toast('Loading ' + f.name + ' into slot ' + (n + 1) + '…', 3000);
