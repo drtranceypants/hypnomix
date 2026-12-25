@@ -3736,6 +3736,10 @@ def main():
         AC.issue_unlock_code(port=a.port)
     if not a.no_open:
         threading.Timer(0.4, lambda: open_web(url)).start()
+    from hypnomix.app import agent_files as AF
+    folder = threading.Timer(5.0, AF.at_start)    # the AI agent folder, once the window is up
+    folder.daemon = True
+    folder.start()
     if a.daw or a.session:                    # Tune & Align's first analysis waits ~40 s on a cold librosa import:
         def _warm_librosa():                  # load it quietly once the window is up, not on the user's first click
             try:

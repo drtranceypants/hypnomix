@@ -250,6 +250,9 @@ def main(argv=None):
     if sys.stdin.isatty():
         print("hypnomix mcp is started by your AI program, not by hand: Setup, \"Connect my agent\", shows how. "
               "Waiting for messages; Ctrl-C stops it.", file=sys.stderr)
+    from hypnomix.app import setup as SU
+    if SU._bin_dir():                             # the installed app's own ffmpeg, as its hypnomix command has it
+        os.environ["PATH"] = str(SU._bin_dir()) + os.pathsep + os.environ.get("PATH", "")
     # only answers may reach standard output: keep it aside, and let every print (a library's too) go to standard error
     sys.stdout.flush()
     out = os.fdopen(os.dup(1), "wb")

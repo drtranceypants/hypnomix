@@ -232,7 +232,7 @@ with TM.lock():
 class TestSeveralPrograms(Home):
     def run_py(self, code, *args):
         env = dict(os.environ, PYTHONPATH=str(ROOT))
-        p = subprocess.Popen([sys.executable, "-c", code, *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        p = subprocess.Popen([sys.executable, "-c", code, *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
         self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
         return p
 
