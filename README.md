@@ -36,7 +36,7 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 - **Amp & Tone Studio:** ready-made rigs, `.nam` amp captures, your own cabinet files, and Tone Match from a clip you love.
 - **20 Auto-Mix & Master Genres:** gentle starting points that keep your loud and quiet moments, shown before anything changes.
 - **Voice Convert (early feature):** your performance in another voice, on your own computer, with a free voice engine you install yourself.
-- **Share & Mobile Collab:** bandmates open a link on an iPhone or Android phone to practise, leave notes and record a part. No app store, no account.
+- **Share & Mobile Collab:** bandmates on your Wi-Fi scan a code and hear the song in their phone's browser, mute parts to practise, and leave notes, while HypnoDAW is open. Recording on the phone needs a Remote Bandmates link, through a collab site you have a host key for.
 - **Next-step suggestions:** the Assistant offers up to three things worth doing now, read from your song.
 
 ## What's new in v2.2.0

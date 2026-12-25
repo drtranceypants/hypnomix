@@ -1,19 +1,22 @@
 """HypnoDAW 1-Click Desktop Share Bridge & Mobile Companion Server.
 
 Bridges HypnoDAW desktop (macOS, Windows, Linux) with iOS & Android bandmates via:
-  1. Remote Bandmates (HTTPS, the `hypnomix-collab` site): practice, comments, playback and recording.
-     The default, because phone browsers only allow the microphone on HTTPS or localhost.
-  2. Studio Wi-Fi (LAN, plain HTTP): practice, comments and playback, from this computer itself.
+  1. Remote Bandmates (HTTPS, a collab site that somebody runs): practice, comments, playback and recording, because
+     phone browsers only allow the microphone on HTTPS or localhost. It needs that site's address and host key.
+  2. Studio Wi-Fi (LAN, plain HTTP): practice, comments and playback, from this computer itself. Needs nothing, so
+     the panel starts with it unless a collab site has been set up on this computer.
      The app's own web server never leaves 127.0.0.1. Making a Studio Wi-Fi link opens a second, small
      server for guests (`LanGuestServer`) that knows the phone page and that session's own routes only,
      and listens only on the network address in the link.
   3. Live collaborator presence, timestamped timeline comments, arrangement markers,
      and feel feedback ("Keep My Feel" / "Too Robotic" / "Love It").
-  4. An incoming-take watcher that saves WAV overdubs append-only into
+  4. The song's own sound: its audible parts, prepared by `daw_collab_audio`, are served to phones on the Wi-Fi from a
+     private folder, or uploaded to the collab site.
+  5. An incoming-take watcher that saves WAV overdubs append-only into
      `~/Desktop/HypnoMix/<song>/overdubs/` and places each one on a new track.
 
 Who may call what (see `handle_get` / `handle_post`):
-  * Host only (`host_context=True`, or a matching `X-Host-Token`): share, poll, watch.
+  * Host only (`host_context=True`, or a matching `X-Host-Token`): share, poll, watch. Host only: preparing the parts (`/audio`).
     The web server must pass `host_context=True` only for requests from this computer that carry the
     page's token. The default is False, so a route that forgets to pass it refuses instead of opening up.
   * Bandmates: one session's details, presence, comments, takes and stems, with that session's
@@ -48,7 +51,9 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+from hypnomix.app import daw_collab_audio
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +82,9 @@ MAX_COMMENTS = 500
 MAX_MARKERS = 128
 MAX_PEERS = 64
 MAX_STEMS = 64
+MAX_SESSIONS_WITH_SOUND = 4                # older Studio Wi-Fi links lose their sound: each song can be 100s of MB
+MAX_SITE_PART_BYTES = 50 * 1024 * 1024     # the most a collab site takes for one part, whatever its settings
+UPLOAD_TIMEOUT_SEC = 180.0                 # no answer from the collab site for this long, for one part
 
 MIN_PASSCODE_LEN = 6
 MAX_PASSCODE_LEN = 64
@@ -111,15 +119,16 @@ CONNECTION_MODES: dict[str, dict[str, Any]] = {
         "label": "Studio Wi-Fi",
         "transport": "http",
         "canRecord": False,
-        "note": "For phones on this Wi-Fi: practice, playback and comments. "
-                "Phones can't use the microphone on this link; choose Remote Bandmates to record.",
+        "note": "For phones on the same Wi-Fi, while HypnoDAW is open: listen, mute parts to practise, leave notes. "
+                "Phones only allow the microphone on secure (https) links, so recording needs Remote Bandmates.",
     },
     "remote": {
         "id": "remote",
         "label": "Remote Bandmates",
         "transport": "https",
         "canRecord": True,
-        "note": "A secure link that works anywhere, with microphone recording on iPhone and Android.",
+        "note": "For bandmates anywhere, with recording on the phone. It needs a collab site that somebody runs: "
+                "its address and its host key.",
     },
 }
 
@@ -132,12 +141,24 @@ _WINDOWS_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in 
                                *(f"LPT{i}" for i in range(1, 10))})
 
 
+NEEDS_SITE = ("Remote Bandmates needs a collab site that somebody runs. Type its address and its host key: you get both from "
+              "the person who runs it. For phones on the same Wi-Fi, choose Studio Wi-Fi. It needs neither.")
+SITE_NEEDS_KEY = "This collab site needs its host key. Ask the person who runs the site for it."
+EMPTY_LINK = ("There is nothing to hear in this song yet, so bandmates can only leave notes. "
+              "Make a new link when the song has sound.")
+SILENT_LINK = "This link has no sound: bandmates can see the song and leave notes, but not hear it."
+
+
 class BadInput(ValueError):
     """A request value that can't be used. Its message is plain words, safe to show."""
 
 
 class RemoteError(RuntimeError):
-    """The collab site could not be used. Its message is plain words, safe to show."""
+    """The collab site could not be used. Its message is plain words, safe to show. `code` is the site's answer, 0 for none."""
+
+    def __init__(self, message: str, code: int = 0) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class LanError(RuntimeError):
@@ -686,12 +707,12 @@ def _fetch_remote(req: urllib.request.Request, *, limit: int, timeout: float) ->
         code = exc.code
         exc.close()
         if code in (401, 403):
-            raise RemoteError("The collab site refused the key or passcode.") from None
+            raise RemoteError("The collab site refused the key or passcode.", code) from None
         if code == 404:
-            raise RemoteError("The collab site no longer has this session.") from None
+            raise RemoteError("The collab site no longer has this session.", code) from None
         if code == 429:
-            raise RemoteError("The collab site is busy. Wait a few minutes and try again.") from None
-        raise RemoteError(f"The collab site answered with an error ({code}).") from None
+            raise RemoteError("The collab site is busy. Wait a few minutes and try again.", code) from None
+        raise RemoteError(f"The collab site answered with an error ({code}).", code) from None
     except (OSError, ValueError) as exc:
         log.warning("collab site unreachable: %s", type(exc).__name__)
         raise RemoteError("The collab site could not be reached. Check the internet connection.") from None
@@ -714,6 +735,40 @@ def _fetch_remote_json(req: urllib.request.Request, *, timeout: float) -> dict[s
 # ---------------------------------------------------------------------------
 # Talking to the DAW engine
 # ---------------------------------------------------------------------------
+
+class _Upload:
+    """A part on its way to the collab site: tells how far it is, and breaks off when the person stops it."""
+
+    def __init__(self, fh: Any, size: int, told: Callable[[float], None], stopped: Callable[[], bool]) -> None:
+        self._fh, self._size, self._told, self._stopped, self._done = fh, max(1, size), told, stopped, 0
+
+    def read(self, n: int = -1) -> bytes:
+        if self._stopped():
+            raise ConnectionAbortedError("stopped")
+        block = self._fh.read(n)
+        self._done += len(block)
+        self._told(self._done / self._size)
+        return block
+
+
+class _Uncounted:
+    """The engine, for a render after the faders. The app counts every `stems_export` as a change to the song (one through
+    the Master solos tracks for a moment); this kind changes nothing, so sharing must not make a saved song unsaved."""
+
+    def __init__(self, engine: Any) -> None:
+        self._engine = engine
+
+    def call(self, method: str, params: dict[str, Any], timeout: float) -> Any:
+        url = getattr(self._engine, "url", None)
+        if not callable(url):
+            return self._engine.call(method, params, timeout=timeout)
+        from hypnomix.app import daw                         # here: daw imports this module's routes
+        _code, raw = daw.post_json(url(), {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, timeout)
+        msg = json.loads(raw or b"{}")                       # a ValueError for something that is not JSON
+        if msg.get("error"):
+            raise RuntimeError(str(msg["error"].get("message") or msg["error"]))
+        return msg.get("result")
+
 
 def _engine_tool(engine: Any, name: str, arguments: dict[str, Any], timeout: float) -> dict[str, Any]:
     """One engine tool call -> its data. Raises when the engine says no: it reports many errors inside a normal answer."""
@@ -825,6 +880,9 @@ class CollabBridgeManager:
         self._guest_lock = threading.Lock()
         self._guest: LanGuestServer | None = None
         self._lan_ids: set[str] = set()                      # Studio Wi-Fi sessions shared since the app opened
+        self.audio = daw_collab_audio.SongAudio(self.state_dir)
+        self._audio_dirs: dict[str, Path] = {}               # session -> the folder with its parts, oldest first
+        self.site_file = self.state_dir / "collab_site.json"
         self._load_state()
 
     # -- the state file ------------------------------------------------------
@@ -1024,7 +1082,7 @@ class CollabBridgeManager:
             out: dict[str, Any] = {"ok": True, "modes": CONNECTION_MODES, "sessionCount": len(self._sessions)}
             if host:
                 out.update(
-                    lanIp=detect_lan_ip(), lanPort=self.lan_guest_port() or None, remoteBaseUrl=self.remote_base_url, watching=watching,
+                    lanIp=detect_lan_ip(), lanPort=self.lan_guest_port() or None, watching=watching, **self.site_setup(),
                     watchSessionId=self._watch_session_id if watching else None,
                     sessions=self.list_sessions(host=True)[:10],
                 )
@@ -1039,6 +1097,141 @@ class CollabBridgeManager:
             if not s:
                 return 404, {"ok": False, "error": "Session not found."}
             return 200, {"ok": True, "session": self._public_session(s), "isHost": host}
+
+    # -- which collab site ----------------------------------------------------------
+
+    def _worked_before(self) -> str:
+        """The address of the collab site a session was made on before, or "". Only the address is ever kept, no key."""
+        try:
+            data = json.loads(self.site_file.read_text(encoding="utf-8"))
+            return validate_remote_url(data.get("address"))
+        except (OSError, ValueError, AttributeError):
+            return ""
+
+    def _remember_site(self, address: str) -> None:
+        if address == self._worked_before():
+            return
+        try:
+            self.site_file.write_text(json.dumps({"address": address}) + "\n", encoding="utf-8")
+        except OSError:
+            log.warning("the collab site's address could not be kept")
+
+    def _site(self) -> str:
+        """Where a link goes when no address is typed: what this computer is set to, else what worked before."""
+        return self.remote_base_url if self.remote_base_url != COLLAB_SITE_URL else self._worked_before() or COLLAB_SITE_URL
+
+    def site_setup(self) -> dict[str, Any]:
+        """What the panel starts with. Remote Bandmates comes first only for somebody who has a collab site."""
+        has_key = bool(os.environ.get("HYPNODAW_COLLAB_ADMIN_KEY", "").strip())
+        ready = has_key or self.remote_base_url != COLLAB_SITE_URL or bool(self._worked_before())
+        return {"remoteBaseUrl": self._site(), "remoteReady": ready, "hasHostKey": has_key,
+                "defaultMode": "remote" if ready else "lan"}
+
+    # -- the song's sound -------------------------------------------------------------
+
+    def start_audio(self, engine: Any, colors: Any = None) -> dict[str, Any]:
+        """Begin to prepare the open song's parts. Follow it with `self.audio.public(id)`."""
+        connected = getattr(engine, "connected", None)
+        if engine is None or (callable(connected) and not connected()):
+            return self.audio.start(None)
+
+        def tool(name: str, arguments: dict[str, Any], timeout: float) -> dict[str, Any]:
+            try:
+                return _engine_tool(_Uncounted(engine) if name == "stems_export" else engine, name, arguments, timeout)
+            except OSError:
+                raise daw_collab_audio.EngineLost(daw_collab_audio.LOST_ENGINE) from None
+            except RuntimeError as exc:
+                if "engine unreachable" in str(exc) or "engine is not running" in str(exc):
+                    raise daw_collab_audio.EngineLost(daw_collab_audio.LOST_ENGINE) from None
+                raise
+
+        edits = getattr(engine, "_edits", None)
+        return self.audio.start(tool, colors, None if edits is None else (str(getattr(engine, "session", "")), edits))
+
+    def _drop_audio(self, session_id: str) -> None:
+        folder = self._audio_dirs.pop(session_id, None)
+        if folder is not None:
+            s = self._sessions.get(session_id)
+            if s:
+                s["stems"] = []
+            self.audio.remove(folder)
+
+    @staticmethod
+    def ask_site(base: str, admin_key: Any) -> None:
+        """Raises RemoteError when the collab site can't be reached, or wants a host key and none was given: better to know
+        before the parts are prepared. (Whether a key is right shows only when the session is made.)"""
+        req = urllib.request.Request(f"{base}/api/sessions", headers={
+            "Accept": "application/json", "User-Agent": "HypnoDAW-Collab-Bridge/1.0"})
+        try:
+            site = _fetch_remote_json(req, timeout=15)
+        except RemoteError as exc:
+            if exc.code:
+                return                                       # it is there, but does not say
+            raise
+        has_key = str(admin_key or "").strip() or os.environ.get("HYPNODAW_COLLAB_ADMIN_KEY", "").strip()
+        if site.get("adminKeyRequired") is True and not has_key:
+            raise RemoteError(SITE_NEEDS_KEY)
+
+    @staticmethod
+    def _site_answers(base: str, session_id: str, token: str) -> bool:
+        req = urllib.request.Request(f"{base}/api/sessions/{session_id}", headers={
+            "Accept": "application/json", "X-Host-Token": token, "User-Agent": "HypnoDAW-Collab-Bridge/1.0"})
+        try:
+            _fetch_remote_json(req, timeout=15)
+            return True
+        except RemoteError:
+            return False
+
+    def _upload_parts(self, base: str, session_id: str, token: str, stems: list[dict[str, Any]],
+                      told: Callable[[str, float], None], stopped: Callable[[], bool]) -> tuple[list[dict[str, Any]], list[str]]:
+        """Send the parts to the collab site. Returns (the ones that arrived, plain words about each that did not)."""
+        sent: list[dict[str, Any]] = []
+        too_big: list[str] = []
+        refused: list[str] = []
+        problems: list[str] = []
+        for i, stem in enumerate(stems):
+            name, path = stem["name"], Path(stem["localPath"])
+            size = path.stat().st_size
+            if size > MAX_SITE_PART_BYTES:                   # no site takes more, so spare everybody the wait
+                too_big.append(name)
+                continue
+            fname = sanitize_filename(name, "part") + path.suffix.lower()
+            headers = {
+                "Content-Type": stem["contentType"], "Content-Length": str(size), "Accept": "application/json",
+                "X-Host-Token": token, "X-Stem-Name": urllib.parse.quote(name), "X-Stem-Color": stem["color"],
+                "X-Stem-FileName": urllib.parse.quote(fname), "X-Duration-Sec": f"{stem['durationSec']:.3f}",
+                "User-Agent": "HypnoDAW-Collab-Bridge/1.0",
+            }
+
+            def on_the_way(done: float, i: int = i, name: str = name) -> None:
+                told(f"Uploading “{name}” ({i + 1} of {len(stems)})", (i + done) / len(stems))
+            on_the_way(0.0)
+            try:
+                with path.open("rb") as fh:
+                    req = urllib.request.Request(f"{base}/api/sessions/{session_id}/stems", headers=headers, method="POST",
+                                                 data=_Upload(fh, size, on_the_way, stopped))
+                    _fetch_remote_json(req, timeout=UPLOAD_TIMEOUT_SEC)
+            except RemoteError as exc:
+                if stopped():
+                    problems.append(f"You stopped the upload, so the link has {len(sent)} of {len(stems)} parts.")
+                    break
+                if exc.code == 413:
+                    too_big.append(name)
+                    continue
+                # A site that refuses a part before it has read all of it cuts the line, and its answer is lost.
+                if exc.code == 415 or (not exc.code and self._site_answers(base, session_id, token)):
+                    refused.append(name)
+                    continue
+                left = len(stems) - i - 1                    # busy, full or gone: the next part would fare no better
+                problems.append(f"“{name}” could not be uploaded{f', nor the {left} after it' if left else ''}. {exc}")
+                break
+            sent.append({k: v for k, v in stem.items() if k not in ("localPath", "audioUrl")})
+        if refused:
+            problems.insert(0, f"Not on the link, because the collab site did not take it: {daw_collab_audio.mentions(refused)}. "
+                               "The site may be full, or the file too large for it.")
+        if too_big:
+            problems.insert(0, f"Too large for the collab site, so not on the link: {daw_collab_audio.mentions(too_big)}.")
+        return sent, problems
 
     # -- sharing -------------------------------------------------------------------
 
@@ -1114,10 +1307,25 @@ class CollabBridgeManager:
             if not done:
                 raise BadInput(f"{MAX_SESSIONS} shared sessions still have takes waiting. Pull those takes in first.")
             sid = min(done, key=lambda s: str(s.get("updatedAt", "")))["id"]
+            self._drop_audio(sid)
             del self._sessions[sid]
             self._lan_ids.discard(sid)
             for table in (self._peers, self._host_tokens, self._pass_ok, self._import_locks):
                 table.pop(sid, None)
+
+    def check_link(self, mode: str, passcode: Any, remote_url: Any, admin_key: Any, publish: bool) -> tuple[str, str]:
+        """(tidied passcode, collab site address or ""). Raises BadInput for what can be known to be wrong beforehand, so
+        nobody waits for the parts of a link that can't be made."""
+        code = normalize_passcode(passcode)
+        if code and len(code) < MIN_PASSCODE_LEN:
+            raise BadInput(f"Session passcode must be at least {MIN_PASSCODE_LEN} characters.")
+        if mode != "remote":
+            return code, ""
+        base = validate_remote_url(remote_url or self._site())
+        has_key = str(admin_key or "").strip() or os.environ.get("HYPNODAW_COLLAB_ADMIN_KEY", "").strip()
+        if publish and base == COLLAB_SITE_URL and not has_key:
+            raise BadInput(NEEDS_SITE)
+        return code, base
 
     def create_share_session(
         self,
@@ -1137,8 +1345,12 @@ class CollabBridgeManager:
         publish_remote: bool = False,
         admin_key: str = "",
         key: str = "",
+        audio_id: str = "",
+        without_sound: bool = False,
     ) -> dict[str, Any]:
         """Make a share link (Remote, or Studio Wi-Fi) and its QR code. Raises BadInput, RemoteError or LanError.
+        `audio_id` is a finished `start_audio`: its parts become the session's stems. It is kept when no link comes of it,
+        so a second try does not prepare the song again. `without_sound` only makes the answer say so.
         Only `mode="lan"`, said in so many words, opens the Studio Wi-Fi server."""
         title = clean_text(title, 120) or "HypnoDAW Studio Session"
         bpm = finite_number(bpm, "bpm", 120.0, 40.0, 300.0)
@@ -1148,10 +1360,7 @@ class CollabBridgeManager:
         mode = "lan" if str(mode).strip().lower() == "lan" else "remote"
         host_note = clean_text(host_note, 1000)
         song_key = normalize_key(key)
-        code = normalize_passcode(passcode)
-        if code and len(code) < MIN_PASSCODE_LEN:
-            raise BadInput(f"Session passcode must be at least {MIN_PASSCODE_LEN} characters.")
-        remote_base = validate_remote_url(remote_url or self.remote_base_url) if mode == "remote" else ""
+        code, remote_base = self.check_link(mode, passcode, remote_url, admin_key, publish_remote)
         lan_ip = validate_host(lan_host) if lan_host else detect_lan_ip() if mode == "lan" else ""
         if mode == "lan" and lan_ip.startswith("["):
             raise BadInput("Studio Wi-Fi links need an IPv4 network address or a computer name.")
@@ -1159,6 +1368,15 @@ class CollabBridgeManager:
             lan_ip = detect_lan_ip()
         markers = self._clean_markers(markers)
         snapshots = self._clean_snapshots(snapshots)
+        warnings: list[str] = []
+        audio = None
+        if audio_id:
+            audio = self.audio.finished(audio_id)
+            stems = audio["parts"]
+            if not stems:
+                warnings.append(EMPTY_LINK)
+        elif without_sound:
+            warnings.append(SILENT_LINK)
 
         session_id, host_token, published = secrets.token_hex(12), secrets.token_hex(16), False
         stems = self._clean_stems(stems, session_id)
@@ -1168,6 +1386,14 @@ class CollabBridgeManager:
                 passcode=code, admin_key=admin_key, markers=markers, snapshots=snapshots, song_key=song_key,
             )
             session_id, host_token, published = made["id"], made["hostToken"], True
+            self._remember_site(remote_base)
+            if audio is not None and stems:
+                stems, problems = self._upload_parts(
+                    remote_base, session_id, host_token, stems, lambda text, p: self.audio.progress(audio_id, text, p),
+                    audio["stop"].is_set)
+                warnings += problems
+                if not stems:
+                    warnings.append(SILENT_LINK)
 
         port, lan_mobile_url, remote_mobile_url, remote_desktop_url = 0, "", "", ""
         if mode == "lan":
@@ -1222,6 +1448,13 @@ class CollabBridgeManager:
             self._sessions[session_id] = session
             if mode == "lan":
                 self._lan_ids.add(session_id)
+            if audio is not None:
+                self.audio.hand_over(audio_id)
+                self._audio_dirs[session_id] = audio["folder"]
+                if mode == "remote":                         # what is on the site is played from there
+                    self.audio.remove(self._audio_dirs.pop(session_id))
+                for old in list(self._audio_dirs)[:-MAX_SESSIONS_WITH_SOUND]:
+                    self._drop_audio(old)
             self._save_state()
             public = self._public_session(session)
         out = {
@@ -1241,9 +1474,13 @@ class CollabBridgeManager:
             "session": public,
         }
         if mode == "remote" and not published:
-            out["warning"] = "This session is not on the collab site yet, so the link won't open for bandmates."
+            warnings.insert(0, "This session is not on the collab site yet, so the link won't open for bandmates.")
         if mode == "lan" and (_is_this_computer(lan_ip) or self._lan_guest_is_local()):
-            out["warning"] = "This computer is not on a Wi-Fi network, so phones can't open this link yet. Connect, then make a new one."
+            warnings.insert(0, "This computer is not on a Wi-Fi network, so phones can't open this link yet. Connect, then make a new one.")
+        if warnings:
+            out["warning"] = " ".join(warnings)
+        if audio is not None and audio["notes"] and stems:
+            out["soundNotes"] = list(audio["notes"])
         return out
 
     # -- the Studio Wi-Fi server ---------------------------------------------------
@@ -1285,6 +1522,8 @@ class CollabBridgeManager:
     def _close_guest_server(self, server: LanGuestServer | None) -> None:
         with self._lock:
             self._lan_ids.clear()
+            for sid in list(self._audio_dirs):               # nobody can open those links any more
+                self._drop_audio(sid)
         if server is not None:
             server.shutdown()
             server.server_close()
@@ -1343,7 +1582,13 @@ class CollabBridgeManager:
                 raise BadInput("The host key has characters that can't be sent.")
             headers["X-Host-Admin-Key"] = key
         req = urllib.request.Request(f"{remote_base}/api/sessions", data=payload, headers=headers, method="POST")
-        made = _fetch_remote_json(req, timeout=30)
+        try:
+            made = _fetch_remote_json(req, timeout=30)
+        except RemoteError as exc:
+            if exc.code not in (401, 403):
+                raise
+            raise RemoteError("The collab site refused this host key. Check it with the person who runs the site." if key else
+                              SITE_NEEDS_KEY, exc.code) from None
         sid, token = str(made.get("id") or ""), str(made.get("hostToken") or "")
         if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", sid) or not re.fullmatch(r"[\x21-\x7e]{8,256}", token):
             raise RemoteError("The collab site sent an answer this app can't read.")
@@ -1858,6 +2103,7 @@ def shutdown() -> None:
             _BRIDGE.stop_lan_guest_server()
         finally:
             _BRIDGE.stop_watch()
+            _BRIDGE.audio.close()
 
 
 def _qval(query: dict[str, Any] | None, key: str, default: str = "") -> str:
@@ -1884,6 +2130,7 @@ def _truthy(value: Any) -> bool:
 
 
 _SESSION_GET_RE = re.compile(r"/api/daw/collab/sessions/([A-Za-z0-9_-]{1,64})(?:/(presence|comments))?")
+_AUDIO_RE = re.compile(r"/api/daw/collab/audio/([0-9a-f]{1,64})(/cancel)?")
 _SESSION_POST_RE = re.compile(r"/api/daw/collab/sessions/([A-Za-z0-9_-]{1,64})/(presence|comments|takes|song)")
 STEM_PATH_RE = re.compile(r"/api/daw/collab/sessions/([A-Za-z0-9_-]{1,64})/stems/([A-Za-z0-9._-]{1,200})")
 
@@ -1927,6 +2174,13 @@ def handle_get(
             return 200, {"ok": True, "url": target, "qrSvg": generate_qr_svg(target)}
         except ValueError:
             return 400, {"ok": False, "error": "That address is too long for a QR code."}
+
+    m = _AUDIO_RE.fullmatch(path)
+    if m:
+        if not host_context:
+            return _HOST_ONLY
+        job = mgr.audio.public(m.group(1))
+        return (200, {"ok": True, "audio": job}) if job else (404, {"ok": False, "error": "That is no longer being prepared."})
 
     m = _SESSION_GET_RE.fullmatch(path)
     if not m:
@@ -2005,6 +2259,8 @@ def handle_post(
         return _post(mgr, path, data, raw, engine, hdrs, host_context, client_addr)
     except BadInput as exc:
         return 400, {"ok": False, "error": str(exc)}
+    except daw_collab_audio.AudioError as exc:
+        return 409, {"ok": False, "error": str(exc)}
     except RemoteError as exc:
         return 502, {"ok": False, "error": str(exc)}
     except LanError as exc:
@@ -2019,6 +2275,18 @@ def handle_post(
 def _post(mgr: CollabBridgeManager, path: str, data: dict[str, Any], raw: bytes | None, engine: Any,
           hdrs: dict[str, str], host_context: bool, client: str) -> Reply:
     token = hdrs.get("x-host-token", "")
+
+    m = _AUDIO_RE.fullmatch(path)
+    if path == "/api/daw/collab/audio" or (m and m.group(2)):
+        if not host_context:
+            return _HOST_ONLY
+        if not m:
+            mode = "lan" if str(data.get("mode") or "").strip().lower() == "lan" else "remote"
+            _code, site = mgr.check_link(mode, data.get("passcode") or "", data.get("remoteUrl"), data.get("adminKey"), True)
+            if site:
+                mgr.ask_site(site, data.get("adminKey"))
+        job = mgr.audio.cancel(m.group(1)) if m else mgr.start_audio(engine, data.get("colors"))
+        return (200, {"ok": True, "audio": job}) if job else (404, {"ok": False, "error": "That is no longer being prepared."})
 
     if path == "/api/daw/collab/share":
         if not host_context:
@@ -2039,6 +2307,8 @@ def _post(mgr: CollabBridgeManager, path: str, data: dict[str, Any], raw: bytes 
             publish_remote=_truthy(data.get("publishRemote")),
             admin_key=str(data.get("adminKey") or ""),
             key=data.get("key"),
+            audio_id=clean_text(data.get("audioId"), 64),
+            without_sound=_truthy(data.get("withoutSound")),
         )
 
     if path in ("/api/daw/collab/poll", "/api/daw/collab/watch"):
