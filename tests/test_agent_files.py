@@ -120,6 +120,24 @@ class AtStart(Folder):
         self.assertLess(time.perf_counter() - t, 5)
 
 
+class TheRealApp(unittest.TestCase):
+    def test_a_first_start_leaves_the_folder_and_answers_connect_my_agent(self):
+        from tests.test_api_fuzz_and_auth_v170 import AppServer
+        app = AppServer()
+        self.addCleanup(app.close)
+        d = app.root / "app" / "AI agent"
+        self.assertFalse(d.exists())                                       # the window comes first
+        code, body, _ = app.get("/api/setup/agent", token=True)
+        self.assertEqual((code, len(json.loads(body)["programs"])), (200, 6))
+        end = time.time() + 60
+        while time.time() < end and not (d / AF.NOTE).exists():
+            time.sleep(0.2)
+        note = json.loads((d / AF.NOTE).read_text(encoding="utf-8"))
+        self.assertTrue(all((d / f).exists() for f in note["files"]))
+        self.assertGreater(len(note["files"]), 10)
+        self.assertFalse((app.home / ".local").exists())
+
+
 class Connect(Folder):
     def test_each_program_gets_its_own_text(self):
         _, view = SU.handle_get("/api/setup/agent", {})

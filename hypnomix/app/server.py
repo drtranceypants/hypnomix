@@ -2891,7 +2891,7 @@ def make_handler(port):
                     r = NP.handle_get(u.path, q)
                     if r:
                         return self.send(*r)
-                if u.path in ("/setup.js", "/api/setup/state", "/api/setup/extras", "/api/setup/engine"):    # the guided setup (first run, the Setup button)
+                if u.path in ("/setup.js", "/api/setup/state", "/api/setup/extras", "/api/setup/engine", "/api/setup/agent"):    # the guided setup (first run, the Setup button)
                     from hypnomix.app import setup as SU
                     r = SU.handle_get(u.path, q)
                     if r:
