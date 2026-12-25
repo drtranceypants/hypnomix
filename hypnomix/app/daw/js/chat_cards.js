@@ -1,0 +1,598 @@
+/* HypnoDAW · Chat Card Registry (HX.chatCards).
+   Contract: docs/plans/chat-component.md & hypnomix/app/chat_cards.py.
+   Built-in card types: choices, ab, fixlist, job, file, slices.
+   Unknown types render their title, result, and actions as plain buttons so older pages never break.
+   Every DOM node is built via document.createElement / HX.h (no unescaped HTML sinks). */
+(function () {
+  'use strict';
+  const HX = (window.HX = window.HX || {});
+  const registry = Object.create(null);
+  let activeAudio = null;
+
+  function h(sel, attrs, ...kids) {
+    if (typeof HX.h === 'function') return HX.h(sel, attrs, ...kids);
+    const m = String(sel).match(/^([a-z0-9]+)?((?:[.#][\w-]+)*)$/i);
+    const el = document.createElement((m && m[1]) || 'div');
+    if (m && m[2]) {
+      m[2].replace(/([.#])([\w-]+)/g, (_, t, n) => {
+        if (t === '.') el.classList.add(n);
+        else el.id = n;
+      });
+    }
+    if (attrs) {
+      for (const k in attrs) {
+        const v = attrs[k];
+        if (v == null || v === false) continue;
+        if (k === 'style' && typeof v === 'object') {
+          for (const sk in v) if (v[sk] != null) el.style[sk] = v[sk];
+        } else if (k.startsWith('on')) {
+          el.addEventListener(k.slice(2), v);
+        } else if (k === 'text') {
+          el.textContent = v;
+        } else {
+          el.setAttribute(k, v === true ? '' : String(v));
+        }
+      }
+    }
+    for (const k of kids.flat()) {
+      if (k != null && k !== false) el.append(k.nodeType ? k : document.createTextNode(String(k)));
+    }
+    return el;
+  }
+
+  function fmtSec(sec) {
+    const n = Number(sec);
+    if (!Number.isFinite(n) || n < 0) return '0:00';
+    const whole = Math.floor(n);
+    const m = Math.floor(whole / 60);
+    const s = whole % 60;
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  function fmtEta(sec) {
+    const n = Number(sec);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n < 60) return '~' + Math.max(1, Math.round(n)) + ' s left';
+    const m = Math.floor(n / 60);
+    const s = Math.round(n % 60);
+    return '~' + m + 'm ' + (s > 0 ? s + 's ' : '') + 'left';
+  }
+
+  function stateLabel(state) {
+    switch (state) {
+      case 'open': return '';
+      case 'busy': return 'Working…';
+      case 'done': return 'Done';
+      case 'failed': return 'Failed';
+      case 'expired': return 'Closed';
+      default: return String(state || '');
+    }
+  }
+
+  function actionBtnClass(style) {
+    if (style === 'primary') return 'btn.sm.hx-card-btn.pri';
+    if (style === 'danger') return 'btn.sm.hx-card-btn.danger';
+    return 'btn.sm.hx-card-btn.quiet';
+  }
+
+  function safeAct(el, card, ctx, actionId, value) {
+    if (!ctx || typeof ctx.act !== 'function') return;
+    if (card.state !== 'open') return;
+    if (el && el.dataset && el.dataset.sending === '1') return;
+    if (el && el.dataset) el.dataset.sending = '1';
+    const btns = el && el.querySelectorAll ? Array.from(el.querySelectorAll('button[data-card-action]')) : [];
+    btns.forEach((b) => { b.disabled = true; });
+    Promise.resolve()
+      .then(() => ctx.act(actionId, value, card))
+      .catch(() => {})
+      .finally(() => {
+        if (el && el.dataset) delete el.dataset.sending;
+        if (el && el.dataset && el.dataset.cardState === 'open') {
+          btns.forEach((b) => { b.disabled = false; });
+        }
+      });
+  }
+
+  function drawWaveform(canvas, peaks, cuts, seconds, activeSlice) {
+    if (!canvas || typeof canvas.getContext !== 'function') return;
+    const ctx2d = canvas.getContext('2d');
+    if (!ctx2d) return;
+    const w = canvas.width || 280;
+    const ht = canvas.height || 52;
+    ctx2d.clearRect(0, 0, w, ht);
+    const arr = Array.isArray(peaks) && peaks.length ? peaks : [0.15, 0.35, 0.5, 0.4, 0.65, 0.55, 0.3, 0.2];
+    const mid = ht / 2;
+    const barW = Math.max(1, w / arr.length);
+
+    if (Array.isArray(cuts) && cuts.length && seconds > 0 && activeSlice != null && activeSlice >= 0) {
+      const s0 = cuts[activeSlice] || 0;
+      const s1 = activeSlice + 1 < cuts.length ? cuts[activeSlice + 1] : seconds;
+      const x0 = Math.max(0, Math.min(w, (s0 / seconds) * w));
+      const x1 = Math.max(x0, Math.min(w, (s1 / seconds) * w));
+      ctx2d.fillStyle = 'rgba(176, 152, 240, 0.22)';
+      ctx2d.fillRect(x0, 0, Math.max(2, x1 - x0), ht);
+    }
+
+    ctx2d.fillStyle = 'rgba(176, 152, 240, 0.78)';
+    for (let i = 0; i < arr.length; i++) {
+      const p = Math.max(0.04, Math.min(1, Number(arr[i]) || 0));
+      const bh = Math.max(2, p * (ht - 8));
+      ctx2d.fillRect(i * barW, mid - bh / 2, Math.max(1, barW - 0.5), bh);
+    }
+
+    if (Array.isArray(cuts) && cuts.length && seconds > 0) {
+      ctx2d.strokeStyle = 'rgba(245, 166, 35, 0.9)';
+      ctx2d.lineWidth = 1.25;
+      for (let i = 0; i < cuts.length; i++) {
+        const x = Math.round((cuts[i] / seconds) * w) + 0.5;
+        ctx2d.beginPath();
+        ctx2d.moveTo(x, 0);
+        ctx2d.lineTo(x, ht);
+        ctx2d.stroke();
+      }
+    }
+  }
+
+  function stopLocalAudio() {
+    if (activeAudio) {
+      try { activeAudio.pause(); } catch (_) {}
+      activeAudio = null;
+    }
+  }
+
+  function playViaHostOrAudio(ctx, url, range, card) {
+    if (ctx && typeof ctx.playAudio === 'function') {
+      return ctx.playAudio(url, range, card);
+    }
+    if (!url || typeof Audio !== 'function') return null;
+    stopLocalAudio();
+    try {
+      const a = new Audio(url);
+      if (range && typeof range.from === 'number' && range.from > 0) {
+        a.currentTime = range.from;
+      }
+      activeAudio = a;
+      a.play().catch(() => {});
+      return a;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function cardShell(card, extraCls) {
+    const state = card.state || 'open';
+    const el = h('div.hx-card.hx-card-' + state + (extraCls ? '.' + extraCls : ''), {
+      role: 'region',
+      'aria-label': card.title || 'Card',
+      'data-card-id': card.id || '',
+      'data-card-type': card.card || 'unknown',
+      'data-card-rev': String(card.rev != null ? card.rev : 0),
+      'data-card-state': state,
+    });
+    const badge = stateLabel(state);
+    el.append(
+      h('div.hx-card-h', null,
+        h('b.hx-card-title', null, card.title || 'Card'),
+        badge ? h('span.hx-card-badge.st-' + state, null, badge) : null)
+    );
+    return el;
+  }
+
+  function appendFooter(el, card, ctx, customActions) {
+    const actions = Array.isArray(customActions) ? customActions : (Array.isArray(card.actions) ? card.actions : []);
+    const isOpen = card.state === 'open';
+    const foot = h('div.hx-card-f');
+    if (card.result) {
+      foot.append(h('span.hx-card-result', { role: card.state === 'failed' ? 'alert' : 'status' }, card.result));
+    }
+    if (isOpen && actions.length) {
+      const bar = h('div.hx-card-actions', { role: 'group', 'aria-label': 'Card actions' });
+      actions.forEach((a) => {
+        const btn = h('button.' + actionBtnClass(a.style), {
+          type: 'button',
+          'data-card-action': a.id,
+          title: a.title || a.label,
+          onclick: () => safeAct(el, card, ctx, a.id, null),
+        }, a.label, a.key ? h('kbd.hx-card-kbd', null, a.key) : null);
+        bar.append(btn);
+      });
+      foot.append(bar);
+    }
+    if (foot.childNodes.length) el.append(foot);
+  }
+
+  /* ── 1. choices ── */
+  function renderChoices(card, ctx) {
+    const el = cardShell(card, 'hx-card-choices');
+    const data = card.data || {};
+    const body = h('div.hx-card-body');
+    if (data.question && data.question !== card.title) {
+      body.append(h('p.hx-card-q', null, data.question));
+    }
+    const isOpen = card.state === 'open';
+    const pickedId = data.answer && data.answer.id;
+    const pickedLabel = (data.answer && data.answer.label) || card.result || '';
+    const list = h('div.hx-choice-list', { role: 'group', 'aria-label': data.question || card.title || 'Choices' });
+    (Array.isArray(data.options) ? data.options : []).forEach((o) => {
+      const picked = pickedId ? pickedId === o.id : (card.state === 'done' && pickedLabel === o.label);
+      const btn = h('button.hx-choice-opt' + (o.recommended ? '.rec' : '') + (picked ? '.picked' : ''), {
+        type: 'button',
+        disabled: !isOpen,
+        'data-card-action': 'choose',
+        'data-choice-id': o.id,
+        'aria-pressed': String(!!picked),
+        onclick: () => safeAct(el, card, ctx, 'choose', o.id),
+      },
+        h('span.hx-choice-top', null,
+          h('span.hx-choice-lbl', null, o.label),
+          o.recommended ? h('span.hx-choice-rec', null, 'Recommended') : null,
+          picked ? h('span.hx-choice-check', { 'aria-hidden': 'true' }, '✓') : null),
+        o.why ? h('span.hx-choice-why', null, o.why) : null);
+      list.append(btn);
+    });
+    body.append(list);
+
+    if (data.other !== false && isOpen) {
+      const inp = h('input.hx-choice-other-in', {
+        type: 'text',
+        placeholder: 'Something else…',
+        'aria-label': 'Something else',
+      });
+      const go = h('button.btn.sm.hx-card-btn.quiet', {
+        type: 'button',
+        'data-card-action': 'other',
+        onclick: () => {
+          const val = (inp.value || '').trim();
+          if (!val) { inp.focus(); return; }
+          safeAct(el, card, ctx, 'other', val);
+        },
+      }, 'Send');
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); go.click(); }
+      });
+      body.append(h('div.hx-choice-other', null, inp, go));
+    }
+    el.append(body);
+    appendFooter(el, card, ctx, []);
+    return el;
+  }
+
+  /* ── 2. ab ── */
+  function renderAB(card, ctx) {
+    const el = cardShell(card, 'hx-card-ab');
+    const data = card.data || {};
+    const body = h('div.hx-card-body');
+    const a = data.a || { label: 'A (now)', note: '' };
+    const b = data.b || { label: 'B (proposed)', note: '' };
+
+    const meta = h('div.hx-ab-meta');
+    if (data.matched) meta.append(h('span.hx-ab-pill', null, data.matched));
+    if (data.range && typeof data.range.from === 'number' && typeof data.range.to === 'number') {
+      meta.append(h('span.hx-ab-range.mono', null, fmtSec(data.range.from) + ' – ' + fmtSec(data.range.to)));
+    }
+    if (meta.childNodes.length) body.append(meta);
+
+    let playing = '';
+    const btnA = h('button.hx-ab-side', { type: 'button', 'aria-pressed': 'false', 'data-ab-side': 'a' },
+      h('span.hx-ab-tag', null, 'A'),
+      h('span.hx-ab-info', null, h('b', null, a.label || 'Now'), a.note ? h('small', null, a.note) : null));
+    const btnB = h('button.hx-ab-side', { type: 'button', 'aria-pressed': 'false', 'data-ab-side': 'b' },
+      h('span.hx-ab-tag', null, 'B'),
+      h('span.hx-ab-info', null, h('b', null, b.label || 'With fix'), b.note ? h('small', null, b.note) : null));
+    const btnStop = h('button.btn.sm.hx-ab-stop', { type: 'button', 'aria-label': 'Stop A/B preview', disabled: true }, '■ Stop');
+
+    const syncPlay = (side) => {
+      playing = side;
+      btnA.classList.toggle('playing', side === 'a');
+      btnB.classList.toggle('playing', side === 'b');
+      btnA.setAttribute('aria-pressed', String(side === 'a'));
+      btnB.setAttribute('aria-pressed', String(side === 'b'));
+      btnStop.disabled = !side;
+    };
+    const triggerPlay = (side) => {
+      if (playing === side) {
+        if (ctx && typeof ctx.stopAB === 'function') ctx.stopAB(card);
+        else stopLocalAudio();
+        syncPlay('');
+        return;
+      }
+      if (ctx && typeof ctx.playAB === 'function') ctx.playAB(side, card);
+      else if (data[side] && data[side].url) playViaHostOrAudio(ctx, data[side].url, data.range, card);
+      syncPlay(side);
+    };
+    btnA.addEventListener('click', () => triggerPlay('a'));
+    btnB.addEventListener('click', () => triggerPlay('b'));
+    btnStop.addEventListener('click', () => {
+      if (ctx && typeof ctx.stopAB === 'function') ctx.stopAB(card);
+      else stopLocalAudio();
+      syncPlay('');
+    });
+
+    body.append(h('div.hx-ab-sides', { role: 'group', 'aria-label': 'Compare A and B' }, btnA, btnB, btnStop));
+
+    const changeBox = h('div.hx-ab-change', { hidden: true });
+    const changeInp = h('input.hx-choice-other-in', {
+      type: 'text',
+      placeholder: 'How should it change? (e.g. half as much, warmer…)',
+      'aria-label': 'Describe the change',
+    });
+    const changeGo = h('button.btn.sm.hx-card-btn.pri', {
+      type: 'button',
+      onclick: () => {
+        const v = (changeInp.value || '').trim();
+        if (!v) { changeInp.focus(); return; }
+        safeAct(el, card, ctx, 'change', v);
+      },
+    }, 'Apply note');
+    changeInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); changeGo.click(); } });
+    changeBox.append(changeInp, changeGo);
+    body.append(changeBox);
+    el.append(body);
+
+    const actions = Array.isArray(card.actions) && card.actions.length ? card.actions : [
+      { id: 'approve', label: 'Approve', style: 'primary' },
+      { id: 'skip', label: 'Skip', style: 'quiet' },
+      { id: 'change', label: 'Change it', style: 'quiet' },
+    ];
+    const isOpen = card.state === 'open';
+    const foot = h('div.hx-card-f');
+    if (card.result) foot.append(h('span.hx-card-result', { role: 'status' }, card.result));
+    if (isOpen) {
+      const bar = h('div.hx-card-actions', { role: 'group', 'aria-label': 'A/B decision' });
+      actions.forEach((act) => {
+        const btn = h('button.' + actionBtnClass(act.style), {
+          type: 'button',
+          'data-card-action': act.id,
+          onclick: () => {
+            if (act.id === 'change' && changeBox.hidden) {
+              changeBox.hidden = false;
+              changeInp.focus();
+              return;
+            }
+            safeAct(el, card, ctx, act.id, null);
+          },
+        }, act.label, act.key ? h('kbd.hx-card-kbd', null, act.key) : null);
+        bar.append(btn);
+      });
+      foot.append(bar);
+    }
+    if (foot.childNodes.length) el.append(foot);
+    return el;
+  }
+
+  /* ── 3. fixlist ── */
+  function renderFixlist(card, ctx) {
+    const el = cardShell(card, 'hx-card-fixlist');
+    const data = card.data || {};
+    const rows = Array.isArray(data.rows) ? data.rows : [];
+    const isOpen = card.state === 'open';
+    const body = h('div.hx-card-body');
+    if (!rows.length) {
+      body.append(h('p.hx-card-empty', null, 'No items in this list.'));
+    } else {
+      const list = h('div.hx-fix-rows', { role: 'list', 'aria-label': card.title || 'Fix list' });
+      rows.forEach((r, idx) => {
+        const st = r.state || 'open';
+        const row = h('button.hx-fix-row.st-' + st, {
+          type: 'button',
+          role: 'listitem',
+          disabled: !isOpen,
+          'data-card-action': 'open',
+          'data-fix-id': r.id,
+          onclick: () => safeAct(el, card, ctx, 'open', r.id),
+        },
+          h('span.hx-fix-num.mono', null, String(idx + 1)),
+          h('span.hx-fix-main', null,
+            h('span.hx-fix-what', null, r.what || ''),
+            r.where ? h('span.hx-fix-where', null, r.where) : null),
+          r.sure ? h('span.hx-fix-sure', null, r.sure) : null,
+          st ? h('span.hx-fix-st', null, st) : null);
+        list.append(row);
+      });
+      body.append(list);
+    }
+    el.append(body);
+    appendFooter(el, card, ctx);
+    return el;
+  }
+
+  /* ── 4. job ── */
+  function renderJob(card, ctx) {
+    const el = cardShell(card, 'hx-card-job');
+    const data = card.data || {};
+    const pct = data.pct == null ? null : Math.max(0, Math.min(100, Math.round(Number(data.pct) || 0)));
+    const body = h('div.hx-card-body');
+    const bar = h('div.hx-job-bar' + (pct == null && card.state === 'open' ? '.indet' : ''), {
+      role: 'progressbar',
+      'aria-valuemin': '0',
+      'aria-valuemax': '100',
+      'aria-valuenow': pct == null ? '' : String(pct),
+      'aria-label': card.title || 'Background task progress',
+    }, h('i.hx-job-fill', { style: { width: (pct == null ? 35 : pct) + '%' } }));
+
+    const metaBits = [];
+    if (pct != null) metaBits.push(pct + '%');
+    if (data.state === 'paused') metaBits.push('Paused');
+    const eta = fmtEta(data.left);
+    if (eta && card.state === 'open') metaBits.push(eta);
+    if (data.note) metaBits.push(data.note);
+
+    body.append(bar, metaBits.length ? h('div.hx-job-meta', null, metaBits.join(' · ')) : null);
+    el.append(body);
+    appendFooter(el, card, ctx);
+    return el;
+  }
+
+  /* ── 5. file ── */
+  function renderFile(card, ctx) {
+    const el = cardShell(card, 'hx-card-file');
+    const data = card.data || {};
+    const body = h('div.hx-card-body');
+    const canvas = h('canvas.hx-wave-canvas', {
+      width: '280',
+      height: '44',
+      role: 'img',
+      'aria-label': 'Waveform of ' + (data.name || 'audio file'),
+    });
+    drawWaveform(canvas, data.peaks, null, data.seconds || 0, -1);
+
+    let playing = false;
+    const playBtn = h('button.btn.sm.hx-wave-play', {
+      type: 'button',
+      'aria-pressed': 'false',
+      'aria-label': 'Play ' + (data.name || 'audio file'),
+      onclick: () => {
+        if (playing) {
+          if (ctx && typeof ctx.stopAudio === 'function') ctx.stopAudio(card);
+          else stopLocalAudio();
+          playing = false;
+          playBtn.textContent = '▶ Play';
+          playBtn.setAttribute('aria-pressed', 'false');
+          return;
+        }
+        playViaHostOrAudio(ctx, data.url, null, card);
+        playing = true;
+        playBtn.textContent = '■ Stop';
+        playBtn.setAttribute('aria-pressed', 'true');
+      },
+    }, '▶ Play');
+
+    body.append(
+      h('div.hx-file-head', null,
+        h('span.hx-file-name', null, data.name || card.title || 'Audio file'),
+        data.seconds != null ? h('span.hx-file-len.mono', null, fmtSec(data.seconds)) : null,
+        playBtn),
+      canvas
+    );
+    el.append(body);
+    appendFooter(el, card, ctx);
+    return el;
+  }
+
+  /* ── 6. slices ── */
+  function renderSlices(card, ctx) {
+    const el = cardShell(card, 'hx-card-slices');
+    const data = card.data || {};
+    const cuts = Array.isArray(data.cuts) ? data.cuts : [];
+    const sec = Number(data.seconds) || 0;
+    const body = h('div.hx-card-body');
+    let activeSlice = -1;
+
+    const canvas = h('canvas.hx-wave-canvas.clickable', {
+      width: '280',
+      height: '52',
+      role: 'img',
+      'aria-label': 'Waveform with ' + cuts.length + ' slice markers',
+    });
+    drawWaveform(canvas, data.peaks, cuts, sec, activeSlice);
+
+    const playSlice = (idx) => {
+      if (idx < 0 || idx >= cuts.length) return;
+      activeSlice = idx;
+      drawWaveform(canvas, data.peaks, cuts, sec, activeSlice);
+      if (ctx && typeof ctx.playSlice === 'function') {
+        ctx.playSlice(card, idx, { from: cuts[idx], to: idx + 1 < cuts.length ? cuts[idx + 1] : sec });
+      } else if (data.url) {
+        playViaHostOrAudio(ctx, data.url, { from: cuts[idx], to: idx + 1 < cuts.length ? cuts[idx + 1] : sec }, card);
+      }
+      const pills = body.querySelectorAll('.hx-slice-pill');
+      pills.forEach((p, i) => p.classList.toggle('on', i === idx));
+    };
+
+    canvas.addEventListener('click', (e) => {
+      if (!cuts.length || sec <= 0 || !canvas.getBoundingClientRect) return;
+      const r = canvas.getBoundingClientRect();
+      const t = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width))) * sec;
+      let hit = 0;
+      for (let i = 0; i < cuts.length; i++) if (cuts[i] <= t) hit = i;
+      playSlice(hit);
+    });
+
+    const sliceStrip = h('div.hx-slice-strip', { role: 'group', 'aria-label': 'Audition individual slices' });
+    const shownCount = Math.min(cuts.length, 16);
+    for (let i = 0; i < shownCount; i++) {
+      sliceStrip.append(h('button.hx-slice-pill', {
+        type: 'button',
+        'aria-label': 'Play slice ' + (i + 1) + ' at ' + fmtSec(cuts[i]),
+        onclick: () => playSlice(i),
+      }, String(i + 1)));
+    }
+    if (cuts.length > shownCount) {
+      sliceStrip.append(h('span.hx-slice-more', null, '+' + (cuts.length - shownCount) + ' more'));
+    }
+
+    body.append(
+      h('div.hx-file-head', null,
+        h('span.hx-file-name', null, data.name || card.title || 'Slices'),
+        h('span.hx-file-len.mono', null, cuts.length + ' slice' + (cuts.length === 1 ? '' : 's') + (sec > 0 ? ' · ' + fmtSec(sec) : ''))),
+      canvas,
+      sliceStrip
+    );
+    el.append(body);
+    appendFooter(el, card, ctx);
+    return el;
+  }
+
+  /* ── Unknown card fallback ── */
+  function renderUnknown(card, ctx) {
+    const el = cardShell(card, 'hx-card-unknown');
+    appendFooter(el, card, ctx);
+    return el;
+  }
+
+  function register(type, handlers) {
+    if (!type || typeof type !== 'string' || !handlers || typeof handlers.render !== 'function') {
+      throw new Error('HX.chatCards.register(type, {render, update?}) requires a type name and render function');
+    }
+    registry[type] = handlers;
+  }
+
+  function render(card, ctx) {
+    const entry = card && registry[card.card];
+    const el = entry ? entry.render(card, ctx || {}) : renderUnknown(card || {}, ctx || {});
+    if (el && el.addEventListener && card && Array.isArray(card.actions) && card.actions.some((a) => a.key)) {
+      el.addEventListener('keydown', (e) => {
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+        const hit = card.actions.find((a) => a.key && a.key.toLowerCase() === String(e.key || '').toLowerCase());
+        if (hit && card.state === 'open') {
+          e.preventDefault();
+          safeAct(el, card, ctx || {}, hit.id, null);
+        }
+      });
+    }
+    return el;
+  }
+
+  function update(el, card, ctx) {
+    if (!el || !card) return render(card, ctx);
+    const entry = registry[card.card];
+    if (entry && typeof entry.update === 'function') {
+      entry.update(el, card, ctx || {});
+      if (el.dataset) {
+        el.dataset.cardRev = String(card.rev != null ? card.rev : 0);
+        el.dataset.cardState = card.state || 'open';
+      }
+      return el;
+    }
+    const fresh = render(card, ctx);
+    if (el.parentNode) el.parentNode.replaceChild(fresh, el);
+    return fresh;
+  }
+
+  /* Built-in card registrations */
+  register('choices', { render: renderChoices });
+  register('ab', { render: renderAB });
+  register('fixlist', { render: renderFixlist });
+  register('job', { render: renderJob });
+  register('file', { render: renderFile });
+  register('slices', { render: renderSlices });
+
+  HX.chatCards = {
+    register,
+    render,
+    update,
+    has: (type) => !!registry[type],
+    types: () => Object.keys(registry),
+    stopLocalAudio,
+  };
+})();

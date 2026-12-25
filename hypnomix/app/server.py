@@ -2908,6 +2908,9 @@ def make_handler(port):
                         return self.send(*r)
                 if u.path == "/review.js":                # the review screen's own script (keyboard, one player per card, batches)
                     return self.send(200, _read_static_file_cached(Path(__file__).with_name("review.js")), "text/javascript; charset=utf-8")
+                if u.path == "/api/chat/stream":          # the chat while it is being written, as Server-Sent Events
+                    from hypnomix.app import chat_stream as CST
+                    return CST.serve(self, q)
                 if u.path.startswith("/api/chat/") or u.path in ("/chat.js", "/voice.js"):   # the Assistant tab & Voice Mode
                     from hypnomix.app import chat as CH
                     r = CH.handle_get(u.path, q)

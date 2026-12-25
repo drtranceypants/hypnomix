@@ -37,7 +37,10 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 - **20 Auto-Mix & Master Genres:** gentle starting points that keep your loud and quiet moments, shown before anything changes.
 - **Voice Convert (early feature):** your performance in another voice, on your own computer, with a free voice engine you install yourself.
 - **Share & Mobile Collab:** bandmates on your Wi-Fi scan a code and hear the song in their phone's browser, mute parts to practise, and leave notes, while HypnoDAW is open. Recording on the phone needs a Remote Bandmates link, through a collab site you have a host key for.
-- **Next-step suggestions:** the Assistant offers up to three things worth doing now, read from your song.
+- **Next-step & per-view suggestions, streaming chat, and drag-to-dock Assistant:** replies and reasoning summaries stream
+  live across every view with plain-English tool rows, rich cards (choices, A/B, fix lists, background jobs, files, and
+  slices), message queuing with **Send now**, `/` commands, 3–5 selection-aware suggestion chips per view, and a
+  floating or edge-snapping chat window (left, right, bottom, or floating—by drag, menu, or keyboard).
 - **Human-first starting taste & guided first sessions:** every new remix starts by keeping all of your song's own parts and
   structure, adding light layers that follow your players' timing at or up to 3 dB under your parts (clear of the voice), with
   no separated stems in the audio and few effects — while bold choices stay one click away. On your first three sessions of each
