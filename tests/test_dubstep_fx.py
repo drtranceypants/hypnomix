@@ -91,6 +91,42 @@ class DubstepTest(unittest.TestCase):
         assert "button#djPowerToggle" in dj_src
         assert PRESETS["instant_dubstep"]["apply_to"] == "bass_drums"
 
+    def test_dubstep_synth_styles_registry_and_automation(self):
+        from hypnomix.session.dubstep_synth_styles import (
+            DUBSTEP_STYLES,
+            apply_predrop_vacuum,
+            build_rhythmic_automation_curve,
+            build_stacked_riser_and_impact,
+            list_dubstep_styles,
+        )
+        # All 10 styles registered (5 bass_only + 5 full_drop) and wired to valid dubstep_fx presets
+        assert len(DUBSTEP_STYLES) == 10
+        assert len(list_dubstep_styles("bass_only")) == 5
+        assert len(list_dubstep_styles("full_drop")) == 5
+        for spec in DUBSTEP_STYLES.values():
+            assert spec.fx_preset in PRESETS, f"missing fx_preset {spec.fx_preset} for {spec.key}"
+
+        # Rhythmic automation curve stays bounded [0, 1] and monotonic in time
+        pts = build_rhythmic_automation_curve(bpm=106.0, n_bars=8, drop_bar=4)
+        assert len(pts) > 100
+        times = [t for t, _ in pts]
+        vals = [v for _, v in pts]
+        assert times == sorted(times)
+        assert min(vals) >= 0.0 and max(vals) <= 1.0
+
+        # Click-free stacked riser + pre-drop vacuum stays finite and mutes vacuum window
+        sr = 48000
+        n_smp = int(12.0 * sr)
+        riser = build_stacked_riser_and_impact(n_smp, sr, bpm=106.0, riser_start_sec=0.0, drop_sec=9.0566)
+        assert riser.shape == (n_smp, 2)
+        assert np.all(np.isfinite(riser))
+        assert float(np.max(np.abs(riser))) > 0.05
+
+        bed = np.ones((n_smp, 2), dtype=np.float64) * 0.5
+        vac = apply_predrop_vacuum(bed, sr=sr, bpm=106.0, drop_sec=9.0566, vac_beats=1.5)
+        # Center of 1.5-beat vacuum (~8.63s) must be silenced
+        assert float(np.max(np.abs(vac[int(8.5 * sr) : int(8.8 * sr)]))) < 1e-6
+
 
 if __name__ == "__main__":
     unittest.main()
