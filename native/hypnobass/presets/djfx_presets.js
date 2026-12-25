@@ -1,5 +1,5 @@
 // Genre-matched DJ Mode FX Chain presets for HYPNOBASS v2
-// Maps Clean Bypass (-1), all 17 Auto Conductor vibes (vibeIdx 0..16), plus 3 expressive performance chains (21 total).
+// Maps Clean Bypass (-1), all 17 Auto Conductor vibes (vibeIdx 0..16), plus performance chains that belong to no vibe (vibeIdx -1).
 
 export const DJ_FX_CHAINS = [
   {
@@ -359,6 +359,50 @@ export const DJ_FX_CHAINS = [
       "dj.dub_style": 5, "dj.dub_shape": 1, "dj.dub_feel": 0, "dj.dub_rate": 2,
       "dj.dub_disp": 0.48, "dj.dub_ott": 0.76, "dj.dub_metal": 0.10, "dj.dub_target": 3,
       "dj.echo": 0.28, "dj.wash": 0.32, "dj.auto": 0
+    }
+  },
+  {
+    id: "dj-dub-coupled-yoi",
+    name: "DJ Dubstep: Coupled Yoi Growl",
+    vibeIdx: -1,
+    params: {
+      "dj.pitch": 0, "dj.drive": 0.54, "dj.filter": -0.04, "dj.k4_mode": 1, "dj.k4_amt": 0.88,
+      "dj.dub_style": 1, "dj.dub_shape": 1, "dj.dub_feel": 0, "dj.dub_rate": 3,
+      "dj.dub_disp": 0.52, "dj.dub_ott": 0.78, "dj.dub_metal": 0.26, "dj.dub_target": 1,
+      "dj.echo": 0.16, "dj.wash": 0.14, "dj.auto": 1
+    }
+  },
+  {
+    id: "dj-dub-fm-call-resp",
+    name: "DJ Dubstep: FM Call & Response",
+    vibeIdx: -1,
+    params: {
+      "dj.pitch": 0, "dj.drive": 0.62, "dj.filter": 0.02, "dj.k4_mode": 1, "dj.k4_amt": 0.90,
+      "dj.dub_style": 1, "dj.dub_shape": 2, "dj.dub_feel": 1, "dj.dub_rate": 4,
+      "dj.dub_disp": 0.58, "dj.dub_ott": 0.82, "dj.dub_metal": 0.42, "dj.dub_target": 1,
+      "dj.echo": 0.18, "dj.wash": 0.12, "dj.auto": 1
+    }
+  },
+  {
+    id: "dj-dub-neuro-notch",
+    name: "DJ Dubstep: Neuro Reese Swell",
+    vibeIdx: -1,
+    params: {
+      "dj.pitch": 0, "dj.drive": 0.46, "dj.filter": -0.10, "dj.k4_mode": 2, "dj.k4_amt": 0.76,
+      "dj.dub_style": 4, "dj.dub_shape": 0, "dj.dub_feel": 0, "dj.dub_rate": 1,
+      "dj.dub_disp": 0.46, "dj.dub_ott": 0.66, "dj.dub_metal": 0.22, "dj.dub_target": 1,
+      "dj.echo": 0.22, "dj.wash": 0.20, "dj.auto": 1
+    }
+  },
+  {
+    id: "dj-dub-predrop-riser",
+    name: "DJ Dubstep: Pre-Drop Vacuum Build",
+    vibeIdx: -1,
+    params: {
+      "dj.pitch": 0, "dj.drive": 0.36, "dj.filter": 0.58, "dj.k4_mode": 0, "dj.k4_amt": 0.72,
+      "dj.dub_style": 3, "dj.dub_shape": 2, "dj.dub_feel": 0, "dj.dub_rate": 5,
+      "dj.dub_disp": 0.60, "dj.dub_ott": 0.74, "dj.dub_metal": 0.45, "dj.dub_target": 0,
+      "dj.echo": 0.46, "dj.wash": 0.58, "dj.auto": 1
     }
   }
 ];

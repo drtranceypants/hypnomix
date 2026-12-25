@@ -53,6 +53,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   waits for your OK, and never counts as your word. New commands: `hypnomix memory` and `hypnomix mcp`.
 - **The AI agent folder comes with the app:** instructions, skills and the MCP file for your AI program are in
   `AI agent` inside your songs folder after the first start, and are brought up to date with the app. A file you changed is kept.
+- **More dubstep:** six new Dubstep Mode styles and four new bass effects in DJ Mode, where growl, drive and pump move
+  together, and twelve new HypnoBass sounds in a "Coupled-Mod Dubstep Lab" pack, with four automation clips and four DJ chains.
 
 ### Fixed
 - **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took

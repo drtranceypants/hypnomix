@@ -117,6 +117,38 @@ PRESETS: dict[str, dict[str, Any]] = {
         "ott": 0.40, "pump": 0.62, "dub_delay": 0.36, "delay_fb": 0.62,
         "cavern": 0.42, "width": 0.48, "sub_weight": 0.60, "mix": 0.82, "auto_last_upbeat": 0.85,
     },
+    "fm_call_response": {
+        **DEFAULT_PARAMS,
+        "wobble": 0.78, "wobble_div": "1/8", "wobble_res": 0.62, "wobble_shape": "saw_down",
+        "formant": 0.74, "vowel": 0.54, "grit": 0.64, "grit_mode": "wavefold",
+        "comb": 0.24, "disperser": 0.52, "ott": 0.74, "pump": 0.60,
+        "dub_delay": 0.16, "cavern": 0.12, "sub_weight": 0.64, "mix": 0.90,
+        "auto_last_upbeat": 0.96, "auto_rest": 0.16,
+    },
+    "riddim_colour_comb": {
+        **DEFAULT_PARAMS,
+        "wobble": 0.68, "wobble_div": "1/4", "wobble_res": 0.70, "wobble_shape": "square",
+        "formant": 0.44, "vowel": 0.42, "grit": 0.50, "grit_mode": "wavefold",
+        "comb": 0.62, "comb_hz": 175.0, "disperser": 0.60, "ott": 0.70,
+        "pump": 0.56, "chop": 0.22, "chop_div": "1/8", "dub_delay": 0.18, "cavern": 0.14,
+        "sub_weight": 0.60, "mix": 0.88, "auto_last_upbeat": 0.92,
+    },
+    "neuro_reese_swell": {
+        **DEFAULT_PARAMS,
+        "wobble": 0.54, "wobble_div": "1/2", "wobble_res": 0.58, "wobble_shape": "sine",
+        "formant": 0.46, "vowel": 0.48, "grit": 0.52, "grit_mode": "tube",
+        "comb": 0.20, "disperser": 0.44, "ott": 0.60, "pump": 0.50,
+        "dub_delay": 0.22, "cavern": 0.20, "width": 0.62, "sub_weight": 0.66, "mix": 0.86,
+        "auto_last_upbeat": 0.84, "auto_rest": 0.24,
+    },
+    "tearout_gun_stomp": {
+        **DEFAULT_PARAMS,
+        "wobble": 0.82, "wobble_div": "1/16", "wobble_res": 0.66, "wobble_shape": "saw_down",
+        "formant": 0.60, "vowel": 0.62, "grit": 0.78, "grit_mode": "hard",
+        "comb": 0.40, "disperser": 0.66, "ott": 0.82, "pump": 0.64,
+        "chop": 0.24, "chop_div": "1/16", "dub_delay": 0.12, "cavern": 0.08,
+        "sub_weight": 0.72, "mix": 0.92, "auto_last_upbeat": 1.0, "auto_rest": 0.12,
+    },
 }
 
 
