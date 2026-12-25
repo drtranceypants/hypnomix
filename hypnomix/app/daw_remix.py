@@ -1588,6 +1588,7 @@ def judge_remix_mix(
     full_song: bool = False,
     max_passes: int = JUDGE_MAX_PASSES,
     stubbed_plugins: list[str] | None = None,
+    taste_fader_db: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Judge the remix the way the HypnoRemix device does, but offline: the song plus every remix stem at the fader it
     will get is run through the Release Gate (a section skips the start/end check; a full song runs every check), and
@@ -1689,7 +1690,8 @@ def judge_remix_mix(
             for i in range(0, n, block):
                 fh.write(np.asarray(make(i, min(n, i + block)), dtype=np.float64).astype("float32"))
 
-    start = [float(remix_stem_start_fader_db(st.get("role"), balance)) for st in active]
+    taste = taste_fader_db or {}                 # an approved lesson moves the start; the judge then does its work from there
+    start = [float(remix_stem_start_fader_db(st.get("role"), balance)) + taste.get(str(st.get("role")), 0.0) for st in active]
     fader = list(start)
     tracks = [{"index": i, "id": str(st.get("role") or f"stem{i}"),
                "name": f"{st.get('role') or ''} {st.get('name') or ''}".strip(),
@@ -6200,6 +6202,34 @@ def _note_in_chord_tones(note: dict[str, Any], pc: int, half_tones: list[set[int
 
 
 def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The remix plan, started where the person's approved lessons say (Taste Memory). Without one it is the plan as it is:
+    nothing added, nothing changed."""
+    plan = _build_remix_plan(body)
+    if plan.get("daw_target") == "ableton":       # notes and automation only: there is no fader to start anywhere
+        return plan
+    try:
+        from hypnomix.store import taste_memory as TM
+        if not TM.state_path().exists():          # never said yes to anything
+            return plan
+        from hypnomix.app import chat as CH, taste_signals as SIG
+        project = (body or {}).get("project_name")
+        faders, why = SIG.remix_start(project if isinstance(project, str) else CH._current_project_name())
+    except Exception:                             # a memory that can't be read never stops a remix
+        return plan
+    if faders:
+        here = {t.get("role") for t in plan.get("tracks") or []}
+        plan["taste"] = {"fader_db": faders, "why": why, "notes": [w["text"] for w in why if here & set(w["roles"])]}
+    return plan
+
+
+def _taste_faders(taste: Any) -> dict[str, float]:
+    """The lessons' part of a plan that came back from the page: known roles, small moves."""
+    table = taste.get("fader_db") if isinstance(taste, dict) else None
+    return {str(r): max(-6.0, min(6.0, float(v))) for r, v in (table if isinstance(table, dict) else {}).items()
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)}
+
+
+def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
     """Generate editable MIDI tracks, automation curves, synth chains, and AI plan."""
     body = body if isinstance(body, dict) else {}
     genre_id, genre_meta, sub_id, sub = _resolve_genre_substyle(
@@ -7793,7 +7823,8 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                     vocal_paths=body.get("vocal_paths") if isinstance(body.get("vocal_paths"), list) else None,
                     host_mix=body.get("host_mix") if isinstance(body.get("host_mix"), list) else None,
                     sr=sr, balance=body.get("companion_balance") or remix.get("companion_balance") or "tucked",
-                    full_song=bool(body.get("full_song")), stubbed_plugins=stub_names)
+                    full_song=bool(body.get("full_song")), stubbed_plugins=stub_names,
+                    taste_fader_db=_taste_faders(remix.get("taste")))
             except Exception as exc:
                 res["release_gate"] = {"ran": False, "reason": f"Release Gate could not run: {exc}"}
     return res

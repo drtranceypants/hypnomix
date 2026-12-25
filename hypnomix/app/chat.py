@@ -2187,7 +2187,7 @@ def listen_tool(inp):
             scan = None
     q = str(inp.get("question") or "").strip()
     try:
-        notes = L.context(scan=scan)                  # the text that goes along: counted in the estimate, and in the saved key
+        notes = L.context(scan=scan, own=L.own_profile(provider))   # the text that goes along: counted in the estimate, and in the saved key
         minutes = max(0, int(inp.get("minutes") or 0))
         limit = minutes * 60 if minutes else None
         again = inp.get("again") is True

@@ -150,14 +150,19 @@ def rate(body, project=""):
     if isinstance(stars, bool) or not isinstance(stars, int) or not 1 <= stars <= 5:
         raise ValueError("a rating is 1 to 5 stars")
     rid, about = str(body.get("id") or "")[:80], str(body.get("about") or "")[:160]
+    signal = f"rate:{what}:{_hash(project)}:{rid or about}"
+    before = [e["id"] for e in TM.events() if e["signal"] == signal]
     got = AM.learn_words("rating", str(body.get("words") or "")[:TM.MAX_WORDS], value=stars, subject=what, where=what,
-                         project=project, about=about, signal=f"rate:{what}:{_hash(project)}:{rid or about}")
+                         project=project, about=about, signal=signal)
+    if got and before:                            # stars changed, or a line added to them: the last answer is the answer
+        AM.forget_events(before)
     return {"ok": bool(got), "off": not got and not TM.settings()["remember"]}
 
 
 # ---------------------------------------------------------------- what an approved lesson may move
 def remix_start(project=""):
-    """({role: dB to add to the fader a remix track starts at}, [why, in plain words]). Empty without approved lessons."""
+    """({role: dB to add to the fader a remix track starts at}, [{"roles", "text": why, in plain words}]). Empty without
+    approved lessons."""
     faders, why = {}, []
     for x in TM.used(project):
         roles = REMIX_ROLES.get(x["subject"])
@@ -166,6 +171,6 @@ def remix_start(project=""):
         step = -REMIX_STEP_DB if x["direction"] == "less" else REMIX_STEP_DB
         faders.update({r: step for r in roles})
         name = "Vocal chops" if x["subject"] == "vocals" else x["subject"].capitalize()
-        why.append(f"{name} kept {'low' if step < 0 else 'up'}: you asked for that {TM.times(x['count'])}.")
+        why.append({"roles": list(roles), "text": f"{name} kept {'low' if step < 0 else 'up'}: you asked for that {TM.times(x['count'])}."})
     return faders, why
 
