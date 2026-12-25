@@ -22,8 +22,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -99,12 +101,33 @@ def total_ram_gb() -> float:
         return 0.0
 
 
+_AVX2 = []
+
+
+def processor_ok() -> bool:
+    """The program for Intel Macs is built for AVX2, which one Mac that runs macOS 12 lacks (Mac Pro, late 2013). On Windows
+    the program picks the code that fits the processor by itself."""
+    if sys.platform != "darwin" or platform.machine() != "x86_64":
+        return True
+    if not _AVX2:
+        try:
+            got = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.avx2_0"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            got = b"1"
+        _AVX2.append(got == b"1")
+    return _AVX2[0]
+
+
 def tier(ram_gb=None) -> dict:
     """What fits: {"ok", "set", "max_s", "batch", "flags", "why"}. Unknown memory (0) counts as a small computer."""
     ram = total_ram_gb() if ram_gb is None else float(ram_gb)
     if 0 < ram < MIN_RAM_GB:
         return {"ok": False, "set": None, "max_s": 0, "batch": 0, "flags": [], "ram_gb": round(ram, 1),
                 "why": "This computer has %.0f GB of memory. The music model needs 8 GB or more, so it is not offered here." % ram}
+    if not processor_ok():
+        return {"ok": False, "set": None, "max_s": 0, "batch": 0, "flags": [], "ram_gb": round(ram, 1),
+                "why": "This Mac's processor lacks an instruction set (AVX2) that the music model needs, so it is not offered here."}
     if ram < 12:
         t = {"set": "small", "max_s": 120, "batch": 1,
              "flags": ["--max-seq", "2048", "--max-batch", "1", "--vae-chunk", "512", "--no-batch-cfg"]}

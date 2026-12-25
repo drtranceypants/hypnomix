@@ -83,6 +83,16 @@ class TierTests(unittest.TestCase):
     def test_this_computers_memory_is_known(self):
         self.assertGreater(N.total_ram_gb(), 0.5)
 
+    def test_an_intel_mac_without_avx2_is_told_so(self):
+        with mock.patch.object(N, "processor_ok", lambda: False):
+            t = N.tier(32)
+        self.assertFalse(t["ok"])
+        self.assertIn("AVX2", t["why"])
+        answer = SimpleNamespace(stdout=b"0\n")
+        with mock.patch.object(N, "_AVX2", []), mock.patch.object(N.sys, "platform", "darwin"), \
+                mock.patch.object(N.platform, "machine", lambda: "x86_64"), mock.patch.object(N.subprocess, "run", lambda *a, **k: answer):
+            self.assertFalse(N.processor_ok())
+
     def test_the_offer_of_a_computer_that_is_too_small(self):
         with ram(4), tempfile.TemporaryDirectory() as d:
             o = N.offer(d)
