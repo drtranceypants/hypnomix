@@ -1161,6 +1161,16 @@
       sess.locators.sort((a, b) => a.beat - b.beat);
     } catch (e) {}
     sess.snapshots = [{ name: sess.name, when: 'current', current: true }];
+    /* the same session read again (an import, an approved change): a tempo or time signature chosen by hand is still chosen.
+       The engine keeps no such note, and it does not report the time signature with the session. _enginePath is the path
+       this was read from: .path is moved to the next session's while that one is opening (js/app.js). */
+    sess._enginePath = sess.path || '';
+    const prev = S.session;
+    if (prev && prev.name === sess.name && (!prev._enginePath || !sess._enginePath || prev._enginePath === sess._enginePath)) {
+      if (prev._userSetTempo) sess._userSetTempo = true;
+      if (prev._userSetMeter) sess._userSetMeter = true;
+      if (prev._enginePath != null && Array.isArray(prev.meter)) sess.meter = prev.meter.slice();
+    }
     S.session = sess;
     S.scenes = HX.buildScenes(sess);
     S.history = []; S.future = [];

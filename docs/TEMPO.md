@@ -43,6 +43,11 @@ tracker across `beats.track`, `tempomap`, `loops`, `tempo_ardour`, and `tempo_re
 8. **Empty-project drop helper:** `tempo_solve.first_file(path, quick=True/False, callback=...)` returns tempo, meter,
    bar 1 position, and whether the file is steady or needs a following map—a fast first answer from a quick window,
    then the exact full-song solution.
+9. **When a dropped file may set the tempo:** only in a session made in this run that has no clips, still stands at
+   120 BPM in 4/4, and whose tempo and time signature nobody has set. That is asked again after the analysis, so a tempo
+   typed or a second file dropped meanwhile wins. A session opened again, or one with any other tempo, keeps its grid.
+   The tempo and time signature are part of the import's undo step, and **Apply tempo map** (the lane or the chat card)
+   is an undo step of its own. The message names what moved: follow-tempo clips are re-fitted, MIDI moves with the bars.
 
 ## DAW outputs
 

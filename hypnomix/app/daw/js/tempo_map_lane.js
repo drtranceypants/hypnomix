@@ -512,20 +512,30 @@
     }
   }
 
-  async function applyToSession() {
-    if (!state.map) return false;
-    const pts = state.map.engine_points || [{ bar: 1, beat: 1, bpm: state.map.bpm || 120 }];
-    const meters = state.map.engine_meters || [{ bar: 1, divisions_per_bar: 4, note_value: 4 }];
-    if (typeof HX.applyTempoMapToSession === 'function') {
-      await HX.applyTempoMapToSession(pts, meters, state.map.bpm);
+  /* Put a tempo map on the session: one step in Undo History (js/regions.js), whether it comes from the lane or from its
+     chat card. The message says what the engine really did to the clips, and a refusal is said, never swallowed. */
+  async function applyMap(map) {
+    if (typeof HX.applyTempoMapToSession !== 'function') return false;
+    const pts = map.engine_points || [{ bar: 1, beat: 1, bpm: map.bpm || 120 }];
+    const meters = map.engine_meters || [{ bar: 1, divisions_per_bar: 4, note_value: 4 }];
+    let r;
+    try {
+      r = await HX.applyTempoMapToSession(pts, meters, map.bpm);
+    } catch (e) {
+      const why = e && e.message ? e.message : String(e);
+      if (HX.toast) HX.toast('The tempo map was not applied: ' + (HX.cleanEngineError ? HX.cleanEngineError(why) : why), 5200);
+      if (HX.log) HX.log('err', 'apply tempo map · ' + why);
+      return false;
     }
     if (HX.toast) {
-      HX.toast(state.map.steady
-        ? ('Applied fixed tempo: ' + state.map.bpm + ' BPM (audio untouched)')
-        : ('Applied tempo map (~' + Math.round(state.map.bpm) + ' BPM · grid follows the playing, audio untouched)'), 4600);
+      HX.toast((map.steady
+        ? 'Applied fixed tempo: ' + map.bpm + ' BPM · '
+        : 'Applied tempo map (~' + Math.round(map.bpm) + ' BPM, the grid follows the playing) · ')
+        + (HX.mcp && HX.mcp.connected ? HX.tempoMovedText(r) : 'demo song: only the grid changed'), 4600);
     }
     return true;
   }
+  const applyToSession = () => (state.map ? applyMap(state.map) : Promise.resolve(false));
 
   /* ── Live Follow controls (BeatSeeker-class CausalFollower) ── */
   function syncLiveFromResp(r) {
@@ -1091,10 +1101,9 @@
     HX.on('session', () => { if (state.shown) refreshArrange(); });
     HX.on('chat-card-action', (ev) => {
       if (!ev || !ev.card || ev.actionId !== 'apply') return;
+      if (!ev.res || !ev.res.ok) return;                 // the press was refused (answered already, expired, no connection): nothing is applied
       const d = ev.card.data;
-      if (d && Array.isArray(d.engine_points) && d.engine_points.length && typeof HX.applyTempoMapToSession === 'function') {
-        HX.applyTempoMapToSession(d.engine_points, d.engine_meters, d.bpm).catch(() => {});
-      }
+      if (d && Array.isArray(d.engine_points) && d.engine_points.length) applyMap(d);
     });
   }
 

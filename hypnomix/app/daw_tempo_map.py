@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import collections
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -50,8 +51,12 @@ _PREVIEW_LOCK = threading.Lock()
 _PREVIEW_DIRS: list[Path] = []
 _MAX_PREVIEW_DIRS = 8
 _PREVIEW_PREFIX = "hypnomix-tempomap-preview-"
+_PREVIEW_FILES = frozenset({"click.wav", "dry.wav", "unsure.wav"})
+_ORPHAN_AGE_S = 24 * 3600.0
+_SWEPT = False
 
-_LIVE_LOCK = threading.Lock()
+_LIVE_LOCK = threading.Lock()                          # the live state: held for one block at a time, never for a file
+_FEED_LOCK = threading.Lock()                          # one feed at a time (its blocks must not mix with another's); taken before _LIVE_LOCK
 _LIVE: dict = {
     "active": False,
     "feel": "tight",
@@ -403,6 +408,45 @@ def _prune_preview_dirs() -> None:
     while len(_PREVIEW_DIRS) > _MAX_PREVIEW_DIRS:
         old = _PREVIEW_DIRS.pop(0)
         shutil.rmtree(old, ignore_errors=True)
+    sweep_orphan_previews()
+
+
+def sweep_orphan_previews(max_age_s: float = _ORPHAN_AGE_S) -> int:
+    """Remove preview folders an earlier run of the app left in the temp folder; returns how many went.
+
+    Only a real folder (never a link) directly in the temp folder, with our prefix, owned by this user, holding nothing
+    but our own preview WAVs, not one this process made, and untouched for max_age_s: another copy of the app may be
+    playing from a newer one."""
+    gone = 0
+    mine = {str(p) for p in _PREVIEW_DIRS}
+    uid = os.getuid() if hasattr(os, "getuid") else None
+    try:
+        found = list(os.scandir(tempfile.gettempdir()))
+    except OSError:
+        return 0
+    for d in found:
+        try:
+            if not d.name.startswith(_PREVIEW_PREFIX) or d.path in mine or d.is_symlink() or not d.is_dir(follow_symlinks=False):
+                continue
+            st = d.stat(follow_symlinks=False)
+            if (uid is not None and st.st_uid != uid) or time.time() - st.st_mtime < max_age_s:
+                continue
+            if not set(os.listdir(d.path)) <= _PREVIEW_FILES:
+                continue
+            shutil.rmtree(d.path, ignore_errors=True)
+            gone += not os.path.exists(d.path)
+        except OSError:
+            continue
+    return gone
+
+
+def _sweep_once() -> None:
+    """The first tempo-map request after the app starts clears what an earlier run left behind."""
+    global _SWEPT
+    with _PREVIEW_LOCK:
+        if not _SWEPT:
+            _SWEPT = True
+            sweep_orphan_previews()
 
 
 def preview_audio_file(name: str | None) -> Path | None:
@@ -414,7 +458,7 @@ def preview_audio_file(name: str | None) -> Path | None:
         tmp = Path(tempfile.gettempdir()).resolve()
         if (
             f.suffix.lower() == ".wav"
-            and f.name in ("click.wav", "dry.wav", "unsure.wav")
+            and f.name in _PREVIEW_FILES
             and f.parent.parent == tmp
             and f.parent.name.startswith(_PREVIEW_PREFIX)
             and f.is_file()
@@ -423,6 +467,46 @@ def preview_audio_file(name: str | None) -> Path | None:
     except (OSError, ValueError, TypeError):
         pass
     return None
+
+
+def _parse_range(header: str | None, size: int) -> tuple[int, int] | None:
+    """(first, last) byte of a single-range header; None to send the whole file (no header, or one RFC 9110 says to
+    ignore: another unit, several ranges, not well formed). ValueError when it asks for nothing the file has."""
+    m = re.fullmatch(r"\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*", header or "", re.IGNORECASE | re.ASCII)
+    if not m or not (m.group(1) or m.group(2)):
+        return None
+    if not m.group(1):                                # the last n bytes
+        n = int(m.group(2))
+        if n == 0 or size == 0:
+            raise ValueError("range not satisfiable")
+        return max(0, size - n), size - 1
+    first = int(m.group(1))
+    last = int(m.group(2)) if m.group(2) else size - 1
+    if m.group(2) and last < first:
+        return None
+    if first >= size:
+        raise ValueError("range not satisfiable")
+    return first, min(last, size - 1)
+
+
+def preview_audio_response(name: str | None, range_header: str | None = None) -> tuple[int, bytes | dict, str, dict]:
+    """GET /api/daw/tempo-map/audio -> (status, body, content type, headers), with HTTP Range: 200 whole, 206 a part,
+    416 nothing there, 404 not a preview. Only the bytes asked for are read, so seeking in a long preview is cheap."""
+    f = preview_audio_file(name)
+    if f is None:
+        return 404, {"error": "that click preview is gone: press Check with click again"}, "application/json", {}
+    with open(f, "rb") as fh:
+        size = os.fstat(fh.fileno()).st_size
+        try:
+            part = _parse_range(range_header, size)
+        except ValueError:
+            return 416, b"", "audio/wav", {"Accept-Ranges": "bytes", "Content-Range": f"bytes */{size}"}
+        if part is None:
+            return 200, fh.read(), "audio/wav", {"Accept-Ranges": "bytes"}
+        first, last = part
+        fh.seek(first)
+        return 206, fh.read(last - first + 1), "audio/wav", {
+            "Accept-Ranges": "bytes", "Content-Range": f"bytes {first}-{last}/{size}"}
 
 
 def _audio_url(f: Path) -> str:
@@ -555,7 +639,8 @@ def handle_click_preview(body: dict) -> dict:
 
             def _on_click_card(card, action, value):
                 if action == "apply":
-                    return {"state": "done", "result": "Approved — applying the tempo map in Arrange."}
+                    # the page puts the map on the session, not this: it says there what it did, or why it could not
+                    return {"state": "done", "result": "Approved. Arrange puts this tempo map on the open session and says there when it is done."}
                 if action == "keep_editing":
                     return {"state": "done", "result": "Kept open in Arrange — drag a bar line or tap a section to refine it."}
                 return {"state": "done", "result": "Cancelled — session tempo unchanged."}
@@ -699,13 +784,33 @@ def _recorded_to_tempo_map(curve: list[list[float]], beats: list[float]) -> dict
     return res_like
 
 
+def _live_number(body: dict, name: str, default: float, lo: float, hi: float) -> float:
+    """A finite number in range from the request, or ValueError in plain words (0, NaN and "abc" are not "use the default")."""
+    v = body.get(name)
+    if v is None:
+        return default
+    try:
+        n = float(v) if not isinstance(v, bool) else math.nan
+    except (TypeError, ValueError, OverflowError):
+        n = math.nan
+    if not (lo <= n <= hi):                           # NaN and infinity fail this too
+        raise ValueError(f"{name} must be a number from {lo:g} to {hi:g}")
+    return n
+
+
+def _live_sr(body: dict) -> int:
+    return int(_live_number(body, "sr", 44100, 8000, 192000))
+
+
 def handle_live_start(body: dict) -> dict:
     feel = str(body.get("feel") or "tight").strip().lower()
     if feel not in TF.FEEL_PRESETS:
         raise ValueError("feel must be 'tight' or 'relaxed'")
-    sr = int(body.get("sr") or 44100)
-    min_bpm = float(body.get("min_bpm") or 60.0)
-    max_bpm = float(body.get("max_bpm") or 185.0)
+    sr = _live_sr(body)
+    min_bpm = _live_number(body, "min_bpm", 60.0, 20, 400)
+    max_bpm = _live_number(body, "max_bpm", 185.0, 20, 400)
+    if min_bpm >= max_bpm:
+        raise ValueError("min_bpm must be lower than max_bpm")
     with _LIVE_LOCK:
         f = TF.CausalFollower(sr=sr, min_bpm=min_bpm, max_bpm=max_bpm, feel=feel)
         _LIVE.update({
@@ -741,44 +846,62 @@ def handle_live_config(body: dict) -> dict:
         return _live_snapshot()
 
 
+def _feed_block(f: TF.CausalFollower, block: np.ndarray) -> bool:
+    """One block into the follower, under the lock; False when it is not the live one any more (started again, stopped)."""
+    with _LIVE_LOCK:
+        if _LIVE["follower"] is not f or not _LIVE["active"]:
+            return False
+        n_curve, n_beats = len(f.tempo_curve), len(f.beats)
+        f.process(block)
+        if _LIVE["recording"]:
+            _LIVE["recorded_curve"].extend([round(float(t), 4), round(float(b), 3)] for t, b in f.tempo_curve[n_curve:])
+            _LIVE["recorded_beats"].extend(round(float(t), 4) for t in f.beats[n_beats:])
+        return True
+
+
 def handle_live_feed(body: dict) -> dict:
+    """Samples, or a whole file, into the follower. The file is read and resampled without the lock and fed block by block,
+    so the page's live state, lock and stop are answered while it runs."""
+    if not body.get("path") and not isinstance(body.get("samples"), list):
+        raise ValueError("pass 'samples' or 'path' to feed the live follower")
+    with _FEED_LOCK:
+        return _feed(body)
+
+
+def _feed(body: dict) -> dict:
+    path, samples = body.get("path"), body.get("samples")
     with _LIVE_LOCK:
         f: TF.CausalFollower | None = _LIVE.get("follower")
         if not _LIVE["active"] or f is None:
-            feel = str(body.get("feel") or _LIVE.get("feel") or "tight")
-            sr = int(body.get("sr") or 44100)
-            f = TF.CausalFollower(sr=sr, feel=feel)
-            _LIVE["follower"] = f
-            _LIVE["active"] = True
-            _LIVE["feel"] = feel
+            feel = str(body.get("feel") or _LIVE.get("feel") or "tight").strip().lower()
+            if feel not in TF.FEEL_PRESETS:
+                raise ValueError("feel must be 'tight' or 'relaxed'")
+            f = TF.CausalFollower(sr=_live_sr(body), feel=feel)
+            _LIVE.update({"follower": f, "active": True, "feel": feel})
+        n_curve = len(f.tempo_curve)
 
-        prev_curve_len = len(f.tempo_curve)
-        prev_beats_len = len(f.beats)
+    if path:
+        block_size = int(_live_number(body, "block_size", 512, 1, 1 << 20))
+        block_size = max(128, min(4096, block_size))
+        p = _resolve_audio_path(path, session_dir=body.get("session_dir"))
+        y, sr = sf.read(str(p), always_2d=True, dtype="float32")
+        mono = np.nan_to_num(y.mean(axis=1), nan=0.0, posinf=0.0, neginf=0.0)
+        if sr != f.sr and len(mono):
+            from scipy.signal import resample_poly
+            g = int(np.gcd(int(sr), int(f.sr)))
+            mono = resample_poly(mono, int(f.sr) // g, int(sr) // g).astype(np.float32)
+        blocks = (mono[a:a + block_size] for a in range(0, len(mono), block_size))
+    else:
+        blocks = iter([np.nan_to_num(np.asarray(samples, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)])
 
-        if body.get("path"):
-            p = _resolve_audio_path(body.get("path"), session_dir=body.get("session_dir"))
-            y, sr = sf.read(str(p), always_2d=True, dtype="float32")
-            mono = np.nan_to_num(y.mean(axis=1), nan=0.0, posinf=0.0, neginf=0.0)
-            if sr != f.sr and len(mono):
-                from scipy.signal import resample_poly
-                g = int(np.gcd(int(sr), int(f.sr)))
-                mono = resample_poly(mono, int(f.sr) // g, int(sr) // g).astype(np.float32)
-            block_size = max(128, min(4096, int(body.get("block_size") or 512)))
-            for a in range(0, len(mono), block_size):
-                f.process(mono[a:a + block_size])
-        elif isinstance(body.get("samples"), list):
-            arr = np.asarray(body["samples"], dtype=np.float32)
-            f.process(arr)
-        else:
-            raise ValueError("pass 'samples' or 'path' to feed the live follower")
-
-        if _LIVE["recording"]:
-            for t_c, b_c in f.tempo_curve[prev_curve_len:]:
-                _LIVE["recorded_curve"].append([round(float(t_c), 4), round(float(b_c), 3)])
-            for bt in f.beats[prev_beats_len:]:
-                _LIVE["recorded_beats"].append(round(float(bt), 4))
-            if len(f.tempo_curve) == prev_curve_len:
-                _LIVE["recorded_curve"].append([round(float(f.time_s), 4), round(float(f.bpm), 3)])
+    live = True
+    for block in blocks:
+        live = _feed_block(f, block)
+        if not live:
+            break
+    with _LIVE_LOCK:
+        if live and _LIVE["follower"] is f and _LIVE["recording"] and len(f.tempo_curve) == n_curve:
+            _LIVE["recorded_curve"].append([round(float(f.time_s), 4), round(float(f.bpm), 3)])
         return _live_snapshot()
 
 
@@ -828,6 +951,7 @@ def handle(method: str, path: str, body: dict | None = None):
     if not path.startswith("/api/daw/tempo-map/"):
         return None
     body = body if isinstance(body, dict) else {}
+    _sweep_once()
     try:
         if method == "GET":
             if path == "/api/daw/tempo-map/live/state":

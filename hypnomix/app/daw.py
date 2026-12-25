@@ -3286,6 +3286,7 @@ class Engine:
         self.port = None
         self.session = None                        # what the engine was asked to open (a path), or a new one
         self.new = None                            # (folder, name) for a new session
+        self.made = None                           # the session file this app made new and has had open since (not one opened again)
         self.error = ""
         self.log = []
         self._said, self._said_n = None, 0          # the last log line and how many times in a row it came
@@ -3405,6 +3406,7 @@ class Engine:
             prev_session, prev_new = self.session, self.new
             if session is not None or new is not None:   # only a start that spawns changes what a restart would reopen
                 self.session, self.new = (str(session) if session else None), (tuple(new) if new else None)
+                self.made = None
             if not self.session and not self.new:      # the engine needs a session to run: wait for New / Open
                 self.mode, self.state, self.port, self.error = None, "stopped", None, NO_SESSION
                 return None
@@ -4070,6 +4072,7 @@ class Engine:
                             made = Path(self.new[0]) / self.new[1] / f"{self.new[1]}.ardour"
                             if made.is_file():
                                 self.session, self.new = str(made), None
+                                self.made = str(made)
                         if self.session:
                             remember(self.session)
                     elif e:
@@ -4836,6 +4839,9 @@ class Engine:
             out = dict(state=self.state, mode=self.mode, connected=self.connected(), url=self.url(),
                        binary=str(b) if b else None, attach_url=self.attach_url, pid=pid, port=self.port,
                        session=sess, new=list(self.new) if self.new else None, error=self.error,
+                       # false: a session made earlier and opened again (or a window's own). Its tempo may be a choice
+                       # even at 120, so the page never sets it from the first file dropped (js/regions.js)
+                       created=bool(self.new or (sess and sess == self.made)),
                        restarts=len([t for t in self.restarts if time.time() - t < RESTART_WINDOW]),
                        backend=self.backend if pid else "", dummy=self.dummy, notice=self.notice,
                        hung_plugin=self.hung_plugin, hung_at=self.hung_at if self.hung_plugin else 0,

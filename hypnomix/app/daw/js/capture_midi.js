@@ -173,6 +173,7 @@
       await HX.tempo.setBpm(clean);
     } else {
       st.session.tempo = clean;
+      st.session._userSetTempo = true;
       if (HX.emit) HX.emit('tempo', clean);
       if (HX.mcp && HX.mcp.connected && hasEngineTool('tempo_set_points')) {
         try {

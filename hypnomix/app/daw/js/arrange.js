@@ -5438,8 +5438,8 @@
       if (HX._dragBrowserAudio) return true;
       return !!(e && e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('application/x-hypnomix-audio'));
     };
+    /* only what the drag itself carries says so: HX._dragChatCard can be left over from a card that was redrawn mid-drag */
     const chatCardAudio = (e) => {
-      if (HX._dragChatCard) return true;
       return !!(e && e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('application/x-hypnomix-chat-card'));
     };
     const dragMeta = (e) => {
@@ -5589,18 +5589,20 @@
     body.addEventListener('dragleave', (e) => { if (!e.relatedTarget || !body.contains(e.relatedTarget)) hide(); });
     body.addEventListener('dragend', hide);
     body.addEventListener('drop', async (e) => {
+      const isChatCard = chatCardAudio(e);
+      const cardPayload = isChatCard ? ((HX.chatCards && HX.chatCards.readDragPayload && HX.chatCards.readDragPayload(e.dataTransfer)) || HX._dragChatCard) : null;
       if (isPluginDrag(e)) {
         e.preventDefault(); hide();
         const row = pluginRow(e), p = readDraggedPlugin(e);
-        HX._dragPlugin = null;
+        HX._dragPlugin = null; HX._dragChatCard = null;
         if (row && p && HX.insertPlugin) await HX.insertPlugin(row.t, p);
         return;
       }
-      const isChatCard = chatCardAudio(e);
       const isBrowser = !isChatCard && browserAudio(e);
-      if (!files(e) && !isBrowser && !isChatCard) return;
+      if (!files(e) && !isBrowser && !isChatCard) { HX._dragChatCard = null; return; }
       e.preventDefault(); hide();
       const meta = dragMeta(e);
+      HX._dragChatCard = null;                               // whatever was dropped, that drag is over
       const tg = target(e, meta);
       const dropOpts = {
         trackId: tg.t && tg.t.id,
@@ -5612,8 +5614,6 @@
       };
       if (!HX.mcp.connected) return HX.toast('Importing needs the engine: connect first', 3200);
       if (isChatCard) {
-        const cardPayload = (HX.chatCards && HX.chatCards.readDragPayload && HX.chatCards.readDragPayload(e.dataTransfer)) || HX._dragChatCard;
-        HX._dragChatCard = null;
         if (!cardPayload || (!cardPayload.path && !cardPayload.url)) return HX.toast('That chat card has no audio file to import', 3200);
         try {
           let path = cardPayload.path || '';
@@ -5629,7 +5629,7 @@
             fileMeta = [up];
           }
           const r = await HX.importAudio([path], Object.assign({}, dropOpts, { fileMeta, deferFadeoutWarn: true }));
-          if (!r || !r._tempoToastShown) reportImport(r);
+          if (!r || !r._tempoToastShown || ((r.failed || []).length && !r._failuresShown)) reportImport(r);
         } catch (err) {
           HX.toast('Import failed: ' + HX.cleanEngineError(err.message), 4200);
         }
@@ -5677,7 +5677,7 @@
       const beforeIds = new Set((HX.allTracks ? HX.allTracks() : []).flatMap((trk) => (trk.clips || []).map((c) => c.id)));
       HX.toast('Importing ' + sorted.map((f) => f.name).join(', ') + '…', 60000);
       const r = await HX.importAudio(paths, Object.assign({}, opts, { fileMeta, deferFadeoutWarn: true }));
-      if (!r || !r._tempoToastShown) reportImport(r);
+      if (!r || !r._tempoToastShown || ((r.failed || []).length && !r._failuresShown)) reportImport(r);
       if (r && r.imported && r.imported.length) warnImportedAfterMasterFade(beforeIds);
       return r;
     } catch (err) { HX.toast('Import failed: ' + HX.cleanEngineError(err.message), 4200); HX.log('err', 'import · ' + err.message); return null; }

@@ -1130,6 +1130,7 @@
         .sort((a, b) => a.beat - b.beat);
       if (!state.syncBpm && song.bpm) {
         session.tempo = song.bpm;
+        session._userSetTempo = true;
         const tEl = HX.$ && HX.$('#tempo');
         if (tEl) tEl.textContent = Number(song.bpm).toFixed(2);
       }
@@ -1179,7 +1180,7 @@
     try {
       let song = null;
       let kitInfo = null;
-      let engineApplied = false;
+      let engineApplied = false, tempoSet = false;
 
       try {
         const res = await fetch('/api/daw/groove_drummer/generate', {
@@ -1214,6 +1215,7 @@
         song = d.song;
         kitInfo = d.kit;
         engineApplied = Boolean(d.engine && d.engine.applied);
+        tempoSet = Boolean(d.engine && d.engine.tempo_set);
       } catch (netErr) {
         if (engineLive) throw netErr;
         song = clientFallbackSong();
@@ -1222,7 +1224,10 @@
 
       state.previewSong = song;
       if (engineApplied && HX && typeof HX.loadFromEngine === 'function') {
+        /* the song's tempo is the session's now: a file dropped later never replaces it */
+        if (tempoSet && HX.S && HX.S.session) HX.S.session._userSetTempo = true;
         await HX.loadFromEngine();
+        if (tempoSet && HX.S && HX.S.session) HX.S.session._userSetTempo = true;
         if (HX.setView) HX.setView('arrange');
         if (HX.toast) HX.toast(`Groove Drummer added ${song.clips.length} sections (${song.total_bars} bars) to session!`, 3800);
       } else {

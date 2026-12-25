@@ -1056,7 +1056,7 @@
         HX.tempo.set(bpm);
       } else {
         const st = getS();
-        if (st && st.session) st.session.tempo = bpm;
+        if (st && st.session) { st.session.tempo = bpm; st.session._userSetTempo = true; }
         if (HX.mcp && HX.mcp.connected && (!HX.mcp.has || HX.mcp.has('tempo_set_points'))) {
           HX.mcp.call('tempo_set_points', { points: [{ bar: 1, beat: 1, bpm }], mode: 'replace-all' }, { quiet: true }).catch(() => {});
         }
