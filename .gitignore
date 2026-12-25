@@ -16,3 +16,6 @@ packaging/dist/
 # native plug-in builds (tools/build_native_plugins.*)
 /build/
 native/**/build*/
+
+# the native ACE-Step program, built into a source checkout by packaging/acestep/fetch_or_build.py
+/bin/

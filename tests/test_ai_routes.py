@@ -26,9 +26,17 @@ class FakeModels(types.ModuleType):
     def status(self):
         return {"models": [{"id": "ace-step-1.5", "state": "not_installed"}], "active": None, "free_ram_mb": 1, "free_disk_gb": 99.0, "idle_stop_min": 10}
 
-    def install(self, model_id):
-        self._rec("install", model_id)
+    def install(self, model_id, *size):
+        self._rec("install", model_id, *size)
         return {"id": model_id, "state": "installing"}
+
+    def cancel_install(self, model_id):
+        self._rec("cancel_install", model_id)
+        return {"id": model_id}
+
+    def remove(self, model_id):
+        self._rec("remove", model_id)
+        return {"id": model_id}
 
     def stop(self, model_id=None):
         self._rec("stop", model_id)
@@ -136,6 +144,21 @@ class AiRoutesTests(unittest.TestCase):
             code, body = self.post(path, {"kind": "add_part", "params": {}}, daw="reaper")
             self.assertEqual(code, 403, path)
         self.assertFalse(self.models.calls)
+
+    def test_native_model_download_routes(self):
+        self.assertEqual(DW.handle_post("/api/daw/ai/models/install", {"model": "ace-step-native", "size": "small"})[0], 200)
+        self.assertEqual(DW.handle_post("/api/daw/ai/models/cancel-install", {"model": "ace-step-native"})[0], 200)
+        self.assertEqual(DW.handle_post("/api/daw/ai/models/remove", {"model": "ace-step-native"})[0], 200)
+        self.assertEqual(self.models.calls, [("install", "ace-step-native", "small"), ("cancel_install", "ace-step-native"),
+                                             ("remove", "ace-step-native")])
+        self.assertEqual(DW.handle_post("/api/daw/ai/models/remove", {})[0], 400)
+        code, d = DW.handle_get("/api/daw/ai/models/licences", {}, "tok")[:2]
+        self.assertEqual(code, 200)
+        self.assertIn("Apache License", d["text"])
+
+    def test_the_new_jobs_are_accepted(self):
+        for kind in ("make_part", "remix_clip"):
+            self.assertEqual(DW.handle_post("/api/daw/ai/jobs", {"kind": kind, "params": {}})[0], 202)
 
 
 if __name__ == "__main__":

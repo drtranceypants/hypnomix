@@ -11,6 +11,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   how closely new parts follow your timing, and buttons such as Too Busy, Too Robotic and Keep My Timing shape the next ones.
 - **New parts for just the bars you select:** ask for drums, bass, guitar, keys and more, up to three takes, each on its
   own new track.
+- **Make a part from words, and remix a clip, on your own computer:** the AI Arranger has a new free engine that needs no
+  Python setup. The download is 4.0 or 6.2 GB, can be stopped and continued, and works without the internet afterwards.
+  **Make a part** plays one instrument for as many bars as you choose. **Remix** plays a clip, or a mix of tracks, again in
+  another style, from close to the original to very free; Remix mode has a button for it. Both land on new tracks. It needs
+  8 GB of memory. The Python engine keeps working for people who have it.
 - **Deep Stem Splits:** split drums into kick, snare, toms, hi-hat, crash and ride, split a vocal into lead and backing,
   or take the room sound off a vocal. Your original stays in the song, muted, and one Undo puts everything back. The
   splitting models are an optional extra (Setup → Extras).

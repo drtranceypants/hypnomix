@@ -2655,6 +2655,19 @@
                   onclick: () => HX.trackOrganizer && HX.trackOrganizer.open && HX.trackOrganizer.open(),
                 }, 'Track Organizer')))),
 
+          // One clip, or a mix of tracks, played again in another style by the music model on this computer (js/ai_arranger.js)
+          typeof HX.openAiArranger === 'function' ? h('section.rmx-card#rmxAiClipCard', null,
+            h('div.rmx-card-head', null,
+              h('h3.rmx-card-title', null, 'Remix a clip in another style'),
+              h('span.rmx-meta-pill', null, 'New tracks only')),
+            h('p.rmx-card-sub', null,
+              'Describe a style and choose how close it stays to the original. The music model on this computer plays the selected clip, or a mix of your tracks, again. The original is not changed.'),
+            h('div.rmx-cleanup-acts', null,
+              h('button.btn.sm.prim#rmxBtnAiClip', {
+                type: 'button',
+                onclick: () => HX.openAiArranger('remix'),
+              }, 'Remix a clip…'))) : null,
+
           // Two-Mode Iteration Switcher (Live Looping / Performance vs. Studio / Deep) + Speed & Quality Tier
           h('section.rmx-card#rmxSpeedCard', null,
             h('div.rmx-card-head', null,

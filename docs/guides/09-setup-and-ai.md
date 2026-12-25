@@ -322,6 +322,21 @@ has stay at the app's own versions: if an extra needs a different version, it do
 pip's message. Stem separation may not install on an Intel Mac, because PyTorch no longer builds for them. The
 Assistant and the Listener are already included. In a source install the same buttons install into that Python.
 
+## The music model of the AI Arranger
+
+HypnoDAW's AI Arranger (**Tools → AI Arranger**) can make parts and remixes with ACE-Step 1.5, a free music model that runs on
+your own computer. It is a separate download, and nothing is fetched until you ask:
+
+1. Open **Tools → AI Arranger** and choose a size: **Full quality** (6.2 GB) or **Smaller files** (4.0 GB). It needs 8 GB of
+   memory or more; the panel says so when your computer has less.
+2. Press **Download**. **Stop** pauses it, and the next download continues from there. Every file is checked before use.
+3. After that it works without the internet. **Remove**, at the bottom of the panel, deletes it again.
+
+The files go to `~/.hypnomix/models/ace-step-native` (on Windows, `C:\Users\<you>\.hypnomix\models\ace-step-native`), with
+their licences: MIT for the model and its program, Apache 2.0 for the part that reads your description. In a source checkout,
+build the program first: `python3 packaging/acestep/fetch_or_build.py` (it needs git, CMake and a C++ compiler). The wiki page
+"AI Arranger" explains each tool.
+
 ## Connecting Ableton Live
 
 The setup's **Ableton Live** step copies the AbletonOSC remote script into Live's User Library (a different copy

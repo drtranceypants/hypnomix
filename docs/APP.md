@@ -790,6 +790,7 @@ cut). On the demo song, Review's findings are scripted.
 | `HYPNOMIX_ENGINE_CONFIG` | optional engine configuration directory checked alongside `XDG_CONFIG_HOME` for `plugin_loading*.marker` crash markers when identifying a crashed plug-in |
 | `HYPNOMIX_AU_SCAN_DEFER_SEC` | seconds to defer background AU/VST3/LV2 plug-in discovery after the session is live and idle so scanning never competes with initial session load |
 | `HYPNOMIX_MRT3D_PORT`, `HYPNOMIX_MRT3D_URL`, `HYPNOMIX_MRT3D_BIN`, `HYPNOMIX_MRT3_WEIGHTS` | optional overrides for embedded HypnoJam (Magenta RealTime 3 on Apple Silicon): local loopback port (default `17393`), loopback URL, `hypnomix-mrt3d` binary path, and local MRT3 model weights directory |
+| `HYPNOMIX_ACE_SERVER_BIN` | the `ace-server` program of the AI Arranger's native engine (default: the one in the app, or `bin/acestep/` in a source checkout) |
 | `HYPNOMIX_MCP_URL` | the MCP address `chain master --ardour` talks to (default the same; `--mcp-url` for one run) |
 | `HYPNOMIX_DAW_UPLOADS` | where dropped audio waits for the engine (default `daw-uploads` in the app's work folder) |
 | `HYPNOMIX_NO_BUNDLE` | `1` disables in-memory JS/CSS bundling in HypnoMix Studio so individual files under `daw/js/` and `daw/css/` are served separately (useful when debugging front-end modules) |

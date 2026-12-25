@@ -1,0 +1,2 @@
+# git apply needs a patch exactly as it was made, also on Windows
+*.patch -text

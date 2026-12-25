@@ -1,0 +1,106 @@
+name: Build the native ACE-Step program (acestep.cpp)
+
+# Builds `ace-server` from one fixed commit of acestep.cpp plus the patch in packaging/acestep/, starts it without a model
+# and keeps the results with their checksums. It downloads no model and publishes nothing.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'packaging/acestep/**'
+      - '.github/workflows/acestep-native.yml'
+  pull_request:
+    paths:
+      - 'packaging/acestep/**'
+      - '.github/workflows/acestep-native.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acestep-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: x86_64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build
+        run: python3 packaging/acestep/fetch_or_build.py --dest dist --work "$RUNNER_TEMP/ace" --arch ${{ matrix.arch }}
+
+      - name: Runs on macOS 12 and needs nothing but the system
+        run: |
+          python3 packaging/mac/check_minos.py --max-minos 12.0 --arch ${{ matrix.arch }} dist/acestep
+          otool -L dist/acestep/ace-server
+          if otool -L dist/acestep/ace-server | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
+            echo "it links to a library that is not part of macOS"; exit 1
+          fi
+
+      - name: Starts and answers without a model
+        run: python3 packaging/acestep/smoke.py dist/acestep/ace-server
+
+      - name: Package
+        run: |
+          (cd dist && zip -q -r "../ace-server-mac-${{ matrix.arch }}.zip" acestep)
+          shasum -a 256 "ace-server-mac-${{ matrix.arch }}.zip" | tee "SHA256SUMS-mac-${{ matrix.arch }}.txt"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ace-server-mac-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            ace-server-mac-${{ matrix.arch }}.zip
+            SHA256SUMS-mac-${{ matrix.arch }}.txt
+
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+
+      - name: Vulkan SDK (build tools only)
+        shell: pwsh
+        run: packaging\acestep\vulkan_sdk.ps1
+
+      - name: Build (processor and Vulkan in one folder)
+        shell: pwsh
+        run: python packaging\acestep\fetch_or_build.py --dest dist --work "$env:RUNNER_TEMP\ace" --vulkan
+
+      - name: Starts and answers without a model, also without Vulkan and outside the build folder
+        shell: pwsh
+        run: |
+          Get-ChildItem dist\acestep | Format-Table Name, Length
+          foreach ($n in "ace-server.exe", "ggml-base.dll", "ggml.dll", "ggml-vulkan.dll", "vcruntime140.dll") {
+            if (-not (Test-Path "dist\acestep\$n")) { throw "$n is missing" }
+          }
+          if (-not (Get-ChildItem dist\acestep\ggml-cpu-*.dll)) { throw "no processor backend" }
+          Remove-Item -Recurse -Force "$env:RUNNER_TEMP\ace"
+          python packaging\acestep\smoke.py dist\acestep\ace-server.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\acestep -DestinationPath ace-server-windows-x64.zip -Force
+          $hash = (Get-FileHash -Algorithm SHA256 ace-server-windows-x64.zip).Hash.ToLower()
+          "$hash  ace-server-windows-x64.zip" | Tee-Object -FilePath SHA256SUMS-windows-x64.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ace-server-windows-x64
+          if-no-files-found: error
+          path: |
+            ace-server-windows-x64.zip
+            SHA256SUMS-windows-x64.txt

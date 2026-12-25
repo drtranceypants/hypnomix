@@ -8178,6 +8178,9 @@ def _ai_get(path, q):
         return 200, ai_lyria.key_status()
     if path == "/api/daw/ai/models":
         return 200, AIM.status()
+    if path == "/api/daw/ai/models/licences":
+        from hypnomix.app import ace_native
+        return 200, {"text": ace_native.NOTICES.read_text(encoding="utf-8")}
     if path == "/api/daw/ai/jobs":
         _ai_register_once()          # runs jobs that were waiting when the app last closed
         return 200, {"jobs": AIM.jobs()}
@@ -8206,13 +8209,18 @@ def _ai_post(path, body):
             from hypnomix.app import ai_lyria
             return 200, ai_lyria.clear_key()
         if path == "/api/daw/ai/models/install":
-            return 200, AIM.install(_text(payload, "model", required=False) or "ace-step-1.5")
+            model, size = _text(payload, "model", required=False) or "ace-step-1.5", _text(payload, "size", required=False)
+            return 200, AIM.install(model, size) if size else AIM.install(model)
+        if path == "/api/daw/ai/models/cancel-install":
+            return 200, AIM.cancel_install(_text(payload, "model"))
+        if path == "/api/daw/ai/models/remove":
+            return 200, AIM.remove(_text(payload, "model"))
         if path == "/api/daw/ai/models/stop":
             return 200, AIM.stop(_text(payload, "model", required=False))
         if path == "/api/daw/ai/jobs":
             kind = payload.get("kind")
-            if kind not in ("add_part", "redo_section"):
-                raise ValueError('"kind" must be "add_part" or "redo_section"')
+            if kind not in ("add_part", "redo_section", "make_part", "remix_clip"):
+                raise ValueError('"kind" must be "add_part", "redo_section", "make_part" or "remix_clip"')
             params = payload.get("params")
             if not isinstance(params, dict):
                 raise ValueError('this request needs "params" (an object)')
