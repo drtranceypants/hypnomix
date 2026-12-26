@@ -7967,7 +7967,10 @@ def _level_beside(stems: list[dict[str, Any]], body: dict[str, Any], remix: dict
             (quiet if st.get("muted_by_default") else loud)[role] = PL.profile(y, rate, bar_s, bars)
     base = _UNDER_BY_BALANCE.get(str(body.get("companion_balance") or remix.get("companion_balance") or "tucked"), 0.0)
     taste = _taste_faders(remix.get("taste"))
-    under = {r: base - taste.get(r, 0.0) for r in audio}
+    # a part that takes the place of yours (see _left_out) starts level with the one it replaces, not under it
+    from hypnomix.app import daw_song_parts as SP
+    gone = {SP.role(x) for x in body.get("host_mix") or [] if isinstance(x, dict) and x.get("replaced")}
+    under = {r: (0.0 if PL.SAME_KIND.get(r) in gone else base) - taste.get(r, 0.0) for r in audio}
     sections = remix.get("sections") or (remix.get("blueprint") or {}).get("sections") or []
     called = {str(st.get("role")): str(st["called"]) for st in stems if st.get("called")}
     got = PL.place(loud, own, sections, under, called) if loud else {}

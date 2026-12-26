@@ -1,8 +1,13 @@
 """The list of remixes in a song (daw/js/remix_mode.js): a song that is opened again still says which remixes it holds, read
 from the "R2 · …" tracks and markers they left. Before, the list said "0 added". Run in node."""
+import tempfile
 import unittest
+from pathlib import Path
 
-from hypnomix.app import daw_remix
+import numpy as np
+import soundfile as sf
+
+from hypnomix.app import daw_remix, daw_render
 from tests import _pagejs
 
 
@@ -56,6 +61,22 @@ run(async () => {
         self.assertEqual(daw_remix._left_out(body, {"instrument_actions": acts}), ["2", "5"])      # a locked track (3) stays
         self.assertEqual([bool(x.get("replaced")) for x in mix], [False, True, False, False])
         self.assertEqual(daw_remix._left_out(body, {"instrument_actions": {"drums": "keep"}}), [])
+
+    def test_a_new_beat_starts_level_with_the_drums_it_replaces(self):
+        t = np.arange(48000 * 8) / 48000
+        tone = np.stack([0.2 * np.sin(2 * np.pi * 220 * t)] * 2, 1)
+        with tempfile.TemporaryDirectory(prefix="hypnomix-remix-level-") as td:
+            for name, y in (("own", tone), ("new", tone * 0.7)):
+                sf.write(str(Path(td) / f"{name}.wav"), y, 48000, subtype="FLOAT")
+            got = {}
+            for how in ("layer_overdub", "replace"):
+                body = {"host_mix": [{"track": "2", "name": "Drums", "path": str(Path(td) / "own.wav"), "start_s": 0.0, "length_s": 8.0}]}
+                remix = {"target_bpm": 120, "bars": 4, "instrument_actions": {"drums": how}}
+                daw_remix._left_out(body, remix)
+                got[how] = daw_remix._level_beside([{"role": "drums", "path": str(Path(td) / "new.wav")}], body, remix,
+                                                   body["host_mix"], None, daw_render, 48000)["drums"]["under_lu"]
+        self.assertAlmostEqual(got["layer_overdub"], 2.0, delta=0.2)
+        self.assertAlmostEqual(got["replace"], 0.0, delta=0.2)
 
     def test_no_zero_is_shown(self):
         js = (_pagejs.DAW_JS / "remix_mode.js").read_text(encoding="utf-8")
