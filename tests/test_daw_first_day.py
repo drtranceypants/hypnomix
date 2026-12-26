@@ -164,7 +164,7 @@ def session(folder, bpms, first=(2, 8)):
 
 class WordsForAPersonWithoutAnAi(unittest.TestCase):
     def test_nothing_is_promised_that_only_an_ai_does(self):
-        self.assertNotIn("listening agent", source("review_intake.js"))          # the measured checks do not listen
+        self.assertNotIn("listening agent", source("review_intake.js").lower())          # the measured checks do not listen
 
     def test_no_ai_is_said_to_have_found_what_the_measurements_found(self):
         """Review said "Gemini 4 Carbon + ... flagged 14 mix adjustments" in an app without any AI: the names were the ticked ones."""

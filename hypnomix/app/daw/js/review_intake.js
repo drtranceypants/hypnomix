@@ -103,7 +103,7 @@
         redraw();
         suggestFor(redraw);
       },
-    }, h('option', { value: '' }, 'Auto-detect (Listening Agent)'),
+    }, h('option', { value: '' }, 'Guess from the song'),
       list.map((g) => h('option', Object.assign({ value: g }, g === cur ? { selected: '' } : {}), g + (g === I.guess ? ' (my guess)' : ''))),
       h('option', Object.assign({ value: OTHER }, cur === OTHER ? { selected: '' } : {}), 'Other…'));
     if (cur) sel.value = cur;
