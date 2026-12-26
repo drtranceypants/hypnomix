@@ -3569,8 +3569,18 @@
       btnSaveAs.dataset.info = !on ? 'Save As needs a session open in the engine' : 'Save the session under a new snapshot name · ⇧⌘S';
     }
     HX.$('#sessionName').classList.toggle('dirty', dirty);
-    document.title = (dirty ? '● ' : '') + 'HypnoDAW';
+    syncTitle();
   }
+  /* The window's title and the row of menus say which song is open: the top bar has room for its name only at small zooms.
+     The name is written in several places, so both follow the element and not each of them. */
+  function syncTitle() {
+    const el = HX.$('#sessionName'), name = el.textContent.trim(), dot = el.classList.contains('dirty') ? '● ' : '';
+    const song = name === '—' || (HX.noEngineScreen && HX.noEngineScreen()) ? '' : name;   /* the start page: no song is open yet */
+    document.title = dot + (song ? song + ' – ' : '') + 'HypnoDAW';
+    const inMenus = HX.$('#appSong');
+    if (inMenus) inMenus.textContent = song && dot + song;
+  }
+  new MutationObserver(syncTitle).observe(HX.$('#sessionName'), { childList: true, characterData: true, subtree: true });
   /* a change reached the engine (mcp.js calls this): show "unsaved" now, and ask the app for its count soon */
   HX.markDirty = function () {
     if (!HX.mcp.connected) return;

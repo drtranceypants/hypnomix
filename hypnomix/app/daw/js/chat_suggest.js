@@ -257,7 +257,7 @@
       {
         id: 'mix_sidechain',
         label: 'Set up sidechain',
-        why: 'Open Send & Sidechain Matrix or configure ducking',
+        why: 'Ask the Assistant which track should make room for which, and set it up with you',
         run: 'Suggest clean sidechain routing to give the kick and vocal more room.',
       },
     ];

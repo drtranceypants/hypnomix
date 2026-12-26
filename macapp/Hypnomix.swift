@@ -291,6 +291,7 @@ final class NativeVoiceController {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSMenuDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     var window: NSWindow!
+    var pageTitle: NSKeyValueObservation?
     var web: DropWebView!
     var secondaryWindows: [NSWindow] = []
     var secondaryWebs: [DropWebView] = []
@@ -389,6 +390,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = appBrand
+        /* The page's title names the open song: macOS shows it in the Window menu, in the Dock and in Mission Control */
+        pageTitle = web.observe(\.title) { [weak self] page, _ in
+            guard let self = self else { return }
+            self.window.title = (page.title ?? "").isEmpty ? self.appBrand : page.title!
+        }
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false

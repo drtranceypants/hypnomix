@@ -4676,6 +4676,10 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
   animation: hx-prism-bar 18s ease-in-out infinite;
 }
 .appbar::-webkit-scrollbar { display: none; }
+/* The open song's name, in the room the row has left: it takes none from the menus, and goes when there is too little */
+.appbar-song { order: 9; flex: 1 1 0; min-width: 0; display: flex; justify-content: flex-end; container-type: inline-size; }
+.appbar-song > span { min-width: 0; padding-left: var(--s4); overflow: hidden; text-overflow: ellipsis; color: var(--tx1); font-size: clamp(11px, calc(11.5px * var(--chrome-scale)), 13px); font-weight: 600; }
+@container (max-width: 90px) { .appbar-song > span { display: none; } }
 .appbar-brand { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; letter-spacing: .10em; text-transform: uppercase; font-size: clamp(11px, calc(11.5px * var(--chrome-scale)), 13px); color: var(--tx0); margin-right: 2px; flex-shrink: 0; }
 .appbar-logo { width: 16px; height: 16px; flex: none; display: block; background: transparent; }
 .appbar a { display: inline-flex; align-items: center; height: calc(22px * var(--chrome-scale)); padding: 0 clamp(5px, calc(6px * var(--chrome-scale)), 8px); color: var(--tx2); text-decoration: none; border-radius: var(--r2); font-size: clamp(11px, calc(11.5px * var(--chrome-scale)), 13px); font-weight: 500; line-height: 1; border: 1px solid transparent; flex-shrink: 0; white-space: nowrap; }
