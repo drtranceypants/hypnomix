@@ -2,7 +2,7 @@
 title: Disk care
 sub: HypnoMix clears its own old renders and caches · weekly, or at once when the disk is nearly full
 group: Start here
-teaser: Renders, A/B clips and caches add up to gigabytes. While the app is open it clears the old ones on its own: once a week, and straight away when the disk is nearly full. Nothing to set up, and audio your projects use is never touched.
+teaser: Renders, A/B clips and caches add up to gigabytes. While the app is open it clears the old ones on its own: once a week, and straight away when the disk is nearly full. Nothing to set up, and audio your projects use is never deleted.
 -->
 <div class="prose paper">
 <p>Every scan, A/B comparison and render leaves audio behind, and a few songs can fill tens of gigabytes. The app looks after this itself: there's nothing to install or schedule. The free space shows at the top right; click it to see what would go, clean now, or switch it off. The list scrolls inside its box, so the buttons stay in reach on a short window.</p>
@@ -27,7 +27,10 @@ teaser: Renders, A/B clips and caches add up to gigabytes. While the app is open
 <p>Before this was fixed, <code>devices</code>, <code>duck</code>, <code>cliplevel</code> and <code>tidy</code> left a full render of your set in the system temp folder on every run, under a name like <code>tmpwack_btj</code> that says nothing about who made it. Disk care <b>never removes those on its own</b>, because nothing proves HypnoMix made a given one. If it finds folders that look like them (a name of that kind, a day old, holding only WAV files, or only a small track-name list left by <code>duck</code> or <code>cliplevel</code> run without <code>--names</code>), the Disk care box says how many and how much space they take, lists the biggest with a few file names, and has a button, <b>Clear them</b>, that asks once and then removes exactly the folders it listed. From a terminal: <code>python -m hypnomix.app.diskcare --clear-old</code> lists them and asks <code>y/N</code> before it removes them (<code>--yes</code> answers for you when there is no terminal to ask on).</p>
 <h3>Big temporary renders</h3>
 <p>When a command is about to write more than about 1 GB of temporary audio, it says so before it starts, in one line: how much, where, that it is removed when the command ends, and how much room is left. Big scratch folders are made under <code>~/.hypnomix/cache/tmp</code> rather than in the system temp folder, which is often on the small start-up disk.</p>
-<h3>What it never touches</h3>
+<h3>Identical audio in your projects</h3>
+      <p>The same recording is often in several songs, or twice in one. When Disk care cleans, it also looks for audio files in <code>Music/HypnoMix</code>, where HypnoDAW keeps your songs, and in the folders you added, that are the same to the last bit, and lets the copies share one place on the disk. Nothing is deleted or moved: every file keeps its name, its folder, its dates and its tags, and sounds exactly the same. When you change one of them later, only that one changes. The box says how many files share their space after a clean.</p>
+      <p>This works on Macs whose disk is formatted as APFS (every recent Mac) and on some Linux disks. On Windows and on most external drives nothing happens and nothing is lost. Files under 100 KB and files changed in the last hour are left alone.</p>
+      <h3>What it never removes</h3>
 <ul>
 <li>Any audio file a Live, REAPER or HypnoDAW project on this computer uses. Projects under Music, Documents, Desktop and the folders you added are read to check.</li>
 <li>Files with "final" or "master" in their name, on the Desktop and in Downloads.</li>

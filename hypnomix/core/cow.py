@@ -45,11 +45,49 @@ def _get_clonefile():
     return _LIBC
 
 
-def try_clone_file(src: Path | str, dst: Path | str) -> bool:
+def _keep_metadata(of: Path, on: Path) -> bool:
+    """Give the clone `on` everything but the audio of the file it is about to replace: permissions, dates, Finder tags."""
+    try:
+        if sys.platform == "darwin":
+            lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+            fn = lib.copyfile
+            fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint32]
+            fn.restype = ctypes.c_int
+            acl, stat_, xattr = 1, 2, 4                      # COPYFILE_METADATA; it also takes away what `on` had of its own
+            return fn(os.fsencode(str(of)), os.fsencode(str(on)), None, acl | stat_ | xattr) == 0
+        for name in os.listxattr(on):
+            os.removexattr(on, name)
+        shutil.copystat(str(of), str(on))                    # on Linux with the extended attributes
+        return True
+    except (OSError, AttributeError):
+        return False
+
+
+def share_the_same_space(a: Path, b: Path) -> bool:
+    """True when the disk says that both files already sit on the same blocks (macOS; elsewhere it is not known: False)."""
+    if sys.platform != "darwin":
+        return False
+    import fcntl
+    import struct
+    get, layout = 65, "=Iqq"                                 # F_LOG2PHYS_EXT, struct log2phys
+
+    def where(p: Path) -> List[int]:
+        size = p.stat().st_size
+        with open(p, "rb") as fh:
+            return [struct.unpack(layout, fcntl.fcntl(fh.fileno(), get, struct.pack(layout, 0, 1, at)))[2]
+                    for at in (0, size // 2, max(0, size - 1))]
+    try:
+        return where(a) == where(b)
+    except (OSError, ValueError, struct.error):
+        return False
+
+
+def try_clone_file(src: Path | str, dst: Path | str, keep_metadata: bool = False) -> bool:
     """Atomically copy-on-write clone `src` to `dst` (0 extra disk blocks on APFS/reflink).
 
     Returns True iff a true CoW clone succeeded; returns False without modifying `dst` if the
     OS/filesystem does not support CoW cloning or the paths are on different volumes.
+    keep_metadata: an existing `dst` keeps its own permissions, dates and Finder tags; if that cannot be done, it stays as it is.
     """
     src_p = Path(src)
     dst_p = Path(dst)
@@ -88,6 +126,8 @@ def try_clone_file(src: Path | str, dst: Path | str) -> bool:
         if not cloned or not tmp.exists():
             return False
         if tmp.stat().st_size != src_p.stat().st_size:
+            return False
+        if keep_metadata and not _keep_metadata(dst_p, tmp):
             return False
         os.replace(str(tmp), str(dst_p))
         return True
@@ -219,13 +259,15 @@ def dedup_audio_tree(
             dupe_groups += 1
             canon = hpaths[0]
             for dup in hpaths[1:]:
+                if share_the_same_space(canon, dup):         # done by an earlier clean: nothing to gain, nothing to touch
+                    continue
                 dupe_files += 1
                 logical_bytes += sz
                 if not apply:
                     continue
                 try:
                     orig_st = dup.stat()
-                    if try_clone_file(canon, dup):
+                    if try_clone_file(canon, dup, keep_metadata=True):
                         os.utime(dup, ns=(orig_st.st_atime_ns, orig_st.st_mtime_ns))
                         cloned_files += 1
                     else:
