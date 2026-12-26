@@ -472,6 +472,20 @@ class WorkspaceBrowserTests(unittest.TestCase):
         self.assertLessEqual(bar[1], 451)
         self.assertEqual(self.errors, [])
 
+    def test_after_a_failure_one_click_asks_again(self):
+        self.ready()
+        script = self.ai([("fail", RuntimeError("it broke"))], "Now it works.")
+        page = self.open()
+        self.say(page, "Is the bass too loud?")
+        page.wait_for_selector(".k-error >> text=it broke")
+        self.idle(page)
+        self.clean(page, "a failure")
+        page.click(".k-error >> text=Try again")
+        page.wait_for_selector("text=Now it works.")
+        self.assertEqual(json.dumps(script.seen[1]["messages"]).count("Is the bass too loud?"), 1)
+        self.assertEqual(page.locator("[data-ws-act=again]").count() and page.locator(".ws-r:not(.replaced) [data-ws-act=again]").count(), 0)
+        self.assertEqual(self.errors, [])
+
     def test_the_keyboard_goes_through_in_order(self):
         self.ready()
         page = self.open()

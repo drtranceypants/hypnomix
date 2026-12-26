@@ -127,7 +127,8 @@ body:not(.ws-on) #ws-bar{position:fixed;left:0;right:0;bottom:0}
 #ws-empty{padding:9vh 0 10px;text-align:center}#ws-empty h2{font-size:1.5em;margin:0 0 .3em}#ws-empty p{color:var(--mute);margin:0 0 1.2em}
 #ws-ready{margin:.2em 0 1em;text-align:center;color:var(--mute);font-size:.86em}
 .ws-r .card,.ws-r .msg{font-size:1em;margin:0}
-.ws-r .msg.err{border:1px solid var(--hi);border-radius:10px;padding:.6em .9em}
+.ws-r .msg.err{border:1px solid var(--hi);border-radius:10px;padding:.6em .9em;max-width:none}.ws-r .msg.err p{margin:0 0 .5em}
+.ws-r.k-error:not(:last-child) [data-ws-act=again]{display:none}      /* an old question is not asked again from here */
 .ws-r .act{margin:0;color:var(--mute)}
 .ws-r .card.ask{border-color:var(--acc)}
 

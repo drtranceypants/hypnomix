@@ -205,7 +205,8 @@
       const c = row.firstElementChild;
       if (c && row._card) HX.chatCards.update(c, it, ctx); else { row.innerHTML = ''; row.append(HX.chatCards.render(it, ctx)); row._card = true; }
     }
-    else row.innerHTML = chatItem(it, '') + (it.kind === 'error' ? '<div class="ws-acts on"><button type="button" class="ws-b" data-ws-act="ai">Check your AI</button></div>' : '');
+    else if (it.kind === 'error') row.innerHTML = `<div class="msg err"><p>${esc(it.text)}</p><div class="ws-acts on"><button type="button" class="ws-b primary" data-ws-act="again">Try again</button><button type="button" class="ws-b" data-ws-act="ai">Check your AI</button><button type="button" class="ws-b quiet" data-report="chat">Report this</button></div></div>`;
+    else row.innerHTML = chatItem(it, '');
   }
 
   // ---------------------------------------------------------------- drawing what changed, at most once a frame
@@ -635,6 +636,7 @@
     else if (a === 'edit' && it) { R.editing = it.id; R.editText = ''; later([it.id]); }
     else if (a === 'noedit') endEdit();
     else if (a === 'resend') resend();
+    else if (a === 'again') { const u = store.items[store.byId[lastUser]]; if (u && !store.busy) HX.chat.queueOp('resend', undefined, u.text).then(toLatest, fail); }
     else if (a === 'closepanel') openPanel(false);
     else if (a === 'fullpanel') { R.full = true; drawPanel(true); const s = $('#cprov'); if (s) s.focus(); }
     else if (a === 'song') WS.listening().addSong();
