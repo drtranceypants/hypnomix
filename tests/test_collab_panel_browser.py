@@ -102,6 +102,24 @@ class CollabPanelBrowser(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_the_panel_lets_go_of_the_link_when_another_song_is_opened(self) -> None:
+        ctx = self.browser.new_context(viewport={"width": 1440, "height": 900})
+        page = ctx.new_page()
+        try:
+            page.goto(f"{self.srv.base}/daw/", wait_until="domcontentloaded")
+            page.wait_for_function("() => window.HX && HX.collab && HX.S && HX.S.session && HX.S.session.name", timeout=30000)
+            page.evaluate("() => { HX.S.session.name = 'River'; HX.collab.open(); }")
+            sid = page.evaluate("""async () => { await HX.collab.shareNow({ mode: 'lan', withoutSound: true, hostNote: 'Bar 5' });
+                HX.emit('session'); return HX.collab.getState().sessionId; }""")
+            self.assertTrue(sid, "the same song read again keeps its link")
+            page.evaluate("() => { HX.S.session.name = 'Hills'; HX.emit('session'); }")
+            self.assertEqual(page.evaluate("HX.collab.getState().sessionId"), "")
+            self.assertEqual(page.evaluate("HX.collab.getState().mobileUrl"), "")
+            page.evaluate("() => { HX.S.session.name = 'River'; HX.collab.close(); HX.collab.open(); }")
+            page.wait_for_function("(id) => HX.collab.getState().sessionId === id", arg=sid, timeout=8000)
+        finally:
+            ctx.close()
+
 
 if __name__ == "__main__":
     unittest.main()

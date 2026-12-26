@@ -549,6 +549,39 @@ class Takes(CollabCase):
         _post(mgr, "/poll", {"sessionId": sid}, engine=engine, host_context=True)
         assert [a["position_samples"] for n, a in engine.calls if n == "session_import_audio"] == [0, 120000]
 
+    def test_a_take_goes_into_no_other_song(self) -> None:
+        mgr, songs = self.mgr, self.tmp_path / "songs"
+        for name in ("River", "Hills"):
+            (songs / name).mkdir(parents=True)
+            (songs / name / f"{name}.ardour").write_text("<Session/>", encoding="utf-8")
+        engine = _Engine()
+        engine.session = str(songs / "River" / "River.ardour")
+        code, made = _post(mgr, "/share", {"title": "River", "lanHost": "192.168.1.50"}, engine=engine, host_context=True)
+        sid = made["id"]
+        assert code == 201 and str(songs) not in json.dumps(made), "where the song is saved is nobody else's business"
+        _post(mgr, f"/sessions/{sid}/takes", _wav(), headers=_phone_headers())
+
+        engine.session = str(songs / "Hills" / "Hills.ardour")
+        res = _post(mgr, "/poll", {"sessionId": sid}, engine=engine, host_context=True)[1]
+        assert res["newCount"] == 0 and engine.calls == [], "nothing is added while another song is open"
+        assert "“River”" in res["pending"][0]["reason"]
+        listed = bridge_mod.handle_get(f"{API}/sessions", {}, bridge=mgr, engine=engine, host_context=True)[1]["sessions"]
+        assert [s["otherSong"] for s in listed] == [True]
+
+        engine.session = str(songs / "River")                # the folder, as a song that was just made says it
+        assert _post(mgr, "/poll", {"sessionId": sid}, engine=engine, host_context=True)[1]["newCount"] == 1
+
+    def test_a_song_that_was_moved_still_gets_its_takes(self) -> None:
+        mgr, songs = self.mgr, self.tmp_path / "songs"
+        (songs / "River").mkdir(parents=True)
+        engine = _Engine()
+        engine.session = str(songs / "River")
+        sid = _post(mgr, "/share", {"title": "River", "lanHost": "192.168.1.50"}, engine=engine, host_context=True)[1]["id"]
+        _post(mgr, f"/sessions/{sid}/takes", _wav(), headers=_phone_headers())
+        (songs / "River").rename(songs / "River final")
+        engine.session = str(songs / "River final")
+        assert _post(mgr, "/poll", {"sessionId": sid}, engine=engine, host_context=True)[1]["newCount"] == 1
+
     @cases("engine", [None, _Engine(fail=True), _Engine(empty=True)], ids=["no engine", "refuses", "places nothing"])
     def test_a_take_is_never_lost_when_it_cannot_be_placed(self, engine: Any) -> None:
         mgr = self.mgr

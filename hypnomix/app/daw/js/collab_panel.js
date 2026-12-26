@@ -151,6 +151,32 @@
     state.takes = session.takes || [];
   }
 
+  /* The song the link on show was made for. Its takes and notes belong to that song, so the panel lets go of the link
+     when another song is opened. */
+  let linkSong = null;
+  const songNow = () => ({
+    folder: (HX.songParts && HX.songParts.folder && HX.songParts.folder()) || '',
+    title: currentSessionInfo().title,
+  });
+  const sameSong = (a, b) => (a.folder && b.folder ? a.folder === b.folder : a.title === b.title);
+
+  function songMayHaveChanged() {
+    if (!linkSong || !state.sessionId) return;
+    const now = songNow();
+    if (sameSong(linkSong, now)) { linkSong = now; return; }   // it may have a new name, or a folder it had not yet
+    linkSong = null;
+    clearInterval(refreshTimer);
+    Object.assign(state, {
+      sessionId: '', sharedMode: '', canRecord: false, shareUrl: '', mobileUrl: '', lanUrl: '', remoteUrl: '', qrSvg: '',
+      watching: false, offerSilent: false, soundNotes: [], soundParts: 0, peers: [], comments: [], takes: [], pending: {},
+      warning: '', lastError: '',
+    });
+    ui.note.value = '';
+    render();
+    if (!drawer.hidden) findLastLink();
+  }
+  if (HX.on) HX.on('session', songMayHaveChanged);
+
   /* What this computer is set up for: once, before the first link. A choice the person made stays. */
   let setup = null;
   let modeChosen = false;
@@ -173,13 +199,14 @@
     if (state.sessionId || state.busy || looking) return;
     looking = true;
     try {
-      const title = currentSessionInfo().title;
-      const last = (await api('/sessions')).sessions.find((s) => s.opens && s.title === title);
+      const song = songNow();
+      const last = (await api('/sessions')).sessions.find((s) => s.opens && !s.otherSong && s.title === song.title);
       if (!last) return;
       const { session } = await api(`/sessions/${encodeURIComponent(last.id)}`);
       const { qrSvg } = await api(`/qr?url=${encodeURIComponent(session.mobileUrl)}`);
       const now = await api('/status');
-      if (state.sessionId || state.busy) return;      // a new link was made meanwhile
+      if (state.sessionId || state.busy || !sameSong(song, songNow())) return;   // a new link, or another song, meanwhile
+      linkSong = song;
       if (!modeChosen) state.mode = session.mode;
       Object.assign(state, {
         sessionId: last.id,
@@ -271,6 +298,7 @@
     const typed = (el) => el.value.trim();
     const mode = o.mode || state.mode;
     const info = currentSessionInfo();
+    const song = songNow();
     const payload = Object.assign({}, info, {
       title: o.title || info.title,
       bpm: o.bpm || info.bpm,
@@ -301,6 +329,11 @@
       const sharing = api('/share', payload);
       if (payload.audioId && mode === 'remote') followUpload(payload.audioId, sharing);
       const data = await sharing;
+      if (!sameSong(song, songNow())) {
+        notify(`The link for “${song.title}” is ready. Open that song again to see it.`);
+        return data;
+      }
+      linkSong = song;
       Object.assign(state, {
         sessionId: data.id || '',
         mode: data.mode || mode,

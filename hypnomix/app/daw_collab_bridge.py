@@ -846,6 +846,25 @@ def _owner_hash(client_token: str) -> str:
     return hashlib.sha256(f"hypnomix-collab-client:{client_token}".encode("ascii")).hexdigest()
 
 
+def _song_folder(engine: Any) -> str:
+    """The folder of the song the engine has open, or "" when that is not known."""
+    path = str(getattr(engine, "session", None) or "")
+    if not path:
+        return ""
+    p = Path(path).expanduser()
+    try:
+        return str((p.parent if p.suffix.lower() == ".ardour" or p.is_file() else p).resolve(strict=False))
+    except (OSError, ValueError, RuntimeError):
+        return ""
+
+
+def _is_other_song(session: dict[str, Any], engine: Any) -> bool:
+    """Is another song open than the one this link was made for? No when either is not known, and no when the folder
+    of the link's song is gone: it was moved or renamed, and may well be the one that is open."""
+    made_for, now = str(session.get("songFolder") or ""), _song_folder(engine)
+    return bool(made_for and now and made_for != now and Path(made_for).is_dir())
+
+
 class CollabBridgeManager:
     """Manages LAN & Remote HypnoDAW collab sessions, presence, comments & take import.
 
@@ -1055,7 +1074,7 @@ class CollabBridgeManager:
         out["activeCount"] = len(out["activePeers"])
         return json.loads(json.dumps(out))                   # a copy: callers never hold the live lists
 
-    def list_sessions(self, *, host: bool = False) -> list[dict[str, Any]]:
+    def list_sessions(self, *, host: bool = False, engine: Any = None) -> list[dict[str, Any]]:
         """A summary of each session, never its comments, takes or people.
         Only the host sees ids: an id is the whole key to a session that has no passcode."""
         with self._lock:
@@ -1073,6 +1092,7 @@ class CollabBridgeManager:
                         pendingTakes=sum(1 for t in s["takes"] if not t.get("imported")),
                         commentCount=len(s["comments"]), activeCount=len(self._active_peers(s["id"])),
                         opens=(bool(s.get("remotePublished")) if s.get("mode") == "remote" else s["id"] in self._lan_ids),
+                        otherSong=_is_other_song(s, engine),
                     )
                 out.append(item)
             return out
@@ -1348,8 +1368,10 @@ class CollabBridgeManager:
         key: str = "",
         audio_id: str = "",
         without_sound: bool = False,
+        song_folder: str = "",
     ) -> dict[str, Any]:
         """Make a share link (Remote, or Studio Wi-Fi) and its QR code. Raises BadInput, RemoteError or LanError.
+        `song_folder` is the song it is made for: its takes go into no other song.
         `audio_id` is a finished `start_audio`: its parts become the session's stems. It is kept when no link comes of it,
         so a second try does not prepare the song again. `without_sound` only makes the answer say so.
         Only `mode="lan"`, said in so many words, opens the Studio Wi-Fi server."""
@@ -1420,6 +1442,7 @@ class CollabBridgeManager:
             "passcodeSalt": salt,
             "passcodeHash": self._hash_passcode(code, salt) if code else "",
             "title": title,
+            "songFolder": song_folder,
             "bpm": bpm,
             "key": song_key,
             "timeSigNum": num,
@@ -1915,6 +1938,9 @@ class CollabBridgeManager:
             dropped: list[dict[str, Any]] = []
             reasons: dict[str, str] = {}
             for take in waiting:
+                if _is_other_song(s, engine):                # asked for each take: the song can change in between
+                    reasons[take["id"]] = f"This take is for “{s['title']}”. Open that song to add it."
+                    continue
                 if not drop_on_new_lane:
                     reasons[take["id"]] = "Ready to place on a track."
                     continue
@@ -2166,7 +2192,7 @@ def handle_get(
     if path in ("/api/daw/collab", "/api/daw/collab/status"):
         return 200, mgr.status(host=host_context)
     if path == "/api/daw/collab/sessions":
-        return 200, {"ok": True, "sessions": mgr.list_sessions(host=host_context)}
+        return 200, {"ok": True, "sessions": mgr.list_sessions(host=host_context, engine=engine)}
     if path == "/api/daw/collab/qr":
         target = _qval(query, "url").strip()
         if not re.match(r"https?://[^\s/]", target, re.IGNORECASE):
@@ -2310,6 +2336,7 @@ def _post(mgr: CollabBridgeManager, path: str, data: dict[str, Any], raw: bytes 
             key=data.get("key"),
             audio_id=clean_text(data.get("audioId"), 64),
             without_sound=_truthy(data.get("withoutSound")),
+            song_folder=_song_folder(engine),
         )
 
     if path in ("/api/daw/collab/poll", "/api/daw/collab/watch"):
