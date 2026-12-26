@@ -659,6 +659,36 @@
     showDlg(el, voicingSel);
   }
 
+  /* the track and its clip are one entry of the undo list */
+  async function sendLive(notes, len) {
+    const why = HX.editBlocked && HX.editBlocked();
+    if (why) throw new Error(why);
+    const sr = Number(S.session.sampleRate) || 48000, midi = HX.songParts.noteImport(notes.map((n) => ({ t: n.t, len: n.len, note: n.pitch, vel: n.vel })), { channel: 1 });
+    let id = '';
+    const put = async (E) => {
+      const made = await E.call('tracks_add', { type: 'midi', count: 1 });
+      const route = made && made.created && made.created.routes && made.created.routes[0];
+      if (!route) throw new Error('no new track');
+      id = String(route.id);
+      await E.call('midi_note_import_json_to_new_region_samples', { trackId: id, name: 'Chord Track', startSample: 0, endSample: Math.round(len * 60 / tempo() * sr), midi });
+    };
+    const show = () => {
+      const t = HX.track(id), c = t && t.clips && t.clips[0];
+      if (c && HX.select) HX.select(id, c.id);
+      return t;
+    };
+    await HX.serial(async () => {
+      const job = await HX.engineJob.begin();
+      try { await put(job); } catch (e) { await job.drop(); throw e; }
+      await job.finish('Send chords to MIDI', { redo: put, redone: show });
+    });
+    const t = show();
+    S.ui.bottom = 'clip';
+    HX.emit('bottom');
+    if (HX.toast) HX.toast('The chords are on ' + ((t && t.name) || 'a new MIDI track'), 3200);
+    return true;
+  }
+
   async function sendToMidi(opts) {
     if (!CT.chords.length) return false;
     const o = Object.assign({}, MIDI_DEFAULT, opts || midiOptions());
@@ -668,6 +698,7 @@
       if (!notes.length) { HX.toast && HX.toast('There are no notes to send.', 3000); return false; }
       const end = CT.chords.reduce((m, c) => Math.max(m, c.start_beat + c.duration_beats), 0);
       const len = Math.max(4, Math.ceil(end / 4) * 4);
+      if (HX.engineJob && HX.engineJob.able() && HX.songParts) return await sendLive(notes, len);
       await HX.addTrack('midi');
       let tr = HX.track && S.ui && S.ui.trackId ? HX.track(S.ui.trackId) : null;
       if (!tr || tr.kind !== 'midi') tr = (S.session.tracks || []).filter((t) => t.kind === 'midi').pop();
