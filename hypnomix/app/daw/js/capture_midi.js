@@ -667,6 +667,14 @@
       ? opts.playhead
       : (HX.pos ? HX.pos() : ((tr && (tr.playing ? tr.anchorBeat : tr.stopBeat)) || 0));
     if (!Number.isFinite(playhead)) playhead = 0;
+    /* what was played is time; a clip's notes are beats of the music, which a tempo map makes shorter and longer */
+    if (HX.grid && HX.grid.map && HX.viewToNote) {
+      const at = Math.max(0, playhead);
+      for (const n of notes) {
+        const from = HX.viewToNote(at, n.t);
+        n.len = round4(HX.viewToNote(at, n.t + n.len) - from); n.t = round4(from);
+      }
+    }
     /* whole bars of the session's own time signature (was always 4 beats, wrong in 3/4, 6/8, 7/8 ...) */
     const bpb = beatsPerBar();
     const clipLen = round4(Math.max(bpb, Math.ceil(maxEndBeat / bpb - 1e-9) * bpb));

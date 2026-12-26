@@ -358,7 +358,7 @@
     const tracks = S.session.tracks;
     const rawStart = Number.isFinite(startBeatOverride)
       ? startBeatOverride
-      : (S.transport && S.transport.loop ? Number(S.transport.loopStart) : Math.floor((Number(S.transport && S.transport.pos) || 0) / 4) * 4);
+      : (S.transport && S.transport.loop ? Number(S.transport.loopStart) : HX.barStart ? HX.barStart(Math.floor(HX.barOf(HX.pos ? HX.pos() : 0))) : 0);
     const startBeat = Number.isFinite(rawStart) ? Math.max(0, rawStart) : 0;
     const takeBars = Number(take.bars);
     const clipLen = (Number.isFinite(takeBars) && takeBars > 0 ? takeBars : 4) * 4;

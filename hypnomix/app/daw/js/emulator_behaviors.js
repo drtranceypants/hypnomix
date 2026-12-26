@@ -1896,13 +1896,15 @@
         return 'logic:zoom-fit';
       }
       if (key === '/') {
-        const curBar = Math.floor((typeof HX.pos === 'function' ? Number(HX.pos()) || 0 : 0) / 4) + 1;
+        const here = typeof HX.pos === 'function' ? Number(HX.pos()) || 0 : 0;
+        const curBar = Math.floor(HX.barOf ? HX.barOf(here) : here / 4 + 1);
         if (typeof HX.promptDialog === 'function') {
           HX.promptDialog({ title: 'Go to Position', label: 'Bar number:', defaultValue: String(curBar), okLabel: 'Jump' }).then((val) => {
             const barNum = val != null ? parseFloat(val) : NaN;
             if (isFinite(barNum) && barNum >= 1) {
-              seekToBeat((barNum - 1) * 4);
-              if (typeof HX.scrollToBeat === 'function') HX.scrollToBeat((barNum - 1) * 4);
+              const to = HX.barStart ? HX.barStart(barNum) : (barNum - 1) * 4;
+              seekToBeat(to);
+              if (typeof HX.scrollToBeat === 'function') HX.scrollToBeat(to);
             }
           });
         } else {
@@ -2664,9 +2666,9 @@
     if (!clip || !track) return;
     if (typeof HX.select === 'function') HX.select(track.id, clip.id);
     if (ptMode === 'spot') {
-      const curBar = Math.floor(Number(clip.start || 0) / 4) + 1;
+      const curBar = Math.floor(HX.barOf ? HX.barOf(clip.start) : Number(clip.start || 0) / 4 + 1);
       const applySpot = (targetBar) => {
-        const targetStart = Math.max(0, (targetBar - 1) * 4);
+        const targetStart = HX.barStart ? HX.barStart(targetBar) : Math.max(0, (targetBar - 1) * 4);
         const before = { trackId: track.id, start: Number(clip.start || 0) };
         if (typeof HX.commit === 'function') {
           HX.commit('Spot ' + (clip.name || 'clip'), [

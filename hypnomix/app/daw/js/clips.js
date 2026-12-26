@@ -3973,7 +3973,7 @@
       const s0 = Math.max(0, Number(startBeat) || 0);
       const s1 = Math.max(s0 + 1, Number(endBeat) || (s0 + 16));
       const lenBeats = Math.max(4, Math.round(s1 - s0));
-      const label = String(sceneName || '').trim() || ('Section Bar ' + (Math.floor(s0 / 4) + 1));
+      const label = String(sceneName || '').trim() || ('Section Bar ' + (HX.barOf ? Math.floor(HX.barOf(s0)) : Math.floor(s0 / 4) + 1));
       const tracks = (S.session && S.session.tracks) || [];
       const secWin = { start: s0, end: s1 };
       const picks = [];
@@ -5845,8 +5845,9 @@
       ? o.endBeat
       : (loop && loop.on && typeof loop.end === 'number' && loop.end > startBeat ? loop.end : (selHit && selHit.clip ? (selHit.clip.start + (selHit.clip.len || 4)) : (startBeat + 16)));
     const spanBeats = Math.max(0.25, endBeat - startBeat);
-    const barStart = Math.floor(startBeat / 4) + 1;
-    const barEnd = Math.max(barStart, Math.ceil(endBeat / 4));
+    const barAt = (b) => (HX.barOf ? HX.barOf(b) : b / 4 + 1);
+    const barStart = Math.floor(barAt(startBeat));
+    const barEnd = Math.max(barStart, Math.ceil(barAt(endBeat) - 1));
     const sceneName = o.name || ('Bars ' + barStart + '–' + barEnd);
 
     const matches = [];

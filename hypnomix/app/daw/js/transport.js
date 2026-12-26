@@ -953,11 +953,28 @@
     return { bar: Math.max(1, pb.bar), beat: Math.max(1, Math.floor(pb.beat)) };
   }
 
+  /* The view's time axis is measured in beats of the first tempo (js/tempogrid.js). When that tempo changes, recorded
+     audio stays where it plays, so its place in those beats changes. MIDI and audio that follows the tempo move with
+     the bars instead: they keep their beats here, and are read again from the engine (HX.tempo.settle). */
+  function keepAudioInPlace(was, bpm) {
+    if (!(HX.mcp && HX.mcp.connected) || !(was > 0) || !(bpm > 0) || was === bpm) return;
+    const k = bpm / was;
+    for (const t of HX.allTracks()) {
+      for (const c of (t && t.clips) || []) {
+        if (!c || !c.real || c.kind !== 'audio' || c.followTempo) continue;
+        for (const f of ['start', 'len', 'fadeIn', 'fadeOut', 'loopBaseLen']) if (typeof c[f] === 'number') c[f] *= k;
+        if (c.pres > 0) c.pres /= k;                       // the drawn waveform is so many points a beat
+      }
+    }
+    if (S.session.lengthBeats > 0 && k > 1) S.session.lengthBeats = Math.ceil((S.session.lengthBeats * k) / 4) * 4;
+    if (HX.arrange) HX.arrange.dirty = true;
+  }
   function applyLocalBpm(bpm) {
     const oldBpm = (S.session && S.session.tempo) || 120;
     const pos = HX.pos();
     const sec = (pos * 60) / oldBpm;
     S.session.tempo = bpm;
+    keepAudioInPlace(oldBpm, bpm);
     const newBeat = (sec * bpm) / 60;
     if (T.playing) { T.anchorBeat = newBeat; T.anchorT = performance.now(); }
     else { T.stopBeat = newBeat; T.anchorBeat = newBeat; }
@@ -977,10 +994,9 @@
   let tempoSyncPending = false;
   HX.on('meter-frame', (m) => {
     if (!m || typeof m.tempoBpm !== 'number' || !isFinite(m.tempoBpm) || !S.session || tempoSyncPending) return;
-    if (Math.abs(m.tempoBpm - S.session.tempo) > 0.005) {
+    if (HX.grid && HX.grid.knows ? !HX.grid.knows(m.tempoBpm) : Math.abs(m.tempoBpm - S.session.tempo) > 0.005) {
       tempoSyncPending = true;
-      applyLocalBpm(Math.round(m.tempoBpm * 100) / 100);
-      reloadTempoGrid().finally(() => { tempoSyncPending = false; });
+      HX.tempo.changedElsewhere(m.tempoBpm).finally(() => { tempoSyncPending = false; });
     }
   });
 
@@ -1006,6 +1022,24 @@
     canEditTempo: () => !HX.mcp.connected || HX.mcp.has('tempo_set_points'),
     canEditMeter: () => !HX.mcp.connected || HX.mcp.has('tempo_set_meter'),
     applyLocalBpm,
+    /* After the engine took a new tempo or time signature: the grid as the engine keeps it, and what moved with the bars
+       (MIDI, audio that follows the tempo, markers, the loop) at its new place. */
+    async settle() {
+      await reloadTempoGrid();
+      if (!(HX.mcp && HX.mcp.connected)) return;
+      const moved = HX.allTracks().filter((t) => t && t.real && !t.isMaster && (t.clips || []).some((c) => c.kind === 'midi' || c.followTempo));
+      if (moved.length && typeof HX.refreshRegions === 'function') await HX.refreshRegions(moved.map((t) => t.id), { fromEngineOp: true });
+      if (HX.liveEngine && typeof HX.liveEngine.readMarkers === 'function') await HX.liveEngine.readMarkers();
+    },
+    /* the tempo was changed by someone else (the Assistant, a script): read the map, and take its first tempo */
+    async changedElsewhere(reported) {
+      const at = S.session;
+      if (HX.grid && typeof HX.grid.load === 'function') { try { await HX.grid.load(); } catch (_) {} }
+      if (S.session !== at || !at) return;
+      const first = (HX.grid && HX.grid.firstBpm && HX.grid.firstBpm()) || Math.round(Number(reported) * 100) / 100;
+      if (first > 0 && Math.abs(first - at.tempo) > 0.005) applyLocalBpm(first);
+      await HX.tempo.settle();
+    },
     previewBpm,
     endPreview: () => { previewBase = null; },
 
@@ -1076,7 +1110,7 @@
         if (HX.sync && HX.sync.state && HX.sync.state.linkEnabled && HX.sync.canLinkTempo()) {
           HX.sync.setLinkTempo(bpm).catch(() => {});
         }
-        await reloadTempoGrid();
+        await HX.tempo.settle();
         if (HX.auto && HX.auto.tempo && HX.auto.tempo.shown) HX.auto.loadTempo().catch(() => {});
         return true;
       } catch (e) {
@@ -1096,7 +1130,8 @@
       const [num, den] = m;
       const fromEmptyDrop = !!(opts && opts.fromEmptyDrop);
       /* the transport's field sets bar 1 normally, or the playhead bar while Arrangement Record is active */
-      const bar = barOverride != null ? barOverride : (T.rec ? playheadWholeBarBeat().bar : 1);
+      const home = HX.grid && typeof HX.grid.pickup === 'function' && HX.grid.pickup() ? 2 : 1;   // after a pickup the song's own time signature starts at bar 2
+      const bar = barOverride != null ? barOverride : (T.rec ? playheadWholeBarBeat().bar : home);
       if (!HX.mcp.connected) {
         applyLocalMeter(num, den);
         if (!fromEmptyDrop && S.session) S.session._userSetMeter = true;
@@ -1114,10 +1149,10 @@
       if (!fromEmptyDrop) chosen._userSetMeter = true;
       try {
         await HX.mcp.call('tempo_set_meter', { bar, divisions_per_bar: num, note_value: den });
-        if (bar === 1) applyLocalMeter(num, den);
+        if (bar === home) applyLocalMeter(num, den);
         if (!fromEmptyDrop && S.session) S.session._userSetMeter = true;
         await reloadTempoGrid();
-        if (bar > 1) HX.toast('Time signature set to ' + num + ' / ' + den + ' at bar ' + bar, 3000);
+        if (bar > home) HX.toast('Time signature set to ' + num + ' / ' + den + ' at bar ' + bar, 3000);
         return true;
       } catch (e) {
         chosen._userSetMeter = wasChosen;

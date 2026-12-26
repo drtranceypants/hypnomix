@@ -128,8 +128,9 @@
       : (Number.isFinite(T.beat) ? T.beat : (Number.isFinite(T.anchorBeat) ? T.anchorBeat : 0));
     if (state.lastBeat >= 0) {
       const wrapped = beat < state.lastBeat - 0.5;
-      const prevBar = Math.floor(state.lastBeat / bpb);
-      const curBar = Math.floor(beat / bpb);
+      const barAt = (b) => Math.floor(HX.barOf ? HX.barOf(b) : b / bpb + 1);
+      const prevBar = barAt(state.lastBeat);
+      const curBar = barAt(beat);
       if (wrapped || curBar > prevBar) {
         state.barsCounted++;
         if (state.barsCounted >= state.everyBars) {

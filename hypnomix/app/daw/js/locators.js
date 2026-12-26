@@ -46,6 +46,10 @@
     if (!(Number.isFinite(den) && den > 0)) den = 4;
     const bpbQ = (num * 4) / den;
     const b = Math.max(0, Number(totalBeat) || 0);
+    if (HX.grid && HX.grid.map && typeof HX.grid.where === 'function') {   /* a tempo map: its bars, not equally long ones */
+      const at = HX.grid.where(b);
+      return { bar: at.bar, beat: Math.round((at.beat + at.part) * 10000) / 10000 };
+    }
     let bar = Math.floor(b / bpbQ + 1e-9) + 1;
     let beat = Math.round((Math.max(0, b - (bar - 1) * bpbQ) * (den / 4) + 1) * 10000) / 10000;
     if (beat >= num + 1) { bar += 1; beat = 1; }

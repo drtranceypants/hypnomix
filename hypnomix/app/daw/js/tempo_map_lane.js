@@ -51,6 +51,7 @@
     tapMode: false,
     tapTimes: [],
     tapAnchorSec: 0,
+    of: '',              // the session this map was made for
     drag: null,          // { barIndex, origSec, curSec, x }
     live: {
       active: false,
@@ -256,30 +257,63 @@
     };
   }
 
-  /* ── Discover audio tracks/clips in session ── */
-  function collectSessionAudioTracks() {
-    const tracks = [];
-    const sess = S && S.session;
-    if (!sess || !Array.isArray(sess.tracks)) return tracks;
-    for (let i = 0; i < sess.tracks.length; i++) {
-      const tr = sess.tracks[i];
-      if (!tr || tr.isMaster || tr.isReturn || tr.kind !== 'audio') continue;
-      for (let j = 0; j < (tr.clips || []).length; j++) {
-        const c = tr.clips[j];
-        const p = c && (c.sourcePath || c.path || c.source);
-        if (p && /\.(wav|wave|aif|aiff|flac|mp3|ogg|m4a|aac|opus|caf|w64)$/i.test(String(p))) {
-          tracks.push({ name: tr.name || c.name || ('Track ' + (i + 1)), path: String(p), start: Math.max(0, viewBeatToSec(c.start || 0)) });
-          break;
-        }
+  /* ── The recorded audio in the session, clip by clip ── */
+  const clipPath = (c) => String((c && (c.sourcePath || c.path || c.source)) || '');
+  const isAudioFile = (p) => /\.(wav|wave|aif|aiff|flac|mp3|ogg|m4a|aac|opus|caf|w64)$/i.test(p);
+  /* A clip that is stretched does not play at its file's own speed, so the file cannot say where its beats are. */
+  const isStretched = (c) => !!(c.warped || c.followTempo);
+  /* Which file a clip plays, and from where in it. The engine knows (region_get_info: sourceFiles, one mono file per
+     channel, and sourceStartSamples); the page knows it only of a clip it has just imported. */
+  async function whereFrom(c) {
+    const rate = (S.session && S.session.sampleRate) || 48000;
+    const known = clipPath(c);
+    const out = { paths: known ? [known] : [], offset: Math.max(0, c.real ? (Number(c.offS) || 0) / rate : viewBeatToSec(c.offs || 0)) };
+    if (!c.real || !HX.mcp || !HX.mcp.connected || (HX.mcp.has && !HX.mcp.has('region_get_info'))) return out;
+    const g = await HX.mcp.call('region_get_info', { regionId: String(c.id) }, { quiet: true }).catch(() => null);
+    const files = g && Array.isArray(g.sourceFiles) ? g.sourceFiles.filter(Boolean).map(String) : [];
+    if (files.length) out.paths = files.slice(0, 2);
+    if (g && Number.isFinite(Number(g.sourceStartSamples))) out.offset = Math.max(0, Number(g.sourceStartSamples)) / rate;
+    return out;
+  }
+  /* Every clip where it plays: [{ track, name, path, start, offset, length }] in seconds. A recording that was moved,
+     trimmed or cut into takes has its beats somewhere else than its file has them. `only` is one clip. */
+  async function collectSessionClips(only) {
+    const want = [];
+    let stretched = 0;
+    const tracks = (S && S.session && Array.isArray(S.session.tracks)) ? S.session.tracks : [];
+    tracks.forEach((tr, i) => {
+      if (!tr || tr.isMaster || tr.isReturn || tr.kind !== 'audio') return;
+      for (const c of tr.clips || []) {
+        if (!c || c.kind === 'midi' || (only ? c !== only && c.id !== only.id : c.muted)) continue;
+        if (!c.real && !isAudioFile(clipPath(c))) continue;                 // the demo song's clips are drawings
+        if (isStretched(c)) stretched++; else want.push({ tr, i, c });
       }
+    });
+    const out = [];
+    for (let at = 0; at < want.length; at += 8) {
+      const some = want.slice(at, at + 8), from = await Promise.all(some.map((w) => whereFrom(w.c)));
+      some.forEach(({ tr, i, c }, k) => {
+        const paths = from[k].paths.filter(isAudioFile);
+        if (!paths.length) return;
+        const once = c.loop && c.loopBaseLen > 0 ? c.loopBaseLen : (c.len || 0), times = c.loop && c.loopRepeats > 1 ? c.loopRepeats : 1;
+        for (let n = 0; n < times; n++) {
+          out.push(Object.assign({
+            track: String(tr.id || i), name: tr.name || c.name || ('Track ' + (i + 1)), path: paths[0],
+            start: Math.max(0, viewBeatToSec((c.start || 0) + n * once)), offset: from[k].offset, length: Math.max(0, viewBeatToSec(once)),
+          }, paths.length > 1 ? { paths } : {}));
+        }
+      });
     }
-    return tracks;
+    if (!out.length && stretched) throw new Error('the clips here are stretched to the song’s tempo: turn Warp off on the recording to map it');
+    return out;
   }
 
   /* ── Core operations ── */
+  const sessionId = () => (S.session ? (S.session.path || S.session.dir || '') + '|' + (S.session.name || '') : '');
   function loadFromResult(result, opts) {
     if (!result) return;
     state.map = result;
+    state.of = sessionId();
     state.key = result.key || state.key || '';
     state.path = result.path || state.path || '';
     state.name = result.name || result.chosen_name || state.name || 'Tempo Map';
@@ -306,22 +340,19 @@
     refreshArrange();
     try {
       const sessDir = S && S.session ? S.session.dir : null;
-      const clip = opts.clip;
+      const clip = opts.clip && (opts.clip.real || clipPath(opts.clip)) ? opts.clip : null;
+      const clips = await collectSessionClips(clip);
       let res = null;
-      if (clip && (clip.sourcePath || clip.path || clip.source)) {
-        const p = String(clip.sourcePath || clip.path || clip.source);
-        res = await apiPost('/api/daw/tempo-map/analyze', { path: p, session_dir: sessDir, fixes: [] });
+      if (clips.length === 1 && !clips[0].paths && clips[0].start < 0.0005 && clips[0].offset < 0.0005) {
+        res = await apiPost('/api/daw/tempo-map/analyze', { path: clips[0].path, session_dir: sessDir, fixes: [] });
+      } else if (clips.length) {
+        res = await apiPost('/api/daw/tempo-map/analyze', { tracks: clips, session_dir: sessDir, fixes: [] });
+      } else if (HX.mcp && HX.mcp.connected) {
+        throw new Error(clip ? 'the file of this recording was not found' : 'there is no recorded audio in this session yet');
       } else {
-        const audioTracks = collectSessionAudioTracks();
-        if (audioTracks.length === 1) {
-          res = await apiPost('/api/daw/tempo-map/analyze', { path: audioTracks[0].path, session_dir: sessDir, fixes: [] });
-        } else if (audioTracks.length > 1) {
-          res = await apiPost('/api/daw/tempo-map/analyze', { tracks: audioTracks, session_dir: sessDir, fixes: [] });
-        } else {
-          /* Demo / mock session without disk WAVs: synthesize clean interactive tempo map preview */
-          const lenSec = viewBeatToSec((S.session && S.session.lengthBeats) || 64);
-          res = buildDemoTempoMap((S.session && S.session.tempo) || 96, lenSec, []);
-        }
+        /* Demo / mock session without disk WAVs: synthesize clean interactive tempo map preview */
+        const lenSec = viewBeatToSec((S.session && S.session.lengthBeats) || 64);
+        res = buildDemoTempoMap((S.session && S.session.tempo) || 96, lenSec, []);
       }
       state.fixes = [];
       loadFromResult(res);
@@ -536,6 +567,15 @@
     return true;
   }
   const applyToSession = () => (state.map ? applyMap(state.map) : Promise.resolve(false));
+  /* the session already has this map (a file dropped into an empty song puts it there by itself) */
+  function isApplied(map) {
+    const g = HX.grid && HX.grid.map, pts = map && map.engine_points, ms = map && map.engine_meters;
+    if (!g || !Array.isArray(g.tempos) || !Array.isArray(pts) || g.tempos.length !== pts.length) return false;
+    const barOf = (x) => (x.bbt && x.bbt.bar) || x.bar || 1;
+    if (!pts.every((p, i) => Math.abs(p.bpm - g.tempos[i].bpm) < 0.02 && barOf(p) === barOf(g.tempos[i]))) return false;
+    return !Array.isArray(ms) || !Array.isArray(g.meters) || (ms.length === g.meters.length
+      && ms.every((m, i) => barOf(m) === barOf(g.meters[i]) && m.divisions_per_bar === g.meters[i].divisionsPerBar && m.note_value === g.meters[i].noteValue));
+  }
 
   /* ── Live Follow controls (BeatSeeker-class CausalFollower) ── */
   function syncLiveFromResp(r) {
@@ -1032,7 +1072,9 @@
       h('span.tm-sep', { 'aria-hidden': 'true' }),
       h('div.tm-group', { role: 'group', 'aria-label': 'Preview and apply' },
         h('button.tm-btn#tmClickCheckBtn', { type: 'button', disabled: !m || state.busy, onclick: () => clickCheck() }, 'Check with click'),
-        h('button.tm-btn.pri#tmApplyBtn', { type: 'button', disabled: !m || state.busy, onclick: () => applyToSession() }, 'Apply to session')),
+        m && isApplied(m)
+          ? h('button.tm-btn#tmApplyBtn', { type: 'button', disabled: true, title: 'The bars of this session follow this map' }, 'In the session ✓')
+          : h('button.tm-btn.pri#tmApplyBtn', { type: 'button', disabled: !m || state.busy, onclick: () => applyToSession() }, 'Apply to session')),
       h('span.tm-sep', { 'aria-hidden': 'true' }),
       h('div.tm-group', { role: 'group', 'aria-label': 'Follow live controls' },
         h('button.tm-btn#tmFollowLiveBtn' + (state.live.active ? '.on' : ''), {
@@ -1098,7 +1140,11 @@
   registerSuggestTool();
   if (HX.on) {
     HX.on('ready', registerSuggestTool);
-    HX.on('session', () => { if (state.shown) refreshArrange(); });
+    HX.on('session', () => {
+      if (state.map && state.of !== sessionId()) clearMap();   // another song was opened: its bars are not these
+      if (state.shown) refreshArrange();
+    });
+    HX.on('tempo-change', () => { if (state.shown) renderBar(); });   // applied, taken back or replaced: the button says which
     HX.on('chat-card-action', (ev) => {
       if (!ev || !ev.card || ev.actionId !== 'apply') return;
       if (!ev.res || !ev.res.ok) return;                 // the press was refused (answered already, expired, no connection): nothing is applied

@@ -57,6 +57,10 @@
     return (ts && ts[0] > 0) ? ts[0] : 4;
   }
 
+  /* bars as the ruler counts them (js/tempogrid.js): with a tempo map they are not all equally long */
+  const barOf = (beat) => (HX.barOf ? HX.barOf(beat) : beat / beatsPerBar() + 1);
+  const barStart = (bar) => (HX.barStart ? HX.barStart(bar) : (bar - 1) * beatsPerBar());
+
   function sanitizeName(raw) {
     return String(raw || 'Untitled').trim().replace(/[^\w\s.-]+/g, '_').replace(/\s+/g, ' ') || 'Untitled';
   }
@@ -142,11 +146,10 @@
 
   function readOptions() {
     if (!els) return null;
-    const bpb = beatsPerBar();
     const startBar = Math.max(1, Number(els.startBar.value) || 1);
     const lengthBars = Math.max(0.25, Number(els.lengthBars.value) || 1);
-    const startBeat = (startBar - 1) * bpb;
-    const lengthBeats = lengthBars * bpb;
+    const startBeat = barStart(startBar);
+    const lengthBeats = barStart(startBar + lengthBars) - startBeat;
     const renderedTrack = els.renderedTrack.value;
     const sampleRate = Number(els.sampleRate.value) || 48000;
     const bitDepth = Number(els.bitDepth.value) || 24;
@@ -711,8 +714,8 @@
     prevFocus = document.activeElement;
 
     const s = (HX.S && HX.S.session) || {};
-    const bpb = beatsPerBar();
     const defRange = defaultRange();
+    const firstBar = barOf(defRange.startBeat);
     const initSr = SAMPLE_RATES.includes(Number(s.sampleRate)) ? Number(s.sampleRate) : 48000;
     const initName = sanitizeName(s.name || 'Untitled');
 
@@ -722,12 +725,12 @@
 
     const startBar = h('input', {
       id: 'expStartBar', type: 'number', min: '1', step: '0.25',
-      value: String(Math.round((defRange.startBeat / bpb + 1) * 100) / 100),
+      value: String(Math.round(firstBar * 100) / 100),
       'aria-label': 'Render Start (bar)', oninput: updateDerived,
     });
     const lengthBars = h('input', {
       id: 'expLengthBars', type: 'number', min: '0.25', step: '0.25',
-      value: String(Math.round((defRange.lengthBeats / bpb) * 100) / 100),
+      value: String(Math.round((barOf(defRange.startBeat + defRange.lengthBeats) - firstBar) * 100) / 100),
       'aria-label': 'Render Length (bars)', oninput: updateDerived,
     });
     const rangeHint = h('span.exp-hint', { id: 'expRangeHint' });

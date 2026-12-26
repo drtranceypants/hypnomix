@@ -70,6 +70,10 @@
     return 4;
   }
 
+  /* bars as the ruler counts them (js/tempogrid.js): with a tempo map they are not all equally long */
+  const barPos = (beat) => (typeof HX.barOf === 'function' ? HX.barOf(beat) : beat / beatsPerBar() + 1);
+  const barBeat = (bar) => (typeof HX.barStart === 'function' ? HX.barStart(bar) : (bar - 1) * beatsPerBar());
+
   function storageKey() {
     const s = HX.S && HX.S.session;
     const id = (s && (s.id || s.path || s.name)) || 'default';
@@ -132,13 +136,13 @@
   }
 
   function computeSpans() {
-    const bpb = beatsPerBar();
     let barCursor = 1;
     return state.sections.map((s) => {
       const hasExplicit = Number.isFinite(s.startBeat) && s.startBeat >= 0;
-      const startBeat = hasExplicit ? s.startBeat : (barCursor - 1) * bpb;
-      const startBar = Math.floor(startBeat / bpb) + 1;
-      const lenBeats = s.bars * bpb;
+      const startBeat = hasExplicit ? s.startBeat : barBeat(barCursor);
+      const at = barPos(startBeat);
+      const startBar = Math.floor(at + 1e-6);
+      const lenBeats = barBeat(at + s.bars) - startBeat;
       const endBar = Math.max(startBar, startBar + s.bars - 1);
       barCursor = Math.max(barCursor, endBar + 1);
       return { ...s, startBar, endBar, startBeat, endBeat: startBeat + lenBeats, lenBeats };
@@ -437,8 +441,8 @@
     const s0 = Number.isFinite(a) ? Math.max(0, a) : 0;
     /* an end that is not a finite number (Infinity from an open loop) is the default 4 bars, never Infinity bars */
     const s1 = Math.max(s0 + bpb, Number.isFinite(b) && b > 0 ? b : (s0 + bpb * 4));
-    const bars = Math.max(1, Math.round((s1 - s0) / bpb));
-    const label = String(name || '').trim() || ('Section Bar ' + (Math.floor(s0 / bpb) + 1));
+    const bars = Math.max(1, Math.round(barPos(s1) - barPos(s0)));
+    const label = String(name || '').trim() || ('Section Bar ' + Math.floor(barPos(s0) + 1e-6));
     const id = 'sec-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
     const col = COLORS[state.sections.length % COLORS.length];
     state.sections.push({ id, name: label, bars, startBeat: s0, color: col });

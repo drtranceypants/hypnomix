@@ -280,14 +280,14 @@ class Checks:
 
     def test_h2_one_undo_takes_back_the_import_and_its_tempo(self):
         r = self.run_js("h2_import_undo")
-        self.assertEqual(r["steps"], ["insert file", "set tempo map", "set meter"])
+        self.assertEqual(r["steps"], ["insert file", "set meter", "set tempo map"])      # the bars first: the points name bars
         self.assertEqual((r["done"]["page"], r["done"]["meter"], r["done"]["clips"]), (95, "3/4", 1))
         self.assertEqual(r["undone"], {"page": 120, "meter": "4/4", "engine": [120], "engMeter": "4/4", "tracks": 0, "clips": 0, "undo": [], "hist": []})
         self.assertEqual(r["sent"], 2)                       # nothing new was sent to take the tempo back
         self.assertEqual(r["redoLeft"], 3)
         self.assertEqual(r["flags"], [False, True])          # as empty as before the drop
         self.assertEqual((r["redone"]["page"], r["redone"]["meter"], r["redone"]["engine"]), (95, "3/4", [95, 97]))
-        self.assertEqual(r["sentAfterRedo"], 2)
+        self.assertEqual(r["sentAfterRedo"], 4)              # the engine cannot bring removed tracks back: the import runs again, with its tempo
         self.assertFalse([t for t in r["toasts"] if "Not undone" in t or "Not redone" in t])
 
     def test_h2_the_buttons_of_the_tempo_message_are_undo_steps_too(self):
