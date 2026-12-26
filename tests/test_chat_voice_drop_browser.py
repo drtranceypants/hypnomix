@@ -142,6 +142,52 @@ class ChatVoiceDropBrowserTests(unittest.TestCase):
             finally:
                 ctx.close()
 
+    def test_the_offer_of_a_tour_moves_with_the_chat_at_once(self):
+        """On a slow computer the chat got its new place after the offer had been placed, and the offer lay over the chat's
+        buttons until its next look, 600 ms later. Here no timer helps: the offer must follow the chat itself."""
+        ctx, page = self._open_daw((680, 800))
+        try:
+            got = page.evaluate("""async () => {
+              const frames = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+              document.querySelectorAll('.tour-offer').forEach((e) => e.remove());
+              await frames();
+              window.setInterval = () => 1; HX.emit = () => {};               // nobody tells, nobody looks again
+              const o = document.createElement('section'); o.className = 'tour-offer'; o.innerHTML = '<b>New here?</b><p>A short, optional tour.</p>';
+              document.body.append(o);
+              await frames();
+              const out = {}, a = document.getElementById('assistant');
+              for (const mode of ['bottom', 'left', 'right', 'left', 'bottom']) {
+                HX.chatDock.setMode(mode);
+                await frames();
+                const p = o.getBoundingClientRect(), q = a.getBoundingClientRect();
+                out[mode] = (out[mode] || 0) + (p.left < q.right - 1 && p.right > q.left + 1 && p.top < q.bottom - 1 && p.bottom > q.top + 1 ? 1 : 0);
+              }
+              return out;
+            }""")
+            self.assertEqual(got, {"bottom": 0, "left": 0, "right": 0})
+        finally:
+            ctx.close()
+
+    def test_slicing_a_clip_is_offered_without_an_ai(self):
+        """The suggestions of a view stand under a conversation with an AI, so without one nobody ever saw this one."""
+        from hypnomix.app import chat as CH
+        CH.CONF.unlink()                          # as on the first day: no provider, no key
+        ctx, page = self._open_daw()
+        try:
+            got = page.evaluate("""async () => {
+              const names = () => [...document.querySelectorAll('#asBody .as-next button')].map((b) => b.textContent);
+              const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+              const t = HX.S.session.tracks.find((x) => x.clips.some((c) => c.kind === 'audio'));
+              HX.setView('arrange'); HX.select(t.id); await wait(400);
+              const before = names();
+              HX.select(t.id, t.clips.find((c) => c.kind === 'audio').id); await wait(400);
+              return { before, after: names() };
+            }""")
+            self.assertNotIn("Make a sampler instrument from slices", got["before"])
+            self.assertIn("Make a sampler instrument from slices", got["after"])
+        finally:
+            ctx.close()
+
     def test_mic_and_drop_overlay_across_views_and_floating_window(self):
         ctx, page = self._open_daw((1440, 900))
         try:

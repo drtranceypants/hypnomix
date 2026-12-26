@@ -503,7 +503,12 @@
   }
 
   /* ── Trigger Quick Listen + Background Deep Scan ── */
-  async function startQuickListen(opts) {
+  let starting = null;      /* one at a time: a second press while the first is being read would put every card in the chat twice */
+  function startQuickListen(opts) {
+    if (!starting) starting = quickListen(opts).finally(() => { starting = null; });
+    return starting;
+  }
+  async function quickListen(opts) {
     const o = opts || {};
     const dir = o.dir || G.activeDir || (G.lastCtx && G.lastCtx.dir) || '';
     if (dir && HX.api && typeof HX.api.post === 'function') {

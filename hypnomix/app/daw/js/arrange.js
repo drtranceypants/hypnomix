@@ -5049,6 +5049,7 @@
       return false;
     }
     if (HX.mcp && HX.mcp.connected && t.real !== false && HX.trackCopy && HX.engineJob && HX.engineJob.able()) {
+      if (HX.editBlocked && HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
       HX.toast('Duplicating ' + t.name + '…');
       return HX.trackCopy.duplicate(t).then(
         (r) => { HX.toast('Duplicated ' + t.name + (r.left.length ? '. Not copied: ' + HX.trackCopy.words(r.left) : ''), r.left.length ? 7000 : undefined); return true; },

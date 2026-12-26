@@ -1689,7 +1689,8 @@ def on_slices_card_action(card: dict[str, Any], action: str, value: Any = None) 
             "actions": [],
             "result": f"Built '{built['trackName']}': {built['sliceCount']} slices on the notes {note_lo}–{note_hi}. "
                       + (f"The original '{sess['name']}' still plays too: mute one of the two to hear the other alone."
-                         if apply_engine else "It is not on a track yet."),
+                         if apply_engine else "In your song it is a new track. What you sliced stays as it was: "
+                                              "mute one of the two to hear the other alone."),
         }
 
     raise ValueError(f"Unknown slice card action: {action!r}")
@@ -1707,6 +1708,125 @@ def ensure_card_registered() -> None:
         _, validator = K.TYPES.get("slices", (None, K._slices))
         K.register("slices", on_slices_card_action, validator or K._slices)
         _CARD_HOOK_REGISTERED = True
+
+
+# ---------------------------------------------------------------------------
+# The slices a HypnoMix Sampler already plays. The engine takes them (plugin_set_property) and never gives them back,
+# so the page would start from an empty list after a song is opened, and its next change would throw the others away.
+# ---------------------------------------------------------------------------
+
+ZONES_URI = "urn:hypnomix:sampler:zones"
+_SAMPLER_UID = "urn:hypnomix:sampler"
+_PLUGIN_TYPES = frozenset({"lv2", "ladspa", "luaproc", "windows-vst", "lxvst", "mac-vst", "audiounit", "vst3"})
+_WRITTEN: dict[tuple[str, str], dict[int, str]] = {}      # (open song, track id) -> {place of the plug-in: zones text}
+_GONE: dict[tuple[str, str], str] = {}                    # the same, of a sampler that was taken off the track
+
+
+def _args_place(args: dict[str, Any]) -> tuple[str, int]:
+    at = args.get("pluginIndex", args.get("plugin_index"))
+    return str(args.get("id", args.get("track_id", args.get("trackId", "")))), int(at if at is not None else -1)
+
+
+def remember_zones(song: str, payload: Any, raw: Any) -> None:
+    """Keep what was written into a sampler since the song was opened (it is in the song's file only after a save)."""
+    if isinstance(payload, (bytes, bytearray, str)):
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            return
+    calls = []
+    for m in payload if isinstance(payload, list) else [payload]:
+        pr = m.get("params") if isinstance(m, dict) and m.get("method") == "tools/call" else None
+        name = str(pr.get("name") or "").replace("/", "_").replace(".", "_") if isinstance(pr, dict) else ""
+        if name in ("plugin_set_property", "plugin_remove") and isinstance(pr.get("arguments"), dict):
+            calls.append((m.get("id"), name, pr["arguments"]))
+    if not calls:
+        return
+    try:
+        got = json.loads(raw or b"{}")
+    except ValueError:
+        return
+    failed = {r.get("id") for r in (got if isinstance(got, list) else [got])
+              if isinstance(r, dict) and (r.get("error") or (r.get("result") or {}).get("isError"))}
+    for mid, name, args in calls:
+        if mid in failed:
+            continue
+        try:
+            track, at = _args_place(args)
+        except (TypeError, ValueError):
+            continue
+        key = (song, track)
+        with _LOCK:
+            if name == "plugin_set_property":
+                if str(args.get("propertyUri", args.get("property", ""))) == ZONES_URI:
+                    _WRITTEN.setdefault(key, {})[at] = str(args.get("value") or "")
+            elif key in _WRITTEN:
+                was = _WRITTEN.pop(key)
+                if at in was:
+                    _GONE[key] = was.pop(at)
+                if was:
+                    _WRITTEN[key] = {i - 1 if i > at else i: v for i, v in was.items()}
+
+
+def _ttl_text(ttl: str) -> str | None:
+    """The zones in a plug-in's saved state (Turtle), or None when it has none."""
+    m = re.search("<" + re.escape(ZONES_URI) + r">\s+(?:\"\"\"(.*?)(?<!\\)\"\"\"|\"((?:[^\"\\]|\\.)*)\")", ttl, re.S)
+    if not m:
+        return None
+    plain = {"n": "\n", "t": "\t", "r": "\r"}
+    return re.sub(r"\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|(.))",
+                  lambda e: chr(int(e.group(1) or e.group(2), 16)) if e.group(1) or e.group(2) else plain.get(e.group(3), e.group(3)),
+                  m.group(1) if m.group(1) is not None else m.group(2), flags=re.S)
+
+
+def saved_zones(song: str | Path, track_id: str, place: int, only: bool = True) -> str | None:
+    """The zones of a track's sampler as the song's file has them. None: the file does not know this sampler."""
+    p = Path(song)
+    if p.is_dir():
+        p = p / (p.name + ".ardour")
+    if not p.is_file():
+        return None
+    import xml.etree.ElementTree as ET
+    try:
+        route = next((r for r in ET.parse(p).getroot().iter("Route") if r.get("id") == str(track_id)), None)
+    except (ET.ParseError, OSError):
+        return None
+    if route is None:
+        return None
+    plugs = [x for x in route.findall("Processor") if x.get("type") in _PLUGIN_TYPES]
+    ours = [x for x in plugs if x.get("unique-id") == _SAMPLER_UID]
+    if only:
+        hit = ours[0] if len(ours) == 1 else None
+    else:
+        hit = plugs[place] if 0 <= place < len(plugs) and plugs[place] in ours else None
+    if hit is None:
+        return None
+    lv2 = hit.find("lv2")
+    state = lv2.get("state-dir") if lv2 is not None else ""
+    if not state:
+        return ""
+    try:
+        ttl = (p.parent / "plugins" / str(hit.get("id")) / state / "state.ttl").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return _ttl_text(ttl) or ""
+
+
+def current_zones(song: str, track_id: str, place: int, only: bool = True, sample: str = "", file: str | Path = "") -> dict[str, Any]:
+    """What a sampler plays now: {"known", "zones_text"}. known is False when neither this run of the app nor the song's
+    file has seen its zones."""
+    key = (song, str(track_id))
+    with _LOCK:
+        live = dict(_WRITTEN.get(key) or {})
+        gone = _GONE.get(key)
+    text = live.get(place)
+    if text is None and only and live:
+        text = list(live.values())[-1]
+    if text is None and gone is not None:
+        text = gone if sample and sample in gone else ""      # Undo brought the old one back, or it is a new, empty one
+    if text is None and file:
+        text = saved_zones(file, track_id, place, only)
+    return {"ok": True, "known": text is not None, "zones_text": (text or "").strip("\n")}
 
 
 # ---------------------------------------------------------------------------
@@ -1807,6 +1927,16 @@ def handle_get(path: str, query: dict[str, Any] | None = None) -> tuple[int, Any
 
 def handle_post(path: str, body: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]] | None:
     b = body if isinstance(body, dict) else {}
+
+    if path == "/api/daw/slice-sampler/zones":
+        try:
+            place = int(b.get("plugin_index") if b.get("plugin_index") is not None else 0)
+        except (TypeError, ValueError):
+            return 400, {"error": "plugin_index is a number"}
+        from hypnomix.app import daw as DW
+        song, file = DW.ENGINE.zones_song()
+        return 200, current_zones(song, str(b.get("track_id") or ""), place, b.get("only") is not False,
+                                  str(b.get("sample") or ""), file)
 
     if path == "/api/daw/slice-sampler/preview":
         try:

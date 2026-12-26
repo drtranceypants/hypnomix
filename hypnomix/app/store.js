@@ -116,6 +116,9 @@ function stSortItems(list, D) {
   const arr = list.slice();
   const mode = ST_SORTS.some(x => x[0] === ST.sort) ? ST.sort : 'best';   // an old or odd choice means the default
   const byPick = (a, b) => ((b.pick ? 1 : 0) - (a.pick ? 1 : 0)) || (stOrder(b) - stOrder(a)) || a.name.localeCompare(b.name);
+  // 1 when every searched word begins a word of the name: "nam" is in "dynamics" too, but NAM is what was meant
+  const words = ST.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const inName = it => words.length && words.every(w => it.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).some(x => x.startsWith(w))) ? 1 : 0;
   arr.sort((a, b) => {
     if (mode === 'stars') return (stMine(b) - stMine(a)) || byPick(a, b);
     if (mode === 'type') return stPluginType(a).localeCompare(stPluginType(b)) || byPick(a, b);
@@ -125,7 +128,7 @@ function stSortItems(list, D) {
       const ia = ((D.status || {})[a.id] || {}).installed ? 1 : 0, ib = ((D.status || {})[b.id] || {}).installed ? 1 : 0;
       return (ib - ia) || byPick(a, b);
     }
-    return byPick(a, b);
+    return (inName(b) - inName(a)) || byPick(a, b);
   });
   return arr;
 }

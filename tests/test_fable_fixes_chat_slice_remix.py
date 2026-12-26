@@ -363,6 +363,24 @@ later().then(function () {
 """)
         self.assertEqual(out["end"], 0)
 
+    def test_an_answer_that_begins_later_than_the_page_knows_reads_the_whole_chat(self):
+        """The dock had read 2 messages and handed on the third: the Review page kept only that one, for good."""
+        out = self.page(r"""
+var all = [1, 2, 3].map(function (n) { return { id: 'm' + n, kind: 'note', text: 'n' + n, rev: n }; }), asked = [];
+HX.api = { inApp: true, get: function (u) {
+  asked.push(u);
+  var since = Number(/since=(\d+)/.exec(u)[1]);
+  return Promise.resolve({ run: 'r', id: 'c', total: 3, rev: 3, items: all.slice(since) });
+} };
+HX.chat.applyDelta({ run: 'r', id: 'c', total: 3, rev: 3, items: [all[2]] });
+HX.chat.applyDelta({ run: 'r', id: 'c', total: 3, rev: 3, items: [], changed: [all[2]] });
+later().then(function () { return later(); }).then(function () {
+  print(JSON.stringify({ ids: HX.chat.getState().items.map(function (i) { return i.id; }), asked: asked.length }));
+});
+""")
+        self.assertEqual(out["ids"], ["m1", "m2", "m3"])
+        self.assertEqual(out["asked"], 1)
+
     def test_the_assistant_page_hands_the_answer_on(self):
         src = _js("assistant.js")
         a = src.index("act: (action, value) => HX.api.post('/api/chat/card'")

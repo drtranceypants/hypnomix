@@ -84,10 +84,16 @@
 .field.tempo.locked { cursor: default; }
 .noeng { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; top: var(--noeng-top, calc(var(--app-h) + max(var(--top-h), calc(74px * var(--ui-scale, 1))) + 2px)); background: var(--bg0); display: grid; place-items: center; padding: var(--s7) 16px; overflow: auto; }
 .noeng[hidden] { display: none; }
-/* Narrow windows: the Welcome card (#su-banner, setup.js) is as wide as the screen. app.js measures it (--noeng-clear) and
-   the start screen's scroll area ends above it, so no button can sit underneath. A border keeps the background unbroken. */
-@media (max-width: 540px) {
+/* The song and the chat lie behind the start screen: nothing of them shows through (the line you drag for the chat's height
+   did), and the Welcome card takes the corner instead of the place above a chat nobody sees. */
+#app[data-mode="noengine"] .bottom-row { opacity: 0; }
+#app[data-mode="noengine"] .as-resize { visibility: hidden; }
+/* Where the Welcome card (#su-banner, setup.js) would reach the start screen's text and buttons, app.js measures it (--noeng-clear)
+   and the start screen's scroll area ends above it, so no button can sit underneath. A border keeps the background unbroken. */
+@media (max-width: 1400px) {
   .noeng { border-bottom: var(--noeng-clear, 0px) solid var(--bg0); }
+}
+@media (max-width: 540px) {
   #app[data-mode="noengine"] ~ #su-banner { bottom: 12px; padding: 10px 12px; gap: 6px; }
 }
 .noeng-box { width: 100%; max-width: min(660px, calc(100vw - 24px)); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--s5); }

@@ -441,7 +441,8 @@
       const top = Math.max(heads.top, body.top), bottom = Math.min(heads.bottom, body.bottom);
       if (!(r.left < heads.right && r.right > heads.left && r.top < bottom && r.bottom > top)) return;
       const left = heads.left - g - r.width;
-      if (left < (browserR && browserR.right < heads.left ? browserR.right : 0) + g) return;
+      const besides = [browserR, visRect('#assistant'), visRect('#grChatHost')].filter((q) => q && q.right < heads.left + 1 && q.top < r.bottom && q.bottom > r.top);
+      if (left < Math.max(0, ...besides.map((q) => q.right)) + g) return;       // no room between the chat (or the Library) and them
       el.style.left = Math.round(left) + 'px'; el.style.right = 'auto'; el.style.width = Math.round(r.width) + 'px';
     };
     const placeInCorner = (el) => {
@@ -511,10 +512,23 @@
         el.style.maxHeight = Math.max(110, Math.floor(floor - top)) + 'px';
       }
     };
+    /* A chat that is dragged, docked or grows says so by its size or its style: the offer moves with it at once, before
+       the next picture, also on a slow computer where the event of the dock comes before the chat has its new place. */
+    let chatWatch = null, watched = [];
+    const watchChat = (on) => {
+      if (typeof ResizeObserver !== 'function' || typeof MutationObserver !== 'function') return;
+      const now = on ? ['assistant', 'grChatHost', 'app'].map((id) => document.getElementById(id)).filter(Boolean) : [];
+      if (now.length === watched.length && now.every((x, i) => x === watched[i])) return;
+      if (chatWatch) chatWatch.forEach((o) => o.disconnect());
+      watched = now;
+      chatWatch = now.length ? [new ResizeObserver(() => syncOffer()), new MutationObserver(() => syncOffer())] : null;
+      now.forEach((x) => { chatWatch[0].observe(x); chatWatch[1].observe(x, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] }); });
+    };
     let offerTimer = 0;
     const syncOffer = () => {
       const el = document.querySelector && document.querySelector('.tour-offer');
       if (el) placeOffer(el);
+      watchChat(!!el);
       if (el && !offerTimer && typeof setInterval === 'function') offerTimer = setInterval(syncOffer, 600);      // docks, views and a dragged chat move under it
       else if (!el && offerTimer) { clearInterval(offerTimer); offerTimer = 0; }
     };

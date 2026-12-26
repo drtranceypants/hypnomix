@@ -342,12 +342,13 @@
     const target = demo.snapshots.find((s) => s.id === snapshotId);
     if (!target) return { ok: false, error: 'Snapshot not found' };
     const nowSec = Date.now() / 1000;
+    const said = String(target.summary || ''), head = 'Auto-backup before restoring ';   /* a backup of a backup names the version once */
     const backup = {
       id: 'tt_demo_bak_' + Date.now(),
       timestamp: nowSec,
       timestamp_12h: ttFmt12h(nowSec * 1000),
       trigger: 'pre_restore_backup',
-      summary: "Auto-backup before restoring '" + target.summary + "'",
+      summary: head + (!said.startsWith(head) ? "'" + said + "'" : (said.startsWith(head + "'") ? 'the backup made before ' : '') + said.slice(head.length)),
       human_edits_count: 0,
       parent_id: demo.active_id,
       preview_relpath: null,

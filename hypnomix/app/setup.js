@@ -269,7 +269,7 @@ function placeByAssistant() {
   if (!as || !as.getBoundingClientRect) return;
   const ar = as.getBoundingClientRect(), br = b.getBoundingClientRect();
   const cs = getComputedStyle(as);
-  if (!(ar.width > 0 && ar.height > 0) || cs.display === 'none' || cs.visibility === 'hidden') return;
+  if (!(ar.width > 0 && ar.height > 0) || cs.display === 'none' || cs.visibility === 'hidden' || as.inert) return;      // inert: it waits behind the start screen
   if (!(br.left < ar.right && br.right > ar.left && br.top < ar.bottom && br.bottom > ar.top)) return;
   if (ar.top - br.height - gap >= 56) b.style.bottom = Math.round(vh - ar.top + gap) + 'px';          // above it (clear of the top bars)
   else if (ar.left - br.width - gap >= 8) b.style.right = Math.round(vw - ar.left + gap) + 'px';     // beside it

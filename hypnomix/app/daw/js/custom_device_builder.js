@@ -181,7 +181,7 @@
       if (res && res.ok) {
         st.plan = res;
         const alts = Array.isArray(res.installed_instrument_options) ? res.installed_instrument_options : [];
-        st.statusText = 'Ready to build: check the 8 knobs below.' + (alts.length
+        st.statusText = 'Ready to build: check the 8 knobs above.' + (alts.length
           ? (' You also have ' + alts.slice(0, 2).join(' and ') + '; this build uses HypnoMix Synth so all 8 knobs work.')
           : '');
         st.statusKind = 'ok';

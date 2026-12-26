@@ -52,6 +52,15 @@
     return kinds[uid] || null;
   }
 
+  /* the pads and zones of a HypnoMix Sampler: the app knows them (sampler_ui.js) */
+  const SAMPLER = 'urn:hypnomix:sampler';
+  async function pads(call, from, to, index, at) {
+    const U = HX.samplerUI, t = HX.track && HX.track(from), d = ((t && t.devices) || []).find((x) => x && x.index === index);
+    if (!U || !U.readZones || !d) throw new Error('the pads are not known');
+    const zones = await U.readZones(t, d);
+    if (zones.length) await call('plugin_set_property', { id: to, pluginIndex: at, propertyUri: SAMPLER + ':zones', value: U.serializeZones(zones), valueType: 'string' }, Q);
+  }
+
   async function plugin(call, from, to, p, left) {
     const name = p.displayName || p.name || 'an effect';
     let made;
@@ -66,13 +75,15 @@
       if (has('plugin_get_files')) {
         const f = await call('plugin_get_files', { id: from, pluginIndex: p.index }, Q).catch(() => null);
         for (const x of (f && f.files) || []) {
-          if (x.value && x.uri) await call('plugin_set_file', { id: to, pluginIndex: at, property: x.uri, path: x.value }, Q).catch(() => left.push('the file in ' + name));
+          if (x.value && x.uri && x.writable !== false) await call('plugin_set_file', { id: to, pluginIndex: at, property: x.uri, path: x.value }, Q).catch(() => left.push('the file in ' + name));
         }
       }
       for (const x of d.parameters || []) {
         if (!x.isInput || x.currentValue == null || (is[x.index] != null && near(is[x.index], x.currentValue))) continue;
         await call('plugin_set_parameter_by_index_value', { id: to, pluginIndex: at, parameterIndex: x.index, value: x.currentValue }, Q);
       }
+      if (uid === SAMPLER) await pads(call, from, to, p.index, at).catch(() => left.push('the pads of ' + name));
+      else if (!/^lv2$/i.test(kind.type)) left.push('what was loaded inside ' + name + ' (presets, sounds)');      // no tool reads what a VST or AU keeps to itself
       return { from: p.index, to: at, name, off: p.enabled === false };
     } catch (e) {
       left.push(name);
@@ -305,13 +316,20 @@
         id = String(made.id);
         if (track.color) await raw('track_set_color', { track_id: id, color: track.color }, Q).catch(() => {});
         const list = ((await raw('track_get_regions', { id: from }, Q)) || {}).regions || [];
+        const L = HX.liveEngine;
         for (const c of list) {
+          if (c.hidden) continue;
           const rid = String(c.regionId != null ? c.regionId : c.id);
           const at = c.startSample != null ? c.startSample : (await raw('region_get_info', { regionId: rid }, Q)).startSample;
           const k = await job.call('region_copy_to_sample', { regionId: rid, sample: at, trackId: id }, Q);
           if (c.name && k && k.name !== c.name && has('region/rename')) await job.call('region/rename', { region_id: String(k.regionId), name: c.name }, Q).catch(() => {});
+          const seen = (track.clips || []).find((x) => String(x.id) === rid);
+          if (k && seen && seen.color && L && L.rememberColour) L.rememberColour('clip:' + k.regionId, seen.color);
         }
-        left = await strip(raw, from, id);
+        if (L && L.keepClipColours) L.keepClipColours();
+        const g = HX.groups && HX.groups.ofMember ? HX.groups.ofMember(track) : null;
+        if (g && has('group_add')) await raw('group_add', { group_id: String(g.groupId), track_ids: [id] }, Q).catch(() => left.push('its place in the group'));
+        left = left.concat(await strip(raw, from, id));
         if (info.mute) await raw('track_set_mute', { id, value: true }, Q);
       };
       const job = await HX.engineJob.begin();

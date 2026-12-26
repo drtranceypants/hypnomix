@@ -170,10 +170,29 @@
 
   async function readZones(t, d) {
     if (!d) return [];
-    if (!Array.isArray(d.zones)) d.zones = [];
-    /* Engine 0.6.0 exposes plugin_set_property (write) and plugin_get_files (atom:Path read);
-       multi-sample zone strings are persisted locally on d.zones and written via plugin_set_property. */
-    return d.zones;
+    if (Array.isArray(d.zones)) return d.zones;
+    /* The engine takes the zones and never gives them back. The app knows them: what was written since the song was
+       opened, or else what the song's file has. Without that a reopened kit looked empty, and the next change to one pad
+       wrote a list with only that pad. Throws when the app cannot say: then nothing may be written. */
+    if (!engineDev(t, d) || !isSampler(d) || !(HX.api && typeof HX.api.post === 'function')) { d.zones = []; return d.zones; }
+    if (!d._zonesAsked) {
+      d._zonesAsked = (async () => {
+        const ours = (t.devices || []).filter((x) => isSampler(x));
+        const f = await HX.mcp.call('plugin_get_files', { id: String(t.id), pluginIndex: d.index }, { quiet: true }).catch(() => null);
+        const sample = (((f && f.files) || []).find((x) => x && x.uri === fileUri(d)) || {}).value || '';
+        const r = await HX.api.post('/api/daw/slice-sampler/zones', { track_id: String(t.id), plugin_index: d.index, only: ours.length < 2, sample });
+        if (!Array.isArray(d.zones)) d.zones = r && r.zones_text ? parseZones(r.zones_text) : [];
+        return d.zones;
+      })();
+      d._zonesAsked.catch(() => { d._zonesAsked = null; });
+    }
+    return d._zonesAsked;
+  }
+
+  /* before a change: the zones that are there now, or null (and a word about it) when they cannot be read */
+  async function zonesNow(t, d) {
+    try { return (await readZones(t, d)).slice(); }
+    catch (e) { toast('Could not read the sounds of this sampler, so nothing was changed.', 4000); return null; }
   }
 
   async function writeZones(t, d, zones) {
@@ -208,7 +227,8 @@
   }
 
   async function addZone(t, d, zone) {
-    const cur = Array.isArray(d && d.zones) ? d.zones.slice() : [];
+    const cur = await zonesNow(t, d);
+    if (!cur) return null;
     if (cur.length >= MAX_ZONES) {
       toast('Maximum ' + MAX_ZONES + ' zones reached', 2800);
       return null;
@@ -220,15 +240,15 @@
   }
 
   async function removeZone(t, d, idx) {
-    const cur = Array.isArray(d && d.zones) ? d.zones.slice() : [];
-    if (idx < 0 || idx >= cur.length) return false;
+    const cur = await zonesNow(t, d);
+    if (!cur || idx < 0 || idx >= cur.length) return false;
     cur.splice(idx, 1);
     return writeZones(t, d, cur);
   }
 
   async function updateZone(t, d, idx, patch) {
-    const cur = Array.isArray(d && d.zones) ? d.zones.slice() : [];
-    if (idx < 0 || idx >= cur.length) return false;
+    const cur = await zonesNow(t, d);
+    if (!cur || idx < 0 || idx >= cur.length) return false;
     cur[idx] = createDefaultZone(Object.assign({}, cur[idx], patch || {}));
     return writeZones(t, d, cur);
   }
@@ -442,7 +462,9 @@
         if (f && f.value) d.samplePath = String(f.value);
       } catch (e) { /* the panel still works; it just does not know the file */ }
       if (isSampler(d)) {
-        await readZones(t, d);
+        await readZones(t, d).catch(() => null);
+        const fn = mounted.get(d);
+        if (fn) fn();
       }
     }
     if (nameEl) nameEl.textContent = d.samplePath ? baseName(d.samplePath) : 'No sample';
@@ -577,7 +599,6 @@
   }
 
   function buildZoneEditor(t, d) {
-    if (!Array.isArray(d.zones)) d.zones = [];
     let selectedIdx = 0;
 
     const countSpan = h('span', { style: { fontWeight: '600', fontSize: '11px', color: 'var(--tx0, #f4f4f5)' } }, '');

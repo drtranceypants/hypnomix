@@ -173,6 +173,35 @@ run(async () => {
         self.assertEqual(r["failed"], "no")
         self.assertEqual(r["done"], ["Duplicate Lead", "function", "drop"])      # one step to undo; nothing is left of one that failed
 
+    def test_a_duplicated_track_keeps_its_pads_its_group_and_the_colours_of_its_clips(self):
+        r = _pagejs.run(self, SETUP + """
+run(async () => {
+  R.a.plugins = [plug('urn:hypnomix:sampler', [1]), plug('serum', [2])];
+  chain = { sides: 2, chain: [['plugin', 0], ['plugin', 1], ['fader', 0]] };
+  Object.assign(T, {
+    plugin_list_available: () => ({ plugins: [{ uniqueId: 'urn:hypnomix:sampler', type: 'lv2' }, { uniqueId: 'serum', type: 'vst3' }] }), plugin_set_property: () => null, group_add: () => null,
+    tracks_add: (a) => { R.n = { id: 'n', type: 'midi_track', in: 1, fader: 0, pan: 0.5, plugins: [], sends: [], lines: {} }; return { created: { routes: [{ id: 'n' }] } }; },
+    track_get_regions: () => ({ regions: [{ regionId: 'c1', name: 'Verse', startSample: 0 }, { regionId: 'c0', name: 'Take 1', startSample: 0, hidden: true }] }),
+    region_copy_to_sample: (a) => ({ regionId: a.regionId + '-copy', name: 'Verse' }), track_set_mute: () => null, track_set_color: () => null });
+  HX.engineJob = { begin: async () => ({ call, drop: async () => {}, finish: async () => {} }) };
+  const track = { id: 'a', name: 'Pads', devices: [{ index: 0 }, { index: 1 }], clips: [{ id: 'c1', color: '#aa0000' }] }, col = [];
+  HX.track = (id) => (id === 'a' ? track : null);
+  HX.samplerUI = { readZones: async () => [{ note: 36 }, { note: 37 }], serializeZones: (z) => z.map((x) => x.note).join('|') };
+  HX.groups = { ofMember: () => ({ groupId: 'g' }) };
+  HX.liveEngine = { rememberColour: (...a) => col.push(a), keepClipColours: () => col.push('kept') };
+  const got = await HX.trackCopy.duplicate(track);
+  const one = (n) => calls.filter((c) => c[0] === n).map((c) => c[1]);
+  HX.samplerUI.readZones = async () => { throw new Error('no'); };
+  out({ left: got.left, zones: one('plugin_set_property'), group: one('group_add'), copies: one('region_copy_to_sample').length, col: col.slice(), unread: (await HX.trackCopy.duplicate(track)).left });
+});
+""")
+        self.assertEqual(r["left"], ["what was loaded inside serum (presets, sounds)"])
+        self.assertEqual(r["zones"], [{"id": "n", "pluginIndex": 0, "propertyUri": "urn:hypnomix:sampler:zones", "value": "36|37", "valueType": "string"}])
+        self.assertEqual(r["group"], [{"group_id": "g", "track_ids": ["n"]}])
+        self.assertEqual(r["copies"], 1)                                      # a hidden take below stays where it is
+        self.assertEqual(r["col"], [["clip:c1-copy", "#aa0000"], "kept"])
+        self.assertIn("the pads of urn:hypnomix:sampler", r["unread"])
+
     def test_the_page_duplicates_in_the_engine(self):
         arrange = (_pagejs.DAW_JS / "arrange.js").read_text(encoding="utf-8")
         a = arrange.index("  HX.duplicateTrack = function (trackId) {")

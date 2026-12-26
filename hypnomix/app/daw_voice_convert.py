@@ -73,6 +73,45 @@ def _has_module(name: str) -> bool:
         return False
 
 
+def _engine_python(*folders: Path) -> str:
+    """The Python a voice engine runs with: the ``.venv`` in its own folder, else the one this app runs on.
+
+    The installed app has a sealed Python of its own that nobody can add packages to, so an engine
+    a user sets up always lives in an environment beside its files."""
+    for folder in folders:
+        for name in (".venv", "venv"):
+            for exe in (("bin", "python"), ("Scripts", "python.exe")):
+                cand = folder.joinpath(name, *exe)
+                try:
+                    if cand.is_file():
+                        return str(cand)
+                except OSError:
+                    continue
+    return sys.executable
+
+
+def _python_env(python: str) -> dict[str, str]:
+    """The environment to start ``python`` in: another Python must not look into this app's own packages."""
+    env = {**os.environ, "PYTHONUTF8": "1"}
+    if python != sys.executable:
+        for name in ("PYTHONHOME", "PYTHONPATH"):
+            env.pop(name, None)
+    return env
+
+
+def _modules_in(python: str, names: tuple[str, ...]) -> set[str]:
+    """Which of these packages that Python can find. It only looks: nothing is imported or installed."""
+    if python == sys.executable:
+        return {n for n in names if _has_module(n)}
+    code = "import importlib.util as u, sys; print(*[n for n in sys.argv[1:] if u.find_spec(n)])"
+    try:
+        r = subprocess.run([python, "-c", code, *names], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=30, stdin=subprocess.DEVNULL, env=_python_env(python), **tools.no_window_kwargs())
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return set(r.stdout.split()) if r.returncode == 0 else set()
+
+
 @functools.lru_cache(maxsize=1)
 def _has_nvidia_gpu() -> bool:
     """Asked once per app run: nvidia-smi can take seconds and the GPU does not change."""
@@ -183,6 +222,11 @@ def _profile_nuance_defaults(
     }
 
 
+def _venv_step(what: str) -> str:
+    pip = ".venv\\Scripts\\pip" if sys.platform == "win32" else ".venv/bin/pip"
+    return f"Make a Python environment called .venv inside that folder (python -m venv .venv) and install {what} with {pip}."
+
+
 def detect_voice_convert_capabilities(
     base_dir: str | Path | None = None,
     *,
@@ -200,19 +244,22 @@ def detect_voice_convert_capabilities(
     home = _hypnomix_home(base_dir)
     plat = _platform_info()
     ffmpeg_bin = shutil.which("ffmpeg")
-    has_torch = _has_module("torch")
-    has_soundfile = _has_module("soundfile") or _has_module("torchaudio")
-    has_rvc_pkg = _has_module("rvc_python")
-
     seed_vc_dir, seed_has_weights = _find_seed_vc(home)
     rvc_dir, rvc_models = _find_rvc_v2_dir(home)
+    seed_home = seed_vc_dir or (home / "models" / "seed-vc")
+    rvc_home = rvc_dir or (home / "models" / "rvc-v2")
+    seed_python = _engine_python(seed_home)
+    rvc_python = _engine_python(rvc_home, home / "models" / "rvc-v2")
+    wanted = ("torch", "soundfile", "torchaudio", "rvc_python")
+    seed_has = _modules_in(seed_python, wanted)
+    rvc_has = seed_has if rvc_python == seed_python else _modules_in(rvc_python, wanted)
     has_rvc_model = bool(rvc_models) or (model_path is not None and Path(model_path).is_file())
 
     # Seed-VC readiness
     seed_missing: list[str] = []
-    if not has_torch:
+    if "torch" not in seed_has:
         seed_missing.append("torch")
-    if not has_soundfile:
+    if not seed_has & {"soundfile", "torchaudio"}:
         seed_missing.append("soundfile/torchaudio")
     if not ffmpeg_bin:
         seed_missing.append("ffmpeg")
@@ -237,9 +284,9 @@ def detect_voice_convert_capabilities(
         if seed_available
         else [
             "Missing right now: " + ", ".join(seed_missing) + ".",
-            "Clone Plachtaa/seed-vc into ~/.hypnomix/models/seed-vc (or set HYPNOMIX_SEED_VC_DIR).",
-            "Install its Python requirements (including torch, soundfile/torchaudio, and ffmpeg) in your local Python environment.",
-            "Run Seed-VC once from your terminal so it downloads its local checkpoints, then reopen Voice Convert.",
+            f"Clone Plachtaa/seed-vc into {seed_home} (or set HYPNOMIX_SEED_VC_DIR).",
+            _venv_step("Seed-VC's requirements file"),
+            "Run Seed-VC once from your terminal with that Python so it downloads its checkpoints, then reopen Voice Convert.",
         ]
     )
     seed_hint = (
@@ -248,21 +295,21 @@ def detect_voice_convert_capabilities(
         else (
             "Install local Seed-VC dependencies ("
             + ", ".join(seed_missing)
-            + "): clone Plachtaa/seed-vc into ~/.hypnomix/models/seed-vc (or set HYPNOMIX_SEED_VC_DIR) "
-            + "install its requirements in your local Python environment, and run it once yourself "
-            + "so it fetches its checkpoints."
+            + f"): clone Plachtaa/seed-vc into {seed_home} (or set HYPNOMIX_SEED_VC_DIR), "
+            + "install its requirements in a Python environment called .venv inside that folder, "
+            + "and run it once yourself so it fetches its checkpoints."
         )
     )
 
     # RVC v2 readiness
     rvc_missing: list[str] = []
-    if not has_torch:
+    if "torch" not in rvc_has:
         rvc_missing.append("torch")
-    if not has_soundfile:
+    if not rvc_has & {"soundfile", "torchaudio"}:
         rvc_missing.append("soundfile/torchaudio")
     if not ffmpeg_bin:
         rvc_missing.append("ffmpeg")
-    if not has_rvc_pkg:
+    if "rvc_python" not in rvc_has:
         rvc_missing.append("rvc_python (pip package rvc-python)")
     if not has_rvc_model:
         rvc_missing.append("at least one .pth RVC v2 voice model")
@@ -278,8 +325,9 @@ def detect_voice_convert_capabilities(
         if rvc_available
         else [
             "Missing right now: " + ", ".join(rvc_missing) + ".",
-            "Install the rvc-python package (plus torch, soundfile/torchaudio, and ffmpeg) in your local Python environment.",
-            "Place at least one .pth RVC v2 voice model in ~/.hypnomix/models/rvc-v2 (or set HYPNOMIX_RVC_V2_DIR), or choose a .pth file below.",
+            f"Make the folder {rvc_home} (or set HYPNOMIX_RVC_V2_DIR).",
+            _venv_step("the packages rvc-python, torch and soundfile"),
+            "Put at least one .pth voice model in the folder, or choose a .pth file below.",
         ]
     )
     rvc_hint = (
@@ -289,8 +337,8 @@ def detect_voice_convert_capabilities(
         else (
             "Install local RVC v2 dependencies ("
             + ", ".join(rvc_missing)
-            + "): install the rvc-python package and put your .pth voice models in "
-            + "~/.hypnomix/models/rvc-v2 (or set HYPNOMIX_RVC_V2_DIR)."
+            + f"): install the rvc-python package in a Python environment called .venv inside {rvc_home} "
+            + "(or set HYPNOMIX_RVC_V2_DIR) and put your .pth voice models in the same folder."
         )
     )
 
@@ -303,7 +351,7 @@ def detect_voice_convert_capabilities(
         "platform": plat,
         "accelerator": plat["accelerator"],
         "ffmpeg_available": bool(ffmpeg_bin),
-        "torch_available": bool(has_torch),
+        "torch_available": "torch" in (seed_has | rvc_has),
         "human_preservation_defaults": _profile_nuance_defaults(artist_id, project_id, base_dir),
         "backends": {
             "seed_vc": {
@@ -315,7 +363,8 @@ def detect_voice_convert_capabilities(
                 "summary": seed_summary,
                 "setup_steps": seed_setup_steps,
                 "install_hint": seed_hint,
-                "models_dir": str(seed_vc_dir or (home / "models" / "seed-vc")),
+                "models_dir": str(seed_home),
+                "python": seed_python,
                 "compute_device": plat["accelerator"],
             },
             "rvc_v2": {
@@ -327,7 +376,8 @@ def detect_voice_convert_capabilities(
                 "summary": rvc_summary,
                 "setup_steps": rvc_setup_steps,
                 "install_hint": rvc_hint,
-                "models_dir": str(rvc_dir or (home / "models" / "rvc-v2")),
+                "models_dir": str(rvc_home),
+                "python": rvc_python,
                 "found_models": rvc_models,
                 "compute_device": plat["accelerator"],
             },
@@ -515,7 +565,7 @@ def build_voice_convert_plan(
             "detail": "Seed-VC picks its own compute device.",
         }
         command = [
-            sys.executable,
+            backend_cap["python"],
             str(Path(backend_cap["models_dir"]) / "inference.py"),
             "--source", str(source_path),
             "--target", str(ref_path),
@@ -563,7 +613,7 @@ def build_voice_convert_plan(
         }
         param_support["device"] = {"status": "backend", "detail": f"-de {device}"}
         command = [
-            sys.executable,
+            backend_cap["python"],
             "-m", "rvc_python", "cli",
             "-i", str(source_path),
             "-o", str(output_path),
@@ -701,7 +751,7 @@ def convert_voice(
         run_dir = str(script.parent)   # it loads its configs and checkpoints by relative path
 
     out = Path(plan["output_path"])
-    env = {**os.environ, "PYTHONUTF8": "1", "HF_HUB_OFFLINE": "1"}   # never download weights silently
+    env = {**_python_env(command[0]), "HF_HUB_OFFLINE": "1"}   # never download weights silently
     staging: Path | None = None
     try:
         out.parent.mkdir(parents=True, exist_ok=True)

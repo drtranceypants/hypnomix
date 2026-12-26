@@ -559,6 +559,13 @@ class TestTimeTravelVersionHistory(unittest.TestCase):
             # Backup snapshot MUST exist and contain the human's precious edits!
             backup = restored["backup_snapshot"]
             self.assertEqual(backup["trigger"], "pre_restore_backup")
+            # back to that backup, and back to the backup of that: the names stay short enough to read
+            names = [backup["summary"]]
+            for _ in range(2):
+                backup = DRS.restore_snapshot(sess, backup["id"])["backup_snapshot"]
+                names.append(backup["summary"])
+            self.assertEqual(names, ["Auto-backup before restoring 'Take 1 Baseline'"]
+                             + ["Auto-backup before restoring the backup made before 'Take 1 Baseline'"] * 2)
             backup_file = sess / Path(backup["session_snapshot_relpath"])
             self.assertTrue(backup_file.is_file())
             self.assertEqual(backup_file.read_text(encoding="utf-8"), "<Session state='precious_human_edits'/>\n")

@@ -1986,7 +1986,7 @@
         { letter: 'B', name: 'Delay', pluginName: 'ACE Delay', lv2Uri: 'lv2:urn:ardour:a-delay', set: { 7: 100, 4: 1 }, color: '#7986cb' },
       ];
       HX._creatingDefaultReturnBus = HX._creatingDefaultReturnBus || {};
-      /* a return and a send are no steps of the engine's undo list: what was done before can still be undone */
+      /* a return and a send are no steps of the engine's undo list: js/engine_job.js makes one step of them */
       const reread = async () => {
         if (typeof HX.reloadKeepingHistory === 'function') await HX.reloadKeepingHistory();
         else if (typeof HX.loadFromEngine === 'function') await HX.loadFromEngine();
@@ -1999,31 +1999,42 @@
           let found = curRets.find((rt) => rt && String(rt.name || '').trim().toLowerCase() === key);
           let createdBus = false;
           if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-            try {
+            const theReturn = () => ((S.session && Array.isArray(S.session.returns)) ? S.session.returns : [])
+              .find((rt) => rt && String(rt.name || '').trim().toLowerCase() === key);
+            let sentOk = false;
+            /* E is the job the undo list remembers, or the engine itself when it can't undo */
+            const put = async (E) => {
               if (HX.preserveHistoryWindow) HX.preserveHistoryWindow(6000);
+              found = theReturn();
               if (!found) {
-                await HX.mcp.call('buses_add', { type: 'audio', count: 1, name: spec.name, inputChannels: 2, outputChannels: 2 });
+                await E.call('buses_add', { type: 'audio', count: 1, name: spec.name, inputChannels: 2, outputChannels: 2 });
                 createdBus = true;
                 await reread();
-                const refreshedRets = (S.session && Array.isArray(S.session.returns)) ? S.session.returns : [];
-                found = refreshedRets.find((rt) => rt && String(rt.name || '').trim().toLowerCase() === key);
+                found = theReturn();
                 if (found) {
+                  if (E.tracks) E.tracks.push(String(found.id));   // one Undo takes the return away, and the send with it
                   try {
-                    const fx = await HX.mcp.call('plugin_add_by_plugin_id', { id: found.id, pluginId: spec.lv2Uri });
+                    const fx = await E.call('plugin_add_by_plugin_id', { id: found.id, pluginId: spec.lv2Uri });
                     for (const c of Object.keys(spec.set)) {
-                      await HX.mcp.call('plugin_set_parameter_by_control_value', { id: found.id, pluginIndex: (fx && fx.pluginIndex) || 0, controlId: Number(c), value: spec.set[c] });
+                      await E.call('plugin_set_parameter_by_control_value', { id: found.id, pluginIndex: (fx && fx.pluginIndex) || 0, controlId: Number(c), value: spec.set[c] });
                     }
                   } catch (e) {
                     if (HX.log) HX.log('err', spec.pluginName + ' · ' + (e && e.message ? e.message : e));
                   }
                 }
               }
-              let sentOk = false;
               if (found && t.real && found.real && (!HX.mcp.has || HX.mcp.has('track_add_send'))) {
-                await HX.mcp.call('track_add_send', { id: t.id, targetId: found.id, db: targetDb, postFader: true, enabled: true });
+                await E.call('track_add_send', { id: t.id, targetId: found.id, db: targetDb, postFader: true, enabled: true });
                 sentOk = true;
-                await reread();
               }
+            };
+            try {
+              await (HX.serial || ((fn) => fn()))(async () => {
+                const job = !theReturn() && HX.engineJob ? await HX.engineJob.begin() : null;
+                if (!job) { await put(HX.mcp); await reread(); return; }
+                try { await put(job); } catch (e) { await job.drop(); throw e; }
+                await job.finish(t.name + ' → ' + spec.name + ' ' + HX.fmtDb(targetDb) + ' dB (new return)', { redo: put });
+              });
               if (sentOk) {
                 HX.toast && HX.toast((createdBus ? ('Created ' + spec.name + ' return & sent ') : ('Sent ')) + t.name + ' (' + HX.fmtDb(targetDb) + ' dB)', 2600);
               } else if (createdBus) {
@@ -2051,13 +2062,17 @@
                 clips: [],
                 meter: { l: -60, r: -60, peakL: -60, peakR: -60 },
               };
-              S.session.returns.push(found);
               createdBus = true;
             }
             if (!Array.isArray(t.sends)) t.sends = [];
             const nextIdx = t.sends.reduce((m, x) => Math.max(m, Number(x.index) || 0), -1) + 1;
-            t.sends.push({ index: nextIdx, name: found.name, targetId: found.id, db: targetDb, postFader: true });
-            HX.emit && HX.emit('session');
+            const send = { index: nextIdx, name: found.name, targetId: found.id, db: targetDb, postFader: true };
+            const rets = S.session.returns;
+            const drop = (list, x) => { const i = list.indexOf(x); if (i >= 0) list.splice(i, 1); };
+            const put = () => { if (createdBus) rets.push(found); t.sends.push(send); HX.emit && HX.emit('session'); };
+            const take = () => { drop(t.sends, send); if (createdBus) drop(rets, found); HX.emit && HX.emit('session'); };
+            if (HX.commitUndoable) await HX.commitUndoable(t.name + ' → ' + spec.name + ' ' + HX.fmtDb(targetDb) + ' dB (new return)', put, take);
+            else put();
             HX.toast && HX.toast((createdBus ? ('Created ' + spec.name + ' return & sent ') : ('Sent ')) + t.name + ' (' + HX.fmtDb(targetDb) + ' dB)', 2400);
           }
         })();

@@ -151,9 +151,12 @@
   function syncSamplerZonesForTrack(t) {
     const d = findSamplerDevice(t);
     if (!d) return Promise.resolve(false);
+    const wait = zonesReady(t);
+    if (wait) return wait.then((ok) => (ok ? syncSamplerZonesForTrack(t) : false));
     const st = getState(t.id);
     const anySolo = st.soloed.size > 0;
     const zones = Array.isArray(d.zones) ? d.zones.slice() : [];
+    const isKit = zones.length > 0;
     const byNote = new Map();
     zones.forEach((z, idx) => {
       if (z && z.loKey === z.hiKey) byNote.set(z.loKey, idx);
@@ -184,7 +187,7 @@
           chokeGroup: cfg.chokeGroup,
           muted: !audible,
         });
-      } else {
+      } else if (!isKit || cfg.path) {     /* an empty pad of a kit stays empty: it was only looked at */
         const newZone = {
           path: cfg.path || d.samplePath || '',
           loKey: note,
@@ -232,9 +235,44 @@
     return Promise.resolve(true);
   }
 
+  /* The zones of a real sampler that this page has not seen yet (a song opened again, or an effect was added beside it):
+     a promise of true once they are here, of false when they cannot be read; null when there is nothing to wait for. */
+  function zonesReady(t) {
+    const d = findSamplerDevice(t);
+    if (!d || Array.isArray(d.zones) || !t.real || d.real === false) return null;
+    if (!HX.samplerUI || typeof HX.samplerUI.readZones !== 'function') return null;
+    return HX.samplerUI.readZones(t, d).then(() => {
+      if (!Array.isArray(d.zones)) return false;
+      const st = getState(t.id);
+      if (!st.soloed.size) d.zones.forEach((z) => { if (z && z.loKey === z.hiKey && Number(z.gainDb) <= -59.5) st.muted.add(z.loKey); });
+      hydratePadConfigsFromSampler(t);
+      return true;
+    }).catch(() => {
+      if (HX.toast) HX.toast('Could not read the sounds of this sampler, so nothing was changed.', 4000);
+      return false;
+    });
+  }
+
+  /* what a pad is called: its own name, or for the slices of a recording their number */
+  function nameKitPads(t, zones) {
+    const own = (t.drumRack && Array.isArray(t.drumRack.pads)) ? t.drumRack.pads : [];
+    const one = zones.filter((z) => z && z.loKey === z.hiKey).sort((a, b) => a.loKey - b.loKey);
+    const cut = one.length > 1 && one.every((z) => z.path && z.path === one[0].path) && new Set(one.map((z) => z.start)).size === one.length;
+    one.forEach((z, i) => {
+      const cfg = getPadConfig(t.id, z.loKey);
+      if (cfg.name !== defaultPadName(z.loKey)) return;
+      const pad = own.find((p) => p && Number(p.note != null ? p.note : p.pitch) === z.loKey);
+      const file = /(?:^|[\\/])slice[_ -]?(\d+)\.\w+$/i.exec(z.path || '');
+      if (pad && pad.name) cfg.name = String(pad.name);
+      else if (file) cfg.name = 'Slice ' + Number(file[1]);
+      else if (cut) cfg.name = 'Slice ' + (i + 1);
+    });
+  }
+
   function hydratePadConfigsFromSampler(t) {
     const d = findSamplerDevice(t);
     if (!d || !Array.isArray(d.zones)) return;
+    nameKitPads(t, d.zones);
     d.zones.forEach((z) => {
       if (!z || z.loKey !== z.hiKey) return;
       const cfg = getPadConfig(t.id, z.loKey);
@@ -249,6 +287,11 @@
   function setPadParam(t, note, patch) {
     if (!t) return null;
     const cfg = getPadConfig(t.id, note);
+    const wait = zonesReady(t);
+    if (wait) {                               /* the kit first, then this change to it */
+      wait.then((ok) => { if (ok) setPadParam(t, note, patch); });
+      return cfg;
+    }
     if (patch && typeof patch === 'object') {
       if (patch.gainDb != null) cfg.gainDb = clamp(Number(patch.gainDb) || 0, -36, 12);
       if (patch.pan != null) cfg.pan = clamp(Number(patch.pan) || 0, -1, 1);
@@ -727,7 +770,10 @@
     const distinct = collectTrackClipPitches(t);
     const anyInGm = distinct.some((p) => p >= 36 && p <= 51);
     if (!distinct.length || anyInGm) {
-      return GRID_ORDER.map((gmNote) => Object.assign({}, PAD_BY_NOTE.get(gmNote)));
+      return GRID_ORDER.map((gmNote) => {
+        const cfg = st.padCfg && st.padCfg.get(gmNote);      /* a kit's own name, known once its sounds are read */
+        return Object.assign({}, PAD_BY_NOTE.get(gmNote), cfg && cfg.name ? { name: cfg.name } : null);
+      });
     }
     const minP = distinct[0];
     const bankBase = Math.max(0, Math.min(112, Math.floor(minP / 12) * 12));
@@ -1035,6 +1081,11 @@
         ref.pad.setAttribute('data-pitch', String(nextInfo.note));
         ref.pad.setAttribute('aria-label', nextInfo.name + ' (' + nextInfo.label + ')');
         ref.pad.setAttribute('data-info', nextInfo.name + ' · ' + nextInfo.label + ' (MIDI ' + nextInfo.note + ') · click higher for louder, lower for softer');
+        [[ref.mBtn, 'Mute '], [ref.sBtn, 'Solo ']].forEach(([b, does]) => {
+          if (!b) return;
+          b.setAttribute('aria-label', does + nextInfo.name);
+          b.setAttribute('data-info', does + nextInfo.name + ' (' + nextInfo.label + ')');
+        });
         if (ref.noteSpan) ref.noteSpan.textContent = nextInfo.label;
         if (ref.nameEl) ref.nameEl.textContent = nextInfo.name;
         changed = true;
@@ -1063,6 +1114,8 @@
     });
     mountedRacks.add(rackEntry);
     ensureTrackMidiNotesLoaded(t, refreshDescriptorsInPlace);
+    const wait = zonesReady(t);
+    if (wait) wait.then((ok) => { if (ok) { refreshDescriptorsInPlace(); syncPadClasses(); syncInspector(); } });
 
     return wrap;
   }

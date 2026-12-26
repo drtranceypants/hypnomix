@@ -4417,6 +4417,7 @@ class Engine:
                     autosave_clear(self.session)
         if code == 200:
             self._remember_click(payload, raw)
+            self._remember_zones(payload, raw)
         if self._meters_wanted and self.dirty:
             self._switch_meters()
         return code, _say_write_error(payload, raw, self.session)
@@ -4491,6 +4492,7 @@ class Engine:
                     autosave_clear(self.session)
         if code == 200:
             self._remember_click(batch, raw)
+            self._remember_zones(batch, raw)
         if self._meters_wanted and self.dirty:
             self._switch_meters()
         return code, raw
@@ -4590,25 +4592,43 @@ class Engine:
         """The engine (0.6.2) holds on to every track it has written out as a stem until the session is closed, also
         after the track was removed, and with it the name of its outputs: a new track of that name could not be made
         ("unable to create port"), and an imported one could not be renamed to it. So a track that is about to be
-        removed gives its name up first. -> (track id, the name it had) for `_names_back`, or None."""
+        removed gives its name up first, and so does the channel of a group that is taken apart: a group made again
+        with its name got no connections in the saved song, and the one after it ended the engine.
+        -> (track id, the name it had) for `_names_back`, or None."""
         if _calls_tool(payload, "stems_export"):
             self._stems_kept = True
-        if not self._stems_kept or not _calls_tool(payload, "track_remove"):
+        group = any(_calls_tool(payload, t) for t in ("group_delete", "group_remove"))
+        if not self._stems_kept or not (group or _calls_tool(payload, "track_remove")):
             return None
         try:
             msg = json.loads(payload) if isinstance(payload, (bytes, bytearray, str)) else payload
             args = msg["params"]["arguments"]
         except (ValueError, TypeError, KeyError):
             return None
-        if not isinstance(args, dict) or args.get("confirm") is not True:       # it will be refused
+        if not isinstance(args, dict) or not (group or args.get("confirm") is True):       # it will be refused
             return None
-        rid = next((str(args[k]) for k in ("track_id", "trackId", "id") if args.get(k) not in (None, "")), "")
+        if group:
+            rid = self._channel_that_goes(url, args)
+            if not rid:
+                return None
+        else:
+            rid = next((str(args[k]) for k in ("track_id", "trackId", "id") if args.get(k) not in (None, "")), "")
         listed = self._read_tool(url, "tracks_list", {"includeHidden": True}) or {}
         tracks = listed.get("tracks") if isinstance(listed.get("tracks"), list) else []
         name = next((str(t.get("name") or "") for t in tracks if isinstance(t, dict) and str(t.get("id")) == rid), "")
         if not name or self._read_tool(url, "track_rename", {"id": rid, "newName": f"{name[:80]} (removed {rid})"}) is None:
             return None
         return rid, name
+
+    def _channel_that_goes(self, url, args):
+        """The id of the channel a group_delete, or a group_remove that empties its group, takes away; "" when it stays."""
+        gid = str(args.get("group_id") or args.get("groupId") or "")
+        listed = (self._read_tool(url, "group_list", {}) or {}).get("groups")
+        g = next((g for g in listed or [] if isinstance(g, dict) and str(g.get("groupId")) == gid), {})
+        out = args.get("track_ids", args.get("trackIds"))                       # only group_remove names tracks
+        if isinstance(out, list) and {str(m.get("trackId")) for m in g.get("members") or []} - {str(i) for i in out}:
+            return ""
+        return str(g.get("busId") or "")
 
     def _names_back(self, url, renamed, code, raw):
         """The track was not removed after all: it is called what it was called."""
@@ -4626,6 +4646,22 @@ class Engine:
         if self.new:
             return Path(self.new[0]) / self.new[1]
         return None
+
+    def zones_song(self):
+        """(a name for this opening of the song, its file or folder): what daw_slice_sampler keeps a sampler's slices by."""
+        folder = self._session_dir()
+        p = Path(self.session) if self.session else None
+        return f"{folder}|{self.started}", (p if p and p.suffix.lower() == ".ardour" else folder) or ""
+
+    def _remember_zones(self, payload, raw):
+        """The slices written into a HypnoMix Sampler: the engine cannot be asked for them later."""
+        if not any(_calls_tool(payload, t) for t in ("plugin_set_property", "plugin_remove")):
+            return
+        try:
+            from hypnomix.app import daw_slice_sampler as SS
+            SS.remember_zones(self.zones_song()[0], payload, raw)
+        except Exception:                                     # never in the way of an engine answer
+            pass
 
     def _remember_click(self, payload, raw):
         """Keep the session's click settings (enabled, gain_db, record_only, emphasis) in the session folder so they

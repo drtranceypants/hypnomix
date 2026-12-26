@@ -201,6 +201,28 @@ class WelcomeCardLeavesTheAssistantFree(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_the_start_screen_is_all_there_to_read_and_press(self):
+        """On a window of 1024x720 the card lay over New Project and the end of every line, and the line that sets the
+        height of the chat (which waits behind the start screen) ran through the buttons."""
+        for vw, vh in ((1440, 900), (1280, 800), (1024, 720)):
+            with self.subTest(size=(vw, vh)):
+                ctx = self.browser.new_context(viewport={"width": vw, "height": vh})
+                try:
+                    page = ctx.new_page()
+                    page.goto(self.srv.base + "/daw/", wait_until="load")
+                    page.wait_for_function("() => { const n = document.getElementById('noEngine'), b = document.getElementById('su-banner'); return n && !n.hidden && b && !b.hidden; }", timeout=30000)
+                    page.wait_for_timeout(900)
+                    out = page.evaluate("""() => {
+                      const b = document.getElementById('su-banner').getBoundingClientRect();
+                      const over = [...document.querySelectorAll('.noeng-box button, .noeng-box p, .noeng-box h2')].filter((e) => {
+                        const q = e.getBoundingClientRect(); return q.width && q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top; }).map((e) => e.textContent.trim().slice(0, 40));
+                      const line = document.querySelector('.as-resize');
+                      return { over, line: line ? getComputedStyle(line).visibility : 'hidden' };
+                    }""")
+                    self.assertEqual(out, {"over": [], "line": "hidden"})
+                finally:
+                    ctx.close()
+
     def test_card_keeps_its_corner_when_the_assistant_is_elsewhere(self):
         ctx, page = self._open(1440, 900, layout="advanced")
         try:

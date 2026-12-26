@@ -2268,9 +2268,16 @@
             if (sortBy === 'format') return (getFmtRank(a) - getFmtRank(b)) || ((b.formats || []).length - (a.formats || []).length) || byPick(a, b, nmA, nmB);
             if (sortBy === 'name') return nmA.localeCompare(nmB, undefined, { sensitivity: 'base' });
             if (sortBy === 'installed') return ((isInstalled(b) ? 1 : 0) - (isInstalled(a) ? 1 : 0)) || byPick(a, b, nmA, nmB);
-            return byPick(a, b, nmA, nmB);
+            return (inName(nmB) - inName(nmA)) || byPick(a, b, nmA, nmB);
           });
           return arr;
+        }
+
+        /* 1 when every searched word begins a word of the name: "nam" is in "dynamics" too, but NAM is what was meant */
+        function inName(name) {
+          const parts = name.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+          const words = query.split(/\s+/).filter(Boolean);
+          return words.length && words.every((w) => parts.some((x) => x.startsWith(w))) ? 1 : 0;
         }
 
         function buildRatingRow(it) {
