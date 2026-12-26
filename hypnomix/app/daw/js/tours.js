@@ -444,7 +444,7 @@
       const asR = visRect('#assistant');
       const genR = visRect('#genSidebar');
       const noRoom = !!genR && genR.left - 12 - 220 < (browserR ? browserR.right + 16 : 8);       // the panel is all there is: the offer waits behind it
-      const wait = noRoom || !!visRect('#viewCreate');              // Compose fills the page with takes to hear and put in: the offer waits there too
+      const wait = noRoom || !!visRect('#viewCreate') || !!visRect('#viewRemix');      // Compose and Remix fill the page with things to choose: the offer waits there too
       el.style.visibility = wait ? 'hidden' : '';
       if (wait) return;
       let minBottom = statusR ? Math.max(12, Math.ceil(vh - statusR.top) + 10) : 44;
