@@ -22,6 +22,7 @@ HUMAN = 0.002             # a tempo is kept while the next bar line lands this c
 OFF_GRID = 0.045          # bars of a "fixed" song further from its grid than this: follow them instead
 ON_CLICK = 0.015          # beats this close to a click were played to it
 LEAST = 0.375             # quarter notes: less than this before a bar line is no bar, the bar before it stretches
+LEAST_PLAYED = 0.75       # the same where the tempo follows the playing in 4/4, 3/4 …
 LO, HI = 20.0, 400.0      # what the engine takes
 
 
@@ -51,6 +52,10 @@ def _fill(seconds, bpm, num, den, lead=False, on_beats=False):
     ways = [(qbar, 0.04 if lead else 0.12), (qbeat, 0.12), (0.5, 0.12), (0.25, math.inf)]
     if on_beats:
         ways = [(qbeat, 0.04)] + ways
+    elif den <= 4:                                         # whole quarter notes: the engine needs them there (see _aligned)
+        if q < LEAST_PLAYED:
+            return []
+        ways = ways[:2] + [(1.0, math.inf)]
     total = 0.25
     for unit, room in ways:
         n = int(round(q / unit))
@@ -63,6 +68,25 @@ def _fill(seconds, bpm, num, den, lead=False, on_beats=False):
     if rest > 1e-6:
         rows = [rest] + rows if lead else rows + [rest]
     return rows
+
+
+def _aligned(rows, last):
+    """The rows with every meter written so that the engine puts its bars where they belong. When 4/4 begins half a beat off
+    the count of quarter notes from the start (after a bar of 5/8 or 7/8), the engine makes every later tempo point half a
+    beat late, and the song is a beat off after two bars. The same bars counted in eighths (8/8) come out right. `last`: the
+    quarter of the last tempo point; nothing is late when no point follows."""
+    out, k = [], 0
+    while k < len(rows):
+        q, n, d, ahead = rows[k]
+        end = k + 1
+        while end < len(rows) and rows[end][1:3] == (n, d):
+            end += 1
+        by = 1
+        while last > q + 1e-6 and d * by < 16 and abs(q * d * by / 4.0 - round(q * d * by / 4.0)) > 1e-6:
+            by *= 2
+        out += [(r[0], n * by, d * by, r[3]) for r in rows[k:end]]
+        k = end
+    return out
 
 
 def _played(b):
@@ -190,11 +214,12 @@ def _lay(res, bars, at, skip, song, fixed):
             marks = ahead_marks + [on(base), on(q)]
 
     points, sec = _points(marks, song, fixed)
+    rows = _aligned(rows, points[-1][0] if points else 0.0)
     out_meters = []
     for k, (_, n, d, ahead) in enumerate(rows):
         if not out_meters or (out_meters[-1]["divisions_per_bar"], out_meters[-1]["note_value"]) != (n, d):
             m = dict(bar=k + 1, divisions_per_bar=n, note_value=d)
-            if ahead and (n, d) != (num0, den0):
+            if ahead and abs(n * den0 - num0 * d) > 0:
                 m["lead_in"] = True
             out_meters.append(m)
     pts = []

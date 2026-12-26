@@ -292,22 +292,28 @@ const HX = (global.HX = {
 });
 """ + src + """
 (async () => {
+  HX.S.session.loop.on = false;
   HX.setLoopRange(12, 28);
+  const moved = Object.assign({}, HX.S.session.loop);
   await new Promise((r) => setTimeout(r, 10));
   const brace = calls.splice(0);
   HX.setLoopRange(4, 8, true);
+  const shown = Object.assign({}, HX.S.session.loop);
   await new Promise((r) => setTimeout(r, 10));
   const shift = calls.splice(0);
   HX.T.playing = true;
   HX.setLoopRange(4, 8, true);
   await new Promise((r) => setTimeout(r, 10));
-  console.log(JSON.stringify({ brace, shift, playing: calls }));
+  console.log(JSON.stringify({ brace, shift, moved, shown, playing: calls }));
 })();
 """
         proc = subprocess.run([node], input=script, capture_output=True, text=True, encoding="utf-8", check=False, timeout=_timeouts.scaled(120))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         res = json.loads(proc.stdout)
         self.assertEqual(res["brace"], [["transport_loop_location_samples", 288000, 672000]])
+        # The page's brace and Loop button follow at once (Loop Selection said "Loop set" and showed the old loop).
+        self.assertEqual(res["moved"], {"on": False, "start": 12, "end": 28})
+        self.assertEqual(res["shown"], {"on": True, "start": 4, "end": 8})
         # Stopped: only the range is sent (the engine's loop switch would start playback).
         self.assertEqual(res["shift"], [["transport_loop_location_samples", 96000, 192000]])
         # Playing: the range, then the loop is switched on.

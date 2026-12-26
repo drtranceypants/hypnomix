@@ -4268,6 +4268,13 @@
         HX.locate(b);
       }
     });
+    /* "3 bars", or beats when it is not whole bars: counted on the ruler, where a song with a tempo map has its bars */
+    function selectionLength(ts) {
+      const count = (n, one) => { const r = Math.round(n * 100) / 100; return r + ' ' + one + (r === 1 ? '' : 's'); };
+      const bars = HX.barOf ? HX.barOf(ts.end) - HX.barOf(ts.start) : 0;
+      if (bars > 0.5 && Math.abs(bars - Math.round(bars)) < 0.005) return count(Math.round(bars), 'bar');
+      return count(HX.grid && HX.grid.music ? HX.grid.music(ts.end) - HX.grid.music(ts.start) : ts.end - ts.start, 'beat');
+    }
     function loopSelectionToClips(found) {
       if (!found || !found.length || !S.session || !S.session.loop) return;
       const start = Math.min(...found.map((f) => f.clip.start));
@@ -4319,7 +4326,7 @@
       const canSplitHere = !multi && atBeat > c.start + 1e-6 && atBeat < c.start + c.len - 1e-6;
 
       const items = [
-        { header: ts ? ('Selection · ' + (ts.end - ts.start).toFixed(2).replace(/\.00$/, '') + ' beats') : (multi ? (found.length + ' Clips Selected') : c.name) },
+        { header: ts ? ('Selection · ' + selectionLength(ts)) : (multi ? (found.length + ' Clips Selected') : c.name) },
         HX.askAIForSelection && {
           label: ts
             ? '✦ Ask AI about Selected Range…'

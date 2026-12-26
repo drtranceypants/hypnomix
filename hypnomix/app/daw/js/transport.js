@@ -372,6 +372,11 @@
   /* enable: also switch the loop on (shift-drag sets a new loop); moving the brace only moves the range, one call */
   HX.setLoopRange = function (start, end, enable) {
     if (busy()) return;
+    const L = S.session.loop || (S.session.loop = {});    // the brace and the Loop button show it at once, whoever asked
+    L.start = start; L.end = end;
+    if (enable) L.on = true;
+    HX.emit('transport');
+    if (HX.arrange) HX.arrange.dirty = true;
     if (HX.mcp.connected) {
       const sr = S.session.sampleRate;
       const p = HX.mcp.loopRange(HX.beatsToSec(start) * sr, HX.beatsToSec(end) * sr);
@@ -392,7 +397,7 @@
     if (HX.mcp.connected) {
       const sr = S.session.sampleRate;
       const p = HX.mcp.loopRange(HX.beatsToSec(start) * sr, HX.beatsToSec(end) * sr);
-      (wasOn ? p : p.then(() => HX.mcp.loopToggle(true))).catch((e) => HX.exportRefused(e));
+      (wasOn || !T.playing ? p : p.then(() => HX.mcp.loopToggle(true))).catch((e) => HX.exportRefused(e));
     } else {
       HX.log('mock', 'transport_loop_location_samples ' + JSON.stringify({ startBeat: start, endBeat: end }));
       if (!wasOn) HX.log('mock', 'transport_loop_toggle ' + JSON.stringify({ enabled: true }));
