@@ -155,6 +155,7 @@ const window = {{
     toast: () => {{}},
     emit: () => {{}},
     setView: (v) => {{ window._lastView = v; }},
+    openCompose: () => {{ window._lastView = 'create'; }},
     openAiPartModal: () => {{ window._aiPartOpened = true; }},
   }},
 }};

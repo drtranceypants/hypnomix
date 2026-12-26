@@ -1190,6 +1190,18 @@ class RealBrowserKeyboardAndWcag(unittest.TestCase):
         page.evaluate("() => HX.setView('arrange')")
 
     # ── Enter opens, Escape closes, the focus goes back ──
+    def test_a_bar_that_fits_itself_again_keeps_the_focus(self):
+        """The bar moves its buttons when it measures them again (a font arrives, the window or the text size changes)."""
+        for name, _browser in self.engines():
+            page, events = self.open_a11y(name, layout="simple")
+            self.state(page, "simple", "dark", "arrange", name)
+            for tid in ("btnSettings", "btnFileMenu"):
+                got = page.evaluate("""(id) => { const b = document.getElementById(id); b.focus(); const had = document.activeElement === b;
+                    let bar = b.parentElement; while (bar && !bar._hxOverflow) bar = bar.parentElement;
+                    if (bar) bar._hxOverflow.reflow();
+                    return [had, !!bar, document.activeElement === b]; }""", tid)
+                self.assertEqual(got, [True, True, True], f"{name}: #{tid} lost the focus")
+
     def test_enter_opens_and_escape_closes_every_menu_dialog_and_popover(self):
         opened_js = """([id, base]) => { const b = document.getElementById(id);
             return b.getAttribute('aria-expanded') === 'true' || HX.modalOpen() || window.__hxA11y.shownCount() > base + 3; }"""

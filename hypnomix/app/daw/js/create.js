@@ -795,8 +795,10 @@
   }
   HX.closeAiPartModal = closeAiPartModal;
 
-  HX.openAiPartModal = function () {
-    if (!(HX.getGenerativeMode && HX.getGenerativeMode())) return;
+  /* Generative Music Mode keeps the Compose tab and its toolbar button out of sight; somebody who chose "Add a part" in a menu
+     (asked) has asked for exactly this, so the dialog opens either way. */
+  HX.openAiPartModal = function (opts) {
+    if (!(opts && opts.asked) && !(HX.getGenerativeMode && HX.getGenerativeMode())) return;
     const opener = (typeof document !== 'undefined' && document.activeElement) || null;
     closeAiPartModal();
     partModalPrevFocus = opener;
@@ -888,7 +890,7 @@
       const foot = h('div.cr-modal-f', null,
         h('button.btn.ghost', {
           type: 'button',
-          onclick: () => { closeAiPartModal(); state.mode = 'song'; HX.setView && HX.setView('create'); },
+          onclick: () => { closeAiPartModal(); state.mode = 'song'; if (HX.openCompose) HX.openCompose(); },
         }, 'Open Full Compose Studio →'));
       modal.append(head, body, foot);
     };

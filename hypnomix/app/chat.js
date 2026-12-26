@@ -387,13 +387,13 @@ function chatView() {
     if (C.items[i] && C.items[i].kind === 'user' && !C.items[i].replaced && !C.items[i].gone) { lastUserId = C.items[i].id || ''; break; }
   }
   return `<h1>Assistant</h1>
-  <p class="sub">Talk about your song and let an AI run HypnoMix for you. Bring a key from the AI service you like.
+  <p class="sub">Say what you want in plain words: explain a problem, make a part, fix, mix or master. An AI does the work with HypnoMix's own tools. Bring a key from the AI service you like, or use an AI you already have.
   It reads HypnoMix's reports${st && st.listen && st.listen.provider ? ', listens to a song only when you click Send it,' : ', never your audio,'} and anything that changes a set waits for your click.</p>
   ${!ready || C.open ? chatSettings() : `<p class="note">${esc(p.label)} · ${esc(p.model)}${p.model === p.default_model ? ' (default)' : ''} <button id="copen">Settings</button> <button id="creset">New conversation</button> <button type="button" id="cthinktog">${C.showThinking ? 'Hide thinking' : 'Show thinking'}</button></p>`}
   ${chatListen()}
   ${chatCost()}
   <div id="chatlog" aria-live="polite">${C.items.map(it => chatItem(it, lastUserId)).join('') ||
-    '<p class="note">Try: "Do a first pass on my song" (attach the set below), "What does the review say about the vocals?", or "Apply what I approved".</p>'}
+    '<p class="note">Try: "Do a first pass on my song" (attach the set below), "Make a bass line for the chorus", "What does the review say about the vocals?", "Mix this folder of tracks" or "Master my song".</p>'}
     ${ltHtml}
     ${C.busy && !C.pending ? '<div class="act"><span class="spin"></span>working…</div>' : ''}</div>
   ${jobsHtml}${qHtml}

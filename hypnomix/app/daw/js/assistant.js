@@ -2246,6 +2246,8 @@
         } else if (dlg === 'tour') {
           if (HX.tour && typeof HX.tour.open === 'function') { HX.tour.open(); ran = true; }
           else { const b = HX.$('#btnTour'); if (b && b.click) { b.click(); ran = true; } }
+        } else if (dlg === 'what_it_can_do') {
+          if (typeof window.openWhatItCanDo === 'function') { window.openWhatItCanDo(); ran = true; }
         } else if (dlg === 'setup') {
           if (typeof window.openSetup === 'function') { window.openSetup(); ran = true; }
           else if (typeof HX.openAppOverlay === 'function') { HX.openAppOverlay('setup'); ran = true; }
@@ -2340,7 +2342,7 @@
   /* ── Local / Offline Omniscient Studio Guide & Direct Action Router ── */
   const STUDIO_GUIDE_INDEX = [
     { id: 'simple_advanced', name: 'Simple & Advanced Mode', where: 'Top bar -> Simple / Advanced switcher', key: '', info: 'Simple Mode shows a clean, voice-first beginner layout; Advanced Mode reveals every pro view and rack.', kw: ['simple', 'advanced', 'beginner', 'pro mode', 'layout mode'], chip: 'Switch to Simple mode' },
-    { id: 'emulators', name: 'DAW Emulator Layouts', where: 'Top bar -> Emulator ▾ (or View -> DAW Emulator Mode…)', key: '⇧⌘E', info: 'Switch complete look, track header side, and shortcuts between HypnoMix Native, GB-style, Logic-style, PT-style, and Ableton Live.', kw: ['emulator', 'gb', 'gb-style', 'home studio', 'logic', 'logic-style', 'pt', 'pt-style', 'ableton', 'live 12', 'keymap'], chip: 'Switch to GB-style' },
+    { id: 'emulators', name: 'DAW Emulator Layouts', where: 'Top bar -> Emulator ▾ (or View -> DAW Emulator Mode…)', key: '⇧⌘E', info: 'Switch complete look, track header side, and shortcuts between HypnoDAW Native, GB-style, Logic-style, PT-style, and Ableton Live.', kw: ['emulator', 'gb', 'gb-style', 'home studio', 'logic', 'logic-style', 'pt', 'pt-style', 'ableton', 'live 12', 'keymap'], chip: 'Switch to GB-style' },
     { id: 'voice', name: 'Voice Mode & Read Replies Aloud', where: 'Assistant dock -> Talk to AI / mic button & speaker icon (Menu ▾ -> Read Replies Aloud)', key: '⌥⇧V', info: 'Talk to the AI hands-free and optionally hear replies read aloud. Approvals still require a click.', kw: ['voice', 'mic', 'talk', 'speak', 'read aloud', 'tts', 'dictate'], chip: 'Turn on read aloud' },
     { id: 'new_project', name: 'New Project & New Set', where: 'Top bar -> File -> New Set… (⌘N) or Start screen New Project', key: '⌘N', info: 'Start a fresh Untitled project immediately or pick a custom folder and name.', kw: ['new project', 'new set', 'new song', 'create project', 'blank'], chip: 'New project' },
     { id: 'open_session', name: 'Open Existing Session & Scan Local Projects', where: 'Top bar -> File -> Open Set… (⌘O) or Open Existing Session popup', key: '⌘O', info: 'Scan your computer for .ardour, .als, .logicx, .band, .rpp, .dawproject, and .mid projects, browse files, or drag and drop.', kw: ['open session', 'open set', 'existing session', 'scan local projects', 'scan projects', 'recent'], chip: 'Open existing session' },
@@ -2432,19 +2434,19 @@
 
     /* DAW Emulator layouts */
     if (/\b(gb(?:-style)?|home\s*studio)\b/i.test(q) && /\b(switch|emulator|layout|style|mode|use|set|change)\b|^gb(?:-style)?$/i.test(q)) {
-      return runUi('set_emulator', { emulator: 'gb' }, 'Switched to GB-style layout', ['Switch to HypnoMix Native', 'Switch to Logic-style', 'Switch to Ableton']);
+      return runUi('set_emulator', { emulator: 'gb' }, 'Switched to GB-style layout', ['Switch to HypnoDAW Native', 'Switch to Logic-style', 'Switch to Ableton']);
     }
     if (/\b(logic(?:-style)?)\b/i.test(q) && /\b(switch|emulator|layout|style|mode|use|set|change)\b|^logic(?:-style)?$/i.test(q)) {
-      return runUi('set_emulator', { emulator: 'logic' }, 'Switched to Logic-style layout', ['Switch to HypnoMix Native', 'Switch to GB-style', 'Switch to PT-style']);
+      return runUi('set_emulator', { emulator: 'logic' }, 'Switched to Logic-style layout', ['Switch to HypnoDAW Native', 'Switch to GB-style', 'Switch to PT-style']);
     }
     if (/\b(pt(?:-style)?|pt\s+studio)\b/i.test(q) && /\b(switch|emulator|layout|style|mode|use|set|change)\b|^pt(?:-style)?$/i.test(q)) {
-      return runUi('set_emulator', { emulator: 'pt' }, 'Switched to PT-style layout', ['Switch to HypnoMix Native', 'Switch to Logic-style', 'Switch to Ableton']);
+      return runUi('set_emulator', { emulator: 'pt' }, 'Switched to PT-style layout', ['Switch to HypnoDAW Native', 'Switch to Logic-style', 'Switch to Ableton']);
     }
     if (/\b(ableton|live\s*12)\b/i.test(q) && /\b(switch|emulator|layout|style|mode|use|set|change)\b|^ableton$/i.test(q)) {
-      return runUi('set_emulator', { emulator: 'ableton' }, 'Switched to Ableton Live layout', ['Switch to HypnoMix Native', 'Switch to GB-style', 'Open Session']);
+      return runUi('set_emulator', { emulator: 'ableton' }, 'Switched to Ableton Live layout', ['Switch to HypnoDAW Native', 'Switch to GB-style', 'Open Session']);
     }
-    if (/\b(hypnomix\s+native|default\s+(emulator|layout|daw\s+layout)|native\s+layout)\b/i.test(q)) {
-      return runUi('set_emulator', { emulator: 'default' }, 'Switched to HypnoMix Native layout', ['Switch to GB-style', 'Switch to Logic-style', 'Switch to Ableton']);
+    if (/\b(hypno(?:daw|mix)\s+native|default\s+(emulator|layout|daw\s+layout)|native\s+layout)\b/i.test(q)) {
+      return runUi('set_emulator', { emulator: 'default' }, 'Switched to HypnoDAW Native layout', ['Switch to GB-style', 'Switch to Logic-style', 'Switch to Ableton']);
     }
 
     /* Human-first studio tools: each phrase opens the tool, nothing is changed by saying it */
@@ -3210,7 +3212,7 @@
     if (shouldShowQuickAiCard()) body.append(buildQuickAiCard());
     if (quickAi.connectedMsg) body.append(buildQuickAiSuccessBanner());
     body.append(buildAutonomyBar());
-    if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · <span class="as-promise">AI molds around your human feel — your takes are never overwritten.</span> Ask anything about HypnoDAW or tell me what to open or mix:', chips: starterChips(), intro: true, real: true }));
+    if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · <span class="as-promise">AI molds around your human feel — your takes are never overwritten.</span> Ask anything about HypnoDAW, or tell me what to do: make a part, fix a take, mix or master.', chips: starterChips(), intro: true, real: true }));
 
     const rows = (HX.chat && typeof HX.chat.buildDisplayRows === 'function')
       ? HX.chat.buildDisplayRows(R.items)
@@ -3539,7 +3541,7 @@
       { k: 'Assistant', n: 'Connect Free Google AI', kb: '', run: () => openQuickAiCard() },
       { k: 'Layout', n: 'Switch to Simple Mode', kb: '', run: () => executeAssistantUiAction({ action: 'set_layout_mode', params: { mode: 'simple' }, summary: 'Switched to Simple Mode' }) },
       { k: 'Layout', n: 'Switch to Advanced Mode', kb: '', run: () => executeAssistantUiAction({ action: 'set_layout_mode', params: { mode: 'advanced' }, summary: 'Switched to Advanced Mode' }) },
-      { k: 'Layout', n: 'DAW Emulator: HypnoMix Native', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'default' }, summary: 'Switched to HypnoMix Native layout' }) },
+      { k: 'Layout', n: 'DAW Emulator: HypnoDAW Native', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'default' }, summary: 'Switched to HypnoDAW Native layout' }) },
       { k: 'Layout', n: 'DAW Emulator: GB-style', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'gb' }, summary: 'Switched to GB-style layout' }) },
       { k: 'Layout', n: 'DAW Emulator: Logic-style', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'logic' }, summary: 'Switched to Logic-style layout' }) },
       { k: 'Layout', n: 'DAW Emulator: PT-style', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'pt' }, summary: 'Switched to PT-style layout' }) },

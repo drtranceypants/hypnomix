@@ -38,12 +38,12 @@ STUDIO_FEATURES = (
         shortcut="⇧⌘E",
         keywords=(
             "emulator", "daw emulator", "layout", "keymap", "default", "native",
-            "hypnomix native", "gb", "gb-style", "home studio", "logic", "logic-style",
+            "hypnodaw native", "hypnomix native", "gb", "gb-style", "home studio", "logic", "logic-style",
             "pt", "pt-style", "ableton", "ableton live", "live 12",
         ),
         summary=(
             "Switch the complete Studio look, track header side, toolbar, and keyboard shortcuts "
-            "between HypnoMix Native (default), GB-style, Logic-style, PT-style, and Ableton Live."
+            "between HypnoDAW Native (default), GB-style, Logic-style, PT-style, and Ableton Live."
         ),
         ui_action={"action": "set_emulator", "params": {"emulator": "default"}},
     ),
@@ -499,6 +499,19 @@ STUDIO_FEATURES = (
         ui_action={"action": "open_dialog", "params": {"dialog": "theme"}},
     ),
     dict(
+        id="what_it_can_do",
+        name="What HypnoDAW Can Do",
+        category="App Tabs & Help",
+        location="Help -> What HypnoDAW Can Do…",
+        shortcut="",
+        keywords=("what can you do", "what can it do", "what can hypnodaw do", "features", "overview", "where do i start", "getting started"),
+        summary=(
+            "Everything the app does on one page, with buttons that open each part: record and play, new parts that follow "
+            "your playing, remix and sample, sounds and effects, mix and master, and ask, learn and share."
+        ),
+        ui_action={"action": "open_dialog", "params": {"dialog": "what_it_can_do"}},
+    ),
+    dict(
         id="setup_wizard",
         name="Guided Setup Wizard",
         category="App Tabs & Help",
@@ -570,6 +583,8 @@ _EMULATOR_ALIASES = {
     "native": "default",
     "hypnomix": "default",
     "hypnomix_native": "default",
+    "hypnodaw": "default",
+    "hypnodaw_native": "default",
     "gb-style": "gb",
     "gb_style": "gb",
     "home_studio": "gb",
@@ -607,7 +622,7 @@ _PANEL_ALIASES = {
 _DIALOGS = (
     "open_session", "new_set_dialog", "import_project", "export",
     "settings", "shortcuts", "templates", "tour", "setup", "hypnojam",
-    "arranger", "groove_drummer", "theme",
+    "arranger", "groove_drummer", "theme", "what_it_can_do",
 )
 _DIALOG_ALIASES = {
     "open": "open_session",
@@ -629,6 +644,9 @@ _DIALOG_ALIASES = {
     "drummer": "groove_drummer",
     "themes": "theme",
     "colors": "theme",
+    "features": "what_it_can_do",
+    "overview": "what_it_can_do",
+    "what_can_you_do": "what_it_can_do",
 }
 
 _SETTINGS_TABS = ("audio", "midi", "plugins", "monitoring", "general", "record_warp_launch", "generative", "templates")
@@ -719,7 +737,7 @@ _LABELS = {
         "create": "Compose view",
     },
     "emulator": {
-        "default": "HypnoMix Native layout",
+        "default": "HypnoDAW Native layout",
         "gb": "GB-style layout",
         "logic": "Logic-style layout",
         "pt": "PT-style layout",
@@ -744,6 +762,7 @@ _LABELS = {
         "hypnojam": "HypnoJam (MRT3)",
         "arranger": "Arranger",
         "groove_drummer": "Groove Drummer",
+        "what_it_can_do": "What HypnoDAW Can Do",
         "theme": "Theme & Colors",
     },
     "tab": {
@@ -939,7 +958,7 @@ def search_guide(query, limit=5):
         return (
             "No exact feature matched that wording. Main HypnoDAW areas:\n"
             "- Views: Arrange (⌘1), Session (⌘2), Mixer (⌘3), Review (⌘4), Record (⌘5), DJ (⌘6), Modular (⌘8), Looper (⌘9), Control Surface (⌥⇧P)\n"
-            "- Modes: Simple / Advanced layout, DAW Emulators (HypnoMix Native, GB-style, Logic-style, PT-style, Ableton Live · ⇧⌘E)\n"
+            "- Modes: Simple / Advanced layout, DAW Emulators (HypnoDAW Native, GB-style, Logic-style, PT-style, Ableton Live · ⇧⌘E)\n"
             "- Files: New Project, Open Existing Session / Scan Local Projects (⌘O), Import Project, Export Audio/Stems (⇧⌘R), Templates\n"
             "- Tools: HypnoJam (MRT3), AI Stem Separation, Audio-to-MIDI, Arranger, Auto Scenes, Groove Drummer, Settings (⌘,), Shortcuts (?), Tour, Voice Mode (⌥⇧V)"
         )
@@ -976,7 +995,7 @@ def system_prompt_guide():
         "- Views: Arrange (⌘1), Session (⌘2), Mixer & Groups (⌘3, ⌘G), Review/Scan (⌘4), Record (⌘5, F9), "
         "DJ Mode (⌘6), Modular Rack (⌘8), 32-Track Loop Station (⌘9), Control Surface Companion/Push 3 (⌥⇧P).\n"
         "- Modes & Emulators: Simple vs Advanced mode (set_layout_mode); DAW Emulators (set_emulator · ⇧⌘E): "
-        "HypnoMix Native (default), GB-style (gb), Logic-style (logic), PT-style (pt), Ableton Live (ableton).\n"
+        "HypnoDAW Native (default), GB-style (gb), Logic-style (logic), PT-style (pt), Ableton Live (ableton).\n"
         "- Voice: Voice Mode (⌥⇧V) + Read Replies Aloud (voice: start/stop/speak_on/speak_off).\n"
         "- Files & Import: New Project, File -> New Set… (⌘N), Open Existing Session / Scan Local Projects (⌘O), "
         "Import Project (.band/.logicx/.als/.rpp/.dawproject/.mid), multi-format audio drag-drop (.m4a/.mp3/.wav/.flac), "

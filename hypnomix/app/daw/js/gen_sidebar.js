@@ -3026,9 +3026,7 @@
             id: 'gsBtnOpenCreate',
             type: 'button',
             onclick: () => {
-              const tabCreate = $('#tabCreate');
-              if (tabCreate) tabCreate.hidden = false;
-              if (HX.setView) HX.setView('create');
+              if (HX.openCompose) HX.openCompose();
               else if (HX.toast) HX.toast('Compose view unavailable', 1800);
             },
           }, '✦ Open Full Compose Studio'),
@@ -3036,7 +3034,7 @@
             id: 'gsBtnAddAiPart',
             type: 'button',
             onclick: () => {
-              if (HX.openAiPartModal) HX.openAiPartModal();
+              if (HX.openAiPartModal) HX.openAiPartModal({ asked: true });
               else if (HX.toast) HX.toast('Add Instrument Part tool unavailable', 1800);
             },
           }, '+ Add Instrument Part at Playhead'))),

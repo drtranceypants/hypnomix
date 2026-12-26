@@ -450,6 +450,9 @@
       lastW = cw;
       inReflow = true;
       if (st && st.mo) st.mo.disconnect();
+      /* moving a button takes the keyboard focus off it: whoever stood in this bar gets it back below */
+      const held = document.activeElement;
+      const inBar = !!(held && held !== document.body && ((barEl.contains && barEl.contains(held)) || (morePop.contains && morePop.contains(held))));
       try {
         const wasOpen = !morePop.hidden;
         /* opts.dropWhenTight: a kept, nice-to-have item (the top bar's logo) that steps aside when the bar still
@@ -544,6 +547,10 @@
         if (st && st.mo) {
           st.mo.takeRecords();
           st.mo.observe(barEl, { childList: true });
+        }
+        if (inBar && document.activeElement !== held) {
+          const to = held.isConnected && held.getClientRects && held.getClientRects().length ? held : (moreWrap.hidden ? null : moreBtn);
+          if (to && to.focus) to.focus({ preventScroll: true });
         }
         inReflow = false;
       }

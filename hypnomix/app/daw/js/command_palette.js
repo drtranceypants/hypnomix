@@ -92,7 +92,7 @@
     const emuDefs = (HX.emulator && Array.isArray(HX.emulator.EMULATORS) && HX.emulator.EMULATORS.length)
       ? HX.emulator.EMULATORS
       : [
-        { id: 'default', name: 'HypnoMix Native Layout', description: 'Default HypnoDAW chrome', badge: 'Native' },
+        { id: 'default', name: 'HypnoDAW Native Layout', description: 'Default HypnoDAW chrome', badge: 'Native' },
         { id: 'ableton', name: 'Session-style Layout', description: 'Session/Arrange control bar & right-side track headers', badge: 'Session' },
         { id: 'logic', name: 'Logic-style Layout', description: 'Dual Channel Strip Inspector, glass LCD & Smart Controls', badge: 'Logic-style' },
         { id: 'pt', name: 'PT-style Layout', description: 'Edit/Mix tools, Smart Tool & dual-green counters', badge: 'PT-style' },
@@ -186,6 +186,9 @@
     });
     add('act:settings', 'App', 'Open Settings…', 'Audio devices, buffer latency, MIDI, plug-ins & Look', '⌘,', 'preferences audio buffer', () => {
       if (HX.settings && HX.settings.open) HX.settings.open();
+    });
+    add('act:whatItCanDo', 'App', 'What HypnoDAW Can Do…', 'Everything the app does, with buttons that open each part', '', 'help features overview tour start begin new learn', () => {
+      if (typeof window.openWhatItCanDo === 'function') window.openWhatItCanDo();
     });
     add('act:shortcuts', 'App', 'Keyboard Shortcuts & Rebind…', 'View, search, rebind, or export keyboard shortcuts', '?', 'keys hotkeys keymap', () => {
       if (typeof HX.showHelp === 'function') HX.showHelp();

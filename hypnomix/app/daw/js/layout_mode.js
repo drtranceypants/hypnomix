@@ -404,6 +404,10 @@
 
   if (typeof HX.openSliceMidi !== 'function') {
     HX.openSliceMidi = function (mode) {
+      if (HX.noEngineScreen && HX.noEngineScreen()) {
+        if (typeof HX.toast === 'function') HX.toast('Open a song and select an audio clip first to turn audio into notes.', 4000);
+        return false;
+      }
       const target = findTargetAudioClip();
       if (!target) {
         if (typeof HX.toast === 'function') HX.toast('Select or add an audio clip first to run Audio-to-MIDI', 3400);
@@ -488,11 +492,13 @@
         break;
       }
       case 'workshop':
-        if (typeof HX.leavePage === 'function') HX.leavePage('/#create');
+        if (typeof HX.openAppOverlay === 'function') HX.openAppOverlay('create');      // over the song, like the Workshop tab in the top bar
+        else if (typeof HX.leavePage === 'function') HX.leavePage('/#create');
         else if (typeof rootWin.location !== 'undefined') rootWin.location.href = '/#create';
         break;
       case 'store':
-        if (typeof HX.leavePage === 'function') HX.leavePage('/#store');
+        if (typeof HX.openAppOverlay === 'function') HX.openAppOverlay('store');
+        else if (typeof HX.leavePage === 'function') HX.leavePage('/#store');
         else if (typeof rootWin.location !== 'undefined') rootWin.location.href = '/#store';
         break;
       default:

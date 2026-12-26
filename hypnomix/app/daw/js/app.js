@@ -599,6 +599,14 @@
     }
     return val;
   };
+  /* "Open Full Compose Studio" in a dialog or the side panel: the person asked for Compose, so its tab is switched on when it was off */
+  HX.openCompose = function () {
+    if (!HX.getGenerativeMode()) {
+      HX.setGenerativeMode(true);
+      if (HX.toast) HX.toast('The Compose tab is on now. You can hide it again in Settings, under Generative Music.', 5000);
+    }
+    if (HX.setView) HX.setView('create');
+  };
 
   /* ── views ── */
   let recordSavedBottom = null;
@@ -1416,7 +1424,7 @@
     bindClick('btnCreateGroup', () => HX.groups && HX.groups.create && HX.groups.create());
     bindClick('btnCreateLocator', () => HX.locators && HX.locators.add && HX.locators.add());
     bindClick('btnCreateAiPart', () => {
-      if (HX.openAiPartModal) HX.openAiPartModal();
+      if (HX.openAiPartModal) HX.openAiPartModal({ asked: true });
       else if (HX.setView && HX.getGenerativeMode && HX.getGenerativeMode()) HX.setView('create');
       else HX.settings && HX.settings.open('generative');
     });
@@ -1508,6 +1516,7 @@
     bindClick('btnOptSettings', () => HX.settings && HX.settings.open && HX.settings.open());
 
     /* Help ▾ */
+    bindClick('btnHelpCan', () => { if (typeof window.openWhatItCanDo === 'function') window.openWhatItCanDo(); });
     bindClick('btnHelpTour', () => { const b = HX.$('#btnTour'); if (b) b.click(); });
     bindClick('btnHelpSetup', () => { if (typeof window.openSetup === 'function') window.openSetup(); else if (HX.openAppOverlay) HX.openAppOverlay('setup'); });
     bindClick('btnHelpShortcuts', () => HX.showHelp && HX.showHelp());
@@ -4079,7 +4088,7 @@
       body.replaceChildren(
         h('strong.noeng-tagline', null, 'Human-First AI Music Studio'),
         h('span.noeng-promise', null, 'AI molds around your human feel — your takes are never overwritten.'),
-        h('span', null, 'Import a project from another DAW, open an existing session, or start a new project.'));
+        h('span', null, 'Record, write, remix, mix and master in one app. Import a project from another DAW, open one you have, or start a new one.'));
       const importBtn = mkBtn('Import Project (.als / DAW)', 'primary.noeng-hero-btn', () => {
         HX.importProject('', false).catch((e) => HX.toast('Could not import: ' + e.message, 8000));
       });
@@ -4094,7 +4103,8 @@
         if (HX.templates && typeof HX.templates.open === 'function') HX.templates.open();
         else HX.openNewSetDialog();
       });
-      const subRow = h('div.noeng-sub-row', null, demoLink, tplLink);
+      const canLink = mkBtn('What can it do?', 'noeng-sub-btn', () => { if (typeof window.openWhatItCanDo === 'function') window.openWhatItCanDo(); });
+      const subRow = h('div.noeng-sub-row', null, demoLink, tplLink, canLink);
       btns.replaceChildren(heroRow, subRow);
     } else if (st.binary && st.state === 'failed') {
       /* failed to start (e.g. session path moved or renamed): let the person open another session right here */

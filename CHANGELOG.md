@@ -63,6 +63,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   beside yours with `hypnomix levels`, and states what it will do in three plain lines. Moving a fader afterwards keeps it
   yours and teaches Taste Memory. Bold choices (replace, flip, rearrange, club) stay one click away; existing users keep their
   chosen settings and see one line about the new start once.
+- **"What can it do?":** a new page in the Help menu and in setup shows what you can do here, from recording and remixing to
+  mixing, mastering and sharing. Every entry has a button that opens the tool. Setup's welcome and first messages now tell
+  the whole story too, not only how to find problems in a mix.
 - **Guided first sessions:** on your first three remixes, mixes, masters, fixes or new parts, the Assistant, Remix Mode,
   `hypnomix guide` (`next`, `answer`) and `hypnomix mcp` (`guide_next`, `guide_answer`) ask one short question at a time with
   2 or 3 clickable options, a recommended start, and a one-line explanation of what each does to the sound — then taper off.
@@ -137,6 +140,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Pads and presets are named after what they do.** Songs saved with the old names still open.
 
 ### Fixed
+- **Menu entries that did nothing or left your song:** Create → AI Compose / Add Instrument Part and Open Full Compose Studio
+  now open when Generative Music is switched off, and Tools → Free Plug-In Store opens over your song.
+- **Setup is no longer hidden behind an open side panel** in HypnoDAW.
+- **The keyboard focus stays where it was** when the top bar rearranges its buttons, for example after the text size changes.
+- **An open HypnoDAW window is found on a busy computer too.** The app gave up after a second and a half.
 - **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took
   about two seconds each time, and the page looked again every three.
 - **A music model you just added is noticed at once on Windows**, too.
