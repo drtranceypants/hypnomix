@@ -200,6 +200,69 @@ class TestArdourTuningAndTiming(unittest.TestCase):
                 move_calls = [a for n, a in tool_calls if n == "region_move_to_sample"]
                 self.assertEqual(move_calls[-1], {"regionId": "99", "sample": 96000})
 
+    def test_a_late_hit_inside_a_longer_take_never_moves_the_whole_take(self):
+        """The scan's fix was for one hit at 9.5 s; moving the clip would take every other hit of the take with it."""
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "scan"
+            d.mkdir()
+            f = {"id": "timing-7", "tool": "timing", "kind": "beat", "track": "Drums", "at_s": 9.5, "applies": "set",
+                 "edit": {"op": "timing", "item": {"guid": "99", "start": 0.0}, "t": 9.5, "move": -0.021}}
+            (d / "findings.json").write_text(json.dumps({"set": "", "notes": [], "findings": [f]}), encoding="utf-8")
+            (d / "decisions.json").write_text(json.dumps({"timing-7": {"decision": "approve", "amount": 100}}), encoding="utf-8")
+            moved = []
+
+            class FakeEngine:
+                def connected(self):
+                    return True
+
+                def call(self, method, params, timeout=8.0):
+                    name = params["name"]
+                    if name == "region_move_to_sample":
+                        moved.append(params["arguments"])
+                    return {"structuredContent": {
+                        "session_get_info": {"sampleRate": 48000},
+                        "tracks_list": {"tracks": [{"id": "t1", "name": "Drums"}]},
+                        "track_get_regions": {"regions": [{"regionId": "99", "type": "audio", "startSample": 0, "lengthSamples": 48000 * 40}]},
+                    }.get(name, {})}
+
+            class FakeSrv:
+                import threading
+                DEC_LOCK = threading.Lock()
+                def scan_dir(self, p): return Path(p)
+                def need(self, b, *ks): return b[ks[0]] if len(ks) == 1 else tuple(b[k] for k in ks)
+
+            with mock.patch.object(DR, "_engine", return_value=FakeEngine()), \
+                 mock.patch.object(DR, "_avail_tool_names", return_value={"region_move_to_sample"}):
+                res = DR.apply_live(FakeSrv(), {"dir": str(d), "ids": ["timing-7"]})
+            self.assertEqual(moved, [])
+            self.assertEqual(res["applied"], [])
+            self.assertIn("Tune & Align", json.dumps(res["skipped"] + res["errors"]))
+
+
+class TimingFindingsForHypnoDAW(unittest.TestCase):
+    """What the scan offers for a late hit: moving the clip is only a fix when the clip is that hit."""
+
+    def _finding(self, clip_start, hit_t, hits):
+        from types import SimpleNamespace as NS
+        from hypnomix.workflow import timing_project as TP
+        clip = NS(start=clip_start, guid="99", take=NS(rate=1.0))
+        hs = [{"clip": clip, "src": t - clip_start, "t": t} for t in hits]
+        h = next(x for x in hs if x["t"] == hit_t)
+        issue = {"id": "timing-1", "hit": h, "kind": "beat", "off": 0.03, "move": -0.02, "track": "Drums", "beat": 0.0, "ref": "grid"}
+        p = NS(tempo=120.0, daw="ardour")
+        with mock.patch.object(TP, "fixable", return_value=None), mock.patch.object(AE, "locator", return_value={"guid": "99"}):
+            return TP.findings(p, [("Drums", object(), hs)], [issue], {"looseness": 1.0})[0]
+
+    def test_a_clip_that_is_one_hit_gets_the_nudge(self):
+        f = self._finding(4.0, 4.02, [4.02])
+        self.assertEqual((f["applies"], f["edit"]["op"]), ("set", "timing"))
+
+    def test_a_hit_in_a_longer_take_is_left_to_the_person(self):
+        f = self._finding(0.0, 9.5, [1.0, 9.5, 20.0])
+        self.assertEqual(f["applies"], "manual")
+        self.assertNotIn("edit", f)
+        self.assertIn("Tune & Align", f["fix"])
+
 
 if __name__ == "__main__":
     unittest.main()

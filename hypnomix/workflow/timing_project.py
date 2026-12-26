@@ -215,6 +215,9 @@ def findings(p, tracks, issues, notes, strength=1.0):
         room = min(h["src"] - prev_s, next_s - h["src"]) / c.take.rate
         if why is None and room < 2.5 * abs(move):
             why = f"the hits either side are too close for a gentle stretch: nudge it by hand in {daw_name(p)}"
+        if why is None and daw_kind == "ardour" and (len(hits_by_clip[id(c)]) > 1 or AE.hit_inside_clip(h["t"], c.start)):
+            # HypnoDAW has no stretch markers: it moves whole clips, and this one would take every other hit with it
+            why = "the clip holds other hits too: open it in Tune & Align, or slice it first and move only this hit"
         how_word = "with stretch markers" if daw_kind == "reaper" else "in HypnoDAW"
         f = dict(id=i["id"], tool="timing", kind=i["kind"], severity=sev, track=i["track"], where=TM.where(i["beat"]),
                  problem=(("OPTIONAL (melodic part: its looseness is part of the feel). " if i.get("optional") else "")
