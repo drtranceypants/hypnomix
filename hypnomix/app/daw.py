@@ -8210,6 +8210,9 @@ def handle_post(path, body, headers=None, *, host_context=False, client_addr="")
     if path == "/api/daw/clip-file":                  # one file with exactly the part of the recording a clip plays
         from hypnomix.app import daw_clip_file as DCF
         return DCF.handle_post(path, body, engine=ENGINE)
+    if path == "/api/daw/clip-line":                  # the gain line of a clip, as the engine keeps it
+        from hypnomix.app import daw_clip_line as DCL
+        return DCL.handle_post(path, body)
     if path in ("/api/daw/parts/levels", "/api/daw/parts/loudness"):   # how loud new tracks, and tracks with new effects, are
         from hypnomix.app import daw_part_levels as DPL
         return DPL.handle_post(path, body, engine=ENGINE)
