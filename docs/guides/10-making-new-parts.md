@@ -6,8 +6,7 @@ teaser: The Workshop tools make new material for a song from the song's own fact
 
 # Making new parts
 
-Most of HypnoMix finds problems. The **Workshop** tools do the other half: they make something new for a song,
-from the song. A drum part that sits where your drummer sits. A bass that locks to your kick. A pad that moves
+The **Workshop** tools make something new for a song, from the song itself. A drum part that sits where your drummer sits. A bass that locks to your kick. A pad that moves
 smoothly between your chords. A cloud made of your own vocal, a room for a dry part, a choir built from one voice.
 Each one gives you **takes to choose from**, as files you can drag into any session and edit.
 
