@@ -184,6 +184,7 @@ class AudialUpgradesAndSecurityTests(unittest.TestCase):
                 chat.update_settings({"autonomy": "never_ask"})
                 with chat.LOCK:
                     chat.CHAT["turn_id"] = "t-e2e-1"
+                    chat.CHAT["engine_mark"] = "m1"          # a mark another test file left would read as "the engine was restarted"
                     chat.CHAT["last_turn"] = {"turn_id": "", "changes": [], "user_edited_since": False, "undone": False}
                     chat.CHAT["user_deltas"] = []
                     chat.CHAT["daw_tools"] = {
