@@ -513,12 +513,13 @@ def chroma_of(wav_path):
 
 
 def detect_chords_from_audio(wav_path, bpm, beats_per_chord=2, beats_per_bar=4, offset_s=0.0, key=None,
-                             min_score=0.55, merge=True):
+                             min_score=0.55, merge=True, edges=None):
     """Chords of a recording on the song's beat grid -> list of chord dicts (each with a `confidence`).
 
     One chord per `beats_per_chord` beats (2 = half a bar, how the tune step reads harmony), starting at
     `offset_s` (where beat 0 falls in the file). Silent or unclear windows are left out (a gap in the track).
-    Equal neighbours are merged when `merge`."""
+    Equal neighbours are merged when `merge`. `edges` (beats at `bpm`, rising) gives the windows instead: the bars and
+    half bars of a song whose tempo changes, or of one that is not in 4/4, are not all as long as each other."""
     # every number is checked before the loop below: a tempo of 0 or infinity, or 0 beats per chord, made a window of
     # no length (the loop never ended), and a start far before the file walked millions of empty windows
     bpm, beats_per_chord = _real(bpm, "bpm"), _real(beats_per_chord, "beats per chord")
@@ -533,11 +534,9 @@ def detect_chords_from_audio(wav_path, bpm, beats_per_chord=2, beats_per_bar=4, 
     win = spb * beats_per_chord
     n_frames = ch.shape[1] if getattr(ch, "ndim", 0) == 2 else 0
     total = n_frames * hop_s
-    out, t, beat = [], offset_s, 0.0
-    if t < 0:                                        # beat 0 is before the file: start at the first window that reaches it
-        skip = math.floor(-t / win)
-        t, beat = t + skip * win, skip * beats_per_chord
-    while t < total - 0.25 * win:
+    out = []
+    for beat, length in _listening_windows(edges, beats_per_chord, spb, offset_s, total):
+        t, win = offset_s + beat * spb, length * spb
         k0, k1 = max(0, int(t / hop_s)), min(n_frames, int((t + win) / hop_s))
         sounding = (ch[:, k0:k1].max(0) > 0).mean() if k1 > k0 else 0.0
         if sounding >= 0.5:                         # a mostly silent window is a gap, not the last chord's tail
@@ -545,17 +544,35 @@ def detect_chords_from_audio(wav_path, bpm, beats_per_chord=2, beats_per_bar=4, 
             if m and m[2] >= min_score:
                 root, q, score = m
                 label = chord_label(root, q)
-                if merge and out and out[-1]["label"] == label and abs(out[-1]["start_beat"] + out[-1]["duration_beats"] - beat) < 1e-6:
-                    out[-1]["duration_beats"] = round(out[-1]["duration_beats"] + beats_per_chord, 4)
+                if merge and out and out[-1]["label"] == label and abs(out[-1]["start_beat"] + out[-1]["duration_beats"] - beat) < 1e-3:
+                    out[-1]["duration_beats"] = round(beat + length - out[-1]["start_beat"], 4)
                     out[-1]["confidence"] = round(min(out[-1]["confidence"], score), 3)
                 else:
-                    c = make_chord(beat, beats_per_chord, root, q)
+                    c = make_chord(beat, length, root, q)
                     c["id"] = _chord_id(beat, label, len(out))
                     c["confidence"] = round(score, 3)
                     out.append(c)
-        t += win
-        beat += beats_per_chord
     return out
+
+
+def _listening_windows(edges, beats_per_chord, spb, offset_s, total):
+    """(start beat, length in beats) of every window detect_chords_from_audio() listens to, inside the file."""
+    if edges is None:
+        beat = 0.0
+        if offset_s < 0:                             # beat 0 is before the file: start at the first window that reaches it
+            beat = math.floor(-offset_s / (spb * beats_per_chord)) * beats_per_chord
+        while offset_s + beat * spb < total - 0.25 * beats_per_chord * spb:
+            yield beat, beats_per_chord
+            beat += beats_per_chord
+        return
+    if not isinstance(edges, (list, tuple)) or not 2 <= len(edges) <= 50000:
+        raise ValueError("the bar lines must be a list of beats")
+    at = [_real(e, "a bar line") for e in edges]
+    if at[0] < 0 or any(b <= a for a, b in zip(at, at[1:])):
+        raise ValueError("the bar lines must be rising beats")
+    for a, b in zip(at, at[1:]):
+        if offset_s + b * spb > 0 and offset_s + a * spb < total - 0.25 * (b - a) * spb:
+            yield a, b - a
 
 
 # ------------------------------------------------------------------ MIDI export
@@ -831,7 +848,8 @@ def _route_starter(body):
 
 def _route_detect(body):
     return {"chords": detect_chords_from_audio(body["path"], body["bpm"], body.get("beats_per_chord", 2),
-                                               offset_s=body.get("offset_s") or 0, key=body.get("key"))}
+                                               offset_s=body.get("offset_s") or 0, key=body.get("key"),
+                                               edges=body.get("edges"))}
 
 
 def _midi_options(body):

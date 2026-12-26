@@ -234,6 +234,33 @@
     }
   }
 
+  /* ── the music's beats ──
+     A chord lies on the view's axis, like a clip. Where the tempo changes, a beat of the music is longer or shorter
+     there (js/tempogrid.js), so what is counted in beats is put on the bars here, and counted in beats again for MIDI. */
+  const asLaidOut = (list, from) => (HX.grid && HX.grid.map ? list.map((c) => {
+    const a = HX.grid.view(from + c.start_beat);
+    return Object.assign({}, c, { start_beat: a, duration_beats: HX.grid.view(from + c.start_beat + c.duration_beats) - a });
+  }) : list);
+  const asCounted = (list) => (HX.grid && HX.grid.map ? list.map((c) => {
+    const a = HX.grid.music(c.start_beat);
+    return Object.assign({}, c, { start_beat: Math.round(a * 1e4) / 1e4, duration_beats: Math.round((HX.grid.music(c.start_beat + c.duration_beats) - a) * 1e4) / 1e4 });
+  }) : list);
+  const firstBar = () => (HX.grid && HX.grid.map && HX.grid.pickup && HX.grid.pickup() ? HX.grid.get().barToBeat(2) : 0);
+  /* where to listen for a new chord: at every bar line, and in the middle of a bar of four or more. Answers view beats. */
+  function listenAt(from, to) {
+    const tm = HX.grid && HX.grid.get && HX.grid.get();
+    if (!tm || !HX.grid.music) return null;
+    const m0 = HX.grid.music(from), m1 = HX.grid.music(to), at = [];
+    for (let bar = Math.max(1, Math.floor(tm.beatToBar(m0) + 1e-6)); at.length < 20000; bar++) {
+      const b = tm.barToBeat(bar), len = tm.barToBeat(bar + 1) - b, n = tm.meterAtBar(bar).divisionsPerBar;
+      if (b >= m1 - 1e-6 || !(len > 0)) break;
+      at.push(b);
+      if (len >= 3 - 1e-6 && n >= 4 && n % 2 === 0) at.push(b + len / 2);
+    }
+    const inside = at.filter((b) => b > m0 + 0.05 && b < m1 - 0.05).map((b) => HX.grid.view(b));
+    return [from, ...inside, to];
+  }
+
   /* ── geometry ── */
   function chordAt(beat) { return CT.chords.find((c) => beat >= c.start_beat && beat < c.start_beat + c.duration_beats) || null; }
   function neighbours(c) {
@@ -384,7 +411,7 @@
   }
   function addChordAt(at, px, py) {
     const gap = freeGapAt(at);
-    const room = Math.min(4, gap.hi - at);
+    const room = Math.min(HX.noteToView ? HX.noteToView(at, 4) : 4, gap.hi - at);
     if (room < MIN_BEATS - 1e-6) { HX.toast && HX.toast('There is no room for a chord here. Make the next chord shorter first.', 3600); return null; }
     const k = songKey();
     const c = fix({ id: newId(), start_beat: at, duration_beats: room, root: k.tonic, quality: k.mode === 'minor' ? 'min' : 'maj', bass: null, label: '' });
@@ -534,7 +561,8 @@
     CT.busy = true; rerender();
     HX.toast && HX.toast('Listening for chords…', 2400);
     try {
-      const r = await api('POST', '/api/daw/chord-track/detect', { path, bpm, beats_per_chord: 2, offset_s: fromClip ? 0 : (Number(clip.offs) || 0) * 60 / bpm, key: k.tonic + (k.mode === 'minor' ? ' minor' : ' major') });
+      const edges = listenAt(clip.start, clip.start + clip.len);
+      const r = await api('POST', '/api/daw/chord-track/detect', { path, bpm, beats_per_chord: 2, edges: edges ? edges.map((b) => b - clip.start) : undefined, offset_s: fromClip ? 0 : (Number(clip.offs) || 0) * 60 / bpm, key: k.tonic + (k.mode === 'minor' ? ' minor' : ' major') });
       const spanEnd = clip.start + clip.len;
       const found2 = ((r && r.chords) || []).map((c) => Object.assign({}, c, { start_beat: clip.start + c.start_beat })).filter((c) => c.start_beat < spanEnd - 1e-6);
       found2.forEach((c) => { if (c.start_beat + c.duration_beats > spanEnd) c.duration_beats = spanEnd - c.start_beat; delete c.confidence; delete c.numeral; });
@@ -635,7 +663,7 @@
     if (!CT.chords.length) return false;
     const o = Object.assign({}, MIDI_DEFAULT, opts || midiOptions());
     try {
-      const r = await api('POST', '/api/daw/chord-track/midi', { chords: CT.chords, bpm: tempo(), voicing: o.voicing, pattern: o.pattern, rate: o.rate, comp_style: o.comp_style, octave: o.octave, velocity: o.velocity, humanise: o.humanise });
+      const r = await api('POST', '/api/daw/chord-track/midi', { chords: asCounted(CT.chords), bpm: tempo(), voicing: o.voicing, pattern: o.pattern, rate: o.rate, comp_style: o.comp_style, octave: o.octave, velocity: o.velocity, humanise: o.humanise });
       const notes = ((r && r.notes) || []).map((n, i) => ({ noteId: 'chord-' + i, t: n.start_beat, len: n.duration_beats, pitch: n.pitch, vel: n.velocity }));
       if (!notes.length) { HX.toast && HX.toast('There are no notes to send.', 3000); return false; }
       const end = CT.chords.reduce((m, c) => Math.max(m, c.start_beat + c.duration_beats), 0);
@@ -739,7 +767,7 @@
       try {
         const key = rootSel.value + ' ' + modeSel.value;
         const r = await api('POST', '/api/daw/chord-track/starter', { genre: genreSel.value, key, beats_per_chord: Number(lenSel.value), start_beat: 0, repeats: Number(repSel.value) });
-        const chords = ((r && r.chords) || []).map((c) => { const n = Object.assign({}, c); delete n.numeral; return n; });
+        const chords = asLaidOut(((r && r.chords) || []).map((c) => { const n = Object.assign({}, c); delete n.numeral; return n; }), firstBar());
         closeDlg(); setShown(true, true);
         await edit('Start Chord Track from ' + ((r && r.info && r.info.name) || 'a genre'), chords, { key, genre: genreSel.value });
       } catch (e) { go.disabled = false; HX.toast && HX.toast('Could not make the chords: ' + plain(e), 4800); }

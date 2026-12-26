@@ -137,6 +137,29 @@ print(JSON.stringify({ step: check(step, one, [{ bar: 1, divisions_per_bar: 3, n
                 self.assertLess(r[k]["worst"], 0.002)
         self.assertEqual([(p["bar"], p["beat"], p["bpm"]) for p in r["plain"]], [(1, 1, 96)])
 
+    def test_chords_lie_on_the_bars_of_a_song_whose_tempo_changes(self):
+        """the Chord Track's own part (js/chord_track.js): half a bar of lead-in, then 120, and 60 from bar 3"""
+        src = (DAW / "js" / "chord_track.js").read_text(encoding="utf-8")
+        part = src.split("/* \u2500\u2500 the music's beats", 1)[1].split("/* \u2500\u2500 geometry", 1)[0]
+        self.assertIn("edges: edges ? edges.map(", src)             # detection listens there
+        self.assertIn("chords: asCounted(CT.chords), bpm:", src)    # and MIDI counts the same beats
+        r = run_js(self, "/* " + part + r"""
+HX.grid.set({ tempos: [{ bbt: { bar: 1, beat: 1 }, bpm: 120, ramped: false }, { bbt: { bar: 3, beat: 1 }, bpm: 60, ramped: false }],
+  meters: [{ bbt: { bar: 1, beat: 1 }, divisionsPerBar: 2, noteValue: 4 }, { bbt: { bar: 2, beat: 1 }, divisionsPerBar: 4, noteValue: 4 }] });
+var laid = asLaidOut([{ start_beat: 0, duration_beats: 4 }, { start_beat: 4, duration_beats: 4 }], firstBar());
+var out = { listen: listenAt(0, 14), laid: laid, counted: asCounted(laid) };
+HX.grid.set({ tempos: [{ bbt: { bar: 1, beat: 1 }, bpm: 120, ramped: false }], meters: [{ bbt: { bar: 1, beat: 1 }, divisionsPerBar: 3, noteValue: 4 }] });
+out.three = listenAt(1, 10);
+HX.grid.set(null); out.plain = listenAt(0, 8);
+print(JSON.stringify(out));
+""")
+        # view beats are half seconds here: bar 2 from 2 to 6, bar 3 from 6 to 14
+        self.assertEqual([round(x, 6) for x in r["listen"]], [0, 2, 4, 6, 10, 14])
+        self.assertEqual([(c["start_beat"], c["duration_beats"]) for c in r["laid"]], [(2, 4), (6, 8)])
+        self.assertEqual([(c["start_beat"], c["duration_beats"]) for c in r["counted"]], [(2, 4), (6, 4)])
+        self.assertEqual(r["three"], [1, 3, 6, 9, 10])              # 3/4: whole bars
+        self.assertEqual(r["plain"], [0, 2, 4, 6, 8])               # as it always was
+
     def test_offline_load_keeps_the_session_tempo(self):
         r = run_js(self, BARS + r"""
 HX.grid.set({ tempos: [{ beat: 0, bpm: 90 }] });
