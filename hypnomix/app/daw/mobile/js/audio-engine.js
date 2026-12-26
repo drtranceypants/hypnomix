@@ -210,23 +210,27 @@ export class CollabAudioEngine {
   }
 
   setTransportConfig({ bpm, timeSigNum, timeSigDen, countInBars, tempoMap }) {
-    if (bpm) this.bpm = bpm;
-    if (timeSigNum) this.timeSigNum = timeSigNum;
-    if (timeSigDen) this.timeSigDen = timeSigDen;
-    if (countInBars !== undefined) this.countInBars = countInBars;
+    if (Number.isFinite(bpm) && bpm > 0) this.bpm = bpm;
+    if (Number.isInteger(timeSigNum) && timeSigNum >= 1 && timeSigNum <= 64) this.timeSigNum = timeSigNum;
+    if ([1, 2, 4, 8, 16, 32, 64].includes(timeSigDen)) this.timeSigDen = timeSigDen;
+    if (Number.isFinite(countInBars) && countInBars >= 0) this.countInBars = countInBars;
     if (tempoMap !== undefined) this.tempoMap = readTempoMap(tempoMap);
+  }
+
+  _plainBeatSec() {
+    return 240 / (this.bpm * (this.timeSigDen || 4));
   }
 
   /** The beat at a second, counted from 0 at the start of the song. */
   _beatAt(sec) {
-    if (!this.tempoMap) return sec / (60 / this.bpm);
+    if (!this.tempoMap) return sec / this._plainBeatSec();
     const p = pointAt(this.tempoMap, 'sec', sec);
     return p.beat + (sec - p.sec) * p.rate;
   }
 
   /** The second of a beat. */
   _beatToSec(beat) {
-    if (!this.tempoMap) return beat * (60 / this.bpm);
+    if (!this.tempoMap) return beat * this._plainBeatSec();
     const p = pointAt(this.tempoMap, 'beat', beat);
     return p.sec + (beat - p.beat) / p.rate;
   }
@@ -248,14 +252,14 @@ export class CollabAudioEngine {
 
   /** The second a bar starts at. Bars count from 1. */
   barToSec(bar) {
-    if (!this.tempoMap) return (bar - 1) * (60 / this.bpm) * this.timeSigNum;
+    if (!this.tempoMap) return (bar - 1) * this._plainBeatSec() * this.timeSigNum;
     const p = pointAt(this.tempoMap, 'bar', bar);
     return this._beatToSec(p.barBeat + (bar - p.bar) * p.perBar);
   }
 
   /** How to count in before a second: the bar and the tempo there, and before a short bar 1 those of the first whole bar. */
   _countInAt(sec) {
-    if (!this.tempoMap) return { beatSec: 60 / this.bpm, perBar: this.timeSigNum };
+    if (!this.tempoMap) return { beatSec: this._plainBeatSec(), perBar: this.timeSigNum };
     const whole = firstWholeBar(this.tempoMap);
     const here = pointAt(this.tempoMap, 'beat', this._beatAt(sec) + ON_LINE);
     const p = here.beat < whole.beat ? whole : here;

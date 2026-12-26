@@ -99,7 +99,7 @@
     let was = null;
     for (let bar = 1; bar <= lastBar; bar++) {
       const m = tm.meterAtBar(bar), n = m.divisionsPerBar;
-      if (!Number.isInteger(n) || n > 64 || [1, 2, 4, 8, 16, 32, 64].indexOf(m.noteValue) < 0 || beats.length > 50000) return null;
+      if (!Number.isInteger(n) || n < 1 || n > 64 || [1, 2, 4, 8, 16, 32, 64].indexOf(m.noteValue) < 0 || beats.length > 50000) return null;
       if (was && (was.divisionsPerBar !== n || was.noteValue !== m.noteValue)) turns.push(beats.length);
       for (let d = 0; d < n; d++) beats.push({ q: tm.barToBeat(bar) + d * m.divQ, m });
       was = m;
@@ -139,8 +139,8 @@
       title: String(sess.name || sess.title || 'HypnoDAW Session'),
       bpm: Number(sess.tempo || sess.bpm) || 120,
       key: currentSongKey(HX.S && HX.S.session),
-      timeSigNum: Number(meter[0]) || 4,
-      timeSigDen: Number(meter[1]) || 4,
+      timeSigNum: Number(meter[0] || sess.timeSigNum) || 4,
+      timeSigDen: Number(meter[1] || sess.timeSigDen) || 4,
     };
   }
 

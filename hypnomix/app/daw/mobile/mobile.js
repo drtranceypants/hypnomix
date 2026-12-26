@@ -780,7 +780,7 @@ async function loadSession() {
   el.passcodeInput.value = '';
   const firstTime = !state.session;
   state.session = s;
-  el.title.textContent = s.title || 'HypnoDAW Studio';
+  el.title.textContent = s.title || 'HypnoDAW';
   el.meta.textContent = countOf((s.stems || []).length, 'stem');
   renderInfoPill(s);
   const words = typeof s.hostNote === 'string' ? s.hostNote.trim() : '';

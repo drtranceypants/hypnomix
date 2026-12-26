@@ -2436,7 +2436,7 @@
     { id: 'modular', name: 'Modular Rack', where: 'Top bar -> Create -> Open Modular Rack… (also in Tools ▾)', key: '', info: '10-module Eurorack synthesizer with braided patch cables, keyboard strip, Follow Song MIDI, and Record to Song Track.', kw: ['modular', 'modular rack', 'eurorack', 'patch cables', 'synth'], chip: 'Open Modular Rack' },
     { id: 'looper', name: '32-Track Loop Station', where: 'Top bar -> Looper tab (or View -> Loop Station)', key: '⌘9', info: 'Expandable 32-track live looper with Grid/Freeform timing, 24-pad Drum Kit, 40-patch Synth, Smart FX, and Master DJ FX.', kw: ['looper', 'loop station', '32-track', 'live looper'], chip: 'Open Looper' },
     { id: 'controller', name: 'Control Surface Companion & Push 3', where: 'Top bar -> View -> Control Surface Companion (or View -> Toggle Push 3 Pedalboard LCD)', key: '⌥⇧P', info: 'Interactive Push 3 Pedalboard LCD & Control Surface Companion for pads, encoders, pedalboard FX, and looper.', kw: ['push', 'push 3', 'push3', 'control surface', 'companion', 'pedalboard', 'controller'], chip: 'Open Push 3' },
-    { id: 'hypnojam', name: 'HypnoJam (MRT3 Live AI Bandmate)', where: 'Top bar -> Create -> AI Jam Track (HypnoJam)…', key: '', info: 'Embedded Magenta RealTime 3 live AI accompaniment that listens to your playing and follows your human tempo locally.', kw: ['hypnojam', 'mrt3', 'magenta', 'jam track', 'bandmate', 'accompaniment'], chip: 'Open HypnoJam' },
+    { id: 'hypnojam', name: 'HypnoJam (MRT3 Live AI Bandmate)', where: 'Top bar -> Create -> AI Jam Track (HypnoJam)… (Apple-silicon Macs)', key: '', info: 'Magenta RealTime 3 live AI accompaniment. Its engine is not released yet; once published, it will appear in Setup -> Extras on Apple-silicon Macs.', kw: ['hypnojam', 'mrt3', 'magenta', 'jam track', 'bandmate', 'accompaniment'], chip: 'Open HypnoJam' },
     { id: 'stems', name: 'AI Stem Separation', where: 'Right-click any audio clip in Arrangement -> Separate Stems (4-Stem / 6-Stem / Vocals)', key: '', info: 'Splits an audio clip into color-coded Drums, Bass, Vocals, Guitar, Piano, and Other tracks in one undo step.', kw: ['stem', 'stems', 'stem split', 'separate stems', 'extract vocals', 'isolate drums', 'demucs'], chip: 'Separate stems' },
     { id: 'time_travel', name: 'Time Travel', where: 'Top bar -> Tools ▾ -> Time Travel — Versions & Milestones…', key: '', info: 'Go back to any saved moment, hear it before you restore it, or branch a new version of the song.', kw: ['time travel', 'milestone', 'versions', 'restore', 'branch', 'snapshot history'], chip: 'Open Time Travel' },
     { id: 'amp_studio', name: 'Amp & Tone Studio', where: 'Top bar -> Tools ▾ -> Amp & Tone Studio…', key: '', info: 'Amps, cabs and pedals for guitar and bass, plus tone match to a recording you love.', kw: ['amp', 'tone match', 'tone studio', 'cab', 'pedal', 'guitar tone'], chip: 'Open Amp & Tone Studio' },
@@ -2489,10 +2489,11 @@
     }
     if (!scored.length) return null;
     scored.sort((a, b) => b.sc - a.sc);
+    const hypnoJamReady = !!(HX.hypnoJam && typeof HX.hypnoJam.canPlay === 'function' && HX.hypnoJam.canPlay());
     const top = scored.slice(0, 3).map((x) => x.it);
     const html = top.map((it) => '<b>' + HX.esc(it.name) + '</b>' + (it.key ? ' (<code>' + HX.esc(it.key) + '</code>)' : '')
       + '<br><b>Where:</b> ' + HX.esc(it.where) + '<br>' + HX.esc(it.info)).join('<br><br>');
-    const chips = top.map((it) => it.chip).filter(Boolean);
+    const chips = top.map((it) => (it.id === 'hypnojam' && !hypnoJamReady ? '' : it.chip)).filter(Boolean);
     return { say: html, chips: chips.length ? chips : starterChips().slice(0, 4) };
   }
 
@@ -2751,6 +2752,15 @@
     const lead = T('Lead Vocal'), h1 = T('Harmony 1'), h2 = T('Harmony 2');
     const num = q.match(/(-?\d+(?:\.\d+)?)\s*(db|decibel)?/);
 
+    if (/\blistener\b|\blisten to (my|the|this) (song|mix|track|bounce)\b|\bhear (my|the|this) (song|mix|track|bounce)\b/.test(q)) {
+      const L = HX.listener ? HX.listener.state() : { configured: false };
+      return {
+        say: (L.configured ? 'Your Listener is <b>' + HX.esc(L.label) + '</b>. ' : 'No Listener is set up, so nothing here hears the song. ')
+          + 'A scan measures the tracks on this computer. The Listener is an optional AI model that hears your bounce and writes notes by ear. It hears nothing until you ask, and first shows what would be sent. You find it in <b>Review</b>, under <b>Advanced</b>.',
+        chips: ['Open Review', 'Scan the mix'],
+      };
+    }
+
     const wish = real && (/\?\s*$/.test(q) || /^(help me|what)\b/.test(q)) ? toolForWish(q) : null;   // "can you add drums?" asks for drums, not for a menu
     if (wish) return wish;
     const helpHit = localStudioHelp(text);
@@ -2790,14 +2800,6 @@
       };
     }
 
-    if (/\blistener\b|\blisten to (my|the|this) (song|mix|track|bounce)\b|\bhear (my|the|this) (song|mix|track|bounce)\b/.test(q)) {
-      const L = HX.listener ? HX.listener.state() : { configured: false };
-      return {
-        say: (L.configured ? 'Your Listener is <b>' + HX.esc(L.label) + '</b>. ' : 'No Listener is set up, so nothing here hears the song. ')
-          + 'A scan measures the tracks on this computer. The Listener is an optional AI model that hears your bounce and writes notes by ear. It hears nothing until you ask, and first shows what would be sent. You find it in <b>Review</b>, under <b>Advanced</b>.',
-        chips: ['Open Review', 'Scan the mix'],
-      };
-    }
     /* The commands below work on the demo song's findings; those of a real song are heard, approved and put in the song in Review */
     if (real && /\bfindings?\b|\bapproved?\b.*\b(all|high|fix(es)?)\b|review summary/.test(q)) return { say: 'The findings of this song are in <b>Review</b>. There you approve or skip each one, and put the approved ones in the song.', chips: ['Open Review'] };
     const rvApi = HX.reviewApi;

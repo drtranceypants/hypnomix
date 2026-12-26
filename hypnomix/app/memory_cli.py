@@ -110,6 +110,7 @@ def forget(rid: str) -> int:
     """One note, event or suggestion of another program, by its exact id. A question of the app itself (a lesson) is the
     person's to answer, so its id is not taken. What is taken out here never puts a lesson to use: with the signals against it
     gone, one could look true that the person never showed."""
+    _open()
     before = {x["key"] for x in TM.lessons() if x["used"]}
     n = _forget(str(rid or "").strip())
     for x in TM.lessons() if n else []:

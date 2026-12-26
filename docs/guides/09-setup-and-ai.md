@@ -37,7 +37,7 @@ program and keeps its licence text and source details in the app's `licenses/rub
 ## Install the app
 
 1. Go to **hypnomix.bradfieldenterprises.org/download**, pick your computer (Mac with Apple silicon, Intel Mac on macOS 12 Monterey / 12.7.6 or later, or Windows 10/11), tick the box to agree to the terms, and download.
-2. **Mac**: open the `.dmg` and drag **HypnoMix** onto **Applications**. **Windows**: run the setup `.exe`. It
+2. **Mac**: open the `.dmg` and drag the app (`Hypnomix.app`) onto **Applications**. **Windows**: run the setup `.exe`. It
    installs for you only and doesn't need administrator rights.
 3. Open it. The installers are not signed by Apple or Microsoft yet, so the first time your computer says it can't
    check who made it. The download page shows how to open it anyway, step by step. In short:
@@ -46,7 +46,7 @@ program and keeps its licence text and source details in the app's `licenses/rub
    - **Windows**: on "Windows protected your PC", click **More info → Run anyway**.
 4. The guided setup starts. It takes about two minutes. In HypnoMix it is a short conversation in the chat: your AI,
    your music program, your first song. Every step can be skipped, and `/setup` in the chat starts it again. All its
-   settings are also in the **Setup** window (at the top of the app, or under **More**). In HypnoDAW it starts as a small **Welcome to HypnoMix** card in the bottom-right
+   settings are also in the **Setup** window (at the top of the app, or under **More**). In HypnoDAW it starts as a small **Welcome to HypnoDAW** card in the bottom-right
    corner (**Start setup** or **Skip setup**). When the Assistant is open along the bottom, the card sits just above
    it, so the Assistant's buttons and the box you type in stay free.
 
@@ -167,7 +167,7 @@ and costs add up with the bigger models on long sessions.
 ### Google Gemini (recommended to start: free tier)
 
 1. Open **aistudio.google.com/apikey** (Google AI Studio) and sign in with any Google account.
-2. Click **Workshop API key**. If it asks for a project, let it create one.
+2. Click **Create API key**. If it asks for a project, let it create one.
 3. Copy the key. It starts with `AIza`.
 4. In HypnoMix: **Setup → An AI key → Google Gemini**, paste the key, keep the model `gemini-flash-latest`, and
    click **Save and test**. It should say how many models it can reach.

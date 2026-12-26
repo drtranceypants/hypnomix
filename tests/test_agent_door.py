@@ -169,12 +169,15 @@ class WhatOthersMayDo(Door):
 
     def test_switched_off_they_get_nothing(self):
         self.like()
-        AM.remember("Short reverbs", home=self.home)
+        note = AM.remember("Short reverbs", home=self.home)
         TM.set_setting("cloud", False, self.home)
         for name in ("taste_get", "memory_search"):
             text = self.one(name)[0]
             self.assertIn("not shared with other programs", text)
             self.assertNotIn("everb", text)
+        self.assertIn("not shared with other programs", self.one("memory_forget", id=note["id"])[0])
+        self.assertEqual(self.cli("forget", note["id"], code=1), "")
+        self.assertEqual(len(AM.load_memory(self.home)["global"]), 1)
         for act in (["digest"], ["list"], ["lessons"], ["search", "reverb"]):
             self.assertEqual(self.cli(*act, code=1), "")
         TM.set_setting("remember", False, self.home)
