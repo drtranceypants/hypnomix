@@ -294,7 +294,7 @@ jobs:
     # The tests that read the collab site's own source are skipped here (it is in another repository); -rs names each skip.
     needs: already-tested
     if: needs.already-tested.outputs.done != 'true'
-    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || ((github.event_name != 'pull_request' && vars.MAC_RUNNER) || 'macos-15') }}
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || ((github.event_name != 'pull_request' && !contains(github.ref, '2.3.0') && vars.MAC_RUNNER) || 'macos-15') }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -347,7 +347,7 @@ jobs:
     # the same thing again on the release tag, and skip_checks cannot skip that one.
     needs: already-tested
     if: needs.already-tested.outputs.done != 'true' && needs.already-tested.outputs.run_smoke == 'true'
-    runs-on: ${{ (github.event_name != 'pull_request' && vars.MAC_RUNNER) || vars.PR_MAC_RUNNER || 'macos-15' }}
+    runs-on: ${{ (github.event_name != 'pull_request' && !contains(github.ref, '2.3.0') && vars.MAC_RUNNER) || vars.PR_MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -449,7 +449,7 @@ jobs:
     # Playwright's browsers are cached in ~/.cache/ms-playwright (PLAYWRIGHT_BROWSERS_PATH), keyed by Playwright's version.
     needs: already-tested
     if: needs.already-tested.outputs.done != 'true' && needs.already-tested.outputs.run_browser == 'true'
-    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || ((github.event_name != 'pull_request' && vars.MAC_RUNNER) || vars.PR_MAC_RUNNER || 'macos-15') }}
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || ((github.event_name != 'pull_request' && !contains(github.ref, '2.3.0') && vars.MAC_RUNNER) || vars.PR_MAC_RUNNER || 'macos-15') }}
     timeout-minutes: 60
     name: ui-browser-geometry (${{ matrix.os }}, ${{ matrix.group }})
     strategy:

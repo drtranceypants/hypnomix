@@ -252,7 +252,7 @@ SCENARIOS = {
       out.refused = await press({ ok: false, error: 'already answered' });
       out.noAnswer = await press(undefined);
       out.other = await press({ ok: true }, 'keep_editing');
-      out.ok = await press({ ok: true }); out.toast = toasts.map((t) => t.msg);
+      await press({ ok: true }); await untilTrue(() => now(E).hist.length && toasts.length); out.ok = now(E); out.toast = toasts.map((t) => t.msg);
       await HX.undo(); await settle(); out.undone = now(E);
       return out;
     """,
@@ -437,7 +437,8 @@ class InChrome(Checks, unittest.TestCase):
     def test_m8_a_drop_reports_failed_files_under_a_tempo_message(self):
         r = self.page().evaluate("async () => {" + self.DROP + r"""
           const two = [new File(['x'], 'loop95.wav'), new File(['x'], 'bad.wav')], out = {};
-          HX.importAudio = real; await drop(['Files'], {}, two); await settle(200); out.whole = toasts.map((t) => t.msg);
+          HX.importAudio = real; await drop(['Files'], {}, two);
+          await untilTrue(() => toasts.length && !/^Importing/.test(toasts[toasts.length - 1].msg)); out.whole = toasts.map((t) => t.msg);
           /* an import that put up a message without naming them (another caller's) is still reported */
           toasts.length = 0; HX.importAudio = async () => ({ imported: ['/up/a'], failed: [{ error: 'no' }], _tempoToastShown: true });
           await drop(['Files'], {}, two); out.bare = toasts.map((t) => t.msg);
