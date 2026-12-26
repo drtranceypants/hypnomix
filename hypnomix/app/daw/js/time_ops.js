@@ -442,14 +442,17 @@
     }
     return out;
   }
-  /* a level line as the rules for smooth automation want it: it leaves and meets the line around it (`rest`) in an
-     S-curve, and is written by the points it turns at; where it is no whole S-curve, by a point every tenth of a second */
-  function smoothLine(line, rest) {
-    const dur = line.dur, s01 = (x) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, x)));
-    const d0 = rest - line.points[0].value, d1 = rest - line.points[line.points.length - 1].value;
+  /* A level line as the rules for smooth automation want it. eased(): copied bars leave and meet the line around them
+     (rest, a time -> its value) in an S-curve. knots(): a line is written by the points it turns at; where it is no whole
+     S-curve, by a point every tenth of a second. */
+  const s01 = (x) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, x)));
+  function eased(line, rest) {
+    const dur = line.dur, d0 = rest(0) - line.points[0].value, d1 = rest(dur) - line.points[line.points.length - 1].value;
     const over = (d) => Math.min(dur / 2, Math.max(1.2, Math.abs(d) * Math.PI / 2 / 3));
     const near = (d) => Math.abs(d) < 0.02;
-    const at = (t) => rest + (lineAt(line.points, t) - rest) * (near(d0) ? 1 : s01(t / over(d0))) * (near(d1) ? 1 : s01((dur - t) / over(d1)));
+    return (t) => rest(t) + (lineAt(line.points, t) - rest(t)) * (near(d0) ? 1 : s01(t / over(d0))) * (near(d1) ? 1 : s01((dur - t) / over(d1)));
+  }
+  function knots(at, dur) {
     const n = Math.max(2, Math.round(dur / 0.05)), all = [];
     for (let i = 0; i <= n; i++) all.push({ time: dur * i / n, value: at(dur * i / n) });
     const way = (i) => Math.sign(Math.round((all[i + 1].value - all[i].value) * 500));
@@ -473,7 +476,7 @@
         if (rest != null && l.points.every((p) => p.value != null && Math.abs(p.value - rest) < 1e-4)) continue;   // the line is the same there
         const level = isLevelLine(l.control);
         if (level && (l.silent || rest == null)) throw new Error('the line goes to silence');
-        const pts = level ? smoothLine(l, rest) : l.points;
+        const pts = level ? knots(eased(l, () => rest), l.dur) : l.points;
         await step('automation_write', {
           track_id: l.trackId, control: l.control, mode: 'replace-range', curve: level ? 's_curve' : 'linear', state: 'play',
           points: pts.map((p) => ({ time: at + p.time, value: p.value })),
@@ -481,6 +484,92 @@
       } catch (e) {
         left.push(l.name + ' on ' + l.track);
         if (HX.log) HX.log('warn', 'automation of copied bars · ' + l.track + ' · ' + l.name + ' · ' + ((e && e.message) || e));
+      }
+    }
+    return left;
+  }
+  /* ---- the automation under clips that move or are copied (Lock Envelopes off) ----
+     moves: [{ from, to (track ids), old, now, len (beats), copy }], all of one edit together: the lines are read before
+     the clips go, and written once after, one step for each line. */
+  async function readClipLines(moves) {
+    const out = [], secs = (b) => b2s(b) / sessionRate();
+    if (!hasTool('automation_list') || !hasTool('automation_get') || !hasTool('automation_write')) return out;
+    const list = async (id) => (await HX.mcp.call('automation_list', { track_id: id }, quiet).catch(() => null) || {}).controls || [];
+    const points = async (id, control) => (((await HX.mcp.call('automation_get', { track_id: id, control }, quiet)) || {}).pointList || []).filter((p) => p && Number.isFinite(p.time));
+    const m = moves.map((x) => ({ id: x, from: String(x.from), to: String(x.to), old: secs(x.old), now: secs(x.now), dur: secs(x.len), copy: !!x.copy }));
+    const ids = Array.from(new Set(m.map((x) => x.from))), here = {};
+    for (const id of ids) {
+      for (const c of await list(id)) {
+        if (!/^(play|touch|latch)$/.test(String(c.state)) || !c.points) continue;
+        const pts = await points(id, c.control);
+        if (!pts.length) continue;
+        here[id + ' ' + c.control] = pts;
+        const over = m.filter((x) => x.from === id);
+        const dest = Array.from(new Set(over.map((x) => x.to))).filter((t) => t !== id);
+        for (const track of [id].concat(/^(send|plugin):/.test(c.control) ? [] : dest)) {
+          if (out.some((l) => l.track === track && l.control === c.control)) continue;
+          const own = track === id ? c : (await list(track)).find((x) => x.control === c.control);
+          if (own) out.push({ track, control: c.control, name: c.name || c.control, was: track === id ? pts : await points(track, c.control), current: own.current });
+        }
+      }
+    }
+    return { lines: out, moves: m, here };
+  }
+  async function writeClipLines(read, failed, step) {
+    const left = [];
+    for (const l of (read && read.lines) || []) {
+      const level = isLevelLine(l.control), moves = read.moves.filter((x) => !failed.has(x.id));
+      const gone = moves.filter((x) => x.from === l.track && !x.copy), come = moves.filter((x) => x.to === l.track && read.here[x.from + ' ' + l.control]);
+      if (!gone.length && !come.length) continue;
+      try {
+        const was = l.was.length ? l.was : [{ time: 0, value: l.current }];
+        if (level && (was.some((p) => p.value == null) || come.some((x) => read.here[x.from + ' ' + l.control].some((p) => p.value == null)))) throw new Error('the line goes to silence');
+        const part = (pts, a, b) => pts.filter((p) => p.time > a + 1e-4 && p.time < b - 1e-4);
+        /* what stays when the clips are gone: the line goes straight from the one edge to the other */
+        let base = was.slice();
+        for (const g of gone) {
+          const a = { time: g.old, value: lineAt(was, g.old) }, b = { time: g.old + g.dur, value: lineAt(was, g.old + g.dur) };
+          base = base.filter((p) => p.time < a.time - 1e-4 || p.time > b.time + 1e-4).concat([a, b]).sort((x, y) => x.time - y.time);
+        }
+        const bits = come.map((x) => {
+          const src = read.here[x.from + ' ' + l.control];
+          return { at: x.now, dur: x.dur, points: [{ time: 0, value: lineAt(src, x.old) }]
+            .concat(part(src, x.old, x.old + x.dur).map((p) => ({ time: p.time - x.old, value: p.value })), [{ time: x.dur, value: lineAt(src, x.old + x.dur) }]) };
+        });
+        const edges = gone.map((x) => x.old).concat(gone.map((x) => x.old + x.dur), bits.map((x) => x.at), bits.map((x) => x.at + x.dur));
+        const lo = Math.min(...edges), hi = Math.max(...edges);
+        let pts;
+        if (level) {
+          const rest = (t) => {
+            const g = gone.find((x) => t > x.old && t < x.old + x.dur);
+            return g ? lineAt(was, g.old) + (lineAt(was, g.old + g.dur) - lineAt(was, g.old)) * s01((t - g.old) / g.dur) : lineAt(base, t);
+          };
+          const ease = bits.map((x) => ({ a: x.at, b: x.at + x.dur, f: eased(x, (t) => rest(x.at + t)) }));
+          const now = (t) => { const e = ease.filter((x) => t >= x.a && t <= x.b).pop(); return e ? e.f(t - e.a) : rest(t); };
+          if (part(was, lo, hi).concat([{ time: lo }, { time: hi }]).every((p) => Math.abs(now(p.time) - lineAt(was, p.time)) < 1e-4)
+            && ease.every((e) => [0.25, 0.5, 0.75].every((k) => { const t = e.a + (e.b - e.a) * k; return Math.abs(now(t) - lineAt(was, t)) < 1e-4; }))) continue;
+          pts = knots((t) => now(lo + t), hi - lo).map((p) => ({ time: lo + p.time, value: p.value }));
+        } else {
+          pts = base.slice();
+          for (const x of bits) {
+            const a = x.at, b = x.at + x.dur, v0 = lineAt(pts, a - 1e-3), v1 = lineAt(pts, b + 1e-3);
+            const edge = (t, v, w) => (t < 0 || Math.abs(v - w) < 1e-6 ? [] : [{ time: t, value: v }]);
+            pts = pts.filter((p) => p.time < a - 1e-4 || p.time > b + 1e-4)
+              .concat(edge(a - 1e-3, v0, x.points[0].value), x.points.map((p) => ({ time: a + p.time, value: p.value })), edge(b + 1e-3, v1, x.points[x.points.length - 1].value))
+              .sort((p, q) => p.time - q.time);
+          }
+          /* a point added on a straight line says nothing */
+          const old = new Set(was.map((p) => p.time.toFixed(4)));
+          pts = pts.filter((p, i) => i === 0 || i === pts.length - 1 || old.has(p.time.toFixed(4)) || Math.abs(lineAt([pts[i - 1], pts[i + 1]], p.time) - p.value) > 1e-6);
+          if (pts.length === was.length && pts.every((p, i) => Math.abs(p.time - was[i].time) < 1e-6 && p.value === was[i].value)) continue;
+        }
+        await step('automation_write', {
+          track_id: l.track, control: l.control, mode: level ? 'replace-range' : 'replace-all', curve: level ? 's_curve' : 'linear', state: 'play', points: pts,
+        });
+      } catch (e) {
+        const t = HX.track(l.track);
+        left.push(l.name + (t ? ' on ' + t.name : ''));
+        if (HX.log) HX.log('warn', 'automation of moved clips · ' + l.name + ' · ' + ((e && e.message) || e));
       }
     }
     return left;
@@ -1157,6 +1246,7 @@
 
   const T = (HX.timeOps = {
     HOLD_PREFIX,
+    readClipLines, writeClipLines,
     getRange,
     isHoldingRegion,
     hasActiveHoldings,

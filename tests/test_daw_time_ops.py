@@ -931,6 +931,122 @@ console.log(JSON.stringify({ regs: shown().filter((r) => r[1] < 20), w, toasts }
         self.assertEqual(res["toasts"], ["Not copied with the bars: the automation of Fader on Vox"])
         self.assertIn(["Long", 6, 4, 1, 64, 64], res["regs"])
 
+    # clip edits on the same small engine: what the engine answers and refuses as measured on the real one
+    _CLIPS = _ENGINE + r"""
+regs = [{ regionId: '1', trackId: 't1', name: 'Long', startSample: 4 * B, lengthSamples: 8 * B, off: 2 * B, fadeInSamples: 5000, fadeOutSamples: 7000 }];
+HX.S.session.tracks[0].clips = [{ id: '1', name: 'Long', kind: 'audio', real: true, start: 4, len: 8 }];
+HX.S.session.tracks.push({ id: 't2', name: 'Keys', kind: 'audio', real: true, clips: [] });
+const plainCut = tools.region_split, info = tools.region_get_info, gone = Object.assign({}, regs[0]);
+tools.region_split = (a) => { const was = new Set(regs); plainCut(a); return { createdRegions: regs.filter((r) => !was.has(r)).map((r) => ({ regionId: r.regionId, startSample: r.startSample })) }; };
+tools.region_get_info = (a) => { const r = info(a); return Object.assign(r, { sourceStartSamples: r.off, sourceFileLengthSamples: 12 * B }); };
+tools.region_get_warp = () => ({ warped: false, anchors: [] });
+tools.region_set_warp = (a) => ({ regionId: a.region_id });
+tools.track_get_regions = (a) => ({ regions: regs.filter((r) => r.trackId === a.id).map((r) => Object.assign({}, r)) });
+let slot = null;
+tools.cue_list = () => ({ tracks: [{ trackId: 't1', slots: [{ slot: 0, empty: false }, { slot: 1, empty: true }] }] });
+tools.cue_set_clip = (a) => { slot = a.clear ? null : a; };
+tools.cue_capture_to_arrangement = (a) => { const r = Object.assign({}, gone, { regionId: id(), startSample: a.at_sample }); regs.push(r); return { regionId: r.regionId }; };
+HX.mcp.tools = Object.keys(tools);
+const steps = () => HX.S.history[HX.S.history.length - 1].ops.map((o) => o.engineSteps);
+"""
+
+    def test_a_clip_that_was_cut_is_pasted_whole(self):
+        res = _exec_live(self._CLIPS + r"""
+HX.cutClip('1'); await wait();
+const left = regs.length;
+HX.pasteClip('t1', 20); await wait();
+console.log(JSON.stringify({ left, regs: shown(), slot, steps: steps(), used: calls.filter((c) => c[0] === 'cue_set_clip').map((c) => c[1].slot), toasts }));
+""")
+        self.assertEqual((res["left"], res["slot"]), (0, None))
+        self.assertEqual(res["regs"], [["Long", 20, 8, 2, 5000, 7000]])
+        self.assertEqual(res["steps"], [["capture cue to arrangement"]])
+        self.assertEqual(res["used"], [1, 1])
+        self.assertFalse([t for t in res["toasts"] if "refused" in t], res["toasts"])
+
+    def test_a_selection_inside_a_clip_is_deleted_exactly(self):
+        res = _exec_live(self._CLIPS + r"""
+HX.S.ui.timeSel = { start: 6, end: 8, trackIds: ['t1'] };
+HX.deleteTimeSelection(); await wait();
+console.log(JSON.stringify({ regs: shown(), steps: steps() }));
+""")
+        self.assertEqual(res["regs"], [["Long", 4, 2, 2, 5000, 64], ["Long", 8, 4, 6, 64, 7000]])
+        self.assertEqual(res["steps"], [["split region", "resize region"]])
+
+    def test_an_edit_refused_half_way_is_taken_back(self):
+        res = _exec_live(self._CLIPS + r"""
+tools.region_resize_samples = () => { throw new Error('refused'); };
+HX.S.ui.timeSel = { start: 6, end: 8, trackIds: ['t1'] };
+HX.deleteTimeSelection(); await wait();
+console.log(JSON.stringify({ undo: calls.filter((c) => c[0] === 'session_undo').map((c) => c[1]) }));
+""")
+        self.assertEqual(res["undo"], [{"count": 1}])
+
+    def test_a_stretched_clip_gets_its_new_length_and_says_when_it_cannot(self):
+        res = _exec_live(self._CLIPS + r"""
+const st = (len) => HX.commit('Stretch', [{ trackId: 't1', param: 'regionStretch', key: '1', before: { start: 4, len: 8, stretchFactor: 1, warped: false }, after: { start: 4, len, stretchFactor: len / 8, warped: true } }]);
+st(10); await wait();
+const one = shown(), names = steps(), warp = calls.find((c) => c[0] === 'region_set_warp')[1].anchors;
+calls.length = 0;
+st(16); await wait();
+console.log(JSON.stringify({ one, names, warp, after: calls.map((c) => c[0]), toasts }));
+""")
+        b = 24000
+        self.assertEqual([r[1:3] for r in res["one"]], [[4, 10]])
+        self.assertEqual(res["names"], [["warp region", "resize region"]])
+        self.assertEqual(res["warp"], [{"source_sample": 2 * b, "timeline_sample": 4 * b}, {"source_sample": 10 * b, "timeline_sample": 14 * b}])
+        self.assertNotIn("region_set_warp", res["after"])
+        self.assertTrue(any("cannot be longer than its audio file" in t for t in res["toasts"]), res["toasts"])
+
+    _MOVE = r"""
+const locked = { on: false };
+HX.auto.isLocked = () => locked.on;
+const lines = { t1: { gain: line, pan_azimuth: [{ time: 0, value: 0 }, { time: 3, value: 0.5 }, { time: 4, value: -0.5 }, { time: 7, value: 0 }] }, t2: {} };
+lines.t1.gain = [{ time: 0, value: 0 }, { time: 2.5, value: 0 }, { time: 4, value: -3 }, { time: 5.5, value: 0 }];
+tools.automation_list = (a) => ({ controls: ['gain', 'pan_azimuth'].map((c) => ({ control: c, name: c, state: lines[a.track_id][c] ? 'play' : 'manual', points: (lines[a.track_id][c] || []).length, current: 0 })) });
+tools.automation_get = (a) => ({ pointList: (lines[a.track_id][a.control] || []).map((p) => Object.assign({}, p)) });
+const at2 = (pts, t) => { let v = pts[0].value; for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i]; if (t >= a.time) v = t >= b.time ? b.value : a.value + (b.value - a.value) * (t - a.time) / (b.time - a.time); } return Math.round(v * 1000) / 1000; };
+const written = () => calls.filter((c) => c[0] === 'automation_write').map((c) => c[1]);
+const move = (to, track) => HX.commit('Move', [{ trackId: 't1', param: 'regionMove', key: '1', before: { trackId: 't1', start: 4 }, after: { trackId: track || 't1', start: to } }]);
+"""
+
+    def test_the_automation_goes_with_a_moved_clip_in_the_same_undo_step(self):
+        res = _exec_live(self._CLIPS + self._MOVE + r"""
+move(20); await wait();
+const w = written(), names = steps(), order = calls.map((c) => c[0]);
+const gain = w.find((x) => x.control === 'gain'), pan = w.find((x) => x.control === 'pan_azimuth');
+await HX.undo(); await wait();
+const undone = calls.filter((c) => c[0] === 'session_undo').length;
+console.log(JSON.stringify({ names, order, undone, gain: [3, 4, 5, 11, 12, 13].map((t) => at2(gain.points, t)), mode: [gain.mode, gain.curve, pan.mode],
+  pan: [3, 4, 5, 10.5, 11, 12].map((t) => at2(pan.points, t)) }));
+""")
+        self.assertEqual(res["names"], [["move region", "write automation", "write automation"]])
+        self.assertEqual(res["order"][0], "region_move_to_sample")
+        self.assertEqual(res["mode"], ["replace-range", "s_curve", "replace-all"])
+        # the clip was at 2 to 6 s and is now at 10 to 14 s: its dip is under it, and gone from where it was
+        self.assertEqual(res["gain"][:3], [0, 0, 0])
+        self.assertEqual(res["gain"][4], -3)
+        self.assertEqual(res["pan"][4:], [0.5, -0.5])
+        self.assertGreater(res["undone"], 0)
+
+    def test_the_automation_goes_to_the_other_track_and_stays_when_envelopes_are_locked(self):
+        res = _exec_live(self._CLIPS + self._MOVE + r"""
+move(4, 't2'); await wait();
+const across = written().map((w) => [w.track_id, w.control]);
+calls.length = 0; locked.on = true;
+HX.commit('Move', [{ trackId: 't2', param: 'regionMove', key: '1', before: { trackId: 't2', start: 4 }, after: { trackId: 't2', start: 8 } }]); await wait();
+const lockedWrites = written().length;
+calls.length = 0; locked.on = false;
+tools.automation_write = () => { throw new Error('not written'); };
+regs.forEach((r) => { r.trackId = 't1'; });
+HX.track('t1').clips = [{ id: '1', name: 'Long', kind: 'audio', real: true, start: 4, len: 8 }]; HX.track('t2').clips = [];
+move(20); await wait();
+console.log(JSON.stringify({ across, lockedWrites, toasts, moved: shown().map((r) => r[1]) }));
+""")
+        self.assertEqual(sorted(res["across"]), [["t1", "gain"], ["t1", "pan_azimuth"], ["t2", "gain"], ["t2", "pan_azimuth"]])
+        self.assertEqual(res["lockedWrites"], 0)
+        self.assertEqual(res["moved"], [20])
+        self.assertIn("The clip moved, but its automation stayed: gain on Vox, pan_azimuth on Vox", res["toasts"])
+
     def test_r_b3_3_followup_cut_save_reopen_leaves_no_holding_regions(self):
         res = _exec_live(r"""
 const spb = 24000;
