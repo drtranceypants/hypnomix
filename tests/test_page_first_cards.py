@@ -1,5 +1,5 @@
 """The Welcome card and the tour offer never lie over the Gen AI panel (they did at 1440 x 813, over its buttons), and the
-offer waits while Compose fills the page. The real placing functions, with rectangles instead of a browser."""
+offer waits while Compose or Remix fills the page. The real placing functions, with rectangles instead of a browser."""
 import unittest
 
 from tests import _pagejs
@@ -66,14 +66,14 @@ run(async () => {
   const at = (more) => { clear(); Object.assign(rects, { '.status': [0, 775, 1440, 813], '.topbar': [0, 0, 1440, 84] }, more); placeOffer(el); return box(el); };
   const as = [0, 595, 1119, 775], gen = [1120, 84, 1440, 775];
   out({ alone: at({}), open: at({ '#assistant': as, '#genSidebar': gen }), library: at({ '#browser': [0, 84, 260, 775], '#genSidebar': gen }),
-        compose: at({ '#viewCreate': [0, 84, 1440, 595] }), full: at({ '#genSidebar': [0, 84, 1440, 775] }), after: at({}) });
+        compose: at({ '#viewCreate': [0, 84, 1440, 595] }), remix: at({ '#viewRemix': [0, 84, 1440, 681] }), full: at({ '#genSidebar': [0, 84, 1440, 775] }), after: at({}) });
 });
 """)
         self.assertEqual(r["alone"], [1112, 1424, 765])
         self.assertEqual(r["open"], [796, 1108, 583])
         self.assertEqual(r["library"][1], 1108)
         self.assertGreater(r["library"][0], 260)
-        self.assertEqual((r["compose"], r["full"]), ("waits", "waits"))
+        self.assertEqual((r["compose"], r["remix"], r["full"]), ("waits", "waits", "waits"))
         self.assertEqual(r["after"], [1112, 1424, 765])
 
 

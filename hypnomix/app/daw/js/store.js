@@ -418,6 +418,7 @@
     }
     if (op.param === 'clipColor') {
       if (HX.mcp.connected && HX.mcp.tools && HX.mcp.tools.includes('region_set_color')) return HX.mcp.call('region_set_color', { id: op.key, color: value });
+      if (HX.mcp.connected) return;            // live.js remembers it: this engine keeps no colour for a clip
       return HX.log('mock', 'region_set_color ' + JSON.stringify({ id: op.key, color: value }));
     }
     if (!HX.mcp.connected) { HX.log('mock', d.tool + ' ' + JSON.stringify(d.args)); return; }

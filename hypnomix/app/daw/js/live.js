@@ -748,6 +748,10 @@
   /* returns undefined for ops it does not handle (the store sends those) */
   L.send = function (op, value) {
     if (op.param === 'plugChain') return L.sendPlugChain(op, value);
+    if (op.param === 'clipColor') {       // the engine keeps no colour for a clip: this page remembers it, like the track colours
+      if (HX.mcp.connected) rememberColour('clip:' + op.key, value || null);
+      return undefined;
+    }
     if (op.param === 'color') {
       if (!HX.mcp.connected) return HX.log('mock', 'track_set_color ' + JSON.stringify({ track_id: op.trackId, color: value }));
       const t = HX.track(op.trackId); if (!t || !t.real) return HX.log('err', 'track_set_color skipped: mock track');
@@ -777,6 +781,12 @@
   L.rememberedColour = (id) => {
     try { return JSON.parse(localStorage.getItem(colourKey()) || '{}')[id] || null; } catch (e) { return null; }
   };
+  /* the colours picked for clips, put on the clips of a track that was just read (regions.js) */
+  L.colourClips = (clips) => {
+    let m = {};
+    try { m = JSON.parse(localStorage.getItem(colourKey()) || '{}') || {}; } catch (e) {}
+    for (const c of clips || []) if (c && !c.color && m['clip:' + c.id]) { c.color = m['clip:' + c.id]; if (HX.arrange) HX.arrange.dirty = true; }
+  };
   function applyColours() {
     if (!S.session) return;
     const prev = new Map(HX.allTracks().map((t) => [t.id, t.color]));
@@ -784,6 +794,7 @@
     let set = {};
     try { const m = JSON.parse(localStorage.getItem(colourKey()) || '{}'); set = Object.assign(set, m); } catch (e) {}
     for (const id in set) { const t = HX.track(id); if (t && !t.isMaster && set[id]) t.color = set[id]; }
+    for (const t of HX.allTracks()) L.colourClips(t.clips);        // clips read before the song's file was known
     const any = HX.allTracks().some((t) => prev.get(t.id) !== t.color);
     if (any) { HX.emit('session-light'); if (HX.arrange) HX.arrange.dirty = true; }
   }

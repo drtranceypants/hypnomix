@@ -851,6 +851,7 @@
         P.drop(n.id); enqueueClip(n);
         return n;
       });
+      if (HX.liveEngine && HX.liveEngine.colourClips) HX.liveEngine.colourClips(t.clips);
       if (pendingRev && pendingRev.ts + 15000 >= Date.now()) revPendingByTrack.delete(id);
     }
     /* gains: an undo or redo may have changed them (and a split's halves carry the gain of the region they came from) */

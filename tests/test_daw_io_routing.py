@@ -312,8 +312,8 @@ const IO = window.HX.ioRouting;
         self.assertEqual(res["resamplingState"], "none")
         self.assertEqual(res["callsAfterMidi"], [])
         self.assertTrue(any("Resampling" in t for t in res["toasts"]), res["toasts"])
-        self.assertTrue(any("MIDI To" in t for t in res["toasts"]), res["toasts"])
-        self.assertTrue(any("MIDI channel" in t for t in res["toasts"]), res["toasts"])
+        self.assertTrue(any("can not send the notes on to" in t for t in res["toasts"]), res["toasts"])
+        self.assertTrue(any("one MIDI channel for the whole track" in t for t in res["toasts"]), res["toasts"])
 
     def test_resampling_connects_master_when_sends_only_and_midi_out_tools_used_when_present(self):
         js = f"""
