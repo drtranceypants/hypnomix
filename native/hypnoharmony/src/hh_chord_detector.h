@@ -92,6 +92,7 @@ static inline void hh_cd_init(hh_chord_detector *cd, float sr) {
   cd->sr = (sr >= 8000.0f && sr <= 768000.0f) ? sr : 48000.0f;
   cd->decim = (int)floorf(cd->sr / 12000.0f + 0.5f);
   if (cd->decim < 1) cd->decim = 1;
+  cd->hop_cnt = HH_DECIM_HOP / 8; /* between two looks at the pitch (every 128 samples at 48 kHz), so both never fall in one small block */
   cd->dec_sr = cd->sr / (float)cd->decim;
   hh_bq_set_lp(&cd->aa_lp, cd->sr, cd->dec_sr * 0.38f, 0.707f);
   cd->chord_root = -1;
@@ -143,20 +144,21 @@ static inline void hh_fft_2048(float *re, float *im) {
     float ang = -2.0f * (float)M_PI / (float)len;
     float wlen_r = cosf(ang), wlen_i = sinf(ang);
     int half = len >> 1;
-    for (int i = 0; i < n; i += len) {
-      float wr = 1.0f, wi = 0.0f;
-      for (int j = 0; j < half; j++) {
-        int u = i + j, v = u + half;
+    /* the turning factor outside, the blocks inside: each factor is worked out once, not once per block */
+    float wr = 1.0f, wi = 0.0f;
+    for (int j = 0; j < half; j++) {
+      for (int u = j; u < n; u += len) {
+        int v = u + half;
         float vr = re[v] * wr - im[v] * wi;
         float vi = re[v] * wi + im[v] * wr;
         re[v] = re[u] - vr;
         im[v] = im[u] - vi;
         re[u] += vr;
         im[u] += vi;
-        float nwr = wr * wlen_r - wi * wlen_i;
-        wi = wr * wlen_i + wi * wlen_r;
-        wr = nwr;
       }
+      float nwr = wr * wlen_r - wi * wlen_i;
+      wi = wr * wlen_i + wi * wlen_r;
+      wr = nwr;
     }
   }
 }
