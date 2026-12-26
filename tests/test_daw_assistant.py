@@ -32,6 +32,9 @@ ENGINE_WRITES = ["session_set_card", "track_bounce", "meters_stream_info", "sess
                  "track_remove", "session_export_mix"]
 
 
+STEP_WORDS = r"^Undo (?!does not|this turn)"        # what a card says of a change that Undo takes back
+
+
 class FakeEngine:
     """In-process stand-in for DW.ENGINE: a two-track session (Bass 149, Drums 252) and a record of each call."""
 
@@ -636,7 +639,7 @@ class RealToolList(unittest.TestCase):
         for n in ("track_set_fader_db", "track_set_pan", "track_set_mute", "track_set_solo", "track_set_send_level_db",
                   "plugin_set_enabled", "plugin_set_parameter_by_index_value"):
             self.assertEqual(DA.undo_info(n)[0], "back", n)
-            self.assertNotIn("One undo step", DA.undo_info(n)[1])
+            self.assertNotRegex(DA.undo_info(n)[1], STEP_WORDS)
         for n in ("region_split", "region_set_gain_db", "region_remove", "markers_add", "midi_note_edit", "region_mute",
                   "region_set_warp", "region_clear_warp",           # a warp replaces the region in the playlist as one reversible command
                   "transport_loop_location_samples", "transport_loop_location_bbt"):    # the same handler as markers_set_auto_loop
@@ -1092,8 +1095,8 @@ class Hardening(Flow):
         self.assertEqual(c["title"], "Change a fader")
         self.assertEqual(c["summary"], "Drums · fader: from -1.5 dB to -3.5 dB.")
         self.assertEqual(c["undo"], "back")
-        self.assertNotIn("One undo step", c["undo_text"])
-        self.assertIn("setting the old value again", c["undo_text"])
+        self.assertNotRegex(c["undo_text"], STEP_WORDS)
+        self.assertIn("sets the old value again", c["undo_text"])
         self.assertEqual(len(c["digest"]), 16)
         self.assertEqual(CH.state()["pending"]["digest"], c["digest"])
         CH.answer(c["id"], False)
@@ -1444,7 +1447,7 @@ class PageScripts(unittest.TestCase):
 var A = HX._assistant, R = HX.realAssistant;
 function item(extra) { return Object.assign({ kind: 'ask', id: 'k1', what: 'daw', tool: 'track_set_fader_db', title: 'Change a fader',
   summary: 'Drums · fader: from -1.5 dB to -3.5 dB.', arguments: { id: '252', db: -3.5 }, digest: 'abc123', undo: 'back',
-  undo_text: 'Not an engine undo step: it is taken back by setting the old value again (the card shows it).',
+  undo_text: 'Undo this turn, in the chat, sets the old value again.',
   rows: [{ what: 'Drums · fader', before: '-1.5 dB', after: '-3.5 dB' }] }, extra || {}); }
 function approveBtn(card) { return find(card, function (n) { return n.attrs && n.attrs['data-approve']; })[0]; }
 """
@@ -1453,8 +1456,8 @@ function approveBtn(card) { return find(card, function (n) { return n.attrs && n
         r = self.run_js(self.CARD + r"""
 var it = item(); R.items = [it]; R.pending = { id: 'k1', digest: 'abc123' }; R.on = true;
 var card = A.realCard(it), t = text(card), btn = approveBtn(card);
-var out = { title: t.indexOf('Change a fader') >= 0, summary: t.indexOf('from -1.5 dB to -3.5 dB') >= 0, undo: t.indexOf('setting the old value again') >= 0,
-            noOneUndoStep: t.indexOf('one undo step') < 0, details: find(card, function (n) { return n.sel === 'details'; }).length === 1,
+var out = { title: t.indexOf('Change a fader') >= 0, summary: t.indexOf('from -1.5 dB to -3.5 dB') >= 0, undo: t.indexOf('sets the old value again') >= 0,
+            noOneUndoStep: !/undo takes it back/i.test(t), details: find(card, function (n) { return n.sel === 'details'; }).length === 1,
             exactCall: text(find(card, function (n) { return n.sel === 'pre'; })[0]).indexOf('track_set_fader_db') >= 0,
             noEnterHint: find(card, function (n) { return n.sel === 'kbd' && text(n) === '⏎'; }).length === 0 };
 // the global Enter key (app.js) never approves; a held Enter on the button is not a click
@@ -1624,7 +1627,7 @@ function chatDraw() {}
     def test_an_approved_card_does_not_read_cancelled_and_each_outcome_is_its_own(self):
         r = self.run_js(r"""
 var card = { kind: 'ask', id: 'k1', what: 'daw', tool: 'track_set_mute', title: 'Mute or unmute a track', summary: 'Bass · mute: from off to on.',
-  arguments: { id: '149', value: true }, digest: 'dd11', undo_text: 'Not an engine undo step: it is taken back by setting the old value again (the card shows it).',
+  arguments: { id: '149', value: true }, digest: 'dd11', undo_text: 'Undo this turn, in the chat, sets the old value again.',
   rows: [{ what: 'Bass · mute', before: 'off', after: 'on' }] };
 C.items = [card]; C.total = 1; C.pending = { id: 'k1', digest: 'dd11' };
 var out = { waiting: chatItem(card) };
@@ -1644,8 +1647,8 @@ chatPoll(false).then(function () {
         self.assertIn("Bass · mute: from off to on.", w)                              # a sentence in plain words
         self.assertIn("<details>", w)                                                 # the exact call is under a disclosure
         self.assertIn('data-digest="dd11"', w)                                        # the approval is for this call
-        self.assertIn("setting the old value again", w)
-        self.assertNotIn("One undo step", w)
+        self.assertIn("sets the old value again", w)
+        self.assertNotRegex(w, STEP_WORDS)
         self.assertIn("Approved · applied in the engine · reads back: Bass · mute now on", r["ran"])
         self.assertNotIn("Cancelled", r["ran"])
         self.assertIn("sending it to the engine", r["sending"])
@@ -1834,13 +1837,13 @@ class MidiInputsAndMpe(unittest.TestCase):
         self.assertIn("MPE", DA.title_of("track_set_mpe"))
         kind, words = DA.undo_info("track_set_mpe")
         self.assertEqual(kind, "step")
-        self.assertIn("One undo step", words)
+        self.assertRegex(words, STEP_WORDS)
         for n in ("midi_port_set_flags", "midi_track_connect_input", "midi_track_disconnect_input"):
             kind, words = DA.undo_info(n)
             self.assertEqual(kind, "back", n)
-            self.assertIn("Not an engine undo step", words, n)
+            self.assertIn("Undo does not reach this", words, n)
             self.assertIn("another card", words, n)                      # ...and how to put it back
-            self.assertNotIn("One undo step", words, n)
+            self.assertNotRegex(words, STEP_WORDS, n)
         self.assertIn("not kept in the session", DA.undo_info("midi_port_set_flags")[1])
         self.assertIn("Changes nothing in the session", DA.undo_info("midi_monitor_stop")[1])
         for n in self.MPE:
@@ -2013,12 +2016,12 @@ class AutomationAndTempo(unittest.TestCase):
         for n in ("automation_write", "automation_clear", "tempo_set_points", "tempo_set_meter"):
             kind, words = DA.undo_info(n)
             self.assertEqual(kind, "step", n)
-            self.assertIn("One undo step", words)
+            self.assertRegex(words, STEP_WORDS)
         self.assertIn("points and the playback state together", DA.undo_info("automation_write")[1])
         self.assertIn("Audio regions keep their time", DA.undo_info("tempo_set_points")[1])
         kind, words = DA.undo_info("automation_set_state")
         self.assertEqual(kind, "back")
-        self.assertIn("Not an engine undo step", words)
+        self.assertIn("Undo does not reach this", words)
         for n in self.AUTO + self.TEMPO:
             if n not in DA.READ_ONLY:
                 self.assertIn(n, DA.TITLES, n)

@@ -707,6 +707,18 @@ class LocalModelName(Base):
         code, r = self._connect({"provider": "custom", "base_url": "https://models.example.com/v1", "key": "k-1234567", "model": ""})
         self.assertEqual((r["ok"], r["model"], CH.active()[2]), (True, "", ""))
 
+    def test_a_failed_first_try_does_not_leave_an_ai_that_is_not_there(self):
+        """Nothing set up, 'Test the connection' without Ollama running: the Assistant then named Ollama as its AI and the
+        'Turn on Free AI' card was gone. A key that was typed stays chosen: the internet may be off."""
+        from hypnomix.app import setup as SU
+        for body, after in (({"provider": "ollama"}, "anthropic"),
+                            ({"provider": "custom", "base_url": "http://localhost:1234/v1", "key": "lm-studio"}, "anthropic"),
+                            ({"provider": "openai", "key": "sk-real-secret-12345678"}, "openai")):
+            CH.CONF.unlink(missing_ok=True)
+            with self.subTest(body["provider"]), mock.patch.object(CH, "list_models", side_effect=ValueError("nope")):
+                code, r = SU.connect(body)
+                self.assertEqual((code, r["ok"], CH.active()[0]), (400, False, after))
+
     def test_a_failed_test_keeps_the_ai_in_use_and_a_huge_model_name_is_refused(self):
         """QA 1.0.3: a failed 'Test the connection' made LM Studio the Assistant's AI and saved a 500-character name."""
         from hypnomix.app import setup as SU

@@ -163,8 +163,10 @@
   function pruneRedo() {
     const list = HX.S && HX.S.future;
     if (!Array.isArray(list)) return;
+    /* a track made from slices or from a clip's notes is made anew by its redo as well */
+    const anew = (e) => !!e && (e.anew || (Array.isArray(e.ops) && e.ops.length > 0 && e.ops.every((o) => o && o.param === 'sliceMidiTrack')));
     let from = list.length;
-    while (from > 0 && list[from - 1] && list[from - 1].anew) from--;
+    while (from > 0 && anew(list[from - 1])) from--;
     list.splice(0, from);
   }
 
@@ -175,5 +177,16 @@
     return makeJob(base);
   }
 
-  HX.engineJob = { begin, pruneRedo };
+  /* For an edit that makes its track itself: takes the engine back from step `end` to step `base`, when `end` is still its
+     last one. True when it did; steps that came after it stay. */
+  async function backTo(base, end) {
+    if (!able() || !(end > base)) return false;
+    const r = await call('session_undo', { count: 1 });
+    if (!(r.undoDepthAfter < r.undoDepthBefore)) return false;
+    if (r.undoDepthBefore !== end) { await call('session_redo', { count: 1 }); return false; }
+    if (r.undoDepthAfter > base) await call('session_undo', { count: r.undoDepthAfter - base });
+    return true;
+  }
+
+  HX.engineJob = { begin, pruneRedo, depth: () => (able() ? depth() : Promise.resolve(null)), backTo };
 })();

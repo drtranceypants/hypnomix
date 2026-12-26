@@ -188,6 +188,7 @@
     const slot = state.slots[state.activeSlot];
     const wasPlaying = state.playing;
     slot.name = 'Pink Noise (-3 dB/oct Ref)';
+    slot.url = '';
     slot.buffer = buf;
     slot.duration = buf.duration;
     slot.estLufs = estimateBufferLufs(buf);
@@ -213,6 +214,7 @@
     slot.duration = buf.duration;
     slot.estLufs = estimateBufferLufs(buf);
     slot.cues = [0, 0.25, 0.5, 0.75];
+    slot.url = '';
     if (HX.toast) HX.toast('Loaded reference: ' + slot.name + ' (' + slot.estLufs + ' LUFS)', 2200);
     /* the old audio in this slot was still the one playing: switch to what was just loaded */
     if (idx === state.activeSlot && state.playing) playSlot(0);
@@ -220,6 +222,43 @@
       if (idx === state.activeSlot) startOffset = 0;
       if (drawer && !drawer.hidden) render();
     }
+  }
+
+  /* Files the chat holds ("Use as reference"): each into an empty slot, else over the last ones, and the deck opens */
+  async function loadUrls(files, opts) {
+    const list = (files || []).filter((f) => f && f.url).slice(0, state.slots.length);
+    if (!list.length) return 0;
+    let first = -1;
+    for (const f of list) {
+      const same = state.slots.findIndex((s) => s.url === f.url);
+      const free = state.slots.findIndex((s) => !s.buffer);
+      const idx = same >= 0 ? same : (free >= 0 ? free : state.slots.length - 1);
+      const r = await fetch(f.url, { credentials: 'same-origin' });
+      if (!r.ok) throw new Error('the copy of ' + f.name + ' is no longer there');
+      const ab = await r.arrayBuffer();
+      await loadFileIntoSlot({ name: f.name, arrayBuffer: () => Promise.resolve(ab) }, idx);
+      state.slots[idx].url = f.url;
+      if (first < 0) first = idx;
+    }
+    if (!state.playing && first >= 0) { state.activeSlot = first; startOffset = 0; }
+    if (!(opts && opts.quiet)) open();
+    else if (drawer && !drawer.hidden) render();
+    return list.length;
+  }
+
+  /* The song's reference is remembered: an empty deck begins with it */
+  let askedFor = '';
+  async function loadRemembered() {
+    const song = String((HX.S && HX.S.session && HX.S.session.name) || '');
+    if (!HX.api || !HX.api.inApp || askedFor === song || state.slots.some((s) => s.buffer)) return;
+    askedFor = song;
+    try {
+      const r = await HX.api.get('/api/chat/attachments?song=' + encodeURIComponent(song));
+      const ref = r && r.reference;
+      if (ref && ref.attachment_id && !state.slots.some((s) => s.buffer)) {
+        await loadUrls([{ name: ref.name, url: '/api/chat/attachments/audio?id=' + encodeURIComponent(ref.attachment_id) }], { quiet: true });
+      }
+    } catch (_) { /* the copy is gone: the deck stays empty, as it says */ }
   }
 
   let prevMasterMuted = null;
@@ -499,6 +538,7 @@
     }
     d.hidden = false;
     render();
+    loadRemembered();
   }
 
   function close() {
@@ -567,6 +607,7 @@
     setMode,
     toggleMode,
     loadPinkNoiseCalibration,
+    loadUrls,
     getState: () => state,
   };
 })();

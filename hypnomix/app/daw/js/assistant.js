@@ -313,9 +313,11 @@
       if (HX.showAssistantInClip) HX.showAssistantInClip();
       if (appEl && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
       setTab('chat');
+      let heard = false;                                    /* anything at all from the recognizer: it started, or said why not */
       const ok = window.HXVoice.start({
         forceDuck: !!(opts && opts.ptt),
         onStart: () => {
+          heard = true;
           setVoiceUi(true, 'Listening… speak now (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')');
           if (input) input.placeholder = 'Listening… speak now';
         },
@@ -347,16 +349,20 @@
           HX.assistantAsk(clean, { spoken: true });
         },
         onEnd: () => {
+          heard = true;
           setVoiceUi(false);
           if (input) input.placeholder = 'Ask, or type a command…';
         },
         onError: (msg) => {
+          heard = true;
           setVoiceUi(false);
           if (input) input.placeholder = 'Ask, or type a command…';
           HX.toast && HX.toast(msg, 5000);
         },
       });
-      if (!ok) setVoiceUi(false);
+      if (!ok) { setVoiceUi(false); return; }
+      /* a browser that asks for the microphone says nothing until you answered: the click must not look as if it did nothing */
+      setTimeout(() => { if (!heard && window.HXVoice.isListening()) setVoiceUi(true, 'Waiting for the microphone. If a question appears, choose Allow. Click the mic again to cancel.'); }, 700);
     }
     HX.toggleAssistantVoice = toggleVoice;
     HX.toggleAssistantSpeak = toggleSpeak;
@@ -394,6 +400,7 @@
     body = h('div.as-body');
     body.id = 'asBody';   /* what the drawer buttons' aria-controls names */
     if (body.addEventListener) body.addEventListener('scroll', noteScroll, { passive: true });
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => keepPlace()).observe(body);
     root.append(body);
     pal = h('div.palette', { hidden: true });
     input = h('input', {
@@ -450,7 +457,7 @@
       if (res && Array.isArray(res.errors) && res.errors.length) {
         HX.toast && HX.toast(res.errors[0], 5000);
       } else if (res && res.sets && res.sets.length && !res.attachments.length) {
-        HX.toast && HX.toast('Routed ' + res.sets[0].name + ' to Attach a set.', 3200);
+        HX.toast && HX.toast('“' + res.sets[0].name + '” is a whole project: open it with File → Open Set….', 6000);
       }
       if (R.on) realPoll(false);
     }
@@ -492,7 +499,7 @@
         asDragDepth = 0;
         asDropOverlay.hidden = true;
         HX.chatDrop.extractDropped(e.dataTransfer).then((payload) => {
-          if ((payload.files && payload.files.length) || (payload.paths && payload.paths.length)) {
+          if ((payload.files && payload.files.length) || (payload.paths && payload.paths.length) || (payload.errors && payload.errors.length)) {
             handleAssistantDrop(payload);
           }
         });
@@ -1380,13 +1387,50 @@
      offers the way back. Your own message, and a change of tab, always go to the newest line. */
   let stick = true, shownTab = null, toLatest = false;
   const NEAR_BOTTOM = 48;
+  /* Where the conversation ends. The suggestions stand below the last answer: in a low chat (the bar at the bottom) they
+     would push it out of sight, so there the end is the end of the answer, and they are one turn of the wheel below. */
+  function endPlace() {
+    const end = body.scrollHeight - body.clientHeight;
+    if (!body.querySelector || !body.getBoundingClientRect) return end;
+    /* the newest thing is a card that asks you something ("What should we do with this file?"): a low panel begins at its
+       question, not at its last button. Answered, its last line says what came of it: that one is in sight then */
+    const ask = newestCard();
+    if (ask && ask.getBoundingClientRect().height > 0) {
+      const top = ask.getBoundingClientRect().top - (body.getBoundingClientRect().top - body.scrollTop) - 4;
+      if (ask.matches('.hx-card-open') && ask.getBoundingClientRect().height + 8 > body.clientHeight) return Math.max(0, Math.min(end, top));
+      return Math.max(0, Math.min(end, top + ask.getBoundingClientRect().height + 8 - body.clientHeight));
+    }
+    const mine = body.querySelectorAll('.msg.me'), tip = body.querySelector('.as-quick-prompts, .as-next');
+    if (!mine.length || !tip || tip.closest('.msg')) return end;
+    const zero = body.getBoundingClientRect().top - body.scrollTop;
+    const turn = mine[mine.length - 1].getBoundingClientRect().top - zero, tips = tip.getBoundingClientRect().top - zero;
+    return tips <= turn || body.scrollHeight - turn <= body.clientHeight ? end : Math.max(0, Math.min(end, tips - body.clientHeight));
+  }
+  function newestCard() {
+    let el = body.lastElementChild;
+    while (el && el.matches && el.matches('.as-quick-prompts, .as-next, .chips, .as-jump-latest')) el = el.previousElementSibling;
+    return el && el.matches && el.matches('.hx-card-open, .hx-card-file, .hx-card-choices, [data-card-type="slices"]') ? el : null;
+  }
   function noteScroll() {
     if (!body || !(body.clientHeight > 0)) return;          /* hidden (minimized): its scroll place means nothing */
-    stick = body.scrollHeight - body.scrollTop - body.clientHeight < NEAR_BOTTOM;
+    stick = endPlace() - body.scrollTop < NEAR_BOTTOM;
+    placeTop = body.scrollTop;
     if (stick) { const j = body.querySelector && body.querySelector('.as-jump-latest'); if (j) j.remove(); }
   }
+  /* A view with a chat of its own (Review) hides this one, and a hidden list forgets its place: back in sight, it stands
+     where you left it. A chat that gets narrower or moves to another edge stays at its newest line, too. */
+  let placeTop = 0, placeH = 0;
+  function keepPlace(moved) {
+    if (!body || tab !== 'chat') return;
+    const h0 = body.clientHeight, back = (moved === true || !placeH) && h0 > 0;
+    placeH = h0;
+    if (!(h0 > 0)) return;
+    if (stick) body.scrollTop = endPlace();
+    else if (back) body.scrollTop = placeTop;
+  }
+  if (typeof HX.on === 'function') HX.on('chat-dock', () => keepPlace(true));      /* another edge: the list was moved in the page and begins at its top */
   function settleScroll(was, follow) {
-    if (follow) { stick = true; body.scrollTop = body.scrollHeight; return; }
+    if (follow) { stick = true; body.scrollTop = endPlace(); return; }
     body.append(h('button.btn.sm.as-jump-latest', { type: 'button', 'aria-label': 'Jump to the latest message',
       style: { position: 'sticky', bottom: '4px', display: 'block', margin: '6px auto 0', zIndex: '2' },
       onclick: () => { toLatest = true; renderBody(); } }, '↓ Latest'));
@@ -1399,6 +1443,12 @@
     const follow = toLatest || stick || shownTab !== tab;
     const sameTab = shownTab === tab;
     toLatest = false; shownTab = tab;
+    const appEl = document.getElementById && document.getElementById('app');
+    if (appEl && appEl.classList) {
+      const newest = R.items[R.items.length - 1];
+      appEl.classList.toggle('as-asking', !!(tab === 'chat' && R.on && R.pending));
+      appEl.classList.toggle('as-card-asks', !!(tab === 'chat' && HX.chatCards && newest && newest.kind === 'card' && !newest.gone && newest.state === 'open' && ['file', 'choices', 'slices'].includes(newest.card)));
+    }
     body.innerHTML = '';
     if (!sameTab) body.scrollTop = 0;                       /* another tab begins at its top, not where the last one stood */
     if (tab === 'chat' && R.on) { renderReal(); settleScroll(was, follow); return; }
@@ -1624,6 +1674,10 @@
     if (steps.length) fillNextSteps(row, steps); else row.remove();
   }
   let nextTimer = 0;
+  /* the view's own suggestions. The ones the "Next step" row below them shows already are left out: never the same button twice */
+  function viewChips(view) {
+    return HX.chatSuggest ? HX.chatSuggest.get(view).filter((c) => !/^next_/.test(c.id)) : [];
+  }
   const nextSoon = () => { clearTimeout(nextTimer); nextTimer = setTimeout(refreshNextSteps, 120); };
   HX.assistantNextSteps = () => nextSteps().map((x) => ({ id: x.id, label: x.label, title: x.title }));
   if (HX.chatSuggest && typeof HX.chatSuggest.setNextSteps === 'function') HX.chatSuggest.setNextSteps(nextSteps);
@@ -2825,7 +2879,7 @@
     lastTurn: null, autonomy: 'ask_all', autonomyModes: [], userDeltasCount: 0, queue: [], queueHeld: false, jobs: [],
     es: null, esBroken: false,
   };
-  let editQueueId = '', editResendOpen = false;
+  let editQueueId = '', editQueueDraft = {}, editResendId = '', editResendDraft = {};
   function closeRealStream() {
     if (R.es) { try { R.es.close(); } catch (_) {} R.es = null; }
   }
@@ -2895,7 +2949,7 @@
         return false;
       }
     }
-    if (stick) body.scrollTop = body.scrollHeight;
+    if (stick) body.scrollTop = endPlace();
     return true;
   }
   function applyRealDelta(d) {
@@ -2909,14 +2963,20 @@
     const { addedIds, changedIds } = mergeRealItems(d, false);
     if (typeof d.total === 'number') R.total = d.total;
     if (typeof d.rev === 'number') R.rev = Math.max(R.rev, d.rev);
-    if (typeof d.busy === 'boolean') R.busy = d.busy || !!R.sending;
+    /* the stream says "finished" before the poll does. Only the poll knows what belongs to an end (Stop goes, the song is
+       read again, the next queued message, Undo of the changes), and it knows an end by R.busy: so it is asked now */
+    const ended = d.busy === false && R.busy && !R.sending;
+    const was = JSON.stringify([R.busy, R.pending || null, R.queue, R.queueHeld, R.jobs]);
+    if (d.busy) R.busy = true;
     if ('pending' in d) R.pending = d.pending;
     if (d.queue && Array.isArray(d.queue.items)) { R.queue = d.queue.items; R.queueHeld = !!d.queue.held; }
     if (Array.isArray(d.jobs)) R.jobs = d.jobs;
     if (HX.chat && typeof HX.chat.applyDelta === 'function') HX.chat.applyDelta(d, false);
-    if (addedIds.length || changedIds.length) {
-      if (!tryFastTokenPatch(addedIds, changedIds) && tab === 'chat') renderBody();
+    const moved = was !== JSON.stringify([R.busy, R.pending || null, R.queue, R.queueHeld, R.jobs]);
+    if (addedIds.length || changedIds.length || moved) {
+      if ((moved || !tryFastTokenPatch(addedIds, changedIds)) && tab === 'chat') renderBody();
     }
+    if (ended) realPoll(false);
   }
   let lastReportedHistEntry = null;
   if (typeof HX.on === 'function') {
@@ -2969,10 +3029,8 @@
   function appCard(it) {
     return HX.chatCards.render(it, {
       act: (action, value) => HX.api.post('/api/chat/card', { id: it.id, action, value, rev: it.rev }).then((res) => {
-        const imp = res && res.card && res.card.data && res.card.data.import_path;
-        if (action === 'import' && imp && typeof HX.importAudio === 'function') {
-          HX.importAudio([imp], { beat: HX.pos ? HX.pos() : 0 }).catch(() => {});
-        }
+        if (res && res.card && HX.chat && HX.chat.cardFollowUp) HX.chat.cardFollowUp(res.card);
+        if (HX.chat && HX.chat.cardRefused) HX.chat.cardRefused(res);
         realPoll(false);
         return res;                    /* the card goes on from its own answer (the slices card adds its track) */
       }),
@@ -3246,19 +3304,18 @@
           uEl.append(h('div.hx-msg-actions', null,
             h('button.hx-mini-btn', {
               type: 'button', 'aria-label': 'Edit and resend your last message',
-              onclick: () => {
-                if (editResendOpen) return;
-                editResendOpen = true;
-                const ta = h('textarea', { 'aria-label': 'Edit your message' }, it.text || '');
-                ta.value = it.text || '';
-                const box = h('div.hx-resend-box', null, ta,
-                  h('div.hx-msg-actions', null,
-                    h('button.btn.sm.hx-card-btn.pri', { type: 'button', onclick: () => { const v = (ta.value || '').trim(); if (!v) return; editResendOpen = false; realQueueOp('resend', '', v); } }, 'Resend'),
-                    h('button.btn.sm.hx-card-btn.quiet', { type: 'button', onclick: () => { editResendOpen = false; box.remove(); } }, 'Cancel')));
-                uEl.append(box);
-                ta.focus();
-              },
+              hidden: editResendId === it.id,
+              onclick: () => { editResendId = it.id; editResendDraft = { text: it.text || '' }; stick = false; renderBody(); },
             }, 'Edit & resend')));
+          if (editResendId === it.id) {
+            const shut = () => { editResendId = ''; renderBody(); };
+            const go = () => { const v = String(editResendDraft.text || '').trim(); if (!v) return; editResendId = ''; stick = true; realQueueOp('resend', '', v); };
+            uEl.append(h('div.hx-resend-box', null,
+              HX.chat.editField(h('textarea', { 'aria-label': 'Edit your message' }), editResendDraft, go, shut),
+              h('div.hx-msg-actions', null,
+                h('button.btn.sm.hx-card-btn.pri', { type: 'button', onclick: go }, 'Resend'),
+                h('button.btn.sm.hx-card-btn.quiet', { type: 'button', onclick: shut }, 'Cancel'))));
+          }
         }
         body.append(uEl);
       } else if (it.kind === 'assistant') {
@@ -3315,15 +3372,14 @@
     if (R.queue.length) {
       if (R.queueHeld) {
         body.append(h('div.hx-queue-held', null,
-          h('span', null, 'Queued messages held after stop.'),
+          h('span', null, 'Stopped, so these wait: they go out after your next message.'),
           h('button.hx-mini-btn', { type: 'button', onclick: () => realQueueOp('clear') }, 'Clear queue')));
       }
       R.queue.forEach((qm, idx) => {
         if (qm.id && editQueueId === qm.id) {
           const inp = h('input.hx-choice-other-in', { type: 'text', value: qm.text, 'aria-label': 'Edit queued message' });
-          inp.value = qm.text;
           const save = h('button.hx-mini-btn', { type: 'button', onclick: () => { const v = (inp.value || '').trim(); editQueueId = ''; if (v) realQueueOp('edit', qm.id, v); else renderBody(); } }, 'Save');
-          inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } else if (e.key === 'Escape') { editQueueId = ''; renderBody(); } });
+          HX.chat.editField(inp, editQueueDraft, () => save.click(), () => { editQueueId = ''; renderBody(); });
           body.append(h('div.hx-queue-item', null, h('span.hx-queue-tag', null, 'Edit'), inp, save));
           return;
         }
@@ -3331,7 +3387,7 @@
           h('span.hx-queue-tag', null, 'Queued'),
           h('span.hx-queue-text', { title: qm.text }, qm.text),
           qm.id ? h('button.hx-mini-btn', { type: 'button', title: 'Stop current reply and send this now', onclick: () => realQueueOp('send_now', qm.id) }, 'Send now') : null,
-          qm.id ? h('button.hx-mini-btn', { type: 'button', onclick: () => { editQueueId = qm.id; renderBody(); } }, 'Edit') : null,
+          qm.id ? h('button.hx-mini-btn', { type: 'button', onclick: () => { editQueueId = qm.id; editQueueDraft = { text: qm.text }; renderBody(); } }, 'Edit') : null,
           h('button.hx-mini-btn', {
             type: 'button', 'aria-label': 'Remove queued message',
             onclick: () => {
@@ -3343,7 +3399,7 @@
     }
     if (R.items.length && !R.busy && !R.pending) {
       const viewNow = (S.ui && S.ui.view) || 'arrange';
-      const sug = HX.chatSuggest ? HX.chatSuggest.get(viewNow) : [];
+      const sug = viewChips(viewNow);
       if (sug.length) {
         body.append(h('div.chips.as-quick-prompts', { role: 'group', 'aria-label': 'Suggestions for ' + viewNow, style: { marginTop: '6px' } },
           sug.map((c) => h('button.chip-btn', {
@@ -3395,7 +3451,7 @@
     else if (!budget && !measure) el.append(h('pre', null, it.text));
     const foot = h('div.card-f');
     if (live) {
-      const note = daw ? 'nothing changes until you approve · ' + (it.undo_text || 'check the card before you approve')
+      const note = daw ? 'Nothing changes until you approve. ' + (it.undo_text || 'check the card before you approve')
         : hear ? 'a reduced mono copy of this song only' : scan ? 'saves the session; the scan itself changes nothing' : measure ? 'the file is temporary; any tried setting is put back' : budget ? 'Keep going gives it another token allowance' : 'writes a new file, never over yours';
       foot.append(h('span.note', null, note));
       /* Approve is a plain button: Enter approves only while it has focus (and not as a held key, nor in the first moments
@@ -3596,6 +3652,19 @@
     q.toLowerCase().split(/\s+/).filter(Boolean).forEach((w) => { out = out.replace(new RegExp('(^|[\\s(/])(' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'i'), '$1<mark>$2</mark>'); });
     return out;
   }
+  /* The list stands above the field, over the song. Inside a low chat (the bar at the bottom) its upper part was cut off,
+     and with it the line that Enter runs: so it is placed on the window, and the chosen line is always in sight. */
+  function placePal() {
+    if (pal.hidden || !input.closest || !pal.querySelector) return;
+    const field = input.closest('.as-input');
+    if (!field || !field.getBoundingClientRect) return;
+    const f = field.getBoundingClientRect();
+    if (!(f.width > 0)) return;
+    Object.assign(pal.style, { position: 'fixed', left: (f.left + 4) + 'px', right: 'auto', width: (f.width - 8) + 'px', top: 'auto',
+      bottom: (window.innerHeight - f.top + 4) + 'px', maxHeight: Math.max(60, Math.min(320, f.top - 12)) + 'px' });
+    const on = pal.querySelector('.pal-item.on');
+    if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
+  }
   function renderPal() {
     const q = input.value.trim();
     if (q.startsWith('/') && HX.chatSlash) {
@@ -3621,6 +3690,7 @@
         pal.append(row);
       });
       pal.hidden = !palOpen || !palItems.length;
+      placePal();
       return;
     }
     const cmds = q ? commands().filter((c) => match(c.n, q)).slice(0, 8) : commands().slice(0, 7);
@@ -3638,6 +3708,7 @@
       pal.append(row);
     });
     pal.hidden = !palOpen || !palItems.length;
+    placePal();
   }
   function run() {
     const it = palItems[palIdx];
@@ -3650,10 +3721,16 @@
   }
   function bindInput() {
     let palMoved = false;
+    /* the newest queued message, back in the field: it is yours again, so the app must not send it, too */
+    function recallQueued() {
+      const q = R.queue.pop();
+      input.value = (q && q.text) || '';
+      if (q && q.id) realQueueOp('remove', q.id);
+      palOpen = false; palMoved = false; renderPal(); renderBody();
+    }
     input.addEventListener('focus', () => { if (input.value.trim()) { palOpen = true; palIdx = 0; palMoved = false; renderPal(); } });
     input.addEventListener('input', () => { palOpen = !!input.value.trim(); palIdx = 0; palMoved = false; renderPal(); });
     input.addEventListener('blur', () => { palOpen = false; pal.hidden = true; palMoved = false; });
-    input.addEventListener('input', () => { palOpen = true; palIdx = 0; palMoved = false; renderPal(); });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -3665,9 +3742,7 @@
       else if (e.key === 'ArrowUp') {
         if (!input.value.trim() && R.queue.length) {
           e.preventDefault();
-          const recalled = R.queue.pop();
-          input.value = (recalled && recalled.text) || '';
-          palOpen = false; palMoved = false; renderPal(); renderBody();
+          recallQueued();
           return;
         }
         e.preventDefault();
@@ -3681,9 +3756,7 @@
         e.preventDefault();
         if (input.value) { input.value = ''; palMoved = false; renderPal(); }
         else if (R.queue.length) {
-          const recalled = R.queue.pop();
-          input.value = (recalled && recalled.text) || '';
-          palOpen = false; palMoved = false; renderPal(); renderBody();
+          recallQueued();
         }
         else input.blur();
       }
@@ -3753,7 +3826,7 @@
     const row = body.querySelector && body.querySelector('.as-quick-prompts');
     if (!row) return;
     const viewNow = (S.ui && S.ui.view) || 'arrange';
-    const sug = HX.chatSuggest.get(viewNow);
+    const sug = viewChips(viewNow);
     row.setAttribute('aria-label', 'Suggestions for ' + viewNow);
     row.innerHTML = '';
     sug.forEach((c) => row.append(h('button.chip-btn', {

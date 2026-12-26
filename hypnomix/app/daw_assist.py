@@ -725,15 +725,15 @@ PLAYBACK = frozenset("""transport_play transport_stop transport_goto_start trans
 # source: a plug-in or a send added or removed is not a reversible command, so Undo does not touch it; a warp is: a live
 # warp changes the region in place, a rendered one replaces it in the playlist, one undo step either way.)
 UNDO_NOTES = {
-    "plugin_remove": ("none", "Not an engine undo step, and removing a plug-in loses its settings: adding it again starts "
+    "plugin_remove": ("none", "Undo does not reach this, and removing a plug-in loses its settings: adding it again starts "
                               "from its defaults. Save a snapshot first if you may want it back as it is."),
-    "track_remove_send": ("none", "Not an engine undo step, and removing a send loses its level: adding it again starts "
+    "track_remove_send": ("none", "Undo does not reach this, and removing a send loses its level: adding it again starts "
                                   "from the defaults. Save a snapshot first if you may want it back as it is."),
-    "plugin_add_by_plugin_id": ("none", "Not an engine undo step. To take it back, remove the plug-in with another card."),
-    "plugin_add_by_unique_id": ("none", "Not an engine undo step. To take it back, remove the plug-in with another card."),
+    "plugin_add_by_plugin_id": ("none", "Undo does not reach this. To take it back, remove the plug-in with another card."),
+    "plugin_add_by_unique_id": ("none", "Undo does not reach this. To take it back, remove the plug-in with another card."),
     "plugin_rescan": ("none", "Scans installed plug-ins on disk; it does not change the session."),
     "plugin_blocklist": ("none", "Updates the plug-in blocklist on disk; it does not change the session."),
-    "track_add_send": ("none", "Not an engine undo step. To take it back, remove the send with another card."),
+    "track_add_send": ("none", "Undo does not reach this. To take it back, remove the send with another card."),
     "track_remove": ("none", "This cannot be undone. Save a snapshot first if you may want the track back."),
     "track_reorder": ("none", "The engine cannot undo a change of track order."),
     "track_set_color": ("none", "Not in the engine's undo history; set the old colour again to take it back."),
@@ -746,73 +746,73 @@ UNDO_NOTES = {
     "session_undo": ("none", "Undoes the engine's own last step; Redo puts it back."),
     "session_redo": ("none", "Redoes the engine's own last undone step."),
     "session_store_mixer_scene": ("none", "Overwrites the stored scene; it is not an undo step."),
-    "playlist_new": ("none", "Not an engine undo step: the new take stays with the track (it is not heard unless chosen)."),
-    "playlist_select": ("back", "Not an engine undo step: choose the comp again to take it back."),
-    "plugin_set_sidechain": ("back", "Not an engine undo step: choose the old source again (or none) to take it back."),
-    "group_create": ("none", "Not an engine undo step: Ungroup (another card) puts the tracks back on the master."),
-    "group_add": ("none", "Not an engine undo step: take the tracks out of the group again with another card."),
-    "group_remove": ("none", "Not an engine undo step: add the tracks to the group again with another card; taking the last ones out removes the group bus."),
+    "playlist_new": ("none", "Undo does not reach this: the new take stays with the track (it is not heard unless chosen)."),
+    "playlist_select": ("back", "Undo does not reach this: choose the comp again to take it back."),
+    "plugin_set_sidechain": ("back", "Undo does not reach this: choose the old source again (or none) to take it back."),
+    "group_create": ("none", "Undo does not reach this: Ungroup (another card) puts the tracks back on the master."),
+    "group_add": ("none", "Undo does not reach this: take the tracks out of the group again with another card."),
+    "group_remove": ("none", "Undo does not reach this: add the tracks to the group again with another card; taking the last ones out removes the group bus."),
     "group_delete": ("none", "Cannot be undone from here: the group bus is removed (with any plug-ins on it); make the group again to get it back."),
-    "group_set": ("back", "Not an engine undo step: set the old values again to take it back."),
+    "group_set": ("back", "Undo does not reach this: set the old values again to take it back."),
     "track_bounce": ("none", "Writes a new audio file; delete the file to take it back. The session itself does not change."),
-    "session_set_card": ("back", "Not an engine undo step: set the old values again (the card is kept in the session file when it is saved)."),
+    "session_set_card": ("back", "Undo does not reach this: set the old values again (the card is kept in the session file when it is saved)."),
     "meters_stream_info": ("none", "The app's own: never offered."),
     "plugin_scan_status": ("none", "The app's own plug-in notice: never offered."),
     "plugin_blocklist": ("none", "The app's own plug-in notice: never offered."),
     "plugin_rescan": ("none", "The app's own plug-in notice: never offered."),
-    "cue_set_clip": ("none", "Not an engine undo step: clear the slot with another card. While any slot of a track holds a "
+    "cue_set_clip": ("none", "Undo does not reach this: clear the slot with another card. While any slot of a track holds a "
                              "clip (launched or not), that track's Arrangement regions do not play; clearing its "
                              "last clip brings them back at once."),
-    "cue_set_props": ("back", "Not an engine undo step: set the old values again to take it back."),
-    "ab_use_playlist": ("back", "Not an engine undo step: switch back to the playlist it played before."),
+    "cue_set_props": ("back", "Undo does not reach this: set the old values again to take it back."),
+    "ab_use_playlist": ("back", "Undo does not reach this: switch back to the playlist it played before."),
     "session_recall_mixer_scene": ("back", "Sets every fader and switch to the scene; not an undo step. Store a scene first to be able to come back."),
     # MIDI inputs (the engine's own words: port flags and connections are not undo steps; its reply lists what was before)
-    "midi_port_set_flags": ("back", "Not an engine undo step, and not kept in the session: the flags are saved at once in "
+    "midi_port_set_flags": ("back", "Undo does not reach this, and it is not kept in the session: the flags are saved at once in "
                                     "this computer's MIDI port settings. To put them back, set the old flags again with "
                                     "another card (the card shows them; the engine's reply lists them too)."),
-    "midi_track_connect_input": ("back", "Not an engine undo step (connections never are). To put it back, disconnect "
+    "midi_track_connect_input": ("back", "Undo does not reach this (connections never are). To put it back, disconnect "
                                          "this port with another card, or connect the ports it had before again (the "
                                          "engine's reply lists them). Kept in the session when it is saved."),
-    "midi_track_disconnect_input": ("back", "Not an engine undo step (connections never are). To put it back, connect "
+    "midi_track_disconnect_input": ("back", "Undo does not reach this (connections never are). To put it back, connect "
                                             "the port again with another card (the engine's reply lists what was connected)."),
     "midi_monitor_stop": ("back", "Changes nothing in the session or in what is heard: it only stops watching the "
                                   "track's MIDI input. Reading the monitor again starts it again."),
     # automation and the tempo map (the engine's own words: a write or a clear, with its state, is one undo step; a state
     # change alone is not, as in the editor; a tempo or meter change is one undo step and audio keeps its time)
-    "automation_write": ("step", "One undo step in the engine: Undo takes back the points and the playback state together."),
-    "automation_clear": ("step", "One undo step in the engine: Undo puts the points back. The playback state stays as it is."),
-    "automation_set_state": ("back", "Not an engine undo step (as in the editor): set the old state again with another "
+    "automation_write": ("step", "Undo takes back the points and the playback state together."),
+    "automation_clear": ("step", "Undo puts the points back. The playback state stays as it is."),
+    "automation_set_state": ("back", "Undo does not reach this (as in the editor): set the old state again with another "
                                      "card (the engine's reply says what it was)."),
-    "tempo_set_points": ("step", "One undo step in the engine: Undo puts the old tempo map back. Audio regions keep "
+    "tempo_set_points": ("step", "Undo puts the old tempo map back. Audio regions keep "
                                  "their time unless they follow the tempo (those are re-stretched, and put back exactly "
                                  "on undo); MIDI follows the bars."),
     # live warp (the engine's own words): a mode, follow-tempo or bake change is one undo step; the cache settings
     # last for this run of the engine only (not saved, no undo, the session is not marked changed)
-    "region_set_follow_tempo": ("step", "One undo step in the engine: Undo puts the region back as it was. While it "
+    "region_set_follow_tempo": ("step", "Undo puts the region back as it was. While it "
                                         "follows, every tempo change re-stretches it, and undoing that tempo change "
                                         "puts it back exactly."),
-    "region_bake_warp": ("step", "One undo step in the engine: Undo brings the live warp back. The baked region plays "
+    "region_bake_warp": ("step", "Undo brings the live warp back. The baked region plays "
                                  "new audio files (same sound) and no longer follows the tempo."),
     "warp_set_options": ("back", "Not an undo step and not saved: it lasts until the engine is stopped. Set the old "
                                  "values again with another card (the card shows them) to take it back."),
-    "tempo_set_meter": ("step", "One undo step in the engine: Undo puts the old time signature back."),
+    "tempo_set_meter": ("step", "Undo puts the old time signature back."),
     # engine 0.3.0 (the engine's own words where it gives them; where it says nothing, the card says it is not listed)
-    "vca_create": ("none", "Not an engine undo step: remove the VCA fader with another card."),
-    "vca_remove": ("none", "Not an engine undo step: the fader goes and its tracks are unassigned; make a new one to get it back."),
-    "track_freeze": ("none", "Not an engine undo step: Unfreeze (another card) restores the original playlist and plug-ins."),
-    "track_unfreeze": ("none", "Not an engine undo step: Freeze again (another card) to freeze it again."),
-    "midi_map_learn_start": ("none", "Not an engine undo step (the engine has none for controller mappings): remove the mapping with another card."),
-    "midi_map_set": ("none", "Not an engine undo step (the engine has none for controller mappings): set the old values again with another card."),
-    "midi_map_remove": ("none", "Not an engine undo step (the engine has none for controller mappings); learn the control again to get it back."),
-    "midi_map_clear": ("none", "Not an engine undo step (the engine has none for controller mappings); every mapping learned in this session is gone."),
+    "vca_create": ("none", "Undo does not reach this: remove the VCA fader with another card."),
+    "vca_remove": ("none", "Undo does not reach this: the fader goes and its tracks are unassigned; make a new one to get it back."),
+    "track_freeze": ("none", "Undo does not reach this: Unfreeze (another card) restores the original playlist and plug-ins."),
+    "track_unfreeze": ("none", "Undo does not reach this: Freeze again (another card) to freeze it again."),
+    "midi_map_learn_start": ("none", "Undo does not reach this (the engine has none for controller mappings): remove the mapping with another card."),
+    "midi_map_set": ("none", "Undo does not reach this (the engine has none for controller mappings): set the old values again with another card."),
+    "midi_map_remove": ("none", "Undo does not reach this (the engine has none for controller mappings); learn the control again to get it back."),
+    "midi_map_clear": ("none", "Undo does not reach this (the engine has none for controller mappings); every mapping learned in this session is gone."),
     "midi_map_learn_cancel": ("none", "Only stops a MIDI learn that is waiting: nothing in the session changes."),
     "midi_virtual_note": ("none", "A live note on the virtual keyboard: nothing in the session's content changes."),
     "midi_virtual_panic": ("none", "Only stops hanging notes: nothing in the session's content changes."),
-    "midi_virtual_route": ("back", "Not an engine undo step: route the virtual keyboard to the old track again to take it back."),
+    "midi_virtual_route": ("back", "Undo does not reach this: route the virtual keyboard to the old track again to take it back."),
     "midi_capture_clear": ("none", "Empties the capture buffer: what was played in it is gone."),
     "stems_export": ("none", "Writes new audio files; delete them to take it back. The session itself does not change."),
     "instrument_set": ("none", "The engine does not list it as an undo step, and replacing or removing an instrument loses its settings: adding it again starts from its defaults."),
-    "sf2_load": ("back", "Not an engine undo step: load the old soundfont again to take it back."),
+    "sf2_load": ("back", "Undo does not reach this: load the old soundfont again to take it back."),
     "track_add_midi": ("none", "The engine does not undo track creation; remove the new track with its own card."),
     "rack_create": ("none", "The engine does not list it as an undo step: delete the rack (keeping its plug-ins) with another card."),
     "rack_delete": ("none", "The engine does not list it as an undo step, and removing the plug-ins with it loses their settings; make the rack again to group them."),
@@ -820,16 +820,16 @@ UNDO_NOTES = {
     "cue_record_stop": ("none", "Stops recording into the slot; the clip it recorded stays in the slot (clear the slot with another card to remove it)."),
     # batch D
     "transport_set_click": ("play", "Playback only: nothing in the session's content changes."),
-    "transport_set_count_in": ("back", "Not an engine undo step: set the old count-in again with another card."),
+    "transport_set_count_in": ("back", "Undo does not reach this: set the old count-in again with another card."),
     "midi_note_preview": ("play", "Playback only: nothing in the session's content changes."),
-    "region_reverse": ("step", "One undo step in the engine: Undo reverses it back."),
-    "region_slip": ("step", "One undo step in the engine: Undo slips it back."),
+    "region_reverse": ("step", "Undo reverses it back."),
+    "region_slip": ("step", "Undo slips it back."),
     "session_save_as": ("none", "Writes a new session copy; the original session is untouched."),
     "session_save_template": ("none", "Writes a template outside the session; the session itself does not change."),
 }
 UNDO_TEXT = {
-    "step": "One undo step in the engine: Undo takes it back.",
-    "back": "Not an engine undo step: it is taken back by setting the old value again (the card shows it).",
+    "step": "Undo takes it back.",
+    "back": "Undo this turn, in the chat, sets the old value again.",
     "play": "Playback only: nothing in the session's content changes.",
     "none": "Cannot be undone from here.",
 }

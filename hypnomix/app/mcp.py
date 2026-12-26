@@ -260,6 +260,10 @@ def _run(name, a):
         return str(e), False
     except (ValueError, OSError) as e:
         return CH.engine_text(f"{name} did not work: {e}"), True
+    except Exception as e:
+        if type(e).__name__ != "AudioReadError":  # a file that is no sound: said to the agent; anything else is a bug
+            raise
+        return CH.engine_text(f"{name} did not work: {e}"), True
 
 
 class Server:

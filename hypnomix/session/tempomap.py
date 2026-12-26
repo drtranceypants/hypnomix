@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Map the tempo of a song or take played without a click (mix, bounce, or multitrack Live / Studio / REAPER project).
+"""Map the tempo of a song or take played without a click (mix, bounce, or multitrack Live / HypnoDAW / REAPER project).
 
   hypnomix tempomap SONG.wav [--click CHECK.wav] [--unsure-click UNSURE.wav] [--json OUT.json]
   hypnomix tempomap SET.als [--track "Drums" | --guide "Drums"] --follow --apply "SET (tempo map).als"
@@ -213,8 +213,13 @@ def main(argv=None):
 
     fixes = []
     if a.fixes:
-        raw_fx = json.loads(Path(a.fixes).read_text(encoding="utf-8"))
-        fixes = TS._norm_fixes(raw_fx)
+        try:
+            fixes = TS._norm_fixes(json.loads(Path(a.fixes).read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            sys.exit(f"There is no file {a.fixes}: --fixes wants the .json file with your corrections.")
+        except (OSError, ValueError, TypeError, KeyError, IndexError):
+            sys.exit(f"Can't read {a.fixes} as corrections: --fixes wants a .json file, for example "
+                     '{"meter": [3, 4], "bpm": 92}.')
 
     mult = 2.0 if a.double else 0.5 if a.half else 1.0
     suf = src.suffix.lower()
@@ -335,7 +340,7 @@ def main(argv=None):
         return TR.apply_reaper(a, src, res, clip=clip)
     if not is_set:
         if a.conform or a.follow or a.apply:
-            sys.exit("--conform / --follow need a Live set (.als), Studio session (.ardour) or REAPER project (.rpp)")
+            sys.exit("--conform / --follow need a Live set (.als), HypnoDAW song (.ardour) or REAPER project (.rpp)")
         return 0
 
     # Live .als write

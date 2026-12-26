@@ -4062,6 +4062,10 @@ button { cursor: default; }
 .card table.rows { display: block; overflow-x: auto; max-width: 100%; }
 .card table.rows td.tk, .card table.rows td.pm { white-space: normal; }
 .card table.rows td.v { white-space: normal; min-width: 4.5em; }
+/* in a narrow chat the values go under the names: the new value was cut off at the edge */
+.app:is(.as-left-dock, .as-right-dock, .as-floating) .card table.rows tr { display: flex; flex-wrap: wrap; align-items: baseline; }
+.app:is(.as-left-dock, .as-right-dock, .as-floating) .card table.rows td.pm { flex: 1 1 auto; }
+.app:is(.as-left-dock, .as-right-dock, .as-floating) .card table.rows td.arrow { width: auto; padding-right: var(--s2); }
 .as-input { flex: none; border-top: 1px solid var(--line); padding: var(--s3); position: relative; background: var(--bg1); }
 .as-input .box { display: flex; align-items: center; gap: var(--s3); background: var(--bg0); border: 1px solid var(--line2); border-radius: var(--r3); padding: 0 var(--s3) 0 var(--s4); height: calc(28px * var(--ui-scale)); }
 .as-input .box:focus-within {
@@ -4394,7 +4398,10 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
 .session-name::before { font-family: var(--ui); font-size: var(--fs-s); }
 .as-head { height: calc(28px * var(--ui-scale)); }
 .as-head .t { font-family: var(--ui); font-weight: 600; font-size: 13px; letter-spacing: -.01em; }
-.msg.ai { font-family: var(--ui); font-size: 12.5px; line-height: 1.5; color: var(--tx0); }
+/* question and answer are the same size, and both follow the text size chosen in View */
+.msg.ai, .msg.me { font-size: var(--fs-2xs); }
+.msg.ai { font-family: var(--ui); line-height: 1.5; color: var(--tx0); }
+.msg code { font-size: .92em; }
 .msg.ai b { font-weight: 600; }
 .msg.ai .chips { font-family: var(--ui); }
 .msg.ai .reads { font: 400 var(--fs-2xs)/1.5 var(--mono); color: var(--tx3); display: flex; flex-direction: column; margin: 0 0 var(--s3); }
@@ -6098,6 +6105,14 @@ html .app.as-bottom-dock[data-view="review"]:not(.dock-min):not(.as-floating),
 html .app.as-bottom-dock[data-view="record"]:not(.as-view-hide):not(.dock-min):not(.as-floating),
 html .app.as-bottom-dock[data-view="dj"]:not(.as-view-hide):not(.dock-min):not(.as-floating) {
   --bottom-h: var(--as-solo-h, clamp(148px, calc(120px * var(--ui-scale)), 190px)) !important;
+}
+/* It asks for your yes: what would change must be in sight above the buttons, so the low panel is taller until you answered */
+html .app.as-bottom-dock.as-asking:not(.dock-min):not(.as-floating):not(.as-view-hide) {
+  --bottom-h: max(var(--as-solo-h, 0px), min(48vh, calc(230px * var(--ui-scale)))) !important;
+}
+/* The same for a file you dropped: the question and all its buttons are in sight */
+html .app.as-bottom-dock.as-card-asks:not(.dock-min):not(.as-floating):not(.as-view-hide) {
+  --bottom-h: max(var(--as-solo-h, 0px), min(48vh, calc(290px * var(--ui-scale)))) !important;
 }
 /* While the panel is at its short height the next steps take the starter buttons' row, so the tracks keep their room and
    no row is cut in half; the starter buttons are back when the panel is made taller */

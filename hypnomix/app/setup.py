@@ -378,9 +378,14 @@ def connect(body):
     if "listen_provider" in body:
         upd["listen_provider"] = body["listen_provider"]
     # a test that fails puts back the AI the Assistant was using (the typed key and model stay saved for a retry)
-    was = CH.load_conf().get("provider") if CH.CONF.exists() else None
+    first = not CH.CONF.exists()
+    was = CH.load_conf().get("provider")
 
     def failed(error, input=False):
+        # on a first try a key that was typed keeps its AI chosen (the key may be right and the internet off); an AI that
+        # needs no key would look connected without being there, and hide the "Turn on Free AI" card
+        if first and not CH.PROVIDERS.get(p, {}).get("no_key") and p != "custom":
+            return 400, dict(ok=False, error=error, input=input, settings=CH.settings_view())
         if was and was != p and was in CH.PROVIDERS:
             c = CH.load_conf()
             c["provider"] = was

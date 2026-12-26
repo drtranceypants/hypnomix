@@ -1051,6 +1051,36 @@ class NewcomerPolishRegressions(unittest.TestCase):
         self.assertEqual(res["opened"], [])
         self.assertTrue(any("Open a song" in t for t in res["toasts"]), res["toasts"])
 
+    def test_explode_drum_stems_opens_on_explode_drums_and_escape_closes_it(self):
+        app_src = code_only(text("js/app.js"))
+        fn_src = re.search(r"deepStems:\s*\(role\)\s*=>\s*\{.*?\n    \},", app_src, flags=re.S).group(0).rstrip(",")
+        res = run_node(
+            "const heard = {};\nglobalThis.window = { HX };\n"
+            "const node = (tag) => ({ tag, children: [], attrs: {}, listeners: {}, className: '', isConnected: true,\n"
+            "  setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; },\n"
+            "  addEventListener(k, f) { this.listeners[k] = f; }, focus() { document.activeElement = this; },\n"
+            "  appendChild(c) { c.parentNode = this; this.children.push(c); return c; },\n"
+            "  removeChild(c) { this.children = this.children.filter((x) => x !== c); c.isConnected = false; },\n"
+            "  all() { return [this].concat(...this.children.map((c) => c.all())); },\n"
+            "  contains(x) { return this.all().includes(x); },\n"
+            "  querySelector() { return this.all().find((x) => x.className === 'hx-stem-sel-item active') || null; } });\n"
+            "const from = node('button');\n"
+            "globalThis.document = { body: node('body'), createElement: node, activeElement: from,\n"
+            "  addEventListener: (k, f) => { heard[k] = f; }, removeEventListener: (k) => { delete heard[k]; } };\n"
+            + text("js/stem_separate.js") + "\n"
+            "const missing = (w) => ({ missing: w });\n"
+            "const findAudioClip = () => ({ track: { name: 'Drums' }, clip: { id: 'c1', name: 'Drums', kind: 'audio' } });\n"
+            "const tools = { " + fn_src + " };\n"
+            "const pressed = (el) => el.all().filter((x) => x.attrs['aria-pressed'] === 'true').map((x) => x.attrs['data-mode']);\n"
+            "const drums = pressed(tools.deepStems('drums')), focus = document.activeElement.attrs['data-mode'];\n"
+            "heard.keydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });\n"
+            "const left = document.body.children.length, back = document.activeElement === from, still = Object.keys(heard);\n"
+            "const plain = pressed(tools.deepStems());\n"
+            "console.log(JSON.stringify({ drums, focus, left, back, still, plain }));\n",
+            {},
+        )
+        self.assertEqual(res, {"drums": ["drum_explode"], "focus": "drum_explode", "left": 0, "back": True, "still": [], "plain": ["4stem"]})
+
     def test_stem_picker_overflow_guard_and_amp_rigs_tablet_grid(self):
         snap_css = code_only(text("css/mix_snapshots.css"))
         m_pop = re.search(r"\.hx-stem-picker-popover\s*\{([^}]*)\}", snap_css, flags=re.S)

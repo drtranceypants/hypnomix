@@ -559,6 +559,15 @@
         }
         if (HX.preserveHistoryWindow) HX.preserveHistoryWindow(4000);
         if (v) {
+          /* the new track's notes are steps of the engine's own undo list: what they are is kept, so Undo takes them back
+             with the track, and the edits before it can be undone after that */
+          const J = HX.engineJob;
+          op.steps = null;
+          let base = null;
+          try { base = J && J.depth ? await J.depth() : null; } catch (_) {}
+          const stepsDone = async () => {
+            try { if (base != null) op.steps = { base, end: await J.depth() }; } catch (_) {}
+          };
           const addArgs = { type: 'midi', count: 1 };
           if (v.name) addArgs.name = v.name;
           const res = (await makeSoundingTrack(v)) || await HX.mcp.call('tracks_add', addArgs);
@@ -666,6 +675,7 @@
               if (HX.select) HX.select(v.id, clip.id);
               if (HX.emit) HX.emit('session-light');
             }
+            await stepsDone();
           } else if (v.id && v.slicePlan) {
             await attachSliceInstrumentToEngineTrack(v);
             if (v.arm && hasTool('track_set_rec_enable')) {
@@ -673,6 +683,10 @@
             }
           }
         } else if (op.after && op.after.id && hasTool('track_remove')) {
+          if (op.steps && HX.engineJob && HX.engineJob.backTo) {
+            try { await HX.engineJob.backTo(op.steps.base, op.steps.end); } catch (e) { if (HX.log) HX.log('err', 'undo of the new notes · ' + (e && e.message ? e.message : e)); }
+            op.steps = null;
+          }
           await HX.mcp.call('track_remove', { track_id: op.after.id, confirm: true });
         }
       },

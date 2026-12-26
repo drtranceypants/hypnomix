@@ -804,7 +804,7 @@ def _parser():
     nx.add_argument("--peek", action="store_true", help="look without counting the question as asked")
     an = sub.add_parser("answer", parents=[common], help="record the person's answer (or 'decide' / 'stop')")
     an.add_argument("id", help="question id from `guide next`")
-    an.add_argument("choice", help="option id, 'decide' (you decide), or 'stop' (stop asking me)")
+    an.add_argument("choice", help="the word in brackets beside an option, 'decide' (you decide), or 'stop' (no more questions this time)")
     an.add_argument("--session", default="", help="session id")
     an.add_argument("--project", default="", help="song or project name")
     fn = sub.add_parser("finished", parents=[common], help="count a finished session of this kind")
@@ -845,6 +845,7 @@ def main(argv=None) -> int:
                     lines.append(f"  {i}. [{o['id']}] {o['label']}{rec} — {o['does']}")
                 lines.append(f"  [{DECIDE}] {q['decide']}  |  [{STOP}] {q['stop']}")
                 lines.append(q["meanwhile"])
+                lines.append(f"To answer: hypnomix guide answer {q['id']} {q['options'][0]['id']}   (or another word in brackets)")
                 print("\n".join(lines))
             return 0
         if a.act == "answer":

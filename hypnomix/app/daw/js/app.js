@@ -6352,7 +6352,7 @@
       }
       const hit = findAudioClip(role) || findAudioClip();
       if (!hit) { HX.toast('Add or record an audio clip first, then split it into stems.', 4000); return null; }
-      return HX.stemSeparate.openModeSelector(hit.track, hit.clip);
+      return HX.stemSeparate.openModeSelector(hit.track, hit.clip, role === 'drums' ? { initialMode: 'drum_explode' } : undefined);
     },
     /* a new part on its own take lane that follows what you played */
     matchPart: (role) => {
