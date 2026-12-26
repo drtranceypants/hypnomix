@@ -306,6 +306,9 @@ class TestProposals(Home):
         text = AM.export_text()
         self.assertIn("Less bass (guess, once)", text)
         self.assertIn("bass too loud", text)
+        AM.learn("rating", "bass", "less")
+        TM.dismiss(TM.lessons()[0]["key"])
+        self.assertIn("Less bass (lesson, twice, undone)", AM.export_text())    # not as if it was in use
 
 
 WRITER = """

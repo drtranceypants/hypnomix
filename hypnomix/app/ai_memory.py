@@ -758,7 +758,7 @@ def export_text(home: Path | None = None) -> str:
     """Everything the memory holds, as one file a person can read."""
     view = taste_view(home)
     out = [_render_memory_md(load_memory(home)).rstrip(), "", "## What I learned"]
-    out += [f"- {x['text']} ({x['state']}, {TM.times(x['count'])}" + (", used" if x["used"] else "") + ")" for x in view["lessons"]]
+    out += [f"- {x['text']} ({x['state']}, {TM.times(x['count'])}" + (", undone" if x["undone"] else ", used" if x["used"] else "") + ")" for x in view["lessons"]]
     out += ([] if view["lessons"] else ["- _(nothing yet)_"]) + ["", "## What you said and did"]
     for e in TM.events(home):
         what = " ".join(str(x) for x in (e["kind"].replace("_", " "), e["subject"], e["value"]) if x != "")
