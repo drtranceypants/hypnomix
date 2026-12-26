@@ -380,6 +380,22 @@ class TestDubstepLuaDsp(unittest.TestCase):
 
 @unittest.skipUnless(LUAJIT or LUA5, "luajit or lua not installed")
 class TestGenreLuaDsp(unittest.TestCase):
+    def test_a_style_is_never_louder_than_the_bass_it_works_on(self):
+        # drive and echoes brought a bass up by as much as 4 LU: only the wet sound was matched, and not by ear weight
+        from hypnomix.core.dsp import lufs
+        sr = 48000
+        t = np.arange(sr * 10) / sr
+        ph = 2 * np.pi * np.cumsum(np.array([55.0, 55.0, 65.4, 49.0])[(t // 1.5).astype(int) % 4]) / sr
+        one = np.sin(ph) * (1.0 - 0.7 * ((t % 0.75) / 0.75)) * 0.25
+        x = np.stack([one, one], axis=1).astype(np.float32)
+        for genre in (0, 8, 9, 15, 16, 17):
+            y, _ = _run_plugin(GENRE_LUA, x, sr=sr, bpm=120.0, params=f"0={genre},9=120")
+            lu = lufs(y, sr) - lufs(x, sr)
+            print(f"[genre level] {genre}: {lu:+.2f} LU")
+            with self.subTest(genre=genre):
+                self.assertLessEqual(lu, 0.05)
+                self.assertGreaterEqual(lu, -3.0)
+
     def test_shimmer_reverb_click_free(self):
         sr = 48000
         t = np.arange(sr * 4) / sr
