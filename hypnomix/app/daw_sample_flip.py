@@ -34,10 +34,10 @@ TECHNIQUE_CATALOG: list[dict[str, Any]] = [
     },
     {
         "id": "reverse_guitar_swells",
-        "label": "Reverse Guitar Swells",
+        "label": "Reverse Guitar / Melody Swells",
         "group": "swells",
         "default": True,
-        "desc": "Reversed electric or acoustic guitar swells with warm tape softening.",
+        "desc": "Your guitar, or your keys when there is no guitar, reversed with warm tape softening.",
     },
     {
         "id": "guitar_chops",
@@ -1590,11 +1590,10 @@ def render_sample_flip_stems(
         )
 
     fallback_pad = (rendered_stems or {}).get("pad")
-    fallback_melody = buckets.get("guitars")
-    if fallback_melody is None:
-        fallback_melody = buckets.get("other")
-    if fallback_melody is None:
-        fallback_melody = buckets.get("keys_pads")
+    # The melody the flips are cut from, and what to call it: a part made of your keys is never named a guitar
+    fallback_melody, melody_word = next(
+        ((buckets[k], word) for k, word in (("guitars", "Guitar"), ("other", "Melody"), ("keys_pads", "Keys")) if k in buckets),
+        (None, "Pad"))
     if fallback_melody is None and fallback_pad is not None:
         fallback_melody = _to_stereo_f64(fallback_pad)[:n_samples]
 
@@ -1611,7 +1610,8 @@ def render_sample_flip_stems(
     reverb_rt60 = 1.6 if speed == "fast" else (2.4 if speed == "slow" else 2.0)
     eff_loop_bars = max(2, min(16, _safe_int(loop_length_bars, 0) or (4 if speed == "fast" else 8)))
 
-    def _emit(stem_id: str, name: str, role: str, fname: str, audio: np.ndarray) -> dict[str, Any]:
+    def _emit(stem_id: str, name: str, role: str, fname: str, audio: np.ndarray, called: str = "") -> dict[str, Any]:
+        """`called`: the part in a sentence ("reversed keys")."""
         import soundfile as sf
 
         buf = apply_tape_flutter(audio, sr, 0.55, 0.42) if add_flutter else audio
@@ -1636,8 +1636,10 @@ def render_sample_flip_stems(
             "role": role,
             "path": str(wav),
             "peak_dbfs": round(20.0 * math.log10(max(1e-12, pk)), 2),
+            **({"called": called} if called else {}),
         }
 
+    mel = melody_word.lower()
     jobs: list[Any] = []
 
     if "reverse_pad_swells" in tech_set and pad_src is not None and actions.get("keys_pads") != "mute":
@@ -1657,7 +1659,7 @@ def render_sample_flip_stems(
                 chunk_beats=8.0 if speed == "slow" else 4.0,
                 pump_pattern=pump_pat, target_rms_db=-20.5,
             )
-            return _emit("reverse_guitar_swells", "Reverse Guitar Swells", "reverse_guitar", "07_reverse_guitar_swells.wav", rev_gtr)
+            return _emit("reverse_guitar_swells", f"Reverse {melody_word} Swells", "reverse_guitar", f"07_reverse_{mel}_swells.wav", rev_gtr, f"reversed {mel}")
         jobs.append(_job_rev_gtr)
 
     if "guitar_chops" in tech_set and fallback_melody is not None and actions.get("guitars") not in ("keep", "mute"):
@@ -1668,7 +1670,7 @@ def render_sample_flip_stems(
             )
             if match_original_levels_fx and speed != "fast":
                 chopped = apply_hall_reverb(chopped, sr=sr, rt60_s=reverb_rt60 * 0.72, wet=reverb_wet_eff * 0.62, dry=0.88, seed=108)
-            return _emit("guitar_chops", "Sample-Flip Guitar", "guitar_chops", "08_sample_flip_guitar.wav", chopped)
+            return _emit("guitar_chops", f"Sample-Flip {melody_word}", "guitar_chops", f"08_sample_flip_{mel}.wav", chopped, f"{mel} chops")
         jobs.append(_job_gtr_chops)
 
     if "beat_shifted_layers" in tech_set and fallback_melody is not None and actions.get("guitars") not in ("keep", "mute"):
@@ -1678,7 +1680,7 @@ def render_sample_flip_stems(
             )
             if speed == "slow" or match_original_levels_fx:
                 shifted = apply_hall_reverb(shifted, sr=sr, rt60_s=reverb_rt60 * 0.85, wet=reverb_wet_eff * 0.75, dry=0.84, seed=109)
-            return _emit("beat_shifted_layers", "Beat-Shifted Guitar L/R", "beat_shifted", "09_beat_shifted_guitar_lr.wav", shifted)
+            return _emit("beat_shifted_layers", f"Beat-Shifted {melody_word} L/R", "beat_shifted", f"09_beat_shifted_{mel}_lr.wav", shifted, f"shifted {mel}")
         jobs.append(_job_beat_shifted)
 
     vox_src = buckets.get("vocals")
@@ -1695,9 +1697,10 @@ def render_sample_flip_stems(
             return _emit("vocal_chops", "Vocal & Harmony Loops", "vocal_chops", "10_vocal_sample_chops.wav", vchop)
         jobs.append(_job_vox_chops)
 
-    str_src = buckets.get("strings")
+    str_src, str_word = buckets.get("strings"), "Violin & Strings"
     if str_src is None and "strings_violin_loops" in tech_set:
         str_src = pad_src
+        str_word = "Long " + ("Keys" if "keys_pads" in buckets else "Pad" if fallback_pad is not None else melody_word)
     if "strings_violin_loops" in tech_set and str_src is not None and actions.get("strings") != "mute":
         def _job_strings() -> dict[str, Any]:
             vln_layer = make_violin_swell_layers(
@@ -1705,7 +1708,8 @@ def render_sample_flip_stems(
                 loop_bars=max(4, min(16, eff_loop_bars)),
                 target_rms_db=-23.5, speed_mode=speed,
             )
-            return _emit("strings_violin_loops", "Violin & Strings Swells", "strings_swells", "11_violin_strings_swells.wav", vln_layer)
+            return _emit("strings_violin_loops", f"{str_word} Swells", "strings_swells", "11_long_swells.wav", vln_layer,
+                         "" if "strings" in buckets else f"{str_word.lower()} swells")
         jobs.append(_job_strings)
 
     if len(jobs) <= 1:

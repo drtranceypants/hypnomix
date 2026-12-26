@@ -323,15 +323,24 @@ def _gen_drums(bars: int, style_id: str, energy: float, swing: float, rng: rando
     return _refit_bars(notes, bars, beats_per_bar)
 
 
+BASS_LOW = 28          # E1, the lowest string of a bass
+GUITAR_HIGH = 76       # E5: where the melody of an accompanying guitar still sounds full
+
+
+def _bass_register(pitch: int) -> int:
+    """The same note where a bass plays it: from E1 to D#2 (one octave up is left to the octave notes)."""
+    return BASS_LOW + (int(pitch) - BASS_LOW) % 12
+
+
 def _gen_bass(bars: int, root_pc: int, ivs: list[int], prog: list[int], style_id: str, energy: float, swing: float, rng: random.Random, variant: int, beats_per_bar: float = 4.0) -> list[dict[str, Any]]:
     notes: list[dict[str, Any]] = []
     vel_scale = 0.78 + 0.28 * energy
     for b in range(bars):
         deg = prog[b % len(prog)]
         o = b * 4.0
-        r_note = _degree_midi(root_pc, ivs, deg, 2)
-        fifth = _degree_midi(root_pc, ivs, deg + 4, 2)
-        oct_up = r_note + 12 if r_note + 12 <= 64 else r_note
+        r_note = _bass_register(_degree_midi(root_pc, ivs, deg, 2))
+        fifth = _bass_register(_degree_midi(root_pc, ivs, deg + 4, 2))
+        oct_up = r_note + 12
         if style_id == "house":
             pattern = [(0.5, 0.4, r_note), (1.5, 0.4, r_note), (2.25, 0.45, fifth), (3.5, 0.4, oct_up if variant == 1 else r_note)]
         elif style_id == "trap":
@@ -421,6 +430,8 @@ def _gen_melody_or_arp(bars: int, root_pc: int, ivs: list[int], prog: list[int],
                 slots = [(0.0, 0.9, 0), (1.5, 0.8, 2), (2.5, 1.1, 1)]
             for st, dur, ci in slots:
                 p = _degree_midi(root_pc, ivs, chord_tones[ci % len(chord_tones)], 4)
+                while p > GUITAR_HIGH:
+                    p -= 12
                 t = round(o + st + _swing_offset(st, swing), 4)
                 v = max(42, min(120, int(86 * vel_scale + rng.randint(-6, 6))))
                 notes.append({"pitch": p, "start": t, "dur": round(dur, 4), "vel": v})
@@ -1131,6 +1142,129 @@ def _fill_trailing_beats(
     return sorted(out + added, key=_BY_START_PITCH)
 
 
+def _chord_at(bar_chords: list[dict[str, Any]], beat: float) -> dict[str, Any]:
+    """The song's chord at a beat of the selection. `bar_chords` counts bars of four beats; one that changes in the middle
+    has a `second_half`. Where nothing sounds, the chord before it goes on."""
+    b = min(len(bar_chords) - 1, max(0, int(beat // 4.0)))
+    half = beat - b * 4.0 >= 2.0 - 0.02
+    for k in range(b, -1, -1):
+        bc = bar_chords[k]
+        second = bc.get("second_half") if (half or k < b) else None
+        for c in (second, bc):
+            if isinstance(c, dict) and c.get("tones"):
+                return c
+    return next((c for c in bar_chords if c.get("tones")), {})
+
+
+def _song_chords(raw: Any, beats: float) -> list[dict[str, Any]] | None:
+    """The chords the page heard in the selected bars, or None when it heard none."""
+    if not isinstance(raw, list) or not raw:
+        return None
+    from hypnomix.app.daw_remix import _normalize_bar_chords
+
+    n = max(1, math.ceil(beats / 4.0 - 1e-6))
+    raw = [c for c in raw[:256] if isinstance(c, dict)]
+    chords = _normalize_bar_chords(raw, n)
+    if not chords or not any(c.get("tones") for c in chords):
+        return None
+    for c, heard in zip(chords, raw):
+        half = _normalize_bar_chords([heard.get("second_half")], 1)
+        if half and half[0].get("tones"):
+            c["second_half"] = half[0]
+    return chords
+
+
+def _near(pitch: int, pcs: list[int]) -> int:
+    """The nearest pitch whose name is one of `pcs` (downwards when two are as near)."""
+    return min((pitch + d for d in range(-6, 7) if (pitch + d) % 12 in pcs), key=lambda p: (abs(p - pitch), p), default=pitch)
+
+
+def _fit_to_song_chords(notes: list[dict[str, Any]], chords: list[dict[str, Any]], *, prog: list[int], root_pc: int,
+                        ivs: list[int], role_id: str, beats_per_bar: float) -> list[dict[str, Any]]:
+    """Move a part written over the style's own progression onto the chords the song has there: its root notes become the
+    song's root, its thirds the song's third (or what stands in its place), its fifths the fifth. The rhythm stays."""
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[float, int]] = set()
+    size = len(ivs)
+    split: list[dict[str, Any]] = []         # a held note ends where the song's chord changes, and the next one begins there
+    for n in notes:
+        st, end = n["start"], n["start"] + n["dur"]
+        while role_id != "one_shot":
+            turn = 2.0 * (math.floor(st / 2.0 + 0.02) + 1)
+            while turn < end - 0.25 and _chord_at(chords, turn) is _chord_at(chords, st):
+                turn += 2.0
+            if turn >= end - 0.25:
+                break
+            split.append({**n, "start": st, "dur": round(turn - st, 4)})
+            st = turn
+        split.append({**n, "start": st, "dur": round(end - st, 4)})
+    for n in sorted(split, key=_BY_START_PITCH):
+        bar = int(n["start"] / beats_per_bar + 1e-6)
+        deg = prog[0] if role_id == "one_shot" else prog[bar % len(prog)]
+        chord = _chord_at(chords, n["start"])
+        tones = [int(t) % 12 for t in chord.get("tones") or []]
+        root = int(chord.get("root_pc", tones[0] if tones else 0)) % 12
+        if not tones:
+            out.append(n)
+            continue
+        if root not in tones:
+            tones.insert(0, root)
+        rest = sorted((t for t in tones if t != root), key=lambda t: (t - root) % 12)
+        fifth = next((t for t in rest if (t - root) % 12 in (6, 7, 8)), root)
+        third = next((t for t in rest if t != fifth), fifth)
+        # what a note was in the chord it was written over -> what it is in the song's
+        now = {(root_pc + ivs[(deg + k) % size]) % 12: v for k, v in ((4, fifth), (2, third), (0, root))}
+        pc = n["pitch"] % 12
+        if role_id == "bass":
+            pitch = _bass_register(now.get(pc, root)) + (12 if n["pitch"] >= BASS_LOW + 12 else 0)
+        else:
+            pitch = _near(n["pitch"], [now[pc]] if pc in now else tones)
+            while pitch > (84 if role_id == "sample_loop" else GUITAR_HIGH):
+                pitch -= 12
+        at = (round(n["start"], 1), pitch)
+        if at in seen:
+            continue                         # a four-note chord on three notes: no note twice
+        seen.add(at)
+        out.append({**n, "pitch": max(0, min(127, pitch))})
+    return out
+
+
+def _song_timing(raw: Any, beats: float) -> list[tuple[float, float]]:
+    """Where the song's drums really hit in the selected bars: [(sixteenth, how many beats late)], [] when there is too
+    little to go by. `raw` is the drum_groove of daw_remix.analyze_song, counted from the first selected bar."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("bars"), list):
+        return []
+    late: dict[float, list[float]] = {}
+    for i, row in enumerate(raw["bars"][:256]):
+        if not isinstance(row, dict):
+            continue
+        for key in ("kicks", "snares", "hats"):
+            for h in row.get(key) or []:
+                if isinstance(h, bool) or not isinstance(h, (int, float)) or not math.isfinite(h):
+                    continue
+                at = i * 4.0 + float(h)
+                slot = round(at * 4.0) / 4.0
+                if at < beats and abs(at - slot) <= 0.11:
+                    late.setdefault(slot, []).append(at - slot)
+    out = [(slot, sorted(v)[len(v) // 2]) for slot, v in sorted(late.items())]
+    return out if len(out) >= 4 else []
+
+
+def _on_song_timing(at: float, timing: list[tuple[float, float]]) -> float:
+    """A written position where the song's own players put it: on their hit when one is there, between two of them
+    as late as they are."""
+    slot = round(at * 4.0) / 4.0
+    own = at - slot                          # a strum or the style's swing
+    k = bisect_left(timing, (slot, -9.0))
+    if k < len(timing) and timing[k][0] == slot:
+        swung = 0.0 < own <= 0.09 and round(slot * 4) % 2 == 1
+        return slot + timing[k][1] + (0.0 if swung else own)
+    before, after = timing[max(0, k - 1)], timing[min(k, len(timing) - 1)]
+    span = after[0] - before[0]
+    share = min(1.0, max(0.0, (slot - before[0]) / span)) if span > 0 else 0.0
+    return at + before[1] + (after[1] - before[1]) * share
+
+
 def _apply_human_guidance_to_notes(
     notes: list[dict[str, Any]],
     guidance: dict[str, Any],
@@ -1143,8 +1277,11 @@ def _apply_human_guidance_to_notes(
     beats_per_bar: float = 4.0,
     role_id: str = "drums",
     intent: dict[str, Any] | None = None,
+    song_timing: list[tuple[float, float]] | None = None,
+    order: random.Random | None = None,
 ) -> list[dict[str, Any]]:
-    """Apply learned HumanFeelProfile DSP/timing/density parameters non-destructively."""
+    """Apply learned HumanFeelProfile DSP/timing/density parameters non-destructively.
+    `song_timing`: where the song's drums hit (_song_timing); `order` decides which notes go first when a part is thinned."""
     intent = intent or {"density": 0, "tone": 0, "syncopated": False}
     dsp = guidance.get("dsp_params") if isinstance(guidance.get("dsp_params"), dict) else {}
     density_cap = float(dsp.get("density_cap", 1.0))
@@ -1164,28 +1301,29 @@ def _apply_human_guidance_to_notes(
     # Learned "warmer tone" feedback (0-3 dB) also takes the hardest hits down
     vel_ceiling = int(127 - 7 * max(0.0, float(dsp.get("warmth_tilt_db", 0.0))))
 
-    kept: list[dict[str, Any]] = []
-    thinned: list[dict[str, Any]] = []
+    # How closely the part follows the song's drums: the Human Feel slider, plus what the feedback asked for
+    follow = max(0.0, min(1.0, float(dsp.get("timing_drift_follow", 1.0))))
+    if song_timing:
+        max_jitter_beats *= 0.3      # the song's own timing does the work
     draw = rng.random
-    thins = density_cap < 0.99
-    keep_chance, keep_backbeat = min(1.0, density_cap), min(1.0, density_cap + 0.12)
-    for raw in sorted(notes, key=_BY_START):
-        local_st = raw["start"]
-        if not 0.0 <= local_st < length_beats:
-            continue
-        if not thins:
-            kept.append(raw)
-            continue
-        # Honor learned density_cap (e.g. from too_busy / more_space feedback) while always
-        # keeping bar downbeats, beat 5 of longer bars and the first note, so grooves stay grounded.
-        bar_pos = local_st % beats_per_bar
-        is_strong = bar_pos < 0.05 or abs(bar_pos - 4.0) < 0.05
-        if kept and not is_strong:
-            is_backbeat = abs(bar_pos - 1.0) < 0.05 or abs(bar_pos - 3.0) < 0.05
-            if draw() > (keep_backbeat if is_backbeat else keep_chance):
-                thinned.append(raw)
-                continue
-        kept.append(raw)
+    inside = [n for n in sorted(notes, key=_BY_START) if 0.0 <= n["start"] < length_beats]
+    thinned: list[dict[str, Any]] = []
+    if density_cap < 0.99:
+        # Honor learned density_cap (e.g. from too_busy / more_space feedback) while always keeping bar downbeats,
+        # beat 5 of longer bars and the first note, so grooves stay grounded. A lower cap always means fewer notes:
+        # the same notes go first, the ones on beats 2 and 4 last.
+        shuffle = order or rng
+        loose = []
+        for i, raw in enumerate(inside):
+            bar_pos = raw["start"] % beats_per_bar
+            backbeat = abs(bar_pos - 1.0) < 0.05 or abs(bar_pos - 3.0) < 0.05
+            rank = shuffle.random() - (0.12 if backbeat else 0.0)
+            if i and not (bar_pos < 0.05 or abs(bar_pos - 4.0) < 0.05):
+                loose.append((rank, i))
+        out = {i for _, i in sorted(loose)[max(0, math.floor(len(loose) * max(0.0, density_cap) + 0.5)):]}
+        thinned = [n for i, n in enumerate(inside) if i in out]
+        inside = [n for i, n in enumerate(inside) if i not in out]
+    kept = inside
 
     kept = _fill_trailing_beats(
         kept, thinned, role_id=role_id, bars=max(1, round(length_beats / beats_per_bar)), beats_per_bar=beats_per_bar
@@ -1203,6 +1341,8 @@ def _apply_human_guidance_to_notes(
     for raw in kept:
         local_st = raw["start"]
         is_downbeat = local_st % beats_per_bar < 0.05
+        if song_timing:
+            local_st += (_on_song_timing(local_st, song_timing) - local_st) * follow
         if not is_downbeat:
             local_st += lay_back_beats
         if max_jitter_beats > 0.0:
@@ -1304,6 +1444,9 @@ def generate_selection_part(
     minor = _is_minor_like(scale_name)
     base_prog = list(style["prog_minor"] if minor else style["prog_major"])
     seventh = bool(style["seventh"])
+    # What the page heard in these bars of the song: its chords, and where its drums hit
+    song_chords = _song_chords(body.get("bar_chords"), length_beats) if role_id not in ("drums", "percussion") else None
+    song_timing = _song_timing(body.get("drum_groove"), length_beats) if follow_human_groove else []
 
     take_specs = [
         ("A", "Human Pocket", base_prog),
@@ -1344,6 +1487,11 @@ def generate_selection_part(
             )
             raw_notes = list(tr["notes"])
 
+        if song_chords:
+            raw_notes = _fit_to_song_chords(
+                raw_notes, song_chords, prog=prog, root_pc=root_pc, ivs=ivs, role_id=role_id, beats_per_bar=beats_per_bar
+            )
+
         if intent["matched"]:
             raw_notes = _shape_notes_to_intent(
                 raw_notes, intent, role_id=role_id, bars=bars, beats_per_bar=beats_per_bar, rng=rng
@@ -1360,9 +1508,14 @@ def generate_selection_part(
             beats_per_bar=beats_per_bar,
             role_id=role_id,
             intent=intent,
+            song_timing=song_timing,
+            order=random.Random(f"thin|{start_bar}-{end_bar}|{role_id}|{vi}"),
         )
-        labels = [_chord_label(root_pc, ivs, degree, seventh) for degree in prog[:bars]]
-        chords = [labels[b % len(prog)] for b in range(bars)]
+        if song_chords:
+            chords = [str(_chord_at(song_chords, b * beats_per_bar).get("label") or "") for b in range(bars)]
+        else:
+            labels = [_chord_label(root_pc, ivs, degree, seventh) for degree in prog[:bars]]
+            chords = [labels[b % len(prog)] for b in range(bars)]
         lane_name = f"{role_meta['name']} · Bars {start_bar}–{end_bar} · Take {code}"
 
         # The notes are in this response: nothing is left to fetch or transcribe
@@ -1440,6 +1593,7 @@ def generate_selection_part(
         "scale": scale_name,
         "num_takes": num_takes,
         "follow_human_groove": follow_human_groove,
+        "followed": {"chords": bool(song_chords), "groove": bool(song_timing)},
         "include_midi": include_midi,
         "prompt": prompt,
         "effective_prompt": effective_prompt,

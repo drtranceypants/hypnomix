@@ -338,11 +338,16 @@ def _open(t: dict, kind: str, session: str) -> dict:
     return cur
 
 
-def finished(kind: str, session: str = "", has: list | tuple = (), home: Path | None = None) -> int:
-    """The person got a result. Counted once per session name; without a name it is one of its own. Returns the new count."""
+def finished(kind: str, session: str = "", has: list | tuple = (), home: Path | None = None, asked: str = "") -> int:
+    """The person got a result. Counted once per session name; without a name it is one of its own. Returns the new count.
+    asked: the question that was in view all the while without an answer (a page shows it with mark=False), so the next
+    session begins with another one."""
     _kind(kind)
     _state(home)
     session = str(session or "")[:120]
+    q = BY_ID.get(asked)
+    if q is not None and q["kind"] == kind:
+        _mark(q, session, home)
 
     def count(t):
         done = [str(x) for x in t.get("done") or []] if isinstance(t.get("done"), list) else []

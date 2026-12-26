@@ -178,9 +178,10 @@ def group_by_kind(parts):
     return out
 
 
-def place(new, own_parts, sections=None, under=UNDER_LU):
+def place(new, own_parts, sections=None, under=UNDER_LU, called=None):
     """Where each new part starts. new: {role: profile}; own_parts: [{"role", "name", "profile"}] as the song plays them;
     under: LU under yours, one number or {role: number}; it is held to 0..3, so a part never starts over yours.
+    called: {role: what the sentence calls the part}, when it is not what the role says (a "guitar" flip made of keys).
 
     -> {role: {"gain_db", "ceiling_db" (as loud as yours; beside a finished song 3 dB under it), "under_lu", "beside", "relation",
                "sections": [{"name", "start_bar", "end_bar", "db"}], "held_for_voice_db", "words"}}
@@ -220,7 +221,7 @@ def place(new, own_parts, sections=None, under=UNDER_LU):
     if not out:
         return {}
     _clear_the_voice(new, own, out, secs)
-    return {role: _tell(role, new[role], p, secs) for role, p in out.items()}
+    return {role: _tell(role, new[role], p, secs, (called or {}).get(role)) for role, p in out.items()}
 
 
 def _clear_the_voice(new, own, placed, secs):
@@ -244,12 +245,12 @@ def _clear_the_voice(new, own, placed, secs):
                 p["held"][a:b] = LEAD_CLEAR_DB - room
 
 
-def _tell(role, prof, p, secs):
+def _tell(role, prof, p, secs, called=None):
     import numpy as np
     heard = prof["k"] * 10.0 ** ((p["gain_db"] + p["env"]) / 10.0)
     under = _mean_lu(p["energy"], p["both"]) - _mean_lu(heard, p["both"])
     held = float(np.max(p["held"]))
-    name = NEW.get(role) or str(role).replace("_", " ")
+    name = called or NEW.get(role) or str(role).replace("_", " ")
     be = "sits" if not name.endswith("s") or name == "sub bass" or name == "synth bass" else "sit"
     n = int(round(under))
     where = f"level with {p['beside']}" if n <= 0 else f"{n} dB under {p['beside']}"

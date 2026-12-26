@@ -7951,9 +7951,10 @@ def _level_beside(stems: list[dict[str, Any]], body: dict[str, Any], remix: dict
     taste = _taste_faders(remix.get("taste"))
     under = {r: base - taste.get(r, 0.0) for r in audio}
     sections = remix.get("sections") or (remix.get("blueprint") or {}).get("sections") or []
-    got = PL.place(loud, own, sections, under) if loud else {}
+    called = {str(st.get("role")): str(st["called"]) for st in stems if st.get("called")}
+    got = PL.place(loud, own, sections, under, called) if loud else {}
     for role, prof in quiet.items():                      # switched off for now: ready at the right level if it is switched on
-        got.update(PL.place({role: prof}, own, sections, under))
+        got.update(PL.place({role: prof}, own, sections, under, called))
     for st in stems:
         role = str(st.get("role") or "")
         if role not in got:
