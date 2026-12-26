@@ -1687,7 +1687,9 @@ def on_slices_card_action(card: dict[str, Any], action: str, value: Any = None) 
             "state": "done",
             "data": dict(data, built_id=built["id"], state_path=built["statePath"], zone_count=built["sliceCount"], zones_text=built["zonesText"], pads=built["pads"], track_name=built["trackName"]),
             "actions": [],
-            "result": f"Built HypnoSampler '{built['trackName']}' ({built['sliceCount']} zones, {note_lo}–{note_hi}).",
+            "result": f"Built '{built['trackName']}': {built['sliceCount']} slices on the notes {note_lo}–{note_hi}. "
+                      + (f"The original '{sess['name']}' still plays too: mute one of the two to hear the other alone."
+                         if apply_engine else "It is not on a track yet."),
         }
 
     raise ValueError(f"Unknown slice card action: {action!r}")
