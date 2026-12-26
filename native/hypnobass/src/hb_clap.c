@@ -96,7 +96,10 @@ static bool params_get_value(const clap_plugin_t *p, clap_id id, double *v) {
   return true;
 }
 static bool params_value_to_text(const clap_plugin_t *p, clap_id id, double v, char *out, uint32_t n) {
-  (void)p; hb_param_format((int)id, v, out, (int)n); return true;
+  (void)p;
+  if (id >= HB_NUM_PARAMS || !out || !n) return false;
+  hb_param_format((int)id, (double)hb_clampf((float)v, hb_param_table[id].min, hb_param_table[id].max), out, (int)n);
+  return true;
 }
 static bool params_text_to_value(const clap_plugin_t *p, clap_id id, const char *t, double *v) {
   (void)p;
@@ -374,7 +377,8 @@ static clap_process_status pl_process_impl(const clap_plugin_t *p, const clap_pr
   const clap_event_transport_t *t = pr->transport;
   take_pending_state(h, 0); /* targets only: p_sm[] glides, no click */
   if (t) {
-    if (t->flags & CLAP_TRANSPORT_HAS_TEMPO) h->bpm = (float)t->tempo;
+    /* a NaN / Inf / zero tempo keeps the last good one */
+    if ((t->flags & CLAP_TRANSPORT_HAS_TEMPO) && isfinite(t->tempo) && t->tempo > 0.0) h->bpm = (float)(t->tempo < 999.0 ? t->tempo : 999.0);
     h->playing = (t->flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
     if (t->flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE) h->beat = (double)t->song_pos_beats / (double)CLAP_BEATTIME_FACTOR;
   }

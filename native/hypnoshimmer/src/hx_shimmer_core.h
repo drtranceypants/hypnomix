@@ -650,8 +650,8 @@ static inline void hx_shimmer_process(hx_shimmer* s, const float* in_l, const fl
 		wr = mid - side;
 
 		float m = s->s_mix;
-		float yl = (1.0f - m) * raw_l + m * wl;
-		float yr = (1.0f - m) * raw_r + m * wr;
+		float yl = (1.0f - m) * safe_l + m * wl;
+		float yr = (1.0f - m) * safe_r + m * wr;
 		out_l[n] = yl;
 		out_r[n] = yr;
 	}
