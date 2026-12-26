@@ -44,7 +44,7 @@ STEM_AUDIO_EXTS = {".wav", ".aif", ".aiff", ".flac", ".ogg", ".mp3", ".m4a"}
 # <session>/ ("The session's interchange dir is tainted"), so the slices sit next to the session file.
 AUTO_DIR = ("auto_scenes",)
 MANIFEST = "manifest.json"
-ENGINE_VERSION = 5                       # bump when detection / slicing output changes (invalidates the cache)
+ENGINE_VERSION = 6                       # bump when detection / slicing output changes (invalidates the cache)
 
 _SYSTEM_MARKER_FLAGS = frozenset({"IsSessionRange", "IsAutoLoop", "IsAutoPunch", "IsHidden"})
 _USER_MARKER_FLAGS = frozenset({"IsMark", "IsRangeMarker"})
@@ -71,6 +71,51 @@ def beats_to_samples(beats: float, tempo: float, sr: int) -> int:
 def scene_sample_len(bars: float, tempo: float, sr: int, beats_per_bar: int = 4) -> int:
     """Exact sample length of a scene clip: round(bars * beats_per_bar * 60 / tempo * sr)."""
     return int(round(float(bars) * beats_per_bar * 60.0 / float(tempo) * int(sr)))
+
+
+def follows_a_map(proj) -> bool:
+    """True when the song's bars are not evenly spaced from 0:00: its tempo changes, or its first bar is a short one."""
+    return bool(getattr(proj, "clock", None) or getattr(proj, "lead_in", 0))
+
+
+def _bar_at(bar_s, b: float) -> float:
+    """Where bar line `b` (from 0) is, in seconds. bar_s: the length of every bar, or a function of the bar number."""
+    return max(0.0, bar_s(b)) if callable(bar_s) else b * bar_s
+
+
+def _lead_bars(bar_at, nb: int) -> int:
+    """Bars before the music's own first bar: a song laid over a recording begins with a bar or two that only fill the
+    time up to there, and those are much shorter or longer than the bars of the music."""
+    lens = [_bar_at(bar_at, b + 1) - _bar_at(bar_at, b) for b in range(nb)]
+    if nb < 4:
+        return 0
+    usual, n = float(np.median(lens)), 0
+    while n < 2 and not 0.75 * usual <= lens[n] <= 1.33 * usual:
+        n += 1
+    return n
+
+
+def _on_the_view(res: dict[str, Any], seconds_at, tempo: float) -> dict[str, Any]:
+    """Sections counted in beats of the music -> the page's beats. The page measures time in beats of the song's first
+    tempo (js/tempogrid.js), so in a song with a tempo map a section starts at its second, not at four beats a bar."""
+    done: set[int] = set()
+
+    def move(d):
+        if id(d) in done:
+            return
+        done.add(id(d))
+        for k in ("start", "end"):
+            d[k] = round(max(0.0, seconds_at(d[k])) * tempo / 60.0, 6)
+        if "len" in d:
+            d["len"] = round(d["end"] - d["start"], 6)
+
+    for d in res.get("scenes") or []:
+        move(d)
+        for o in d.get("occurrences") or []:
+            move(o)
+    for d in res.get("arrangement_order") or []:
+        move(d)
+    return res
 
 
 def safe_name(s: str, fallback: str = "track") -> str:
@@ -437,9 +482,12 @@ def extract_markers_from_xml(
         sr_xml = 0
     sr = sr_xml if sr_xml > 0 else int(sample_rate or 48000)
     version = AR.session_version(root)
+    lead = 0.0                                       # a short first bar counts as a whole one: bar lines are whole bars
     if root.find("TempoMap") is not None:
         clock, _, bpb_xml, _ = AR.tempo_map(root, sr, version, [])
         bpb = float(beats_per_bar or bpb_xml or 4)
+        if version >= 7000:
+            lead = float(AR.lead_in(list(root.find("TempoMap").iter("Meter"))))
     else:
         bpm_use = float(tempo or 120.0)
         bpb = float(beats_per_bar or 4)
@@ -461,14 +509,14 @@ def extract_markers_from_xml(
         if start_s is None or start_s < -0.5:
             continue
         start_s = max(0.0, start_s)
-        beat = float(clock.s_to_beats(start_s))
+        beat = lead + float(clock.s_to_beats(start_s))
         bar = beat / bpb
         end_beat = None
         end_bar = None
         if "IsRangeMarker" in flags and loc.get("end"):
             end_s = _parse_location_seconds(loc.get("end"), clock, sr)
             if end_s is not None and end_s > start_s + 1e-6:
-                end_beat = float(clock.s_to_beats(end_s))
+                end_beat = lead + float(clock.s_to_beats(end_s))
                 end_bar = end_beat / bpb
         out.append({
             "name": name,
@@ -814,6 +862,7 @@ def detect_from_features(feats: dict[str, Any], max_scenes: int = 12, beats_per_
     if nb == 0 or alive.size == 0:
         return {"scenes": [], "arrangement_order": [], "sections": []}
     first, last = int(alive[0]), int(alive[-1]) + 1
+    first = max(first, min(int(feats.get("lead_bars") or 0), last - 1))      # phrases count from where the music starts
     vocal = feats.get("vocal")
     if feats.get("vocal_db") is not None:
         vocal = vocal_presence(feats["vocal_db"], float(feats.get("vocal_abs_db", -40.0)),
@@ -924,11 +973,11 @@ def _bus_gain(t) -> float:
     return float(g)
 
 
-def _bar_rms_db(y: np.ndarray, sr: int, bar_s: float, nb: int) -> np.ndarray:
+def _bar_rms_db(y: np.ndarray, sr: int, bar_s, nb: int) -> np.ndarray:
     out = np.full(nb, -120.0)
     for b in range(nb):
-        i0 = int(round(b * bar_s * sr))
-        i1 = int(round((b + 1) * bar_s * sr))
+        i0 = int(round(_bar_at(bar_s, b) * sr))
+        i1 = int(round(_bar_at(bar_s, b + 1) * sr))
         seg = y[i0:i1]
         if len(seg):
             r = float(np.sqrt(np.mean(np.square(seg, dtype=np.float64))))
@@ -936,7 +985,7 @@ def _bar_rms_db(y: np.ndarray, sr: int, bar_s: float, nb: int) -> np.ndarray:
     return out
 
 
-def _chroma_per_bar(y: np.ndarray, sr: int, bar_s: float, nb: int) -> np.ndarray:
+def _chroma_per_bar(y: np.ndarray, sr: int, bar_s, nb: int) -> np.ndarray:
     """12-bin chroma per bar (60 Hz - 2 kHz) from a mono bus, on a ~12 kHz decimated copy."""
     dec = max(1, int(sr // 12000))
     if dec > 1:
@@ -952,8 +1001,8 @@ def _chroma_per_bar(y: np.ndarray, sr: int, bar_s: float, nb: int) -> np.ndarray
     win = np.hanning(n_fft).astype(np.float32)
     out = np.zeros((nb, 12))
     for b in range(nb):
-        i0 = int(round(b * bar_s * zsr))
-        i1 = int(round((b + 1) * bar_s * zsr))
+        i0 = int(round(_bar_at(bar_s, b) * zsr))
+        i1 = int(round(_bar_at(bar_s, b + 1) * zsr))
         if i1 - i0 < n_fft:
             continue
         starts = np.linspace(i0, i1 - n_fft, 8).astype(int)
@@ -967,14 +1016,15 @@ def _chroma_per_bar(y: np.ndarray, sr: int, bar_s: float, nb: int) -> np.ndarray
     return out
 
 
-def _vox_env16(y: np.ndarray, sr: int, bar_s: float, nb: int) -> np.ndarray:
+def _vox_env16(y: np.ndarray, sr: int, bar_s, nb: int) -> np.ndarray:
     """Log RMS of the vocal bus on a 16th-note grid: (bars, 16). The syllable rhythm of the lyric."""
     out = np.full((nb, 16), math.log(1e-4))
-    step = bar_s / 16.0
     for b in range(nb):
+        at = _bar_at(bar_s, b)
+        step = (_bar_at(bar_s, b + 1) - at) / 16.0 if callable(bar_s) else bar_s / 16.0
         for k in range(16):
-            i0 = int(round((b * bar_s + k * step) * sr))
-            i1 = int(round((b * bar_s + (k + 1) * step) * sr))
+            i0 = int(round((at + k * step) * sr))
+            i1 = int(round((at + (k + 1) * step) * sr))
             seg = y[i0:i1]
             if len(seg):
                 out[b, k] = math.log(float(np.sqrt(np.mean(np.square(seg, dtype=np.float64)))) + 1e-4)
@@ -1006,11 +1056,20 @@ def session_bar_features(proj, tracks=None, progress=None) -> dict[str, Any]:
     sr = int(proj.sample_rate or 48000)
     tempo = float(proj.tempo or 120.0)
     bpb = int(proj.beats_per_bar or 4)
-    bar_s = bpb * 60.0 / tempo
+    mapped = follows_a_map(proj)
+    if mapped:                                    # the bar lines are where the song's tempo map has them
+        bpb = proj.beats_per_bar or 4
+        bar_s = lambda b: proj.seconds_at(b * bpb)       # noqa: E731
+    else:
+        bar_s = bpb * 60.0 / tempo
     tracks = tracks if tracks is not None else heard_audio_tracks(proj)
     end_s = max((c.end for t in tracks for c in t.clips if not c.muted), default=0.0)
-    nb = int(math.ceil(end_s / bar_s)) if end_s > 0 else 0
-    n_total = int(round(nb * bar_s * sr)) + 1
+    if mapped:
+        nb = int(math.ceil(proj.beats_at(end_s) / bpb - 1e-3)) if end_s > 0 else 0
+    else:
+        nb = int(math.ceil(end_s / bar_s)) if end_s > 0 else 0
+    song_s = _bar_at(bar_s, nb)
+    n_total = int(round(song_s * sr)) + 1
     dec = max(1, int(sr // 6000))                 # analysis buses at ~6 kHz
     asr = sr / dec
     inst_bus = np.zeros(n_total // dec + 1, dtype=np.float32)
@@ -1019,7 +1078,7 @@ def session_bar_features(proj, tracks=None, progress=None) -> dict[str, Any]:
     maxdb = np.full(max(1, nb), -120.0)
     warn: list[str] = []
     for ti, t in enumerate(tracks):
-        y = proj.render(t, sr, nb * bar_s, warn)[:n_total]
+        y = proj.render(t, sr, song_s, warn)[:n_total]
         db = _bar_rms_db(y, sr, bar_s, nb)
         maxdb[:nb] = np.maximum(maxdb[:nb], db)
         g = _bus_gain(t)
@@ -1036,7 +1095,7 @@ def session_bar_features(proj, tracks=None, progress=None) -> dict[str, Any]:
         for c in t.clips:
             if c.muted or c.kind != "audio":
                 continue
-            b = c.start / bar_s
+            b = proj.beats_at(c.start) / bpb if mapped else c.start / bar_s
             if abs(b - round(b)) <= 0.13 and 0 <= int(round(b)) < nb:
                 starts[int(round(b))] += 1.0
         if progress:
@@ -1060,7 +1119,8 @@ def session_bar_features(proj, tracks=None, progress=None) -> dict[str, Any]:
     return {"act": act, "chroma": chroma, "vocal": vocal, "vox_env": vox_env,
             "boundary": boundary_hints(vocal, region_starts), "region_starts": region_starts,
             "track_names": names, "vocal_tracks": vocal_flags, "bars": nb, "sr": sr, "tempo": tempo,
-            "vocal_db": vdb, "beats_per_bar": bpb, "warnings": list(dict.fromkeys(warn)),
+            "vocal_db": vdb, "beats_per_bar": bpb, "lead_bars": _lead_bars(bar_s, nb) if mapped else 0,
+            "warnings": list(dict.fromkeys(warn)),
             # end of the audible content (any track above -70 dBFS in the bar): reverb / fade tails included
             "content_end": int(np.where(maxdb[:nb] > CONTENT_DB)[0][-1]) + 1 if nb and (maxdb[:nb] > CONTENT_DB).any() else nb}
 
@@ -1167,6 +1227,9 @@ def detect_unique_scenes(
             if markers:
                 feats["markers"] = markers
             res = detect_from_features(feats, max_scenes=max_scenes, beats_per_bar=feats["beats_per_bar"])
+            if follows_a_map(proj):
+                feats["tempo"] = round(feats["tempo"], 2)      # as the page has it (js/tempogrid.js firstBpm)
+                _on_the_view(res, proj.seconds_at, feats["tempo"])
             if res["scenes"]:
                 res.update(ok=True, tempo=round(feats["tempo"], 6), sample_rate=feats["sr"],
                            beats_per_bar=feats["beats_per_bar"], analyzed_audio=True, source="detect",
@@ -1261,6 +1324,9 @@ def slice_session_scenes(
     if not (math.isfinite(s_tempo) and s_tempo > 0.0):     # a NaN tempo from the page would make every scene NaN
         s_tempo = 120.0
     bpb = int(proj.beats_per_bar or 4)
+    mapped = follows_a_map(proj)
+    if mapped:                                       # a scene's start and end are the page's beats, its bars the song's own
+        s_tempo, bpb = round(s_tempo, 2), proj.beats_per_bar or 4
     tracks = heard_audio_tracks(proj)
     det: dict[str, Any] = {}
     if not custom:
@@ -1273,13 +1339,17 @@ def slice_session_scenes(
             s.setdefault("index", i)
             s["index"] = int(s["index"])
             start = float(s["start"])
-            bars = int(s.get("bars") or max(1, round((float(s["end"]) - start) / bpb)))
+            if mapped:
+                first = proj.beats_at(start * 60.0 / s_tempo)
+                bars = int(s.get("bars") or max(1, round((proj.beats_at(float(s["end"]) * 60.0 / s_tempo) - first) / bpb)))
+            else:
+                bars = int(s.get("bars") or max(1, round((float(s["end"]) - start) / bpb)))
             if not (math.isfinite(start) and 0.0 <= start <= MAX_SCENE_BEAT and 1 <= bars <= MAX_SCENE_BARS
                     and 0 <= s["index"] < 10000):
                 raise ValueError("out of range")
             s["bars"] = bars
-            s["end"] = start + bars * bpb
-            s["len"] = float(bars * bpb)
+            s["end"] = proj.seconds_at(first + bars * bpb) * s_tempo / 60.0 if mapped else start + bars * bpb
+            s["len"] = float(s["end"] - start) if mapped else float(bars * bpb)
             s.setdefault("name", f"Scene {i + 1}")
             s.setdefault("label", f"{s['name']} ({bars}b)")
     except (KeyError, TypeError, ValueError, OverflowError):
@@ -1315,6 +1385,8 @@ def slice_session_scenes(
         si = int(s["index"])
         n = scene_sample_len(s["bars"], s_tempo, sr, bpb)
         s0 = beats_to_samples(s["start"], s_tempo, sr)
+        if mapped:
+            n = max(1, beats_to_samples(s["end"], s_tempo, sr) - s0)
         d = out / f"scene_{si + 1:02d}"
         d.mkdir(parents=True, exist_ok=True)
         s.update(start_sample=s0, samples=n, sample_rate=sr, dir=str(d))
@@ -1426,7 +1498,25 @@ def _parse_ardour_time(tok: str, sr: int, bpm: float) -> float:
         return 0.0
 
 
-def _arrangement_tracks(sp: Path | None, tracks_payload, bpm: float) -> tuple[list[dict], float, int]:
+def _saved_map(sp: Path | None):
+    """The bars of a session file whose tempo changes or whose first bar is short: (its clock, quarter notes the first bar
+    is short of a whole one, quarter notes a bar), else None (every bar has the same length from 0:00)."""
+    if sp is None or not sp.is_file() or sp.suffix.lower() != ".ardour":
+        return None
+    try:
+        from hypnomix.project import ardour as AR
+        root = ET.parse(sp).getroot()
+        version = AR.session_version(root)
+        if version < 7000 or root.find("TempoMap") is None:
+            return None
+        clock, _, bpb, points = AR.tempo_map(root, AR.sample_rate(root), version, [])
+        lead = float(AR.lead_in(list(root.find("TempoMap").iter("Meter"))))
+        return (clock, lead, float(bpb or 4)) if points > 1 or lead else None
+    except Exception:
+        return None
+
+
+def _arrangement_tracks(sp: Path | None, tracks_payload, bpm: float, clock=None) -> tuple[list[dict], float, int]:
     from hypnomix.project.ardour import is_holding_region_name
 
     parsed: list[dict[str, Any]] = []
@@ -1445,7 +1535,10 @@ def _arrangement_tracks(sp: Path | None, tracks_payload, bpm: float) -> tuple[li
                     if is_holding_region_name(r.attrib.get("name")) or r.attrib.get("muted", "0") == "1" or "@" not in L:
                         continue
                     l_tok, p_tok = L.split("@", 1)
-                    pos, dur = _parse_ardour_time(p_tok, sr, bpm), _parse_ardour_time(l_tok, sr, bpm)
+                    if clock is not None:
+                        dur, pos = (v * bpm / 60.0 for v in clock.cnt(L))
+                    else:
+                        pos, dur = _parse_ardour_time(p_tok, sr, bpm), _parse_ardour_time(l_tok, sr, bpm)
                     if dur > 0.25:
                         clips.append({"id": r.attrib.get("id", f"r_{idx}_{ci}"), "name": r.attrib.get("name", ""),
                                       "source_id": r.attrib.get("source-0", ""), "start": pos, "len": dur})
@@ -1485,7 +1578,16 @@ def _detect_from_arrangement(sp: Path | None, tracks_payload, tempo, max_scenes:
         bpm = 120.0
     if not (math.isfinite(bpm) and bpm > 0.0):
         bpm = 120.0
-    parsed, bpm, sr = _arrangement_tracks(sp, tracks_payload, bpm)
+    saved = _saved_map(sp)
+    parsed, bpm, sr = _arrangement_tracks(sp, tracks_payload, bpm, clock=saved[0] if saved else None)
+    if saved:                                        # from time to the song's own bars, four counts to each of them
+        clock, lead, bpb = saved
+        count = lambda v: (lead + clock.s_to_beats(max(0.0, v) * 60.0 / bpm)) * 4.0 / bpb       # noqa: E731
+        for t in parsed:
+            for c in t["clips"]:
+                if math.isfinite(c["start"]) and math.isfinite(c["len"]):
+                    a, b = count(c["start"]), count(c["start"] + c["len"])
+                    c["start"], c["len"] = a, b - a
     empty = {"ok": True, "scenes": [], "arrangement_order": [], "tempo": bpm, "analyzed_audio": False,
              "source": "arrangement"}
     # only regions inside the analysed span count: one that starts hours past the song (a stray or damaged region)
@@ -1517,10 +1619,16 @@ def _detect_from_arrangement(sp: Path | None, tracks_payload, tempo, max_scenes:
                     if voc:
                         vocal[b] = 1.0
     feats: dict[str, Any] = {"act": np.concatenate([act, ident * act], axis=1), "vocal": vocal}
-    markers = extract_session_markers(sp, tempo=bpm, sample_rate=sr, beats_per_bar=4)
+    markers = extract_session_markers(sp, tempo=bpm, sample_rate=sr, beats_per_bar=saved[2] if saved else 4)
     if markers:
         feats["markers"] = markers
+    if saved:
+        bar_at = lambda b: clock.beats_to_s(b * bpb - lead)       # noqa: E731
+        feats["lead_bars"] = _lead_bars(bar_at, nb)
     res = detect_from_features(feats, max_scenes=max_scenes)
+    if saved:
+        bpm = round(bpm, 2)                          # as the page has it (js/tempogrid.js firstBpm)
+        _on_the_view(res, lambda v: bar_at(v / 4.0), bpm)
     res.update(ok=True, tempo=round(bpm, 6), sample_rate=sr, beats_per_bar=4, analyzed_audio=False,
                source="arrangement")
     return res
