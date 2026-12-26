@@ -694,13 +694,13 @@
                   timelineTimeNode(snap),
                   isPlaying ? playingBars() : null)),
               h('div.hx-tt-actions', null,
-                h('button.btn.sm' + (isCurrent ? '' : '.primary'), {
+                /* also on the active milestone: it is the one you go back to after trying something */
+                h('button.btn.sm.primary', {
                   type: 'button',
-                  disabled: isCurrent,
                   title: 'Saves a backup of your current mix before restoring',
                   'data-action': 'tt-restore-' + snap.id,
                   onclick: () => restoreTimeTravel(snap.id),
-                }, isCurrent ? 'Current' : 'Restore'),
+                }, 'Restore'),
                 h('button.btn.sm', {
                   type: 'button',
                   'data-action': 'tt-branch-' + snap.id,

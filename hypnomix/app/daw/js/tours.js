@@ -421,6 +421,21 @@
     };
     const placeOffer = (el) => {
       if (!el || !el.style || !el.getBoundingClientRect) return;
+      placeInCorner(el);
+      clearOfHeaders(el);
+    };
+    /* The track headers (Mute, Solo, volume) end in the same corner: beside them, never over them */
+    const clearOfHeaders = (el) => {
+      const heads = visRect('.arr-headers'), body = visRect('.arr-body');
+      if (!heads || !body || visRect('#noEngine')) return;
+      const r = el.getBoundingClientRect(), g = 12, browserR = visRect('#browser');
+      const top = Math.max(heads.top, body.top), bottom = Math.min(heads.bottom, body.bottom);
+      if (!(r.left < heads.right && r.right > heads.left && r.top < bottom && r.bottom > top)) return;
+      const left = heads.left - g - r.width;
+      if (left < (browserR && browserR.right < heads.left ? browserR.right : 0) + g) return;
+      el.style.left = Math.round(left) + 'px'; el.style.right = 'auto'; el.style.width = Math.round(r.width) + 'px';
+    };
+    const placeInCorner = (el) => {
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 800;
       const statusR = visRect('.status');

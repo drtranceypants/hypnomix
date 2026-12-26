@@ -2079,6 +2079,9 @@ def _apply_timing_live(engine, f, tr, regions, sr, frac):
     if not rid:
         return None, "region has no id"
     orig_samp = int(r.get("startSample") or 0)
+    from hypnomix.project.ardour_edit import hit_inside_clip
+    if hit_inside_clip(at_s, orig_samp / sr):
+        return None, "the clip holds other hits too, and they would move with it: open it in Tune & Align"
     new_samp = max(0, orig_samp + int(round(move_s * sr)))
     _tool(engine, "region_move_to_sample", {"regionId": rid, "sample": new_samp})
     r["startSample"] = new_samp

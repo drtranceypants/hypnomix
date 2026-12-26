@@ -273,8 +273,8 @@
       clips: [stemClip],
       devices: [],
       sends: [],
-      faderDb: 0,
-      pan: 0,
+      faderDb: srcTrack && Number.isFinite(srcTrack.faderDb) ? srcTrack.faderDb : 0,   /* it takes the original's place in the mix */
+      pan: srcTrack && Number.isFinite(srcTrack.pan) ? srcTrack.pan : 0,
       mute: false,
       solo: false,
       arm: false,
@@ -327,8 +327,20 @@
     return tracks.find(function (t) { return t && t.id === id; }) || null;
   }
 
-  function setEngineMute(id, value) {
-    return HX.mcp.call('track_set_mute', { id: id, value: !!value });
+  /* What goes quiet under the new tracks: the original track, or only the clip when the track plays other clips too
+     (they have no new track to stand in for them, so they must stay heard). */
+  function muteOriginal(op, value) {
+    return op.clipOnly
+      ? HX.mcp.call('region_mute', { region_id: op.srcClipId, muted: !!value })
+      : HX.mcp.call('track_set_mute', { id: op.srcTrackId, value: !!value });
+  }
+
+  function clipOf(track, id) {
+    return (id && track && track.clips || []).find(function (c) { return c && c.id === id; }) || null;
+  }
+
+  function playsOtherClips(track, id) {
+    return !!clipOf(track, id) && track.clips.some(function (c) { return c && c.id !== id && !c.muted; });
   }
 
   async function reloadTracks() {
@@ -391,8 +403,14 @@
         }
         /* Non-destructive workflow: keep the original human track intact and muted above its stem stack */
         if (srcTrack && op.preserveParent !== false) {
-          if (op.prevSrcMute === undefined) op.prevSrcMute = !!srcTrack.mute;
-          srcTrack.mute = true;
+          if (op.prevSrcMute === undefined) {
+            op.prevSrcMute = !!srcTrack.mute;
+            op.clipOnly = playsOtherClips(srcTrack, op.srcClipId) && (!(HX.mcp && HX.mcp.connected) || mcpAccepts('region_mute'));
+            if (op.clipOnly) op.prevClipMute = !!clipOf(srcTrack, op.srcClipId).muted;
+          }
+          const srcClip = op.clipOnly ? clipOf(srcTrack, op.srcClipId) : null;
+          if (srcClip) srcClip.muted = true;
+          else if (!op.clipOnly) srcTrack.mute = true;
           srcTrack.stemStackOpen = true;
         }
         const toInsert = v.filter(function (tr) {
@@ -412,7 +430,9 @@
         }
         if (op.srcTrackId && op.prevSrcMute !== undefined) {
           const srcTrack = tracks.find(function (t) { return t && t.id === op.srcTrackId; });
-          if (srcTrack) srcTrack.mute = !!op.prevSrcMute;
+          const srcClip = op.clipOnly ? clipOf(srcTrack, op.srcClipId) : null;
+          if (srcClip) srcClip.muted = !!op.prevClipMute;
+          else if (srcTrack && !op.clipOnly) srcTrack.mute = !!op.prevSrcMute;
         }
         if (op.srcTrackId && typeof HX.select === 'function') {
           HX.select(op.srcTrackId, op.srcClipId || null);
@@ -439,10 +459,10 @@
       if (Array.isArray(v) && v.length) {
         /* The original is muted in the engine first: the stems never play on top of it, and reading the session
            again keeps it muted. A track that was muted already is left alone, now and on Undo. */
-        const wantMute = !!op.srcTrackId && op.preserveParent !== false && op.prevSrcMute === false;
+        const wantMute = !!op.srcTrackId && op.preserveParent !== false && (op.clipOnly ? op.prevClipMute : op.prevSrcMute) === false;
         op.srcMuteSent = false;
-        if (wantMute && mcpAccepts('track_set_mute')) {
-          await setEngineMute(op.srcTrackId, true);
+        if (wantMute && mcpAccepts(op.clipOnly ? 'region_mute' : 'track_set_mute')) {
+          await muteOriginal(op, true);
           op.srcMuteSent = true;
         } else if (wantMute) {
           const src = findTrack(op.srcTrackId);
@@ -458,7 +478,7 @@
             try { await HX.mcp.call('track_remove', { track_id: createdIds[i], confirm: true }); } catch (_) {}
           }
           if (op.srcMuteSent) {
-            try { await setEngineMute(op.srcTrackId, false); op.srcMuteSent = false; } catch (_) {}
+            try { await muteOriginal(op, false); op.srcMuteSent = false; } catch (_) {}
           }
           await reloadTracks();
           throw e;
@@ -469,7 +489,7 @@
       } else if (Array.isArray(op.after) && op.after.length) {
         if (!mcpAccepts('track_remove')) throw new Error('this engine cannot remove the added tracks');
         const unmuted = !!op.srcMuteSent;
-        if (unmuted) await setEngineMute(op.srcTrackId, false);
+        if (unmuted) await muteOriginal(op, false);
         try {
           for (let i = op.after.length - 1; i >= 0; i--) {
             const tr = op.after[i];
@@ -481,7 +501,7 @@
         } catch (e) {
           /* some stems are still there, so this is not undone: the original stays muted under them */
           if (unmuted) {
-            try { await setEngineMute(op.srcTrackId, true); } catch (_) {}
+            try { await muteOriginal(op, true); } catch (_) {}
           }
           await reloadTracks();
           throw e;
@@ -522,6 +542,12 @@
       }
       if (createdId && tr.color && mcpHasTool('track_set_color')) {
         try { await HX.mcp.call('track_set_color', { track_id: createdId, color: tr.color }); } catch (_) {}
+      }
+      if (createdId && tr.faderDb && mcpHasTool('track_set_fader_db')) {
+        try { await HX.mcp.call('track_set_fader_db', { id: createdId, db: Math.max(-193, tr.faderDb) }); } catch (_) {}
+      }
+      if (createdId && tr.pan && mcpHasTool('track_set_pan')) {
+        try { await HX.mcp.call('track_set_pan', { id: createdId, position: (1 - tr.pan) / 2 }); } catch (_) {}
       }
       if (tr.stemPath) {
         const M = HX.mcp;
@@ -567,8 +593,8 @@
     return !!j && j.status === 'done' && !j.error && !(Array.isArray(j.stems) && j.stems.length);
   }
 
-  function stemFail(msg, ms) {
-    if (typeof HX.toast === 'function') HX.toast(msg, ms || 5500);
+  function stemFail(msg, ms, opts) {
+    if (typeof HX.toast === 'function') HX.toast(msg, ms || 5500, opts);
     if (typeof HX.log === 'function') HX.log('err', 'separate_stems · ' + msg);
     return null;
   }
@@ -755,15 +781,20 @@
       job = next;
       if (isPendingJob(job) && typeof HX.toast === 'function') {
         const pct = Math.max(0, Math.min(100, Math.round((Number(job.progress) || 0) * 100)));
-        if (pct !== lastPct) {
+        /* a step can take minutes (the first time it downloads its model): the message stays until the next one,
+           unless another message is on the screen */
+        const box = typeof document !== 'undefined' && document.getElementById ? document.getElementById('toast') : null;
+        if (pct !== lastPct || !box || box.hidden || /^Separating stems/.test(box.textContent)) {
           lastPct = pct;
-          HX.toast('Separating stems (' + modeSpec.label + ') · ' + pct + '%', 2500);
+          HX.toast('Separating stems (' + modeSpec.label + ') · ' + pct + '%. The first time takes longer, and you can keep working.', pollIntervalMs + 4000);
         }
       }
     }
 
     if (!job || typeof job !== 'object' || job.status === 'error' || (job.error && job.status !== 'done')) {
-      return stemFail((job && job.error) || 'Stem separation failed', 6000);
+      const extra = job && job.missing_ml && typeof window.openSetup === 'function';
+      return stemFail((job && job.error) || 'Stem separation failed', extra ? 12000 : 6000,
+        extra ? { action: { label: 'Open Extras', onClick: function () { window.openSetup('extras'); } } } : null);
     }
 
     if (job.status !== 'done') {
@@ -937,11 +968,16 @@
   let pickerEl = null;
   let pickerFrom = null;                             /* what had the focus before: it gets it back */
 
+  /* Escape closes the picker, and so does a click anywhere else: it must not stay over the song or another view */
   function onPickerKey(e) {
-    if (e.key !== 'Escape' || !pickerEl) return;
+    if (e.key !== 'Escape' || !pickerEl || (HX.topMenuOpen && HX.topMenuOpen())) return;
     e.preventDefault();
     e.stopPropagation();
     closeModeSelector();
+  }
+
+  function onPickerOutside(e) {
+    if (pickerEl && !pickerEl.contains(e.target)) closeModeSelector();
   }
 
   function closeModeSelector() {
@@ -952,7 +988,10 @@
     }
     pickerEl = null;
     pickerFrom = null;
-    if (document.removeEventListener) document.removeEventListener('keydown', onPickerKey, true);
+    if (document.removeEventListener) {
+      document.removeEventListener('keydown', onPickerKey, true);
+      document.removeEventListener('pointerdown', onPickerOutside, true);
+    }
     if (had && from && from.isConnected && typeof from.focus === 'function') from.focus();
   }
 
@@ -1068,7 +1107,10 @@
     pickerFrom = document.activeElement || null;
     document.body.appendChild(modal);
     pickerEl = modal;
-    if (document.addEventListener) document.addEventListener('keydown', onPickerKey, true);
+    if (document.addEventListener) {
+      document.addEventListener('keydown', onPickerKey, true);
+      document.addEventListener('pointerdown', onPickerOutside, true);
+    }
     const first = modal.querySelector ? modal.querySelector('.hx-stem-sel-item.active') : null;
     if (first && typeof first.focus === 'function') first.focus();
     return modal;

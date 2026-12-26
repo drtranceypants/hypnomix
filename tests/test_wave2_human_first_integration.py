@@ -993,6 +993,8 @@ class NewcomerPolishRegressions(unittest.TestCase):
         self.assertIn("optional free local voice engine", vc)
         self.assertIn("details.vc-setup", vc)
         self.assertIn("Setup instructions", vc)
+        # the clip's new voice: a track with a readable name, at the clip's place, taken away by one Undo
+        self.assertRegex(vc, r"addCompanionTrack\(now\.track, now\.clip,\s*\{ path: r\.output_path, name: .*' · New Voice'")
         css = code_only(text("css/live.css"))
         self.assertIn(".vc-setup", css)
         self.assertIn(".vc-setup summary", css)

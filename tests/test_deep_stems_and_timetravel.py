@@ -1312,6 +1312,20 @@ __BODY__
                     self.assertEqual(out["practice"], [True, True, 0])       # practice snapshots never go to the app
                     self.assertNotIn("session_dir", out["opened"] + out["all"])
 
+    def test_the_milestone_you_just_saved_can_be_restored(self):
+        """Save a milestone, try something bold, go back: the newest milestone's button works too."""
+        out = self._live_page(r"""
+  const snap = { id: 'tt_1', summary: 'Before', trigger: 'manual', timestamp_12h: '8:00 PM' };
+  reply = (m, url) => url.includes('/list') ? { ok: true, snapshots: [snap], active_id: 'tt_1' } : { ok: true, active_id: 'tt_1' };
+  const D = HX.timeTravelDrawer;
+  await D.open();
+  const drawer = document.body.children.find((c) => c.id === 'hxMixSnaps');
+  const btn = drawer.querySelectorAll('[data-action]').find((b) => b.getAttribute('data-action') === 'tt-restore-tt_1');
+  out.label = textOf(btn).trim();
+  out.disabled = !!btn.disabled || btn.getAttribute('disabled') !== null;
+""")
+        self.assertEqual((out["label"], out["disabled"]), ("Restore", False))
+
     def test_the_drawer_shows_failures_and_keeps_the_typed_name(self):
         out = self._live_page(r"""
   const D = HX.timeTravelDrawer;
@@ -1485,6 +1499,46 @@ __BODY__
         self.assertEqual(out["unmuted"], [False, False])
         self.assertEqual(out["ids"], [["src"], ["src"]])
 
+    def test_the_new_tracks_play_as_loud_and_where_the_original_did(self):
+        out = self._live_split(r"""
+  HX.mcp.tools.push('track_set_fader_db', 'track_set_pan');
+  const call = HX.mcp.call, set = [];
+  HX.mcp.call = (name, a) => { if (/fader|pan/.test(name)) set.push([name, a.id, a.db !== undefined ? a.db : a.position]); return call(name, a); };
+  Object.assign(HX.track('src'), { faderDb: -7.5, pan: 0.5 });
+  await split();
+  out.set = set;
+""")
+        self.assertEqual(out["set"], [[tool, track, value] for track in ("eng-101", "eng-102")
+                                      for tool, value in (("track_set_fader_db", -7.5), ("track_set_pan", 0.25))])
+
+    def test_a_split_of_one_clip_leaves_the_tracks_other_clips_heard(self):
+        out = self._live_split(r"""
+  HX.mcp.tools.push('region_mute');
+  const second = { id: 'c2', name: 'Lead Guitar.2', kind: 'audio', start: 8, len: 8, path: '/a/take.wav' };
+  HX.reloadKeepingHistory = async () => { HX.S.session.tracks = page(); HX.track('src').clips = [clip, second]; };
+  const call = HX.mcp.call, regions = [];
+  HX.mcp.call = (name, a) => { if (name === 'region_mute') regions.push([a.region_id, a.muted]); return call(name, a); };
+  await HX.reloadKeepingHistory();
+  await split();
+  out.split = [srcMutes(), !!clip.muted, !!second.muted, HX.S.session.tracks.length];
+  await HX.undo();
+  out.undone = [srcMutes(), !!clip.muted, !!second.muted, HX.S.session.tracks.length];
+  second.muted = true;                                  /* nothing else is heard on the track: the track is muted */
+  await split();
+  out.alone = [srcMutes(), !!clip.muted];
+  out.regions = regions;
+""")
+        self.assertEqual(out["split"], [[False, False], True, False, 3])
+        self.assertEqual(out["undone"], [[False, False], False, False, 1])
+        self.assertEqual(out["alone"], [[True, True], False])
+        self.assertEqual(out["regions"], [["c1", True], ["c1", False]])
+
+    def test_the_split_picker_closes_with_escape_or_a_click_elsewhere(self):
+        js = (DAW_JS_DIR / "stem_separate.js").read_text(encoding="utf-8")
+        for event, handler in (("keydown", "onPickerKey"), ("pointerdown", "onPickerOutside")):
+            for verb in ("add", "remove"):
+                self.assertIn(f"document.{verb}EventListener('{event}', {handler}, true)", js)
+
     def test_a_track_muted_by_the_person_stays_muted_after_undo(self):
         out = self._live_split(r"""
   engine[0].mute = true;
@@ -1597,13 +1651,17 @@ __BODY__
                         "path": str(src), "session_dir": str(sess), "mode": mode, "sync": True,
                         "source_offset_s": 0.02, "length_s": 0.05})
                     self.assertEqual(code, 200)
-                    self.assertEqual(reply["error"], (
-                        "Deep stem splits need the free Stem Separation extra. "
-                        "Open Setup → Extras to install it — no files were changed."))
+                    extra, size = (("“Stem separation and audio to MIDI”", "about 1 GB, plus a 440 MB model") if mode == "drum_explode"
+                                   else ("“Fast stem separation”", "about 615 MB"))
+                    for part in (extra, size, "Setup → Extras", "Your song was not changed"):
+                        self.assertIn(part, reply["error"])
                     self.assertTrue(reply["missing_ml"])
                     out = self._live_split(self.REOPENED + r"""
   const reply = __REPLY__;
   HX.api.post = async (u, b) => { urls.push(u); jobs.push(b); return reply; };
+  window.openSetup = (step) => { out.opened = step; };
+  const said = HX.toast;
+  HX.toast = (m, ms, o) => { said(m); if (o && o.action) o.action.onClick(); };
   out.made = await split('__MODE__');
   out.asked = asked; out.urls = urls; out.toasts = toasts;
   out.ids = ids(); out.mutes = srcMutes(); out.history = HX.S.history.length;
@@ -1611,7 +1669,7 @@ __BODY__
                     self.assertIsNone(out["made"])
                     self.assertEqual(out["asked"], ["region-77"])
                     self.assertEqual(out["urls"], ["/api/daw/separate-stems"])
-                    self.assertEqual(out["toasts"][-1], reply["error"])
+                    self.assertEqual([out["toasts"][-1], out["opened"]], [reply["error"], "extras"])
                     self.assertFalse(any(t.startswith("Separated") for t in out["toasts"]), out["toasts"])
                     self.assertEqual(out["ids"], [["src"], ["src"]])
                     self.assertEqual([out["mutes"], out["history"]], [[False, False], 0])

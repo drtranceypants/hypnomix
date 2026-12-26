@@ -177,6 +177,7 @@ function removeDawBanner() {
     if (typeof window.removeEventListener === 'function') window.removeEventListener('resize', bannerPlaceObs.again);
     if (bannerPlaceObs.ro) bannerPlaceObs.ro.disconnect();
     if (bannerPlaceObs.mo) bannerPlaceObs.mo.disconnect();
+    if (bannerPlaceObs.every) clearInterval(bannerPlaceObs.every);
     bannerPlaceObs = null;
   }
   const b = document.getElementById('su-banner');
@@ -232,9 +233,23 @@ function watchStudioDialogs() {
 
 /* The card's corner (bottom right) is where the docked Assistant keeps its header buttons and the end of its input in the
    Simple layout, so the card covered "Talk to AI", Menu and minimise. It now sits just above the Assistant, or beside it
-   when there is no room above, and stays in its corner when the Assistant is somewhere else. */
+   when there is no room above, and stays in its corner when the Assistant is somewhere else. The track headers of Arrange
+   (Mute, Solo, volume) end in the same corner: the card then sits to the left of them. */
 let bannerPlaceObs = null;
 function placeDawBanner() {
+  const b = document.getElementById('su-banner');
+  if (!b || b.hidden || !b.getBoundingClientRect) return;
+  placeByAssistant();
+  const heads = document.querySelector('.arr-headers'), body = document.querySelector('.arr-body');
+  if (!heads || !body || !heads.getBoundingClientRect) return;
+  const start = document.getElementById('noEngine');                /* "Start the engine / Practice with the demo song" lies over the tracks: its corner is the free one */
+  if (start && !start.hidden && start.getClientRects().length) return;
+  const hr = heads.getBoundingClientRect(), dr = body.getBoundingClientRect(), br = b.getBoundingClientRect(), gap = 8;
+  if (!(hr.width > 0 && br.left < hr.right && br.right > hr.left && br.top < Math.min(hr.bottom, dr.bottom) && br.bottom > Math.max(hr.top, dr.top))) return;
+  const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+  if (hr.left - br.width - gap >= 8) b.style.right = Math.round(vw - hr.left + gap) + 'px';
+}
+function placeByAssistant() {
   const b = document.getElementById('su-banner');
   if (!b || b.hidden || !b.getBoundingClientRect) return;
   b.style.bottom = ''; b.style.right = '';
@@ -263,7 +278,9 @@ function watchBannerPlace() {
     if (as) mo.observe(as, { attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-layout-mode', 'class'] });
   }
-  bannerPlaceObs = { ro, mo, again };
+  /* tracks come and go and views change under the card, as under the offer of the tour */
+  const every = typeof setInterval === 'function' ? setInterval(again, 600) : 0;
+  bannerPlaceObs = { ro, mo, again, every };
 }
 
 function showDawBanner(startHidden) {

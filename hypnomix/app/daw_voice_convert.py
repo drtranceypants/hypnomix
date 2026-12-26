@@ -20,12 +20,12 @@ Human-First Vocal Integrity:
 """
 from __future__ import annotations
 
-import datetime as _dt
 import functools
 import importlib.util
 import math
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -382,25 +382,28 @@ def _is_same_file(a: Path, b: Path) -> bool:
     return _path_key(a) == _path_key(b)
 
 
-def _new_take_path(source_path: Path, backend: str) -> Path:
-    """An unused ``<vocal>_vc_<backend>_<date-time>_<id>.wav`` beside the source."""
-    stem = (source_path.stem or "vocal")[:120]
+def _new_take_path(source_path: Path, take_name: Any = None) -> Path:
+    """An unused ``<vocal> - new voice <id>.wav`` beside the source.
+
+    ``take_name`` is what the vocal is called in the song; without it the file's own name is used.
+    """
+    said = re.sub(r'[\\/:*?"<>|%\x00-\x1f\s]+', " ", str(take_name or "")).strip(" .")
+    stem = (said or source_path.stem or "vocal")[:80].strip()
     while True:
-        stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-        out = source_path.parent / f"{stem}_vc_{backend}_{stamp}_{uuid.uuid4().hex[:8]}.wav"
+        out = source_path.parent / f"{stem} - new voice {uuid.uuid4().hex[:8]}.wav"
         if not os.path.lexists(out):
             return out
 
 
 def _derive_non_destructive_output(
     source_path: Path,
-    backend: str,
     output_raw: Any,
     protected: dict[str, Path] | None = None,
+    take_name: Any = None,
 ) -> Path:
     """The caller's new ``output_path``, or a fresh unique one. Refuses every existing file."""
     if output_raw is None or not str(output_raw).strip():
-        return _new_take_path(source_path, backend)
+        return _new_take_path(source_path, take_name)
 
     out = Path(os.path.abspath(_env_path(str(output_raw).strip())))
     for label, path in {"original human vocal": source_path, **(protected or {})}.items():
@@ -464,7 +467,7 @@ def build_voice_convert_plan(
         raw = str(body.get(key) or "").strip()
         if raw:
             inputs[label] = Path(os.path.abspath(_env_path(raw)))
-    output_path = _derive_non_destructive_output(source_path, backend, body.get("output_path"), inputs)
+    output_path = _derive_non_destructive_output(source_path, body.get("output_path"), inputs, body.get("take_name"))
 
     caps = detect_voice_convert_capabilities(base_dir=base_dir, model_path=inputs.get("voice model"))
     backend_cap = caps["backends"][backend]

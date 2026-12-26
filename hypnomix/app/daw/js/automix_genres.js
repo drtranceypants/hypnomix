@@ -205,7 +205,7 @@
       h('div.hx-amx-keep', null,
         h('div.hx-amx-keep-head', null, h('label', { for: 'hxAmxKeep' }, 'Preserve Human Dynamics'), ui.keepVal),
         ui.keep,
-        h('div.hx-amx-ends', { 'aria-hidden': 'true' }, h('span', null, 'Firm and loud'), h('span', null, 'Leave my playing alone')),
+        h('div.hx-amx-ends', { 'aria-hidden': 'true' }, h('span', null, 'Firm and even'), h('span', null, 'Leave my playing alone')),
         h('p.hx-amx-sr#hxAmxKeepHelp', null, 'Higher keeps more of the difference between your soft and loud notes.')),
       ui.err, ui.live, ui.feedback, ui.addNote, h('div.hx-amx-act', null, ui.add));
 

@@ -832,6 +832,23 @@ class SelectedClip(AmpCase):
         self.assertEqual(len({Path(reply["import_path"]).read_bytes() for _, reply in prints}), 3)
         self.assertEqual([reply["nam_mode"] for _, reply in prints][1], "neural")
 
+    def test_a_print_is_as_loud_as_the_dry_take(self):
+        import soundfile as sf
+        from hypnomix.app.daw_render import measure_lufs
+
+        quiet = self.take(4.0).read_bytes()
+        dry = amp.decode_wav_bytes(quiet)[0]
+        for over in ({"rig_id": "modern-high-gain"}, {"rig_id": "warm-bass-di", "params": {"master": 1.0}}, {"rig_id": "clean-twin", "params": {"master": 0.2}}):
+            with self.subTest(over):
+                code, reply = self.print_(length_sec=4.0, **over)
+                self.assertEqual(code, 200, reply)
+                wet, sr = sf.read(reply["import_path"], always_2d=True)
+                off = measure_lufs(wet, sr) - measure_lufs(dry, 48000)
+                self.assertLess(np.abs(wet).max(), 1.0)
+                self.assertLess(off, 1.0)
+                if np.abs(wet).max() < 0.99:                # room was left, so it is not quieter either
+                    self.assertGreater(off, -1.0)
+
     def test_names_never_leave_the_prints_folder(self):
         self.take()
         for name in ("../../up", "/etc/x", "a/b\\c", "", "CON", "Ünï · 吉他"):
@@ -1282,7 +1299,7 @@ const TESTS = {
   },
   async print() {
     replies['/apply'] = { ok: true, import_path: '/songs/S/amp-prints/Guitar - Edge Tweed.wav', filename: 'Guitar - Edge Tweed.wav',
-      folder: 'amp-prints', trim_db: -2.5 };
+      folder: 'amp-prints', level_db: -2.5 };
     const song = openSong();
     panel.open();
     await flush();
@@ -1303,7 +1320,7 @@ const TESTS = {
     assert.strictEqual(file.name, 'Guitar \u00b7 ' + body.tone_name);
     assert(label.includes(file.name));
     assert.deepStrictEqual(song.picked, [['t1', 'r7']], 'the dry clip is selected again');
-    assert(/kept and muted.*Undo brings it back.*2\.5 dB/.test(song.toasts.pop()));
+    assert(/as loud as the dry one.*kept and muted.*Undo brings it back/.test(song.toasts.pop()));
 
     // Whatever goes wrong, no track is made and nobody is told it worked
     const fails = async (words, prepare, during) => {

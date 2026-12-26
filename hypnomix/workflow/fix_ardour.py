@@ -224,6 +224,9 @@ def apply_edits(p, items, dec, log, failed, skipped, backups=None):
             share = O.amount_of(dec.get(f["id"])) / 100.0
             shape = kv.get("shape", "linear")
             _backup_once(tr)
+            if ed["op"] == "timing" and E.hit_inside_clip(ed.get("t"), hit[1].start):
+                skipped.append((f, "the clip holds other hits too, and they would move with it: open it in Tune & Align"))
+                continue
             if ed["op"] == "timing":
                 move_s = float(ed["move"]) * share
                 E.nudge_region(p, hit[1], move_s)

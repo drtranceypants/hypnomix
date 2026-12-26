@@ -159,6 +159,33 @@ class WelcomeCardLeavesTheAssistantFree(unittest.TestCase):
             finally:
                 ctx.close()
 
+    def test_card_and_tour_offer_sit_beside_the_track_headers(self):
+        """With a song open their corner is where Mute, Solo and the volume of the lower tracks are."""
+        over = """(sel) => {
+            const c = document.querySelector(sel).getBoundingClientRect(), b = document.querySelector('.arr-body').getBoundingClientRect();
+            const heads = [...document.querySelectorAll('.arr-headers .th')].map((t) => t.getBoundingClientRect()).filter((r) => r.top < b.bottom && r.bottom > b.top);
+            return { heads: heads.length, over: heads.filter((r) => c.left < r.right && c.right > r.left && c.top < r.bottom && c.bottom > r.top).length,
+                     inside: c.left >= 0 && c.top >= 0 && c.right <= innerWidth && c.bottom <= innerHeight };
+        }"""
+        for vw, vh in ((1440, 900), (1280, 800)):
+            ctx, page = self._open(vw, vh)
+            try:
+                page.evaluate("() => HX.setView('arrange')")
+                page.wait_for_timeout(900)
+                for sel in ("#su-banner", ".tour-offer"):
+                    if sel == ".tour-offer":
+                        page.evaluate("""() => { document.getElementById('su-banner').remove(); HX.setupPending = false;
+                            const o = document.createElement('section'); o.className = 'tour-offer';
+                            o.innerHTML = '<b>New here?</b><p>' + HX.TOURS.ui.offerText + '</p><div class="row"><button class="btn primary">Show me around</button><button class="btn">Not now</button></div>';
+                            document.body.append(o); }""")
+                        page.wait_for_timeout(900)
+                    out = page.evaluate(over, sel)
+                    self.assertGreater(out["heads"], 1, out)
+                    self.assertEqual(out["over"], 0, f"[{vw}x{vh}] {sel} covers track headers: {out}")
+                    self.assertTrue(out["inside"], f"[{vw}x{vh}] {sel} is not on the screen: {out}")
+            finally:
+                ctx.close()
+
     def test_guided_review_has_its_chat_to_itself(self):
         ctx, page = self._open(1280, 800)
         shown = "() => document.getElementById('su-banner').getClientRects().length > 0"

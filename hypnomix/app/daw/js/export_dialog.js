@@ -72,6 +72,12 @@
     if (lp && (lp.on || lp.enabled) && Number.isFinite(lp.start) && Number.isFinite(lp.end) && lp.end > lp.start) {
       return { startBeat: Math.max(0, lp.start), lengthBeats: lp.end - lp.start, source: 'loop' };
     }
+    /* The song ends where its last clip ends, not where the Arrange view stops scrolling (that is four bars and more
+       further on, and every export ended in that silence). One bar more, so reverbs and long notes can ring out. */
+    const songEnd = HX.timeOps && typeof HX.timeOps.songEndBeats === 'function' ? HX.timeOps.songEndBeats() : 0;
+    if (Number.isFinite(songEnd) && songEnd > 0) {
+      return { startBeat: 0, lengthBeats: barStart(Math.ceil(barOf(songEnd) - 1e-3) + 1), source: 'song' };
+    }
     const sessLen = (HX.timeOps && typeof HX.timeOps.sessionLengthBeats === 'function')
       ? HX.timeOps.sessionLengthBeats()
       : s.lengthBeats;

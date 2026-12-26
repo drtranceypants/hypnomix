@@ -733,8 +733,7 @@
       // Back to the dry clip: the next Audition or Print starts from it, never from an already amped sound
       if (typeof HX.select === 'function') HX.select(now.track.id, clipId);
       const others = (now.track.clips || []).length > 1 ? ' (with every clip on it)' : '';
-      const turned = res.trim_db < -0.05 ? ' Turned down ' + Math.abs(res.trim_db).toFixed(1) + ' dB so it does not clip.' : '';
-      state.statusText = 'Printed “' + name + '” on a new track. The dry track is kept and muted' + others + '; Undo brings it back.' + turned;
+      state.statusText = 'Printed “' + name + '” on a new track, as loud as the dry one. The dry track is kept and muted' + others + '; Undo brings it back.';
       toast(state.statusText, 6000);
     });
   }

@@ -399,6 +399,80 @@ class GuidedReviewBrowserQA(unittest.TestCase):
         finally:
             ctx.close()
 
+    def _song(self, page, scanned, live=None):
+        """The page on a real song: the engine's answers are made up, the pages are the real ones."""
+        page.evaluate("""([scanned, live]) => {
+          const F = [{ id: 'mask-2', tool: 'masking', track: 'Harmony', at_s: 3, severity: 'low', problem: 'Harmony covers the lead', fix: 'Cut a little', handling: 'written', applies: 'set', edit: { op: 'eq-cut' }, group_key: 'masking:cut', group_title: 'Masking' },
+                     { id: 'timing-1', tool: 'timing', track: 'Drums', at_s: 5, severity: 'high', problem: 'Late hit', fix: 'By hand', handling: 'manual', applies: 'manual', group_key: 'timing:beat', group_title: 'Timing' }];
+          const T = window.__t = { scanned, live: live || {}, dec: { 'mask-2': { decision: 'approve' }, 'timing-1': { decision: 'approve' } }, posts: [], started: [] };
+          const get = HX.api.get.bind(HX.api), post = HX.api.post.bind(HX.api);
+          HX.api.get = (u) => {
+            if (u.startsWith('/api/dawreview/state')) return Promise.resolve({ connected: true, session: '/x/Song.ardour', scanned: T.scanned, dir: T.scanned ? '/x/scan' : '', dirty: false });
+            if (u.startsWith('/api/dawreview/findings')) return Promise.resolve({ dir: '/x/scan', song: 'Song', findings: F, decisions: T.dec, live_applied: T.live });
+            if (u.startsWith('/api/dawreview/abstate')) return Promise.resolve({ built: false });
+            if (u.startsWith('/api/job')) return Promise.resolve(T.job || null);
+            return get(u);
+          };
+          HX.api.post = (u, b) => {
+            if (/dawreview/.test(u)) T.posts.push([u, b]);
+            if (u === '/api/dawreview/apply_live') { b.ids.forEach((i) => { T.live[i] = { strength: 100 }; }); return Promise.resolve({ applied: b.ids.map((id) => ({ id, track: 'Harmony' })), skipped: [], errors: [], live_applied: T.live }); }
+            if (u === '/api/dawreview/undo_live') { const un = Object.keys(T.live); T.live = {}; return Promise.resolve({ undone: un, errors: [], live_applied: {} }); }
+            if (u.startsWith('/api/review/guided/start')) { T.started.push(b); return Promise.resolve({ ok: true }); }
+            return post(u, b);
+          };
+          HX.guidedReview._state.layout = 'guided';
+          HX.setView('review');
+          HX.realReview.reset();
+          HX.realReview.refresh(true);
+        }""", [scanned, live])
+
+    def test_a_song_without_a_scan_is_offered_one_on_the_guided_page(self):
+        ctx, page = self._open_daw()
+        try:
+            self._song(page, False)
+            box = page.locator("#grStart")
+            box.wait_for(timeout=8000)
+            self.assertIn("Find what needs fixing", box.inner_text())
+            box.locator("button.primary").click()
+            page.wait_for_function("() => document.querySelector('#grStart.gr-start-only')", timeout=5000)
+            self.assertTrue(page.evaluate("() => document.querySelector('#grChatHost').hidden"))
+            self.assertGreater(box.locator("button.primary, button.btn").count(), 1)
+            page.evaluate("() => { window.__t.scanned = true; HX.emit('review', { what: 'scanned', dir: '/x/scan' }); }")     # the scan is done: straight on to the fixes
+            page.wait_for_function("() => window.__t.started.length === 1", timeout=5000)
+        finally:
+            ctx.close()
+
+    def test_approved_fixes_go_into_the_song_from_the_guided_page(self):
+        ctx, page = self._open_daw()
+        try:
+            self._song(page, True)
+            bar = page.locator("#grApply")
+            bar.wait_for(timeout=8000)
+            self.assertIn("1 approved fix is not in your song yet.", bar.inner_text())      # the late hit is for Tune & Align: it does not count
+            bar.locator("button", has_text="Put it in the song").click()
+            page.wait_for_function("() => /1 fix is in your song/.test(document.querySelector('#grApply')?.innerText || '')", timeout=5000)
+            self.assertEqual(page.evaluate("() => window.__t.posts[0]"), ["/api/dawreview/apply_live", {"dir": "/x/scan", "ids": ["mask-2"]}])
+            self._assert_no_overflow_or_clipping(page, "apply-bar")
+            page.locator("#grApply button", has_text="Take it out").click()
+            page.wait_for_function("() => /not in your song yet/.test(document.querySelector('#grApply')?.innerText || '')", timeout=5000)
+            page.evaluate("() => { window.__t.dec = {}; HX.emit('chat-card-action', { card: { data: { guided_review: true } } }); }")
+            page.wait_for_function("() => !document.querySelector('#grApply')", timeout=5000)
+        finally:
+            ctx.close()
+
+    def test_a_card_says_who_makes_the_fix_when_there_is_nothing_to_play(self):
+        ctx, page = self._open_daw()
+        try:
+            said = page.evaluate("""() => ['song', 'file', 'tune', 'hand'].map((made_by) => {
+              const el = HX.chatCards.render({ id: 'c-' + made_by, card: 'ab', state: 'open', title: 'T', actions: [], data: { guided_review: true, finding_id: made_by, clips: false, made_by, a: {}, b: {} } }, { act() {} });
+              return [!!el.querySelector('[data-ab-side]'), el.querySelector('.hx-ab-how').innerText || el.querySelector('.hx-ab-how').textContent];
+            })""")
+            self.assertEqual([x[0] for x in said], [False] * 4)
+            for (_, text), words in zip(said, ("put it in your song", "Make the A/B", "Tune & Align", "do this one yourself")):
+                self.assertIn(words, text)
+        finally:
+            ctx.close()
+
     def test_a_leftover_card_drag_does_not_take_a_file_dropped_on_a_slot(self):
         ctx, page = self._open_daw()
         try:

@@ -1938,6 +1938,18 @@ def _below_full_scale(wet: np.ndarray) -> Tuple[np.ndarray, float]:
     return wet * trim, trim
 
 
+def _as_loud_as(wet: np.ndarray, dry: np.ndarray, sr: int) -> Tuple[np.ndarray, float]:
+    """`wet` turned up or down as a whole until it is as loud as `dry`, and by how many dB. It never clips."""
+    from hypnomix.app.daw_render import measure_lufs
+
+    loudest = float(np.max(np.abs(wet)))
+    was, now = measure_lufs(dry, sr), measure_lufs(wet, sr)
+    gain = 10.0 ** ((was - now) / 20.0) if was > -70.0 and now > -70.0 else 1.0
+    if loudest * gain > 0.999:
+        gain = 0.999 / loudest
+    return wet * gain, 20.0 * math.log10(gain)
+
+
 def render_preview(
     rig_id: str = "edge-tweed",
     params: Optional[Dict[str, Any]] = None,
@@ -2122,7 +2134,7 @@ def print_clip(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     engine, result = _render_tone(clip.audio, clip.sample_rate, rig, cab, p, ir_path, nam_path,
                                   _post_eq_filters(payload.get("post_eq"), clip.sample_rate))
-    wet, trim = _below_full_scale(result.audio)
+    wet, level_db = _as_loud_as(result.audio, clip.audio, clip.sample_rate)     # a louder print would upset the mix
     out_file = _write_unique(folder, filename, _encode_wav_pcm24(wet, clip.sample_rate))
     return {
         "ok": True,
@@ -2131,7 +2143,7 @@ def print_clip(payload: Dict[str, Any]) -> Dict[str, Any]:
         "folder": PRINTS_FOLDER,
         "sample_rate": clip.sample_rate,
         "duration_sec": round(len(wet) / float(clip.sample_rate), 3),
-        "trim_db": round(20.0 * math.log10(trim), 2),
+        "level_db": round(level_db, 2),
         "engine": engine,
         "nam_mode": result.nam_mode,
         "nam_mode_reason": result.nam_reason,

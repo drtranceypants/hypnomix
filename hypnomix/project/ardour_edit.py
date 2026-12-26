@@ -492,6 +492,14 @@ CHANGEABLE_REGION_ATTRS = ("scale-amplitude", "fade-in-active", "fade-out-active
 CHANGEABLE_REGION_CHILDREN = ("FadeIn", "FadeOut", "InverseFadeIn", "InverseFadeOut", "Envelope")
 
 
+HIT_AT_START_S = 0.15          # a timing fix may move a clip when its hit is the clip's own start, not one inside a longer take
+
+
+def hit_inside_clip(hit_s, clip_start_s):
+    """True when the late hit is somewhere inside the clip: moving the clip would move everything else in it too."""
+    return isinstance(hit_s, (int, float)) and float(hit_s) - float(clip_start_s) > HIT_AT_START_S
+
+
 def nudge_region(p, clip, move_s):
     """Nudge an audio region's timeline position in a Studio session by `move_s` seconds (clamped >= 0) with a gentle 6 ms edge fade
     so timing nudges in HypnoDAW stay non-destructive, click-free, and editable."""
