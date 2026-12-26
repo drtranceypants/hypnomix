@@ -85,6 +85,17 @@ def _answers(address, args, reply):
     return True
 
 
+def _is_answer_to(args, reply):
+    """Which of several questions on one address `reply` answers: every whole number in the question (the track, the
+    send) comes back at the same place in the answer."""
+    return all(b == a for a, b in zip(args, reply) if _whole(a) and _whole(b))
+
+
+# How many questions go to Live at once. Live reads what has arrived about ten times a second, so questions asked one by
+# one take a tenth of a second each; AbletonOSC takes at most 200 in one go.
+_AT_ONCE = 100
+
+
 def _fold(s):
     """A name as it is compared: capitals make no difference, and neither do the two ways of storing an accented letter
     (one character, or the letter followed by its accent, which is how a Mac writes file names)."""
@@ -140,6 +151,47 @@ class Live:
                     reply = _Reply(r)
                     reply.address = address
                     return reply
+
+    def query_many(self, questions, timeout=None):
+        """The answers to many questions, [(address, arg, ...), ...], in the same order. All of them are asked at once
+        and Live answers them together, so reading a whole mixer takes a moment and not a tenth of a second per value.
+        An answer that got lost is asked for again on its own."""
+        questions = [tuple(q) for q in questions]
+        answers = [None] * len(questions)
+        wait = timeout or self.timeout
+        for first in range(0, len(questions), _AT_ONCE):
+            part = range(first, min(first + _AT_ONCE, len(questions)))
+            with self._lock:
+                open_ = {}                               # address -> the questions on it that have no answer yet
+                for i in part:
+                    open_.setdefault(questions[i][0], []).append(i)
+                for address in open_:
+                    q = self._waiting.setdefault(address, queue.Queue())
+                    while not q.empty():
+                        q.get_nowait()
+                for i in part:
+                    self.send(*questions[i])
+                deadline = time.monotonic() + wait       # moved on by every answer: a busy Live is not a dead one
+                for address, left in open_.items():
+                    while left:
+                        try:
+                            r = self._waiting[address].get(timeout=max(0.0, deadline - time.monotonic()))
+                        except queue.Empty:
+                            break
+                        hit = next((i for i in left if _is_answer_to(questions[i][1:], r)), None)
+                        if hit is None:                  # a late answer to an earlier question
+                            continue
+                        left.remove(hit)
+                        answers[hit] = _Reply(r)
+                        answers[hit].address = address
+                        deadline = time.monotonic() + wait
+            if all(answers[i] is None for i in part):
+                address, *args = questions[first]
+                raise LiveError(f"no reply to {address} {tuple(args)} — is Live open with AbletonOSC enabled?")
+            for i in part:
+                if answers[i] is None:
+                    answers[i] = self.query(*questions[i], timeout=timeout)
+        return answers
 
     def ping(self):
         try:
@@ -212,6 +264,12 @@ class Live:
         tid = self.tid(track)
         return self._parse_db(self._vol_str(tid, self.get_volume(tid)))
 
+    def get_dbs(self, tids):
+        """[(fader value, dB), ...] of many tracks (by number), read together."""
+        vols = [r[1] for r in self.query_many([("/live/track/get/volume", t) for t in tids])]
+        shown = self.query_many([("/live/track/get/volume_string", t, float(v)) for t, v in zip(tids, vols)])
+        return [(v, self._parse_db(r[2])) for v, r in zip(vols, shown)]
+
     def set_db(self, track, db):
         """Set fader to an exact dB by bisecting Live's own value→string mapping."""
         tid = self.tid(track)
@@ -276,10 +334,8 @@ class Live:
 
     def params(self, track, device):
         tid, did = self.tid(track), self.did(track, device)
-        names = self.query("/live/device/get/parameters/name", tid, did)[2:]
-        vals = self.query("/live/device/get/parameters/value", tid, did)[2:]
-        mins = self.query("/live/device/get/parameters/min", tid, did)[2:]
-        maxs = self.query("/live/device/get/parameters/max", tid, did)[2:]
+        names, vals, mins, maxs = (r[2:] for r in self.query_many(
+            [(f"/live/device/get/parameters/{what}", tid, did) for what in ("name", "value", "min", "max")]))
         return [dict(id=i, name=n, value=v, min=a, max=b) for i, (n, v, a, b) in enumerate(zip(names, vals, mins, maxs))]
 
     def pid(self, track, device, param):
@@ -570,6 +626,14 @@ class Live:
         return None
 
     # ---------- snapshots ----------
+    def _pans_and_sends(self, tids, n_rets):
+        """({track: pan}, {(track, send number): level}) of the tracks that have them, read together."""
+        pans = [t for t in tids if t != MASTER]
+        sends = [(t, k) for t in tids if t >= 0 for k in range(n_rets)]
+        got = self.query_many([("/live/track/get/panning", t) for t in pans]
+                              + [("/live/track/get/send", t, k) for t, k in sends])
+        return ({t: r[1] for t, r in zip(pans, got)}, {tk: r[2] for tk, r in zip(sends, got[len(pans):])})
+
     def snapshot(self):
         """{track name: {id, db, volume, pan, sends}}. Two tracks with the same name are both kept: the first keeps
         the plain name, each later one is listed as "Name [id]" (restore() goes by "id", so every fader comes back).
@@ -579,13 +643,15 @@ class Live:
         for rid, rn in rets:
             send_keys.append(rn if rn not in send_keys else f"{rn} [{rid}]")
         out = {}
-        for tid, n in self.tracks():
-            vol = self.get_volume(tid)                   # asked once: the dB is read off this same value
-            d = {"id": tid, "db": self._parse_db(self._vol_str(tid, vol)), "volume": vol}
+        tids = [tid for tid, _ in self.tracks()]
+        faders = self.get_dbs(tids)                      # each fader is asked once: its dB is read off that same value
+        pans, sends = self._pans_and_sends(tids, len(rets))
+        for (tid, n), (vol, db) in zip(self.tracks(), faders):
+            d = {"id": tid, "db": db, "volume": vol}
             if tid != MASTER:
-                d["pan"] = self.get_pan(tid)
+                d["pan"] = pans[tid]
             if tid >= 0:
-                d["sends"] = {send_keys[k]: self.get_send(tid, k) for k in range(len(rets))}
+                d["sends"] = {send_keys[k]: sends[tid, k] for k in range(len(rets))}
             out[n if n not in out else f"{n} [{tid}]"] = d
         return out
 
@@ -604,19 +670,22 @@ class Live:
         n_rets = sum(1 for t in known if t <= -2)
         self.restore_skipped = []                        # tracks deleted since the snapshot: Live never answers for
         n = 0                                            # them, which used to stop the restore half-way
+        tids = list(dict.fromkeys(d["id"] for d in snap.values() if d["id"] in known))
+        vols = {t: r[1] for t, r in zip(tids, self.query_many([("/live/track/get/volume", t) for t in tids]))}
+        pans, sends = self._pans_and_sends(tids, n_rets)
         for name, d in snap.items():
             tid = d["id"]
             if tid not in known:
                 self.restore_skipped.append(name)
                 continue
-            if abs(self.get_volume(tid) - d["volume"]) > eps:
+            if abs(vols[tid] - d["volume"]) > eps:
                 self.set_volume(tid, d["volume"]); n += 1
-            if "pan" in d and tid != MASTER and abs(self.get_pan(tid) - d["pan"]) > eps:
+            if "pan" in d and tid != MASTER and abs(pans[tid] - d["pan"]) > eps:
                 self.set_pan(tid, d["pan"]); n += 1
             for k, (rn, v) in enumerate(d.get("sends", {}).items()):
                 if k >= n_rets or tid < 0:               # a return that is no longer there
                     break
-                if abs(self.get_send(tid, k) - v) > eps:
+                if abs(sends[tid, k] - v) > eps:
                     self.send("/live/track/set/send", tid, k, float(v)); n += 1
         return n
 
@@ -705,8 +774,8 @@ def _cli(argv):
     if cmd == "status":
         print(f"connected · {live.tempo():.1f} BPM · {len(live.tracks())} tracks (incl. returns + master)")
     elif cmd == "tracks":
-        for tid, n in live.tracks():
-            print(f"{tid:>4}  {n:<28} {live.get_db(tid):>7.1f} dB")
+        for (tid, n), (_, db) in zip(live.tracks(), live.get_dbs([tid for tid, _ in live.tracks()])):
+            print(f"{tid:>4}  {n:<28} {db:>7.1f} dB")
     elif cmd == "db":
         print(f"{live.name(live.tid(a[0]))}: {live.set_db(a[0], num(a[1])) if len(a) > 1 else live.get_db(a[0]):.2f} dB")
     elif cmd == "nudge":

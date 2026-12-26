@@ -239,6 +239,13 @@ def stop_job():
     return True
 
 
+def stop_stem_splits():
+    """Closing the app in the middle of a stem split leaves no half files, and a queue of clips can go on next time."""
+    if "hypnomix.app.daw_stems" in sys.modules:
+        from hypnomix.app import daw_stem_batch
+        daw_stem_batch.shutdown()
+
+
 def fix_leftovers(scan_d, started):
     """Remove the temporary "(fix step N)" sets a stopped fix left behind (only ones made by that run)."""
     removed = []
@@ -3789,6 +3796,7 @@ def main():
     DC.start_in_background(lambda: JOB["status"] == "running")   # hourly look; cleans weekly or when the disk is nearly full
     atexit.register(AC.remove_token_file, None, TOKEN, a.port)  # only while the file is still ours (another copy may have written its own)
     atexit.register(stop_job)                                    # quitting the app stops any running job tree cleanly
+    atexit.register(stop_stem_splits)                            # ... and any stem split, which removes its half files
     atexit.register(DW.ENGINE.shutdown)                          # quitting the app stops an engine it started (also one started later, from the Studio tab)
     studio = SL.link(a.port, _READ_WATCHDOG)                     # does nothing until it is switched on
     atexit.register(studio.stop)

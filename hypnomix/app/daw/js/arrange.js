@@ -4420,6 +4420,7 @@
           HX.sliceMidi.menuItems(row.t, c).forEach((si) => items.push(si));
         }
       }
+      if (multi && HX.stemBatch) HX.stemBatch.menuItems(found).forEach((si) => items.push(si));
       const clipRng = activeRangeForMenu(c, clickBeat);
       items.push({ sep: true });
       items.push({ label: clipRng.source === 'selection' ? 'Create & Name Song Section from Selection…' : 'Create & Name Song Section from Clip…', run: () => openRangeSectionModal(clipRng.start, clipRng.end, 'section') });
