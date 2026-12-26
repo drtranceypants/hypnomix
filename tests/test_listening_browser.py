@@ -461,6 +461,42 @@ class Zone(Library, unittest.TestCase):
         self.assertTrue(p.evaluate("Listening.playing()"))
         self.assertEqual({f: f.read_bytes() for f in self.root.rglob("*.wav")}, files)
 
+    # ------------------------------------------------------------ the same decision in HypnoDAW
+    def test_hypnodaw_says_that_a_version_waits_and_the_decision_is_made_there(self):
+        self.library()
+        slug, letter = self.master().split("/")
+        job = self.ok("POST", "jobs", {"kind": "fix", "slug": slug, "letter": letter, "version": "3", "note": "Less bass"})["job"]
+        self.desk.add(job["id"], str(tone(self.root / "agent" / "new.wav", 12, 500)))
+        self.desk.done(job["id"])
+        p = self.page(bar=False)
+        p.goto(f"http://127.0.0.1:{self.port}/daw/")
+        p.wait_for_selector("#hxWaiting >> text=A new version waits for your OK", timeout=20000)
+        self.assertIn("version 4", p.inner_text("#hxWaiting"))
+        self.shot(p, "daw-card")
+        p.click("#hxWaiting >> text=Listen and decide")
+        p.wait_for_selector("#listenOverlay .ls-now >> text=Waiting for your OK")
+        self.assertFalse(p.evaluate("Listening.playing()"))           # nothing sounds before Play
+        self.assertTrue(p.evaluate("HX.modalOpen()"))
+        self.assertEqual(p.locator("#listenOverlay .ls-now >> text=/^Compare with/").count(), 1)
+        self.shot(p, "daw-window")
+        p.click("#listenOverlay .ls-now >> text=Send back with a note")
+        p.keyboard.type("More air")
+        self.assertEqual(p.input_value("#listenOverlay #ls-box textarea"), "More air")
+        p.keyboard.press("Escape")                                    # closes the box, not the window
+        self.assertEqual((p.locator("#ls-box").count(), p.is_visible("#listenOverlay")), (0, True))
+        p.click("#listenOverlay .ls-now >> text=Not this one")
+        p.wait_for_selector("#listenOverlay #ls-toast >> text=does not play by itself")
+        self.assertEqual(self.ok("GET", "waiting")["waiting"], [])
+        p.click("#listenOverlay #ls-toast >> text=Undo")
+        p.wait_for_selector("#listenOverlay .ls-now >> text=Waiting for your OK")
+        p.click("#listenOverlay .ls-now >> text=Approve")
+        p.wait_for_selector("#listenOverlay #ls-toast >> text=approved")
+        p.keyboard.press("Escape")
+        self.assertFalse(p.is_visible("#listenOverlay"))
+        p.wait_for_function("document.getElementById('hxWaiting').hidden")
+        self.assertEqual(self.ok("GET", "waiting")["waiting"], [])
+        self.assertEqual(p.wrong, [])
+
     # ------------------------------------------------------------ orders
     def test_an_order_is_sent_while_the_music_plays_and_its_result_is_one_click_away(self):
         self.library()

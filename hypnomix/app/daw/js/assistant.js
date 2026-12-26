@@ -1759,13 +1759,13 @@
     if (n) {
       el.append(h('table', null, c.ops.map(opRow)));
       const calls = c.ops.map((o) => { const d = HX.describeOp(o); return d.tool + ' ' + JSON.stringify(d.args); }).join('\n');
-      el.append(h('details', null, h('summary', null, (HX.mcp.connected ? 'MCP calls to the engine' : 'MCP calls (mock: logged, not sent)') + ' · ' + n), h('pre', null, calls)));
+      el.append(h('details', null, h('summary', null, isSimpleLayoutActive() ? 'Technical details' : (HX.mcp.connected ? 'MCP calls to the engine' : 'MCP calls (mock: logged, not sent)') + ' · ' + n), h('pre', null, calls)));
     }
     if (c.note) el.append(h('div', { style: { padding: '4px 8px', color: 'var(--tx2)', fontSize: '10.5px', borderBottom: '1px solid var(--line)' } }, c.note));
     if (c.state === 'pending' && n) {
       const cb = h('input', { type: 'checkbox', onchange: (e) => (c.snapFirst = e.target.checked) });
       cb.checked = !!c.snapFirst;
-      el.append(h('div.card-o', null, h('label', null, cb, 'Save a snapshot first ', h('span.mono', null, 'session_quick_snapshot')), h('span', null, 'Approving makes one undo step in this view (' + MOD + 'Z).')));
+      el.append(h('div.card-o', null, h('label', null, cb, 'Save a snapshot first ', isSimpleLayoutActive() ? null : h('span.mono', null, 'session_quick_snapshot')), h('span', null, 'Approving makes one undo step in this view (' + MOD + 'Z).')));
     }
     const foot = h('div.card-f');
     if (c.state === 'pending') {
@@ -3458,14 +3458,14 @@
     it._seen = it._seen || Date.now();
     const title = daw ? (it.title || it.tool) : scan ? (it.title || 'Save the session and scan it') : budget ? (it.title || 'This message has used a lot: keep going?') : measure ? (it.title || 'Measure the mix') : hear ? (it.title || 'Listen to the song') : 'Run a HypnoMix command';
     const words = hear && HX.chat && HX.chat.askWords ? HX.chat.askWords(it) : null;
-    el.append(h('div.card-h', null, h('b', null, title), h('small', null, daw ? 'engine call' : budget ? 'tokens' : scan ? 'scan' : measure ? 'measure' : hear ? 'Listener' : 'HypnoDAW')));
+    el.append(h('div.card-h', null, h('b', null, title), h('small', null, daw ? (isSimpleLayoutActive() ? 'change' : 'engine call') : budget ? 'tokens' : scan ? 'scan' : measure ? 'measure' : hear ? 'Listener' : 'HypnoDAW')));
     if ((daw || scan || budget || measure || words) && it.summary) el.append(h('p.card-says', null, it.summary));
     /* what it changes, read from the engine just before the card was shown: before → after */
     if ((it.rows || []).length) el.append(h('table.rows', null, it.rows.map((r) => {
       const i = String(r.what).lastIndexOf(' · '), tk = i > 0 ? r.what.slice(0, i) : r.what, pm = i > 0 ? r.what.slice(i + 3) : '';
       return h('tr', null, h('td.tk', null, tk), h('td.pm', null, pm), h('td.v', null, String(r.before)), h('td.arrow', null, '→'), h('td.v.after', null, String(r.after)));
     })));
-    if (daw) el.append(h('details', null, h('summary', null, 'The exact call to the engine'), h('pre', null, it.tool + ' ' + JSON.stringify(it.arguments || {}, null, 1))));
+    if (daw) el.append(h('details', null, h('summary', null, isSimpleLayoutActive() ? 'Technical details' : 'The exact call to the engine'), h('pre', null, it.tool + ' ' + JSON.stringify(it.arguments || {}, null, 1))));
     else if (words && it.summary) el.append(h('details', null, h('summary', null, words.allName), h('pre', null, it.text)));
     else if (!budget && !measure) el.append(h('pre', null, it.text));
     const foot = h('div.card-f');
@@ -3480,8 +3480,8 @@
       foot.append(...ways.map((w) => h('button.btn.ai', { 'data-approve': '1', onkeydown: noRepeat, onclick: (e) => { if (tooSoon(e, it._seen)) return; realAnswer(it, true, w.value); } }, w.label)),
         h('button.btn', { onclick: () => realAnswer(it, false) }, (daw || scan || measure ? 'Cancel' : budget ? 'Stop here' : 'Don’t') + ' ', h('kbd', null, 'Esc')));
     } else {
-      const said = words ? words.said : it.answer === 'sending' ? 'Approved · sending it to the engine…'
-        : it.answer === 'ran' ? (daw ? 'Approved · applied in the engine' + (it.now ? ' · reads back: ' + it.now : '') : budget ? 'You said keep going' : scan ? 'Approved · saved and scanned' : measure ? 'Measured · ' + (it.now || '') : 'Done')
+      const said = words ? words.said : it.answer === 'sending' ? (isSimpleLayoutActive() ? 'Approved · one moment…' : 'Approved · sending it to the engine…')
+        : it.answer === 'ran' ? (daw ? (isSimpleLayoutActive() ? 'Approved · done' : 'Approved · applied in the engine') + (it.now ? (isSimpleLayoutActive() ? ' · now: ' : ' · reads back: ') + it.now : '') : budget ? 'You said keep going' : scan ? 'Approved · saved and scanned' : measure ? 'Measured · ' + (it.now || '') : 'Done')
         : it.answer === 'partial' ? 'Approved, but only some steps worked: ' + (it.error || 'a step failed') + ' · the steps that worked stay (Undo this turn takes them back)'
         : it.answer === 'failed' ? 'Approved, but the engine said: ' + (it.error || 'it failed') + (/may (or may not|remain)/.test(it.error || '') ? '' : ' · nothing changed')
         : it.answer === 'declined' ? (budget ? 'Stopped' : 'Cancelled · nothing changed')

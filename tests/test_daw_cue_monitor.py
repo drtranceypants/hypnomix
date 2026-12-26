@@ -614,7 +614,7 @@ console.log(JSON.stringify({
         self.assertEqual(out["initial"]["modeText"], "Solo")
         self.assertEqual(out["initial"]["outOpts"], ["1-2", "3-4"])
         self.assertEqual(out["initial"]["volText"], "0.0 dB")
-        self.assertEqual(out["initial"]["clickText"], "Click → Main")
+        self.assertEqual(out["initial"]["clickText"], "Click → Master")
 
         self.assertEqual(out["afterMode"], "🎧 Cue")
         self.assertEqual(out["afterOut"], "3-4")

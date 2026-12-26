@@ -4624,6 +4624,10 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
 }
 .connect-pop .eng { font-family: var(--mono); font-size: var(--fs-xs); color: var(--tx1); white-space: pre-wrap; max-height: 120px; overflow: auto; background: var(--bg0); border: 1px solid var(--line); border-radius: var(--r2); padding: var(--s3); margin: 0; }
 .connect-pop .row.left { justify-content: flex-start; flex-wrap: wrap; }
+/* the panel scrolls as a whole: no line of it is squeezed flat, and a tick box stands on the first line of its words */
+.connect-pop > *, .connect-pop > .eng-log { flex-shrink: 0; }
+.connect-pop label.row.left { flex-wrap: nowrap; align-items: flex-start; line-height: 1.4; }
+.connect-pop label.row.left input { flex: none; min-height: 0; margin: 0.2em 0 0; }
 .card.ask pre { margin: 0; padding: 4px 8px; white-space: pre-wrap; font-family: var(--mono); font-size: var(--fs-xs); color: var(--tx1); }
 .tool-line { font: 400 var(--fs-2xs)/1.5 var(--mono); color: var(--tx3); padding-left: var(--s5); overflow-wrap: anywhere; }
 

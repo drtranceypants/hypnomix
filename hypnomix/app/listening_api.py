@@ -4,12 +4,13 @@ It works on the desk Studio Link has (remix_desk.py): one list of songs, one set
 orders, whether a phone or this page asks. Studio Link may be off.
 
     GET          overview                              songs, versions, stars, notes; the folder shown; whether an agent may start
+    GET          waiting                               the versions an agent made that wait for a decision, the newest first
     GET, HEAD    audio/<slug>/<file>                   a sound, or the part of it that was asked for (?wav=1: as WAV)
     GET          loudness/<slug>/<letter>/<version>    {"lufs": -9.8, "peak": -0.3}, or nulls: to hear versions equally loud
     GET, POST    comments/<slug>/<letter>/<version>    notes; DELETE .../<id>
     POST         voice/<slug>/<letter>/<version>?t=    a recording for a note; GET voice/<id>
     POST         rating/<slug>/<letter>/<version>      {"stars": 1-5 or null}
-    POST         review/<slug>/<letter>/<version>      {"approve": true or false}
+    POST         review/<slug>/<letter>/<version>      {"approve": true or false}, or {"approve": false, "declined": true}: not this one
     POST         remix/<slug>/<letter>/default         {"version": "2"}
     GET, POST    jobs                                  orders for the AI agent; DELETE jobs/<id> while it waits
     POST         folder    {"choose": true}, {"folder": "..."} or {"standard": true}: which folder is shown
@@ -124,6 +125,8 @@ def _answer(h, studio, method, route, query):
     if method in ("GET", "HEAD"):
         if route == "overview":
             return 200, overview(desk)
+        if route == "waiting":
+            return 200, waiting(desk)
         if first == "audio":
             sound = desk.answer(method, route, query, {}, phone=False)
             return 200, playable(desk, sound) if query.get("wav") == "1" else sound
@@ -187,6 +190,17 @@ def overview(desk):
     except Exception:                                               # no window system
         can = False
     return dict(desk.answer("GET", "api/owner/overview", {}, {}, phone=False)[1], folder=folder(desk), agent=agent(desk), canChoose=can)
+
+
+def waiting(desk):
+    """The versions an AI agent made that nobody decided about yet, the newest first: not approved, not said no to, not sent back."""
+    songs = desk.answer("GET", "api/owner/overview", {}, {}, phone=False)[1]["songs"]
+    sent = {(j["slug"], j["letter"], j["version"]) for j in desk.answer("GET", "api/owner/jobs", {}, {}, phone=False)[1]["jobs"]
+            if j["kind"] == "fix" and j["status"] != "failed"}
+    found = [{"slug": s["slug"], "letter": r["letter"], "version": v["version"], "song": s["title"], "remix": r["name"], "created": v["created"] or ""}
+             for s in songs for r in s["remixes"] for v in r["versions"]
+             if v["pending"] and not v.get("declined") and (s["slug"], r["letter"], v["version"]) not in sent]
+    return {"waiting": sorted(found, key=lambda v: v["created"], reverse=True)}
 
 
 # ---------------------------------------------------------------- the chat: which file a message is about

@@ -228,6 +228,27 @@ class WhatHypnoMixMade(Made):
         self.ok("POST", f"review/{song['slug']}/{master['letter']}/3", {"approve": True})
         self.assertTrue(all(p.read_bytes() == b for p, b in before.items()))
 
+    def test_a_version_waits_for_a_decision_until_there_is_one(self):
+        song = self.songs()["Harbor"]
+        letter = next(r["letter"] for r in song["remixes"] if r["name"] == "Master")
+        waiting = lambda: [(w["song"], w["version"]) for w in self.ok("GET", "waiting")["waiting"]]
+        self.assertEqual(waiting(), [])
+        job = self.ok("POST", "jobs", {"kind": "fix", "slug": song["slug"], "letter": letter, "version": "2", "note": "Less bass"})["job"]
+        self.desk.add(job["id"], str(tone(self.root / "agent" / "new.wav", hz=500)))
+        self.desk.done(job["id"])
+        self.assertEqual(waiting(), [("Harbor", "3")])
+        review = f"review/{song['slug']}/{letter}/3"
+        shown = lambda: next(v for r in self.songs()["Harbor"]["remixes"] if r["letter"] == letter for v in r["versions"] if v["version"] == "3")
+        self.ok("POST", review, {"approve": False, "declined": True})
+        self.assertEqual((waiting(), shown()["declined"], shown()["pending"], shown()["isDefault"]), ([], True, True, False))
+        self.ok("POST", review, {"approve": False})                  # Undo
+        self.assertEqual((waiting(), "declined" in shown()), ([("Harbor", "3")], False))
+        self.ok("POST", review, {"approve": True})
+        self.assertEqual((waiting(), shown()["approved"]), ([], True))
+        self.ok("POST", review, {"approve": False})
+        self.ok("POST", "jobs", {"kind": "fix", "slug": song["slug"], "letter": letter, "version": "3", "note": "Still too loud"})
+        self.assertEqual(waiting(), [])                              # sent back
+
     def test_disk_care_leaves_a_rated_song_alone(self):
         song = self.songs()["Skyline"]
         self.assertNotIn("skyline.wav", DC.listened_to())

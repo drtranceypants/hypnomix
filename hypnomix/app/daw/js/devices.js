@@ -6,6 +6,8 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
+  const plugName = (n) => (HX.plugName ? HX.plugName(n) : String(n));   // our plug-ins read "HypnoMix …" (util.js)
+  const plugMaker = (p) => (HX.plugMaker ? HX.plugMaker(p) : p.creator || p.maker || '');
   let root, headT, chain, tabs, chainsBtn, macrosBtn, knobRefs = [], knobRefMap = new Map(), devResizeObs = null;
   function addKnobRef(ref) {
     knobRefs.push(ref);
@@ -1897,7 +1899,7 @@
         h('div.dev-win-title-row', null,
           pwrBtn,
           h('div.dev-win-title', null,
-            h('b', null, d.name),
+            h('b', null, plugName(d.name)),
             h('small', null, t.name + ' · ' + kindLabel(d.kind) + (latMs > 0 ? ' · ' + latMs.toFixed(1) + ' ms' : '')))),
         h('div.dev-win-acts', null,
           h('div.dw-ab-grp', { role: 'group', 'aria-label': 'A/B compare' }, btnA, btnB, btnCopyAB),
@@ -2565,8 +2567,8 @@
     const llBadge = HX.lowLatency && HX.lowLatency.deviceBadge ? HX.lowLatency.deviceBadge(t, d) : null;
     const extPlugin = isExternalPlugin(d);
     const title = (extPlugin && !d._showRawParams)
-      ? h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('b', null, d.name), llBadge, abBtn, pre, del)
-      : h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('span.dev-act', { onclick: flip, 'data-info': 'Active · ' + (d.on ? 'click to bypass ' : 'bypassed: click to turn on ') + d.name }, d.on ? 'Active' : 'Bypassed'), h('b', null, d.name), what ? h('span.dev-what', null, what) : null, llBadge, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), abBtn, pre, edBtn, del);
+      ? h('div.dev-t', { 'data-info': plugName(d.name) + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (plugMaker(d) ? ' · ' + plugMaker(d) : '') + ' · drag the title to move it' }, led, h('b', null, plugName(d.name)), llBadge, abBtn, pre, del)
+      : h('div.dev-t', { 'data-info': plugName(d.name) + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (plugMaker(d) ? ' · ' + plugMaker(d) : '') + ' · drag the title to move it' }, led, h('span.dev-act', { onclick: flip, 'data-info': 'Active · ' + (d.on ? 'click to bypass ' : 'bypassed: click to turn on ') + plugName(d.name) }, d.on ? 'Active' : 'Bypassed'), h('b', null, plugName(d.name)), what ? h('span.dev-what', null, what) : null, llBadge, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), abBtn, pre, edBtn, del);
     title.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       if (!HX.openContextMenu) return;
@@ -2651,7 +2653,7 @@
       el.classList.add('dev-ext');
       const meta = pluginCatalogMeta(d);
       const fmtLabel = (meta && (meta.typeLabel || meta.type)) || 'Plug-in';
-      const maker = (meta && meta.creator) || d.maker || '';
+      const maker = plugMaker(Object.assign({ name: d.name, maker: d.maker }, meta));
       const isOpen = !!(d._editor && d._editor.open);
       const openBtn = h('button.dev-ext-open' + (isOpen ? '.open' : ''), {
         type: 'button',
@@ -3436,8 +3438,8 @@
     const list = all.filter((p) => midi || !p.isInstrument && !p.needsMidiInput).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
     const indexed = list.map((p) => ({
       p,
-      hay: (p.name + ' ' + (p.what || '') + ' ' + (p.creator || '') + ' ' + (p.typeLabel || p.type || '')).toLowerCase(),
-      sub: (p.what ? p.what + ' · ' : '') + (p.mpe ? p.mpe + ' · ' : '') + (p.typeLabel || p.type) + (p.creator ? ' · ' + p.creator : ''),
+      hay: (p.name + ' ' + (p.what || '') + ' ' + plugMaker(p) + ' ' + (p.typeLabel || p.type || '')).toLowerCase(),
+      sub: (p.what ? p.what + ' · ' : '') + (p.mpe ? p.mpe + ' · ' : '') + (p.typeLabel || p.type) + (plugMaker(p) ? ' · ' + plugMaker(p) : ''),
     }));
     const choose = onPick || ((p) => {
       if (p && (p.pluginId === 'hx:modular-rack' || p.isModularPlugin)) {
@@ -3482,7 +3484,7 @@
         const entry = matches[i];
         const p = entry.p;
         const row = h('div.pick-item' + (i === sel ? '.sel' : ''), { onclick: () => { closePick(); choose(p); } },
-          h('span', null, p.name), h('small', null, entry.sub));
+          h('span', null, plugName(p.name)), h('small', null, entry.sub));
         rowEls.push(row);
         frag.append(row);
       }

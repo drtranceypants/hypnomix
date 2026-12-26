@@ -2,7 +2,7 @@
    A side panel with twenty genre starting points for the balance and the master, and one featured slider, "Preserve
    Human Dynamics", that shows at once how gently a preset will treat the performance. Every number comes from the
    app: GET /api/master/chain/genres (the list) and POST /api/master/chain/genre (one preset, with what this song's
-   Human Feel profile has learned). Nothing in the project changes until "Add to Main" is pressed, and that is one
+   Human Feel profile has learned). Nothing in the project changes until "Add to Master" is pressed, and that is one
    undo step. The panel is built the first time it opens.
      HX.automixGenres.open() / close() / toggle() / getState() */
 (function () {
@@ -164,7 +164,7 @@
     if (!st.preset || st.busy || st.adding || !canAdd()) return;
     st.adding = true; renderAdd();
     Promise.resolve(HX.fxChains.load(mainChain(st.preset), mainTrack())).catch(() => {
-      if (HX.toast) HX.toast('The preset could not be added to Main.', 4000);
+      if (HX.toast) HX.toast('The preset could not be added to the Master.', 4000);
     }).then(() => { st.adding = false; renderAdd(); });
   }
 
@@ -339,11 +339,11 @@
 
   function renderAdd() {
     const ok = canAdd();
-    ui.add.textContent = st.adding ? 'Adding…' : 'Add to Main';
+    ui.add.textContent = st.adding ? 'Adding…' : 'Add to Master';
     ui.add.disabled = !ok || !st.preset || st.adding;
     ui.addNote.textContent = ok
-      ? 'Puts this tone and compression on the Main track, following Add or Replace in the Chain Library. ⌘Z undoes it. Balance, warmth, width and the final limiter stay up to you.'
-      : 'Open a project with the audio engine running to put this on the Main track.';
+      ? 'Puts this tone and compression on the Master track, following Add or Replace in the Chain Library. ⌘Z undoes it. Balance, warmth, width and the final limiter stay up to you.'
+      : 'Open a project with the audio engine running to put this on the Master track.';
     ui.add.title = ui.addNote.textContent;
   }
 

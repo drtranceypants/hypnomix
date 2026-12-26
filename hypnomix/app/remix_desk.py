@@ -210,6 +210,7 @@ class Desk:
         self.home = AC._home_dir() / "remix-desk"
         self._files, self._scanned = {}, {}                         # by who asks: a phone, or this computer
         self._asker = threading.local()
+        self.paired = None                                          # Studio Link's: the ids of the phones that are paired now
         self._users = set()
         self._wake, self._stop, self._thread = threading.Event(), None, None
         self._guard = threading.Lock()
@@ -555,15 +556,17 @@ class Desk:
                                   "removed": v["path"] is None, "pending": bool(v["path"]) and pending(v, st),
                                   "approved": v["review"] == "pending" and not pending(v, st), "isDefault": v["version"] == first,
                                   "rating": st.get("ratings", {}).get(v["version"]), "commentCount": len(notes.get(f"{place}/{v['version']}", [])),
+                                  **({"declined": True} if v["path"] and pending(v, st) and v["version"] in st.get("declined", []) else {}),
                                   **({"name": v["path"].name} if v["path"] and not self._phone else {})}
                                  for v in r["versions"]]})
             songs.append({"slug": s["slug"], "title": s["title"], "remixes": remixes, **({} if self._phone else {"made": s["place"] == "made"})})
         return {"songs": songs}
 
     # ------------------------------------------------ the requests of a phone, and of the page on this computer
-    def answer(self, method, route, query, body, kind="", key="", name="", phone=True):
-        """(status, answer) or a Sound for one request below remix/. `body` is an object, or the bytes of a recording of type `kind`."""
-        self._asker.phone = phone
+    def answer(self, method, route, query, body, kind="", key="", name="", phone=True, device=""):
+        """(status, answer) or a Sound for one request below remix/. `body` is an object, or the bytes of a recording of type `kind`.
+        `device`: which phone asks."""
+        self._asker.phone, self._asker.device = phone, device
         try:
             return self._answer(method, route, query, body, kind, key, name)
         finally:
@@ -744,13 +747,16 @@ class Desk:
             if not isinstance(body.get("approve"), bool):
                 raise Refused(400, "approve must be true or false.")
             approved = set(st.get("approved", [])) - {version["version"]}
+            declined = set(st.get("declined", [])) - {version["version"]}
             if body["approve"]:
                 approved.add(version["version"])
             elif version["review"] != "pending":
                 raise Refused(409, "That version never waited for approval.")
             elif st.get("default") == version["version"]:
                 raise Refused(409, "That version is played first. Choose another one first.")
-            st["approved"] = sorted(approved)
+            elif body.get("declined") is True:                      # "Not this one": it is kept, plays never by itself, and is not asked about again
+                declined.add(version["version"])
+            st["approved"], st["declined"] = sorted(approved), sorted(declined)
             answer = {"approved": body["approve"], "default": default(remix, st)}
         elif what == "default":
             wanted = body.get("version")
@@ -797,6 +803,8 @@ class Desk:
                  "note": note, "comments": notes, "createdAt": stamp()}
         if not self._phone:
             order.update(here=True, place=song["place"])
+        elif self._asker.device:
+            order["device"] = self._asker.device
         self._save("jobs", [j for n, j in enumerate(orders, -len(orders)) if n >= -MAX_KEPT or j["status"] in ("pending", "claimed")] + [order])
         self._wake.set()
         return 201, {"job": self._shown(order)}
@@ -869,6 +877,17 @@ class Desk:
                     found = True
         return found
 
+    def _drop_the_removed(self, orders):
+        """What a phone ordered does not start any more once that phone was removed. The order stays in the list and says why."""
+        if self.paired is None:
+            return False
+        paired, found = self.paired(), False
+        for j in orders:
+            if j["status"] == "pending" and not j.get("here") and (j["device"] not in paired if j.get("device") else not paired):
+                j.update(status="failed", doneAt=stamp(), error="The phone that sent this order was removed, so it was not started. Order it again if you want it.")
+                found = True
+        return found
+
     @staticmethod
     def _lose(order, why):
         order.pop("starting", None)
@@ -881,7 +900,7 @@ class Desk:
         runner, phones = self.runner(here=True), self.on
         with self._lock():
             orders = self._load("jobs", [])
-            changed = self._give_up_on_the_lost(orders)
+            changed = self._give_up_on_the_lost(orders) | self._drop_the_removed(orders)
             order = next((j for j in orders if j["status"] == "pending" and (phones or j.get("here"))), None)
             if (runner is None or order is None or order.get("retryAt", "") > stamp() or self._started(orders) >= MAX_STARTED
                     or any(j["status"] == "claimed" for j in orders)):

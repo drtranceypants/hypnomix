@@ -366,6 +366,7 @@ for (const field of [el.performer, el.noteName]) {
     } catch {
       // the name still counts until the page is closed
     }
+    syncPresenceAndComments(); // the others see the new name at once, not at the next round
   });
 }
 const barAt = (sec) => Math.max(1, parseInt(fmtBar(sec).split('.')[0], 10) || 1);

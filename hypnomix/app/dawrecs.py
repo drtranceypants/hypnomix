@@ -610,7 +610,7 @@ def _keep_limiter_last(DR, engine, tid, key, job, ix, warnings, track):
             raise RuntimeError("the order read back is not the one asked for")
         return i2
     except Exception as e:
-        warnings.append(dict(track=track, reason="could not make sure the limiter is last on Main (%s): "
+        warnings.append(dict(track=track, reason="could not make sure the limiter is last on the Master (%s): "
                                                  "please check the order of the plug-ins there" % e))
         try:
             i3, _ = check(_chain(DR, engine, tid))
@@ -717,7 +717,7 @@ def apply(srv, body):
                     continue
                 if tr.get("isMaster") and p["job"] in ("limiter", "master") and _has_limiter(have):
                     skipped.append(dict(track=card["track"], id=p["id"],
-                                        reason="Main already has a limiter, and one is enough"))
+                                        reason="The Master already has a limiter, and one is enough"))
                     continue
                 pid = entry.get("pid")
                 if pid is None:                 # a native plug-in: the engine's own id for it, from its list

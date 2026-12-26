@@ -2,6 +2,8 @@
 // Its data is /api/remix/ (listening_api.py), the same notes, stars and orders a paired phone has.
 //
 //   Listening.mount(el, {mode: 'browser' | 'radio', compact, advanced})   draw the zone into el (again: it moves or changes, the music goes on)
+//                                                                (over: the window it stands in, for the box and the messages)
+//   Listening.choose(slug, letter, version)                      show a version, ready to play
 //   Listening.unmount()                                          take the zone away; the music and the bar stay
 //   Listening.mountBar(el)                                       the player bar that stays on every page
 //   Listening.now()                                              null, or {slug, letter, version, song, remix, t, duration, rating, playing, gain}
@@ -157,7 +159,7 @@ async function loadNotes(force) {
 function fits(v, r) {
   if (v.removed) return false;
   if (Z.filter === 'best') return v.rating >= 4;
-  if (Z.filter === 'waiting') return v.pending;
+  if (Z.filter === 'waiting') return v.pending && !v.declined;
   if (Z.filter === 'unrated') return !v.rating;
   if (Z.filter === 'notes') return v.commentCount > 0;
   return true;
@@ -482,10 +484,11 @@ async function decide(c, what) {
   const r = takeOf(c.slug, c.letter), had = r && r.default;
   try {
     if (what === 'default') await ask('POST', 'remix/' + key(c) + '/default', {version: c.version});
-    else await ask('POST', 'review/' + place(c), {approve: what === 'approve'});
+    else await ask('POST', 'review/' + place(c), what === 'decline' ? {approve: false, declined: true} : {approve: what === 'approve'});
   } catch (e) { return say(e.message, 'bad'); }
   Z.raw = ''; share('changed'); await refresh();
   if (what === 'approve') say('Version ' + c.version + ' is approved' + ((versionOf(c) || {}).isDefault ? ' and plays first from now on.' : '.'), '', ['Undo', () => decide(c, 'unapprove')]);
+  else if (what === 'decline') say('Not this one: version ' + c.version + ' stays in the list and does not play by itself.', '', ['Undo', () => decide(c, 'unapprove')]);
   else if (what === 'default') say('Version ' + c.version + ' plays first from now on.', '', had && had !== c.version ? ['Undo', () => decide({slug: c.slug, letter: c.letter, version: had}, 'default')] : null);
   else say('Version ' + c.version + ' waits for your OK again.');
 }
@@ -743,7 +746,7 @@ const transport = () => '<div class="ls-tr">' + btn('prev', I.prev, {cls: 'ls-ba
   btn('next', I.next, {cls: 'ls-bare ls-ic', name: 'Next', tip: 'Next (Shift + right arrow)'}) + '</div>';
 const scrub = k => `<div class="ls-seek"><span data-t>0:00</span><input type="range" data-seek data-k="${k}" min="0" max="1" step="0.1" value="0" aria-label="Place in the song"><span data-d>0:00</span></div>`;
 const ink = hex => { const n = parseInt(String(hex).slice(1), 16); return ((n >> 16) * 299 + (n >> 8 & 255) * 587 + (n & 255) * 114) / 1000 > 140 ? '#140d02' : '#ffffff'; };
-const state = (v, r) => (v.pending ? ' <span class="ls-chip ls-w">Waiting for your OK</span>' : (v.approved ? ' <span class="ls-chip">Approved</span>' : '') + (v.isDefault && r.versions.length > 1 ? ' <span class="ls-chip" title="This version plays first">Default</span>' : ''));
+const state = (v, r) => (v.declined ? ' <span class="ls-chip">Not this one</span>' : v.pending ? ' <span class="ls-chip ls-w">Waiting for your OK</span>' : (v.approved ? ' <span class="ls-chip">Approved</span>' : '') + (v.isDefault && r.versions.length > 1 ? ' <span class="ls-chip" title="This version plays first">Default</span>' : ''));
 const many = (n, one, more) => n + ' ' + (n === 1 ? one : more || one + 's');
 
 function drawHead() {
@@ -785,7 +788,7 @@ function drawSongs() {
   const all = songsShown(); if (!all.length) return sorry();
   return all.map(({s, takes}) => {
     const cur = Z.cur && Z.cur.slug === s.slug, open = Z.open[s.slug] != null ? Z.open[s.slug] : Z.filter !== 'all', vs = s.remixes.reduce((n, r) => n + hear(r).length, 0);
-    const best = Math.max(0, ...s.remixes.map(r => Math.max(0, ...r.versions.map(v => v.rating || 0)))), todo = s.remixes.some(r => r.versions.some(v => v.pending)), going = cur && Z.playing;
+    const best = Math.max(0, ...s.remixes.map(r => Math.max(0, ...r.versions.map(v => v.rating || 0)))), todo = s.remixes.some(r => r.versions.some(v => v.pending && !v.declined)), going = cur && Z.playing;
     const c = {slug: s.slug};
     return `<div class="ls-song${cur ? ' ls-cur' : ''}" data-slug="${esc(s.slug)}"><div class="ls-row">` +
       btn('song', going ? I.pause : I.play, {c: s.slug, cls: 'ls-ic', name: (going ? 'Pause ' : 'Play ') + s.title}) +
@@ -819,8 +822,8 @@ function drawNow() {
     (radio && !reduced() && !sound.no ? '<canvas class="ls-meter ls-all" width="600" height="28" role="img" aria-label="Level, left and right"></canvas>' : '') +
     (v.note ? `<p class="ls-all ls-soft">${esc(v.note)}</p>` : '') +
     `<div class="ls-all ls-line">${stars(c, v.rating, 'now')}${o ? btn('compare', esc(o.label), {cls: 'ls-tog', on: !!Z.cmp, tip: 'The song goes on at the same place'}) : ''}${evenButton(c)}</div>` +
-    '<div class="ls-all ls-line">' + (v.pending ? btn('approve', 'Approve', {c: p, cls: 'ls-main1', tip: 'You like this version. No file is changed.'}) : '') + (v.isDefault ? '' : btn('default', 'Make default', {c: p, tip: 'This version plays first from now on. The others stay.'})) +
-    btn('box', I.send + 'Send to fix', {cls: v.pending ? '' : 'ls-main1', tip: 'Ask an AI agent for a better version while you listen'}) + '</div></div>';
+    '<div class="ls-all ls-line">' + (v.pending ? btn('approve', 'Approve', {c: p, cls: 'ls-main1', tip: 'You like this version. No file is changed.'}) + (v.declined ? '' : btn('decline', 'Not this one', {c: p, tip: 'You are not asked about it again. No file is deleted.'})) : '') + (v.isDefault ? '' : btn('default', 'Make default', {c: p, tip: 'This version plays first from now on. The others stay.'})) +
+    btn('box', I.send + (v.pending ? 'Send back with a note' : 'Send to fix'), {cls: v.pending ? '' : 'ls-main1', tip: 'Ask an AI agent for a better version while you listen'}) + '</div></div>';
 }
 function drawCompose() {
   if (!versionOf(Z.cur)) return '';
@@ -892,7 +895,7 @@ function above() {                                                    // the low
 function drawBox(first) {
   let n = document.getElementById('ls-box'); const b = Z.box;
   if (!b) { if (n) n.remove(); return; }
-  if (!n) { n = document.createElement('div'); n.id = 'ls-box'; n.setAttribute('role', 'dialog'); n.setAttribute('aria-labelledby', 'ls-boxt'); document.body.appendChild(n); listen(n); }
+  if (!n) { n = document.createElement('div'); n.id = 'ls-box'; n.setAttribute('role', 'dialog'); n.setAttribute('aria-labelledby', 'ls-boxt'); (Z.over || document.body).appendChild(n); listen(n); }
   const s = songOf(b.c.slug), r = takeOf(b.c.slug, b.c.letter), v = versionOf(b.c); if (!v) { Z.box = null; n.remove(); return; }
   const notes = Z.notes[place(b.c)] || [], a = Z.agent || {}, off = b.busy ? ' disabled' : '';
   set(n, `<h3 id="ls-boxt">Send to fix</h3><p class="ls-soft">${esc(s.title)} · ${esc(sub(s, r, b.c.version))}${v.rating ? ' · ' + v.rating + '★' : ''}</p>
@@ -916,7 +919,7 @@ let toastTimer = null, toastDo = null;
 function say(text, kind, act) {
   style();
   let n = document.getElementById('ls-toast');
-  if (!n) { n = document.createElement('div'); n.id = 'ls-toast'; n.setAttribute('role', 'status'); n.setAttribute('aria-live', 'polite'); document.body.appendChild(n); listen(n); }
+  if (!n) { n = document.createElement('div'); n.id = 'ls-toast'; n.setAttribute('role', 'status'); n.setAttribute('aria-live', 'polite'); (Z.over || document.body).appendChild(n); listen(n); }
   clearTimeout(toastTimer); toastDo = act ? act[1] : null;
   n.classList.toggle('ls-err', kind === 'bad'); 
   n.innerHTML = text ? `<span>${esc(text)}</span>${act ? btn('toast', esc(act[0]), {cls: 'ls-main1'}) : ''}${btn('toastx', I.x, {cls: 'ls-bare ls-ic', name: 'Close this message'})}` : '';
@@ -961,7 +964,7 @@ const ACTS = {
   version: c => { c = pick(c); if (same(c, Z.cur)) return toggle(); Z.cmp = null; const s = Z.cur && Z.cur.slug === c.slug && Z.mode !== 'radio'; start(c, s ? null : 0); },
   shownotes: async c => { c = pick(c); if (!same(c, Z.cur)) await start(c, null); Z.more = true; await loadNotes(); draw(); const n = Z.root._p.notes; if (n.scrollIntoView) n.scrollIntoView({block: 'nearest', behavior: reduced() ? 'auto' : 'smooth'}); },
   rate: c => { const p = c.split('/'); rate(pick(c), +p[3]); },
-  approve: c => decide(pick(c), 'approve'), default: c => decide(pick(c), 'default'),
+  approve: c => decide(pick(c), 'approve'), decline: c => decide(pick(c), 'decline'), default: c => decide(pick(c), 'default'),
   even: () => { Z.even = !Z.even; store.set({even: Z.even}); if (Z.cur) { for (const k in Z.loud) if (Z.loud[k].again) delete Z.loud[k]; measure(Z.cur); } even(); draw(); tell(Z.even ? 'Versions play equally loud' : 'Each version plays as loud as its file'); },
   mode: c => { Z.mode = c; store.set({mode: c}); even(); draw(); }, filter: c => { Z.filter = c; store.set({filter: c}); arrange(); draw(); },
   clear: () => { Z.q = ''; Z.filter = 'all'; store.set({filter: 'all'}); arrange(); draw(); },
@@ -1058,9 +1061,18 @@ function mount(el, o) {
   if (o.mode === 'browser' || o.mode === 'radio') Z.mode = o.mode;
   if (o.compact != null) Z.compact = !!o.compact;
   if (o.advanced != null) Z.advanced = !!o.advanced;
+  if ('over' in o && o.over !== Z.over) { Z.over = o.over; ['ls-box', 'ls-toast'].forEach(id => { const n = document.getElementById(id); if (n) n.remove(); }); }
   Z.el = el;
   if (Z.root.parentNode !== el) el.appendChild(Z.root);
   fit(Z.root); draw(); refresh();
+}
+/** Choose a version without playing it: the song is opened in the list, and Play begins with it. */
+async function choose(slug, letter, version) {
+  await refresh();
+  const c = {slug, letter, version}; if (!versionOf(c)) return false;
+  if (!same(c, Z.cur)) { pause(); seq++; drop(coming); drop(deck); coming = deck = null; Object.assign(Z, {cur: c, cmp: null, busy: false, at: 0, dur: 0}); prepare(); }
+  Z.q = ''; Z.filter = 'all'; arrange(); draw(); loadNotes(); reveal(); emit(true);
+  return true;
 }
 function unmount() { if (Z.root) Z.root.remove(); Z.el = null; }
 function mountBar(el) {
@@ -1077,6 +1089,6 @@ document.addEventListener('listening:jobs', e => {                    // an orde
   else say(j.song + ': ' + (j.error || 'the order could not be done.'), 'bad');
 });
 
-window.Listening = {mount, unmount, mountBar, now, playing: () => Z.playing, play, pause, openSendJob, refresh, addSong, orders,
+window.Listening = {mount, unmount, mountBar, choose, now, playing: () => Z.playing, play, pause, openSendJob, refresh, addSong, orders,
   playOrder: id => { const j = Z.jobs.find(x => x.id === id); return j ? playResult(j) : false; }, hideOrder: hide};
 })();

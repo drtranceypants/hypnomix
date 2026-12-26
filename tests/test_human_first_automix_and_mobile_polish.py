@@ -594,11 +594,13 @@ class PhonePage(OwnHome):
         assert f"light: '{light['--m-bg']}', dark: '{dark['--m-bg']}'" in js
         assert "prefers-reduced-motion: reduce" in css and "prefers-reduced-motion: reduce" in js
         assert re.search(r"font-size: 16px; /\* smaller and iOS zooms", css)
+        named = js[js.index("field.addEventListener('change'"):js.index("const barAt")]
+        assert "syncPresenceAndComments();" in named, "a name just typed is shown to the others at once"
         for side in ("top", "right", "bottom", "left"):
             assert css.count(f"safe-area-inset-{side}") >= 2
 
     def test_saved_copy_is_renewed_and_the_two_copies_match(self) -> None:
-        assert "'hypnodaw-mobile-shell-v5'" in (MOBILE / "sw.js").read_text(encoding="utf-8")
+        assert "'hypnodaw-mobile-shell-v6'" in (MOBILE / "sw.js").read_text(encoding="utf-8")
         run = subprocess.run([sys.executable, str(REPO / "scripts" / "sync_mobile_pwa.py"), "--check"], capture_output=True,
                              text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"}, check=False)
         assert run.returncode == 0, run.stdout + run.stderr

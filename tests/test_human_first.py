@@ -2,6 +2,8 @@
 and guided first sessions (app, Assistant, CLI and MCP)."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import math
 import os
@@ -420,6 +422,19 @@ class TestInventedSongsDefaultRemix(Home):
 
 
 class TestGuidedFirstSessions(Home):
+    def test_next_says_that_guided_questions_are_off_and_how_to_turn_them_on(self):
+        def said(*args):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(GD.main(["next", *args]), 0)
+            return out.getvalue()
+        self.assertNotIn("are off", said("--kind", "remix"))
+        GD.stop()
+        self.assertIn('Guided questions are off. To turn them on, switch on "Guide me" in Memory & Tastes', said("--kind", "remix"))
+        self.assertFalse(json.loads(said("--kind", "remix", "--json"))["guide"])
+        TM.set_setting("remember", False)
+        self.assertIn('"Remember what I do" and "Guide me"', said("--kind", "remix"))
+
     """guidance.py, Assistant prompt/card/heard, CLI `hypnomix guide`, and MCP `guide_next`/`guide_answer`."""
 
     def test_opening_the_page_does_not_use_up_a_question(self):

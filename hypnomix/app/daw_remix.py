@@ -8087,6 +8087,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 model_id=str(body.get("ai_model_id") or "musicgen_melody"),
                 out_dir=str(out_dir) if out_dir else None,
                 sr=sr,
+                licence_read=body.get("licence_read") is True,
             )
         return _apply_blend_to_local_ai_result(ai_res, remix_blend_pct_eff, render_mod, host_audio_path, host_audio_paths, sr)
 

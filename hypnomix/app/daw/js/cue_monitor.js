@@ -23,7 +23,7 @@
   const MON_MODES = ['input', 'auto', 'disk'];
   const MON_CYCLE = ['auto', 'input', 'disk'];
   const MON_LABELS = { input: 'In', auto: 'Auto', disk: 'Off' };
-  const METRO_LABELS = { master: 'Main', cue: 'Cue', both: 'Both' };
+  const METRO_LABELS = { master: 'Master', cue: 'Cue', both: 'Both' };
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const round1 = (v) => Math.round(v * 10) / 10;
@@ -35,8 +35,8 @@
     return [
       {
         id: '1-2',
-        label: 'Out 1/2 (Main)',
-        shortLabel: '1/2 Main',
+        label: 'Out 1/2 (Master)',
+        shortLabel: '1/2 Master',
         ports: ['system:playback_1', 'system:playback_2'],
         available: true,
       },
@@ -60,13 +60,13 @@
 
   function pairLabel(idx, n1, n2, customLabel) {
     if (customLabel) return customLabel;
-    if (idx === 0) return 'Out ' + n1 + '/' + n2 + ' (Main)';
+    if (idx === 0) return 'Out ' + n1 + '/' + n2 + ' (Master)';
     if (idx === 1) return 'Out ' + n1 + '/' + n2 + ' (Headphones)';
     return 'Out ' + n1 + '/' + n2;
   }
 
   function pairShortLabel(idx, n1, n2) {
-    if (idx === 0) return n1 + '/' + n2 + ' Main';
+    if (idx === 0) return n1 + '/' + n2 + ' Master';
     if (idx === 1) return n1 + '/' + n2 + ' Cue';
     return n1 + '/' + n2;
   }
@@ -195,7 +195,7 @@
         pairs: defaults,
         channelCount: 0,
         hasDedicatedCueOut: false,
-        statusNote: isLive ? 'No hardware outputs reported — using Shared Main 1/2' : '',
+        statusNote: isLive ? 'No hardware outputs reported — using the Master’s 1/2' : '',
       };
     }
 
@@ -264,7 +264,7 @@
       });
     }
     if (!hasDedicated && channelCount > 0 && channelCount <= 2) {
-      statusNote = '2-ch hardware detected — Out 3/4 requires a 4+ ch interface (Cue shares Main 1/2)';
+      statusNote = '2-ch hardware detected — Out 3/4 requires a 4+ ch interface (Cue shares the Master’s 1/2)';
     }
 
     return { pairs, channelCount, hasDedicatedCueOut: hasDedicated, statusNote };
@@ -402,7 +402,7 @@
 
     const chosen = state.hardwareOutputs.find((p) => p.id === targetId);
     if (!chosen || chosen.available === false || !chosen.ports || !chosen.ports.length) {
-      state.statusNote = 'Out ' + targetId.replace('-', '/') + ' is not available on this audio interface (using Shared Main 1/2)';
+      state.statusNote = 'Out ' + targetId.replace('-', '/') + ' is not available on this audio interface (using the Master’s 1/2)';
       emitChange();
       return null;
     }
@@ -1171,7 +1171,7 @@
     const clickBtn = h('button.cue-click-btn', {
       type: 'button',
       'aria-label': 'Metronome click output destination',
-      'data-info': 'Route metronome click to Main, Cue headphones, or Both · click to cycle',
+      'data-info': 'Route metronome click to the Master, the cue headphones or both · click to cycle',
       onpointerdown: (e) => e && e.stopPropagation && e.stopPropagation(),
       onclick: (e) => {
         if (e && e.stopPropagation) e.stopPropagation();
@@ -1262,7 +1262,7 @@
         volVal.setAttribute('aria-valuenow', String(state.cueVolumeDb));
         volVal.setAttribute('aria-valuetext', state.cueMute ? 'Muted' : fmtCueDb(state.cueVolumeDb));
       }
-      clickBtn.textContent = 'Click → ' + (METRO_LABELS[state.metronomeOutput] || 'Main');
+      clickBtn.textContent = 'Click → ' + (METRO_LABELS[state.metronomeOutput] || 'Master');
       if (clickBtn.setAttribute) clickBtn.setAttribute('data-metro-out', state.metronomeOutput);
       if (clickBtn.classList && clickBtn.classList.toggle) {
         clickBtn.classList.toggle('is-master', state.metronomeOutput === 'master');

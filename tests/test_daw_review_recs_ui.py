@@ -97,7 +97,7 @@ class Logic(unittest.TestCase):
             r = subprocess.run(["node", str(f), str(JS), json.dumps(REC)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
         self.assertEqual(r.returncode, 0, r.stderr)
         o = json.loads(r.stdout.strip().splitlines()[-1])
-        self.assertEqual(o["cardIds"], ["Lead Vox lead vocal", "Bass bass", "Main (the master)"])   # one card per track, Main last
+        self.assertEqual(o["cardIds"], ["Lead Vox lead vocal", "Bass bass", "Master"])   # one card per track, Main last
         self.assertTrue(o["masterLast"])
         self.assertEqual(o["boxes"], 4)
         self.assertTrue(o["allChecked"])                                  # everything ticked by default

@@ -407,6 +407,34 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_engine_panel_shows_its_state_and_keeps_the_tick_box_at_its_words(self) -> None:
+        """The engine panel is higher than its frame: the state line used to be squeezed flat, and "Import: also copy
+        audio" stood on the line under its box."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                got = page.evaluate("""() => {
+                  const h = HX.h, pop = h('div.connect-pop', { style: { top: '40px', left: '10px' } },
+                    h('pre.eng', null, 'Engine running\\nSong.ardour\\nhttp://127.0.0.1:50450/mcp'),
+                    h('div', { style: { height: '600px' } }),
+                    h('label.row.left', null, h('input', { type: 'checkbox' }), ' Import: also copy audio from outside the project'));
+                  document.body.append(pop);
+                  const box = pop.querySelector('input').getBoundingClientRect(), eng = pop.querySelector('.eng');
+                  const r = document.createRange(); r.selectNodeContents(pop.querySelector('label').lastChild);
+                  const words = r.getClientRects()[0];
+                  return { eng: [eng.clientHeight, eng.scrollHeight], box: [box.top, box.bottom, box.right], words: [words.top, words.bottom, words.left] };
+                }""")
+            finally:
+                browser.close()
+        self.assertGreaterEqual(got["eng"][0], got["eng"][1] - 1, got)           # every line of the state is there
+        self.assertLessEqual(got["words"][0], got["box"][1], got)                # box and first line stand side by side
+        self.assertGreaterEqual(got["words"][1], got["box"][0], got)
+        self.assertGreaterEqual(got["words"][2], got["box"][2] - 1, got)
+
     def test_review_intake_geometry_across_modes_and_widths(self) -> None:
         """The Review intake (Simple: two questions + one button; Advanced: the full intake + scan picker + taste list):
         no clipped text, no overlapping controls, every button reachable by a real hit-test, at both desktop widths."""

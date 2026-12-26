@@ -46,6 +46,15 @@
     if (Math.abs(p) < 0.005) return 'C';
     return Math.round(Math.abs(p) * 50) + (p < 0 ? 'L' : 'R');
   };
+  /* How a plug-in is called on the page. The name in the engine (small m) stays its identifier; people read
+     "HypnoMix Chorus". The maker: ours for our own plug-ins (six of their files carry the engine's stock credit), the
+     name its file gives for everybody else's, and nothing where the engine knows none. */
+  HX.plugName = (n) => String(n == null ? '' : n).replace(/^hypnomix(?= )/i, 'HypnoMix');
+  HX.plugMaker = (p) => {
+    const by = String((p && (p.creator || p.maker)) || '').trim();
+    if (/^hypnomix\b/i.test(by) || /^HypnoMix /i.test(String((p && p.name) || '')) || /urn:hypnomix:/.test(String((p && p.uniqueId) || ''))) return 'HypnoMix';
+    return /^unknown$/i.test(by) ? '' : by;
+  };
   HX.esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   /* tiny element builder: h('div.cls#id', {attrs}, children...) */
@@ -258,7 +267,7 @@
   HX.endAuditions = (why) => Promise.all(endHooks.map((fn) => Promise.resolve().then(() => fn(why)).catch(() => {}))).then(() => undefined);
 
   /* a dialog, the shortcuts list, a clip menu, the colour swatches or a popover is open: the page's keys (play, mute, delete a clip…) do nothing */
-  const MODAL_SEL_NO_PICKER = '#su, .hx-confirm, .connect-pop, .clip-menu, .hx-swatches, .hx-more-pop:not([hidden]), .rv-wiki-ov:not([hidden]), .dev-win-ov, .cr-part-ov, .sv-modal-backdrop, #helpOverlay:not([hidden]), #exportOverlay:not([hidden]), #settingsOverlay:not([hidden]), #appOverlay:not([hidden]), .hx-open-ov:not([hidden]), .ct-dlg-back:not([hidden]), #grooveDrummerOverlay:not([hidden]), #cmdPaletteOverlay:not([hidden]), #hxPromptDialogOverlay:not([hidden]), #hxRangeSecOverlay:not([hidden]), #hxAskAiSelectionModal';
+  const MODAL_SEL_NO_PICKER = '#su, .hx-confirm, .connect-pop, .clip-menu, .hx-swatches, .hx-more-pop:not([hidden]), .rv-wiki-ov:not([hidden]), .dev-win-ov, .cr-part-ov, .sv-modal-backdrop, #helpOverlay:not([hidden]), #listenOverlay:not([hidden]), #exportOverlay:not([hidden]), #settingsOverlay:not([hidden]), #appOverlay:not([hidden]), .hx-open-ov:not([hidden]), .ct-dlg-back:not([hidden]), #grooveDrummerOverlay:not([hidden]), #cmdPaletteOverlay:not([hidden]), #hxPromptDialogOverlay:not([hidden]), #hxRangeSecOverlay:not([hidden]), #hxAskAiSelectionModal';
   HX.modalOpen = () => !!document.querySelector(MODAL_SEL_NO_PICKER + ', .ct-pop:not([hidden])');
   /* the Chord Track's chord picker is open and nothing else is (app.js lets Undo / Redo through for it) */
   HX.onlyChordPickerOpen = () => !!document.querySelector('.ct-pop:not([hidden])') && !document.querySelector(MODAL_SEL_NO_PICKER);

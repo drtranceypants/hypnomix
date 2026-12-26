@@ -8,7 +8,7 @@
   'use strict';
 
   const HX = window.HX || (window.HX = {});
-  const TIP = 'A = your original mix, B = with the fixes. Switch any time, even while it plays. The plug-ins on Main (such as a limiter) stay on for both sides. · ⌥⇧`';
+  const TIP = 'A = your original mix, B = with the fixes. Switch any time, even while it plays. The plug-ins on the Master (such as a limiter) stay on for both sides. · ⌥⇧`';
   const st = { pairs: [], side: 'B', saved: {}, path: '' };
 
   const S = () => HX.S || (HX.store && HX.store.S) || {};

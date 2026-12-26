@@ -4,6 +4,7 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
+  const plugName = (n) => (HX.plugName ? HX.plugName(n) : String(n));   // our plug-ins read "HypnoMix …" (util.js)
   function getEmulator() {
     return (HX.emulator && typeof HX.emulator.get === 'function')
       ? HX.emulator.get()
@@ -250,10 +251,10 @@
         else show();
       };
       ins.append(h('div.ins' + (d.on ? '' : '.off'), {
-        title: d.name,
-        'data-info': d.name + (isExt ? ' · click to open plug-in window' : ' · click to show in the device chain'),
+        title: plugName(d.name),
+        'data-info': plugName(d.name) + (isExt ? ' · click to open plug-in window' : ' · click to show in the device chain'),
         onclick: onInsClick,
-      }, h('i'), h('span.ins-lbl', null, d.name)));
+      }, h('i'), h('span.ins-lbl', null, plugName(d.name))));
     });
     const addPluginHere = (e) => {
       e.stopPropagation();

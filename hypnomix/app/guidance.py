@@ -840,7 +840,10 @@ def main(argv=None) -> int:
                 ctx["one_file"] = True
             q = next_question(a.kind, a.request, ctx or None, session=a.session, project=a.project, mark=not a.peek)
             if a.json:
-                print(json.dumps({"ok": True, "question": q}, indent=1, ensure_ascii=False))
+                print(json.dumps({"ok": True, "question": q, "guide": on()}, indent=1, ensure_ascii=False))
+            elif q is None and not on():
+                need = " and ".join(f'"{label}"' for k, label in (("remember", "Remember what I do"), ("guide", "Guide me")) if not TM.settings()[k])
+                print(f"Guided questions are off. To turn them on, switch on {need} in Memory & Tastes, in the Assistant.")
             elif q is None:
                 print("No question right now.")
             else:
