@@ -2412,8 +2412,8 @@
     let xfRow = null;
     if (!t.isMaster) {
       const muteClick = (e) => { e && e.stopPropagation && e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); };
-      const soloClick = (e) => { e && e.stopPropagation && e.stopPropagation(); HX.soloTrack(t, !!(e && e.altKey)); };
-      const armClick = (e) => { e && e.stopPropagation && e.stopPropagation(); HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name); };
+      const soloClick = (e) => { e && e.stopPropagation && e.stopPropagation(); HX.soloTrack(t, !!(e && e.altKey), e); };
+      const armClick = (e) => { e && e.stopPropagation && e.stopPropagation(); HX.armTrack(t, e); };
       const frzClick = (e) => { e && e.stopPropagation && e.stopPropagation(); HX.toggleFreeze(t); };
       if (emu === 'ableton') {
         r.m = h('button.tog.m.emu-abl-act', { type: 'button', onclick: muteClick, 'data-info': 'Track Activator (Mute ' + t.name + ')', 'aria-label': 'Mute ' + t.name }, String(num));

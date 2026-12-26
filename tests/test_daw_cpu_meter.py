@@ -136,6 +136,12 @@ const cm = sandbox.HX.cpuMeter;
     cm.levelFor(120),
   ];
 
+  cm.setHigh(70);
+  out.levels70 = [cm.levelFor(44), cm.levelFor(45), cm.levelFor(69), cm.levelFor(70)];
+  cm.setHigh('nonsense');
+  out.levelsKept = cm.levelFor(70);
+  cm.setHigh(85);
+
   // Demo mode frame step
   frameCb(1, 0.016, 1000);
   out.demoPct = cm.state().pct;
@@ -192,6 +198,8 @@ const cm = sandbox.HX.cpuMeter;
             text=True, encoding="utf-8", timeout=_timeouts.scaled(120),
         )
         data = json.loads(proc.stdout)
+        self.assertEqual(data["levels70"], ["normal", "warn", "warn", "high"])      # Settings: High CPU Warning Threshold
+        self.assertEqual(data["levelsKept"], "high")
         self.assertEqual(
             data["levels"],
             ["normal", "normal", "normal", "warn", "warn", "high", "high"],

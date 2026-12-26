@@ -322,6 +322,25 @@ async function run() {
   results.afterClearSoloDisabled = btnClearSolo.disabled;
   results.clearSoloCalls = calls.slice();
 
+  // 3a. Settings: Exclusive Solo and Exclusive Arm (Cmd/Ctrl-click adds one)
+  HX.settings = { get: (sec, key) => key === 'exclusive_solo' || key === 'exclusive_arm' };
+  const armed = () => HX.allTracks().filter((t) => t.arm).map((t) => t.id), soloed = () => HX.allTracks().filter((t) => t.solo).map((t) => t.id);
+  await HX.soloTrack(HX.track('t1'), false, {});
+  await HX.soloTrack(HX.track('t2'), false, {});
+  results.setSoloOne = soloed();
+  await HX.soloTrack(HX.track('t1'), false, { metaKey: true });
+  results.setSoloAdd = soloed();
+  await HX.clearAllSolos();
+  await HX.armTrack(HX.track('t1'), {});
+  await HX.armTrack(HX.track('t2'), {});
+  results.setArmOne = armed();
+  await HX.armTrack(HX.track('t1'), { ctrlKey: true });
+  results.setArmAdd = armed();
+  await HX.armTrack(HX.track('t1'), {});
+  await HX.armTrack(HX.track('t2'), {});
+  results.setArmNone = armed();
+  delete HX.settings;
+
   // 3b. Exclusive (Alt-click) solo on a group bus solos bus + its members and unsolos others
   const gSolo = { groupId: 'gs', name: 'DrumBus', busId: 'r1', folded: false, members: [{ trackId: 't1' }, { trackId: 't2' }] };
   HX.groups.list = [gSolo];
@@ -436,6 +455,13 @@ class MixerExtrasTests(unittest.TestCase):
             self.res["clearSoloCalls"],
             [{"tool": "track_set_solo", "args": {"id": "t3", "value": False}}],
         )
+
+    def test_the_exclusive_switches_of_the_settings(self):
+        self.assertEqual(self.res["setSoloOne"], ["t2"])
+        self.assertEqual(self.res["setSoloAdd"], ["t1", "t2"])
+        self.assertEqual(self.res["setArmOne"], ["t2"])
+        self.assertEqual(self.res["setArmAdd"], ["t1", "t2"])
+        self.assertEqual(self.res["setArmNone"], [])
 
     def test_group_shared_flags_and_members(self):
         self.assertEqual(self.res["flagOrder"], ["gain", "relative", "mute", "solo"])

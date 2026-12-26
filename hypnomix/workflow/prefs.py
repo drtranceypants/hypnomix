@@ -120,7 +120,7 @@ QUESTIONS = [
     dict(key="access.ask_code", ask="Ask for a code when another person on this computer opens HypnoMix",
          options=["off", "on"], default="off",
          why="on a shared computer with multiple user accounts, off lets any local browser tab open the app; "
-         "on requires a one-time code (exchanged for an HttpOnly SameSite=Strict cookie) before the page or any data route answers"),
+         "on asks for a one-time code first, and shows nothing without it"),
 ]
 LISTS = {"protect.tracks", "protect.notes", "taste.notes", "tools.plugins"}
 

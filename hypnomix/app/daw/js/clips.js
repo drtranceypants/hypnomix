@@ -6200,12 +6200,12 @@
       r.m = isAbl
         ? h('button.tog.m.emu-abl-act', { 'data-info': 'Track Activator (Mute ' + t.name + ') · M on the selected track', 'aria-label': 'Mute ' + t.name, onclick: muteClick }, isRet ? retLetter : String(idx + 1))
         : h('button.tog.m', { 'aria-label': 'Mute ' + t.name, onclick: muteClick }, 'M');
-      r.s = h('button.tog.s', { 'aria-label': 'Solo ' + t.name, 'data-info': 'Solo · Alt-click for exclusive solo', onclick: (e) => { e.stopPropagation(); HX.soloTrack(t, !!e.altKey); } }, 'S');
+      r.s = h('button.tog.s', { 'aria-label': 'Solo ' + t.name, 'data-info': 'Solo · Alt-click for exclusive solo', onclick: (e) => { e.stopPropagation(); HX.soloTrack(t, !!e.altKey, e); } }, 'S');
       if (isAbl && !isRet) {
         r.r = h('button.tog.r', {
           'aria-label': 'Record arm ' + t.name,
           'data-info': 'Arm ' + t.name + ' for recording',
-          onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name); },
+          onclick: (e) => { e.stopPropagation(); HX.armTrack(t, e); },
         }, '●');
       }
       HX.bindDrag(r.vol, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
