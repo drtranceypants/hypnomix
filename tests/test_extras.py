@@ -35,7 +35,7 @@ class Extras(unittest.TestCase):
 
     def test_status_lists_every_extra(self):
         ids = {e["id"] for e in X.status()["extras"]}
-        self.assertEqual(ids, {"stems_native", "hypnojam_ggml", "reference", "plugins", "ml", "ace_flash", "assistant", "critique"})
+        self.assertEqual(ids, {"stems_native", "hypnojam_ggml", "reference", "plugins", "ml", "assistant", "critique"})
 
     def test_hypnojam_ggml_is_hardware_gated_and_installs_on_cuda(self):
         from hypnomix.app import daw_hypnojam as DHJ

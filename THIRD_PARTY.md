@@ -167,4 +167,3 @@ programs' terms apply to them.
   - **Qwen3-Embedding-0.6B**, the text encoder: Apache 2.0, by Alibaba Cloud.
 - **ACE-Step 1.5, Python version** (`https://github.com/ace-step/ACE-Step-1.5`) — MIT, by ACE-Step. Installed from its makers only when
   the person asks.
-- **ACE Music V1 Flash** (`ACE-Music/ACE-Music-V1-Flash`) — Apache-2.0, by ACE-Music. Optional local open-weight generative music model; never bundled in HypnoDAW installers and only downloaded when explicitly installed by the user.
