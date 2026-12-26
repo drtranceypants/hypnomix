@@ -1447,7 +1447,7 @@
     if (appEl && appEl.classList) {
       const newest = R.items[R.items.length - 1];
       appEl.classList.toggle('as-asking', !!(tab === 'chat' && R.on && R.pending));
-      appEl.classList.toggle('as-card-asks', !!(tab === 'chat' && HX.chatCards && newest && newest.kind === 'card' && !newest.gone && newest.state === 'open' && ['file', 'choices', 'slices'].includes(newest.card)));
+      appEl.classList.toggle('as-card-asks', tab !== 'chat' || !!(HX.chatCards && newest && newest.kind === 'card' && !newest.gone && newest.state === 'open' && ['file', 'choices', 'slices'].includes(newest.card)));
     }
     body.innerHTML = '';
     if (!sameTab) body.scrollTop = 0;                       /* another tab begins at its top, not where the last one stood */
