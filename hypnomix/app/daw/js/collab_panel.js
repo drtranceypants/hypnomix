@@ -166,6 +166,40 @@
     return setup;
   }
 
+  /* The page was loaded again, or HypnoDAW was started again: the song's last link that still opens comes back, with its
+     notes, ratings and takes. A Studio Wi-Fi link lives as long as the app runs, a Remote Bandmates link longer. */
+  let looking = false;
+  async function findLastLink() {
+    if (state.sessionId || state.busy || looking) return;
+    looking = true;
+    try {
+      const title = currentSessionInfo().title;
+      const last = (await api('/sessions')).sessions.find((s) => s.opens && s.title === title);
+      if (!last) return;
+      const { session } = await api(`/sessions/${encodeURIComponent(last.id)}`);
+      const { qrSvg } = await api(`/qr?url=${encodeURIComponent(session.mobileUrl)}`);
+      const now = await api('/status');
+      if (state.sessionId || state.busy) return;      // a new link was made meanwhile
+      if (!modeChosen) state.mode = session.mode;
+      Object.assign(state, {
+        sessionId: last.id,
+        sharedMode: session.mode,
+        canRecord: session.mode === 'remote' && /^https:/.test(session.remoteBaseUrl || ''),
+        shareUrl: session.shareUrl || '',
+        mobileUrl: session.mobileUrl || '',
+        lanUrl: session.lanUrl || '',
+        remoteUrl: session.remoteUrl || '',
+        qrSvg: qrSvg || '',
+        soundParts: (session.stems || []).length,
+        watching: Boolean(now.watching && now.watchSessionId === last.id),
+      });
+      if (!ui.note.value) ui.note.value = session.hostNote || '';
+      takeSession(session);
+      startRefreshLoop();
+      render();
+    } catch (_) { /* no link to show: a new one can be made */ } finally { looking = false; }
+  }
+
   const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
   /* The colours the tracks have here, so a part looks the same on the phone */
@@ -726,7 +760,7 @@
     }
     d.hidden = false;
     render();
-    loadSetup();
+    loadSetup().then(findLastLink);
     // The title: read out by a screen reader, Tab goes on from there, and Space still plays the song
     const title = d.querySelector('#hxCollabTitle');
     if (title) title.focus({ preventScroll: true });
