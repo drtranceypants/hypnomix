@@ -1,6 +1,6 @@
 """`hypnomix tempomap --follow` and `hypnomix breathe` on a HypnoDAW session: the tempo map they make, written as
-tempo points (project/ardour_automation.py) into the open engine (--engine [URL], tempo_set_points: one undo step)
-or into a NEW .ardour snapshot in the session's folder (--apply NEW.ardour).
+tempo points (project/ardour_automation.py) into the open engine (--engine [URL], tempo_set_points: one undo step, and
+one more for each new meter) or into a NEW .ardour snapshot in the session's folder (--apply NEW.ardour).
 
 In HypnoDAW an audio region keeps its time when the tempo map changes, unless it follows the tempo (Follow
 tempo, on an engine with live warp): then the engine re-places and re-stretches it with the map, heard at once, and
@@ -182,8 +182,11 @@ def write(a, p, pts, bpb, what, meters=None):
         n = len(back.get("tempos") or [])
         moved = r.get("followRegions") or [] if isinstance(r, dict) else []
         far = sum(1 for x in moved if isinstance(x, dict) and x.get("outOfRange"))
+        steps = int(r.get("undoSteps") or 1) if isinstance(r, dict) else 1
+        took = "one undo step" if steps == 1 else (f"{steps} undo steps, one for each new time signature and one for the "
+                                                   f"tempos (undo {steps} times to take it all back)")
         print(f"wrote {what} into the open session: {n} tempo point(s), "
-              f"{sum(1 for x in back.get('tempos') or [] if x.get('ramped'))} ramp(s), one undo step. {AG.APP_NOTICES}."
+              f"{sum(1 for x in back.get('tempos') or [] if x.get('ramped'))} ramp(s), {took}. {AG.APP_NOTICES}."
               + (f"\n  {len(moved)} region(s) that follow the tempo were re-placed and re-stretched" if moved else "")
               + (f"; {far} of them stretch past the engine's range (check them by ear)" if far else ""))
         return 0

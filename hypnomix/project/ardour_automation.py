@@ -358,7 +358,8 @@ def engine_points(pts, bpb=4, meters=None):
 
 def write_tempo_engine(eng, pts, bpb=4, bars=None):
     """The whole tempo map in the open engine (tempo_set_points, replace-all): ONE engine undo step. bars: the meters of
-    the new map when it has its own (see engine_points); each one the song does not have yet is one more step."""
+    the new map when it has its own (see engine_points); each one the song does not have yet is one more step, because the
+    engine has no call for both. "undoSteps" in the answer says how many; when a step fails, the ones before it are undone."""
     meters = (eng.call("tempo_get_map", {}) or {}).get("meters") or []
     if bars:
         want = {int(m["bar"]): (int(m["num"]), int(m["den"])) for m in bars}
@@ -366,10 +367,18 @@ def write_tempo_engine(eng, pts, bpb=4, bars=None):
                 for m in meters}
         if set(have) - set(want):                          # looked at first: nothing is written half
             raise ValueError("the session has meter changes of its own: write its tempo map by hand")
-        for bar, (num, den) in sorted(want.items()):
-            if have.get(bar) != (num, den):
-                eng.call("tempo_set_meter", {"bar": bar, "divisions_per_bar": num, "note_value": den})
-        return eng.call("tempo_set_points", {"points": engine_points(pts, bpb, bars), "mode": "replace-all"})
+        steps = 0
+        try:
+            for bar, (num, den) in sorted(want.items()):
+                if have.get(bar) != (num, den):
+                    eng.call("tempo_set_meter", {"bar": bar, "divisions_per_bar": num, "note_value": den})
+                    steps += 1
+            r = eng.call("tempo_set_points", {"points": engine_points(pts, bpb, bars), "mode": "replace-all"})
+        except Exception:
+            if steps:                                      # meters without their tempos would move every bar of the song
+                eng.call("session_undo", {"count": steps})
+            raise
+        return {**(r or {}), "undoSteps": steps + 1}
     _meter_ok([(m.get("divisionsPerBar"), m.get("noteValue")) for m in meters], bpb)
     return eng.call("tempo_set_points", {"points": engine_points(pts, bpb), "mode": "replace-all"})
 
