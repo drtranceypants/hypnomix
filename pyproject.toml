@@ -1,7 +1,7 @@
 [project]
 name = "hypnomix"
 version = "2.3.0"
-description = "A mixing and mastering engineer for Ableton Live, REAPER and HypnoDAW: automix stems, master, align vocals, match clips, check releases. Built to be driven by Claude Code."
+description = "A free studio and song helper: record, write parts, remix, mix and master in HypnoDAW, or beside Ableton Live, REAPER and other DAWs. By clicking, by command, or with an AI agent."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
