@@ -25,6 +25,7 @@ from hypnomix.app import daw_render as DREN
 
 SR = 48000
 JS = (Path(DR.__file__).resolve().parent / "daw" / "js" / "remix_mode.js").read_text(encoding="utf-8")
+PARTS_JS = (Path(DR.__file__).resolve().parent / "daw" / "js" / "song_parts.js").read_text(encoding="utf-8")
 
 
 def _write(path: Path, arr: np.ndarray, sr: int = SR) -> str:
@@ -214,16 +215,13 @@ class PanelSendsTheSessionMix(unittest.TestCase):
         return out.stdout.strip()
 
     def test_every_heard_clip_with_its_place_trim_and_levels(self):
-        start = JS.index("  const HOST_MIX_MAX = 96;")
-        end = JS.index("  async function collectAllSessionAudioSources() {")
-        rx = JS[JS.index("  const VOCAL_RX ="):].split("\n", 1)[0]
-        script = rx + "\nconst isGeneratedTrack = (tr) => !!tr.generated;\n" + r"""
-const HX = { mcp: { call: async (tool, a) => {
+        script = r"""
+const window = {}, HX = window.HX = { mcp: { connected: true, call: async (tool, a) => {
   if (a.regionId === 'r3') return { sourceFiles: ['/s/v%L.wav', '/s/v%R.wav'], sourceStartSamples: 24000, startSample: 96000, lengthSamples: 48000 };
   if (a.regionId === 'r5') throw new Error('gone');
   return {};
 } } };
-""" + JS[start:end] + r"""
+""" + PARTS_JS + r"""
 const tracks = [
   { id: 't1', name: 'Keys', faderDb: -6, pan: -0.5, clips: [
       { id: 'r1', kind: 'audio', real: true, sourcePath: '/s/keys.wav', pos: 0, lenS: 96000, gainDb: 2, start: 0, len: 4 },
@@ -232,11 +230,13 @@ const tracks = [
   { id: 't2', name: 'Lead Vocal', faderDb: -10, clips: [ { id: 'r3', kind: 'audio', real: true, gainDb: -1, pos: 0, lenS: 1, start: 0, len: 1 } ] },
   { id: 't3', name: 'Drums', faderDb: 0, mute: true, clips: [ { id: 'r4', kind: 'audio', real: true, sourcePath: '/s/drums.wav', pos: 0, lenS: 48000 } ] },
   { id: 't4', name: 'Bus', type: 'bus', clips: [] },
+  { id: 't5', name: 'R1 · Pad', kind: 'audio', generated: true, clips: [ { id: 'r6', kind: 'audio', sourcePath: '/s/pad.wav', pos: 0, lenS: 48000 } ] },
 ];
+const collectHostMix = () => HX.songParts.clips(tracks, { sr: 48000, bpm: 120, skip: (tr) => !!tr.generated, keep: (tr) => tr.id === 't1' });
 (async () => {
-  const all = await collectHostMix(tracks, () => false, true, 48000, 120);
+  const all = await collectHostMix();
   tracks[1].solo = true;
-  const solo = await collectHostMix(tracks, () => false, true, 48000, 120);
+  const solo = await collectHostMix();
   console.log(JSON.stringify({ all, solo }));
 })();
 """
@@ -247,6 +247,8 @@ const tracks = [
         keys = all_[0]
         self.assertEqual((keys["start_s"], keys["length_s"], keys["offset_s"], keys["gain_db"], keys["pan"], keys["vocal"]),
                          (0, 2, 0, -4, -0.5, False))
+        self.assertEqual([(e["track"], e["name"], e.get("keep")) for e in all_],
+                         [("t1", "Keys", True), ("t1", "Keys", True), ("t2", "Lead Vocal", None)])
         self.assertEqual(all_[1]["start_s"], 5, "a clip the engine can't describe keeps the page's own place")
         vox = all_[2]
         self.assertEqual(vox["paths"], ["/s/v%L.wav", "/s/v%R.wav"])

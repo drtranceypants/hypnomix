@@ -66,12 +66,12 @@
     {
       id: 'match_user_drums',
       label: 'Match User Drums',
-      desc: "Locks generated drums & sidechain to your drum track's transients & swing (best after running Drum Align first).",
+      desc: 'New drums and the sidechain follow the hits and the swing of your drum track. Nothing you played is moved.',
     },
     {
       id: 'ai_sets_groove',
-      label: 'AI Groove + Align',
-      desc: 'AI creates a fresh genre beat and aligns/carves your drum tracks during drops so they never clash.',
+      label: 'New Beat',
+      desc: 'New drums play their own beat in the style you chose. Your drum tracks stay as you played them; with Live MIDI they step back by up to 3 dB in the drops.',
     },
   ];
 
@@ -133,11 +133,33 @@
 
   const CUSTOM_PRESETS_KEY = 'hx_gen_custom_presets_v1';
 
+  /* The first one is what the sidebar opens with, and it is the app's starting taste (hypnomix/store/human_first.py):
+     your own tracks stay and are heard, the timing is yours, and what is added stays light. */
   const BUILTIN_PRESETS = [
     {
+      id: 'around_you',
+      name: 'Around Your Playing ★',
+      desc: 'Recommended: all your tracks stay, new layers follow your timing and sit lightly around you.',
+      prefs: {
+        drum_groove_mode: 'match_user_drums',
+        delivery_mode: 'vst_stems',
+        engine_mode: 'daw_native',
+        preserve_amount: 80,
+        keep_stems: { vocals: true, other: true, bass: true, drums: true },
+        conform_tempo: false,
+        auto_sections: true,
+        risers_impacts: false,
+        filter_sweep_intensity: 40,
+        sidechain_pump: 30,
+        wobble_rate: 'Dynamic',
+        mpe_enabled: true,
+        grouped_alternatives: true,
+      },
+    },
+    {
       id: 'quick_melodic',
-      name: 'Balanced Remix ★',
-      desc: 'Recommended defaults: AI Grid Time, Pro Synth Stems, keeps 80% of your vocals & melody.',
+      name: 'New Beat & Bass',
+      desc: 'A fresh beat and bass in the genre on an even grid, in place of yours. Your vocals and melody stay.',
       prefs: {
         drum_groove_mode: 'ai_sets_groove',
         delivery_mode: 'vst_stems',
@@ -267,7 +289,7 @@
       error: '',
     },
     auditioning: false,
-    activePresetId: 'quick_melodic',
+    activePresetId: 'around_you',
     savingPreset: false,
     presetDraftName: '',
     advancedOpen: false,
@@ -280,16 +302,16 @@
       keep_stems: {
         vocals: true,
         other: true,
-        bass: false,
-        drums: false,
+        bass: true,
+        drums: true,
       },
       target_bpm: 140,
       conform_tempo: false,
-      drum_groove_mode: 'ai_sets_groove',
+      drum_groove_mode: 'match_user_drums',
       auto_sections: true,
-      risers_impacts: true,
-      filter_sweep_intensity: 75,
-      sidechain_pump: 65,
+      risers_impacts: false,
+      filter_sweep_intensity: 40,
+      sidechain_pump: 30,
       wobble_rate: 'Dynamic',
       mpe_enabled: true,
       grouped_alternatives: true,
@@ -387,10 +409,31 @@
     return (num * 4) / den;
   }
 
+  /* the song's own bars and beats: what new parts are written to. null while there is no song yet */
+  function songGrid() {
+    const tracks = (HX.S && HX.S.session && HX.S.session.tracks) || [];
+    let end = 0;
+    tracks.forEach((tr) => {
+      if (!tr || tr.isMaster || tr.isReturn || isGeneratedRemixTrack(tr)) return;
+      (Array.isArray(tr.clips) ? tr.clips : []).forEach((c) => {
+        if (c && !c.generated) end = Math.max(end, (Number(c.start) || 0) + (Number(c.len) || 0));
+      });
+    });
+    return end > 0 && HX.songParts ? HX.songParts.grid(end, { minBars: 8 }) : null;
+  }
+  /* recordings keep the tempo they were played in: new parts go to theirs, never the other way round */
+  function hasRecordings() {
+    const tracks = (HX.S && HX.S.session && HX.S.session.tracks) || [];
+    return tracks.some((tr) => tr && HX.songParts && HX.songParts.kindOf(tr) === 'audio' && !isGeneratedRemixTrack(tr)
+      && Array.isArray(tr.clips) && tr.clips.length > 0);
+  }
+  const conforms = () => !!state.prefs.conform_tempo && !hasRecordings();
+
   function getSessionContext() {
     const S = HX.S || {};
     const sess = S.session || {};
-    const bpm = Number.isFinite(sess.tempo) && sess.tempo > 0 ? Math.round(sess.tempo * 100) / 100 : 120;
+    const grid = songGrid();
+    const bpm = grid ? grid.bpm : (Number.isFinite(sess.tempo) && sess.tempo > 0 ? Math.round(sess.tempo * 100) / 100 : 120);
     let root = 'A';
     let scale = 'Minor';
     if (HX.getSongKey && typeof HX.getSongKey === 'function') {
@@ -401,7 +444,7 @@
       else if (typeof k.scale === 'string' && k.scale) scale = k.scale;
     }
     const beats = Number.isFinite(sess.lengthBeats) && sess.lengthBeats >= 16 ? sess.lengthBeats : 64;
-    const bars = Math.max(8, Math.min(384, Math.ceil(beats / 4)));
+    const bars = grid ? grid.bars : Math.max(8, Math.min(384, Math.ceil(beats / 4)));
     return {
       bpm,
       root,
@@ -754,9 +797,7 @@
     // Jump to 2 bars before the first Drop so audition previews Buildup -> Drop (not just the quiet Intro)
     const sections = state.remix.sections || (state.remix.blueprint && state.remix.blueprint.sections) || (state.blueprint && state.blueprint.sections) || [];
     const dropSec = sections.find((s) => String(s.kind || s.role || s.label || s.name || '').toLowerCase().includes('drop'));
-    const dropStartBeat = dropSec
-      ? (dropSec.start_beat != null ? Number(dropSec.start_beat) : Number(dropSec.start_bar || 0) * 4)
-      : 0;
+    const dropStartBeat = dropSec ? HX.songParts.section(dropSec).from : 0;
     const previewStartBeat = Math.max(0, dropStartBeat >= 8 ? dropStartBeat - 8 : dropStartBeat);
     const previewBeats = 24; // 6 bars: 2 bars buildup + 4 bars full drop
     const previewEndBeat = previewStartBeat + previewBeats;
@@ -824,6 +865,14 @@
         if (Number.isFinite(data.defaults.target_bpm)) state.prefs.target_bpm = data.defaults.target_bpm;
         if (Number.isFinite(data.defaults.preserve_amount)) state.prefs.preserve_amount = data.defaults.preserve_amount;
       }
+      /* a line of the starting taste that is switched off under Memory & Tastes is off here too */
+      const start = (data.start && data.start.settings) || null;
+      if (start && !state.initialized && state.activePresetId === BUILTIN_PRESETS[0].id) {
+        if (start.drum_groove_mode) state.prefs.drum_groove_mode = start.drum_groove_mode;
+        if (start.keep_stems) Object.assign(state.prefs.keep_stems, start.keep_stems);
+        const first = BUILTIN_PRESETS[0].prefs;
+        if (state.prefs.drum_groove_mode !== first.drum_groove_mode || Object.keys(first.keep_stems).some((k) => !state.prefs.keep_stems[k])) state.activePresetId = '';
+      }
       if (state.allowed && !state.initialized) {
         const savedOpen = HX.prefs && HX.prefs.get ? !!HX.prefs.get('genSidebarOpen', false) : false;
         state.open = savedOpen;
@@ -859,150 +908,31 @@
     return 'fallback_harmonic';
   }
 
-  function _resolveSessionRelativePath(sess, rawPath) {
-    const p = String(rawPath || '').trim();
-    if (!p) return '';
-    if (/[\\/]/.test(p)) return p;
-    const folder = String((sess && sess.folder) || '').replace(/[\\/]+$/, '');
-    if (!folder) return p;
-    const sep = folder.includes('\\') ? '\\' : '/';
-    const sessName = String((sess && sess.name) || '').replace(/\.ardour$/i, '').trim();
-    if (sessName) return folder + sep + 'interchange' + sep + sessName + sep + 'audiofiles' + sep + p;
-    return folder + sep + 'audiofiles' + sep + p;
-  }
-
+  /* what the song plays, for the scan and the render: `host_mix` is every clip that is heard (HX.songParts), the lists name
+     its files by what the track is */
   async function collectSessionAudioSources() {
-    const S = HX.S || {};
-    const sess = S.session || {};
+    const sess = (HX.S && HX.S.session) || {};
     const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
     const bpm = Number.isFinite(sess.tempo) && sess.tempo > 0 ? Math.round(sess.tempo * 100) / 100 : 120;
-    const primary_harmonic_paths = [];
-    const fallback_harmonic_paths = [];
-    const drum_paths = [];
-    const vocal_paths = [];
-    const primary_midi_notes = [];
-    const fallback_midi_notes = [];
-    const drum_midi_notes = [];
-    const seen = new Set();
-    const canQueryRegion = !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
-    let regionQueries = 0;
-    let midiQueries = 0;
+    const grid = songGrid();
+    const own = { skip: isGeneratedRemixTrack, isCopy: (tr, cl) => !!cl.generated, grid };
+    const host_mix = await HX.songParts.clips(tracks, Object.assign({ sr: Number(sess.sampleRate || sess.sr) || 48000, bpm }, own));
+    const files = { primary_harmonic: [], fallback_harmonic: [], drum: [], vocal: [] };
+    host_mix.forEach((e) => {
+      files[classifyAudioTrack(e)].push({ path: e.path, start_sec: Math.round(e.start_s * 1000) / 1000, name: e.name });
+    });
+    const harmonic_paths = files.primary_harmonic.length ? files.primary_harmonic : files.fallback_harmonic;
 
-    // 1. Collect Audio tracks: prioritize labelled Bass/Piano/Guitar first; fallback to any non-vocal/non-drum if none exist
-    const audioTracks = tracks
-      .filter((tr) => tr && !isGeneratedRemixTrack(tr) && !tr.mute)
-      .filter((tr) => {
-        const t = String(tr.type || '').toLowerCase();
-        return t !== 'midi' && t !== 'bus' && t !== 'master' && t !== 'return';
-      })
-      .sort((a, b) => {
-        const rank = (tr) => {
-          const bkt = classifyAudioTrack(tr);
-          if (bkt === 'primary_harmonic') return 0;
-          if (bkt === 'drum') return 1;
-          if (bkt === 'fallback_harmonic') return 2;
-          return 3;
-        };
-        return rank(a) - rank(b);
-      });
-
-    const hasPrimaryAudio = audioTracks.some((tr) => classifyAudioTrack(tr) === 'primary_harmonic' && Array.isArray(tr.clips) && tr.clips.length);
-
-    for (let ti = 0; ti < audioTracks.length; ti++) {
-      const tr = audioTracks[ti];
-      const clips = Array.isArray(tr.clips) ? tr.clips : [];
-      if (!clips.length) continue;
-
-      const bucket = classifyAudioTrack(tr);
-      if (bucket === 'fallback_harmonic' && hasPrimaryAudio) continue; // Only use Bass/Piano/Guitar when present
-      const targetArr = bucket === 'drum' ? drum_paths
-        : (bucket === 'vocal' ? vocal_paths
-        : (bucket === 'primary_harmonic' ? primary_harmonic_paths : fallback_harmonic_paths));
-      const maxPerTrack = bucket === 'vocal' ? 1 : 2;
-      let taken = 0;
-
-      for (let ci = 0; ci < clips.length && taken < maxPerTrack; ci++) {
-        const clip = clips[ci];
-        if (!clip || clip.generated) continue;
-        let path = String(clip.sourcePath || clip.filePath || clip.source || '').trim();
-        if ((!path || !/[\\/]/.test(path)) && canQueryRegion && clip.id != null && regionQueries < 16 && bucket !== 'vocal') {
-          regionQueries += 1;
-          try {
-            const info = await HX.mcp.call('region_get_info', { regionId: String(clip.id) }, { quiet: true });
-            if (info) {
-              const found = info.sourcePath
-                || info.filePath
-                || (info.audio && (info.audio.sourcePath || info.audio.filePath))
-                || '';
-              if (found) path = String(found).trim();
-            }
-          } catch (_) {}
-        }
-        path = _resolveSessionRelativePath(sess, path);
-        if (!path) continue;
-        const startBeat = Number.isFinite(Number(clip.start)) ? Number(clip.start) : 0;
-        const start_sec = Math.round(((Math.max(0, startBeat) * 60) / Math.max(40, bpm)) * 1000) / 1000;
-        const key = bucket + '|' + path + '|' + start_sec;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        taken += 1;
-        targetArr.push({
-          path,
-          start_sec,
-          name: String(tr.name || clip.name || ''),
-        });
-      }
-    }
-
-    // 2. Collect MIDI tracks too (Bass/Piano/Guitar MIDI for exact chords + Drum MIDI for exact groove)
-    const canQueryMidi = !!(canQueryRegion && (!HX.mcp.tools || HX.mcp.tools.includes('midi_note_list')));
-    const midiTracks = tracks
-      .filter((tr) => tr && !isGeneratedRemixTrack(tr) && !tr.mute)
-      .filter((tr) => String(tr.type || '').toLowerCase() === 'midi');
-    // A bass line alone cannot tell C/E from Em, so a "Bass" MIDI track never hides the Pad/Strings/Synth MIDI
-    // tracks: only a primary chord track (piano, keys, guitar...) does.
-    const hasPrimaryChordMidi = midiTracks.some((tr) => classifyAudioTrack(tr) === 'primary_harmonic'
-      && !/bass/i.test(String(tr.name || '')) && Array.isArray(tr.clips) && tr.clips.length);
-    const bassOnlyPrimaryMidi = !hasPrimaryChordMidi && midiTracks.some((tr) => classifyAudioTrack(tr) === 'primary_harmonic'
-      && Array.isArray(tr.clips) && tr.clips.length);
-    for (let mi = 0; mi < midiTracks.length; mi++) {
-      const tr = midiTracks[mi];
-      const bucket = classifyAudioTrack(tr);
-      if (bucket === 'fallback_harmonic' && (hasPrimaryAudio || hasPrimaryChordMidi)) continue;
-      const clips = Array.isArray(tr.clips) ? tr.clips : [];
-      for (let ci = 0; ci < clips.length && ci < 2; ci++) {
-        const clip = clips[ci];
-        if (!clip || clip.generated) continue;
-        let notes = Array.isArray(clip.notes) && clip.notes.length ? clip.notes : null;
-        if (!notes && canQueryMidi && clip.id != null && midiQueries < 6) {
-          midiQueries += 1;
-          try {
-            const r = await HX.mcp.call('midi_note_list', { regionId: String(clip.id) }, { quiet: true });
-            const raw = (r && (r.notes || r.items)) || [];
-            if (Array.isArray(raw) && raw.length) {
-              const offsetBeat = Number(clip.start || 0);
-              notes = raw.map((n) => ({
-                pitch: Number(n.note != null ? n.note : n.pitch || 60),
-                start: offsetBeat + Number(n.startRegionBeats != null ? n.startRegionBeats : (n.start || 0)),
-                dur: Number(n.lengthBeats != null ? n.lengthBeats : (n.dur || 0.5)),
-                vel: Number(n.velocity != null ? n.velocity : (n.vel || 96)),
-              }));
-            }
-          } catch (_) {}
-        }
-        if (!notes || !notes.length) continue;
-        const dest = bucket === 'drum' ? drum_midi_notes
-          : ((bucket === 'primary_harmonic' || (bassOnlyPrimaryMidi && bucket === 'fallback_harmonic')) ? primary_midi_notes : fallback_midi_notes);
-        for (let ni = 0; ni < notes.length && dest.length < 2000; ni++) {
-          dest.push(notes[ni]);
-        }
-      }
-    }
-
-    const harmonic_paths = primary_harmonic_paths.length ? primary_harmonic_paths : fallback_harmonic_paths;
-    const harmonic_midi_notes = primary_midi_notes.length ? primary_midi_notes : fallback_midi_notes;
-    const session_dir = String(sess.dir || sess.folder || sess.path || '').replace(/[\\/][^\\/]+\.ardour$/i, '');
-    return { harmonic_paths, drum_paths, vocal_paths, harmonic_midi_notes, drum_midi_notes, bpm, session_dir };
+    /* A bass line alone cannot tell C/E from Em, so a "Bass" MIDI track never hides the Pad/Strings/Synth MIDI tracks:
+       only a chord track (piano, keys, guitar...) or a recorded one does. */
+    const notes = await HX.songParts.notes(tracks, Object.assign({ bucket: (tr) => {
+      const b = classifyAudioTrack(tr);
+      return b === 'drum' ? 'drums' : (b !== 'primary_harmonic' ? 'other' : (/bass/i.test(String(tr.name || '')) ? 'bass' : 'chords'));
+    } }, own));
+    const chords = notes.chords || [];
+    const harmonic_midi_notes = chords.concat(notes.bass || [], chords.length || files.primary_harmonic.length ? [] : notes.other || []);
+    return { harmonic_paths, drum_paths: files.drum, vocal_paths: files.vocal, host_mix, harmonic_midi_notes,
+      drum_midi_notes: notes.drums || [], bpm: grid ? Math.round(grid.bpm * 100) / 100 : bpm, song_beats: (grid && grid.beats) || undefined, session_dir: HX.songParts.folder() };
   }
 
   function buildPayload() {
@@ -1014,9 +944,9 @@
       engine_mode: state.prefs.engine_mode,
       preserve_amount: Number(state.prefs.preserve_amount),
       keep_stems: Object.assign({}, state.prefs.keep_stems),
-      target_bpm: state.prefs.conform_tempo ? (Number(state.prefs.target_bpm) || 140) : Number(bp.bpm || ctx.bpm || 140),
-      conform_tempo: !!state.prefs.conform_tempo,
-      drum_groove_mode: state.prefs.drum_groove_mode || 'ai_sets_groove',
+      target_bpm: conforms() ? (Number(state.prefs.target_bpm) || 140) : Number(bp.bpm || ctx.bpm || 140),
+      conform_tempo: conforms(),
+      drum_groove_mode: state.prefs.drum_groove_mode || 'match_user_drums',
       auto_sections: !!state.prefs.auto_sections,
       risers_impacts: !!state.prefs.risers_impacts,
       filter_sweep_intensity: Number(state.prefs.filter_sweep_intensity),
@@ -1035,6 +965,7 @@
       downbeat_offset_sec: bp.downbeat_offset_sec != null ? bp.downbeat_offset_sec : undefined,
       bass_midi_notes: bp.bass_midi_notes || undefined,
       drum_groove: bp.drum_groove || undefined,
+      song_beats: (songGrid() || {}).beats || undefined,
       audio_path: ctx.audio_path || undefined,
       daw: state.activeDaw || 'ardour',
       daw_target: state.activeDaw === 'live' ? 'ableton' : 'studio',
@@ -1055,7 +986,7 @@
       const res = await apiPost('/api/daw/remix/analyze', {
         bpm: realBpm,
         target_bpm: Number(state.prefs.target_bpm) || 140,
-        conform_tempo: !!state.prefs.conform_tempo,
+        conform_tempo: conforms(),
         root: ctx.root,
         scale: ctx.scale,
         bars: ctx.bars,
@@ -1063,6 +994,8 @@
         harmonic_paths: sources.harmonic_paths,
         drum_paths: sources.drum_paths,
         vocal_paths: sources.vocal_paths.length ? sources.vocal_paths : undefined,
+        host_mix: sources.host_mix.length ? sources.host_mix : undefined,
+        song_beats: sources.song_beats,
         harmonic_midi_notes: sources.harmonic_midi_notes && sources.harmonic_midi_notes.length ? sources.harmonic_midi_notes : undefined,
         drum_midi_notes: sources.drum_midi_notes && sources.drum_midi_notes.length ? sources.drum_midi_notes : undefined,
         session_dir: sources.session_dir || undefined,
@@ -1071,7 +1004,8 @@
       });
       if (!res || typeof res !== 'object') throw new Error('Analysis returned an empty response');
       state.blueprint = (res.blueprint && typeof res.blueprint === 'object') ? res.blueprint : res;
-      const scannedTag = state.blueprint.detected_from_audio ? ' (Audio-Scanned)' : '';
+      const scannedTag = state.blueprint.detected_from_audio ? ' (Audio-Scanned)'
+        : (res.source === 'metadata' ? ' (no chords found to listen to: the session\'s own settings)' : '');
       state.notice = 'Analyzed ' + (state.blueprint.bars || ctx.bars) + ' bars · '
         + (state.blueprint.root || ctx.root) + ' ' + (state.blueprint.scale || ctx.scale)
         + ' @ ' + (state.blueprint.bpm || realBpm) + ' BPM' + scannedTag + '.';
@@ -1114,25 +1048,23 @@
     }
   }
 
-  function _notesToEngineEvents(notes, defaultChannel) {
-    const chFallback = Math.max(1, Math.min(16, Math.round(Number(defaultChannel || 1))));
-    const out = [];
-    (notes || []).forEach((n) => {
-      const startBeat = Math.max(0, Number(n.start != null ? n.start : (n.t || 0)));
-      const zeroBar = Math.floor(startBeat / 4 + 1e-9);
-      const bar = zeroBar + 1;
-      const rem = Math.max(0, startBeat - zeroBar * 4);
-      const b = Math.round((1 + rem) * 1000) / 1000;
-      const pitch = Math.max(0, Math.min(127, Math.round(Number(n.pitch != null ? n.pitch : 60))));
-      const vel = Math.max(1, Math.min(127, Math.round(Number(n.vel != null ? n.vel : 96))));
-      const dur = Math.max(0.0625, Math.round(Number(n.dur != null ? n.dur : (n.len || 0.5)) * 1000) / 1000);
-      const channel = typeof n.channel === 'number'
-        ? Math.max(1, Math.min(16, Math.round(n.channel)))
-        : chFallback;
-      out.push({ bar, b, n: pitch, v: vel, l: dur, channel });
-    });
-    out.sort((a, b) => (a.bar - b.bar) || (a.b - b.b));
-    return out;
+  /* the notes as the engine takes them: at the bar and beat of the session where each one sounds. A remix counts beats of
+     its own steady tempo from the song's first whole bar; the session's bars follow its tempo map. */
+  /* the notes of a generated part for a clip that begins at the song's first whole bar (grid), or at bar 1 of a song that
+     takes the generated part's own tempo (no grid) */
+  function _notesForEngine(notes, channel, drums, grid) {
+    const music = (b, d) => (grid ? grid.music(b, d) : d);
+    return HX.songParts.noteImport((notes || []).map((n) => {
+      const start = Math.max(0, Number(n.start != null ? n.start : (n.t || 0)));
+      const dur = Number(n.dur != null ? n.dur : (n.len || 0.5));
+      return {
+        t: music(0, start),
+        len: Math.max(0.0625, music(start, dur)),
+        note: n.pitch,
+        vel: n.vel != null ? n.vel : 96,
+        channel: n.channel,
+      };
+    }), { channel, drums });
   }
 
   function _escapeRx(str) {
@@ -1210,11 +1142,10 @@
     if (HX.log && typeof HX.log === 'function') HX.log('warn', 'genSidebar · ' + msg);
   }
 
-  async function _fetchDrumKit(warnings) {
-    const preferred = (state.prefs.substyle === 'heavy_brostep' || state.prefs.substyle === 'future_bass')
-      ? 'gen:kit:punchy'
-      : 'gen:kit:dub';
-    const candidates = [preferred, 'gen:kit:clean'];
+  // The kit the plan chose for this style, the same one the drums are played on when they come as audio.
+  async function _fetchDrumKit(warnings, drumTrack) {
+    const chosen = drumTrack && drumTrack.drum_kit ? ['gen:drums:' + drumTrack.drum_kit] : [];
+    const candidates = chosen.concat('gen:kit:clean');
     for (let i = 0; i < candidates.length; i++) {
       try {
         const info = await apiPost('/api/daw/sounds/kit', { id: candidates[i] });
@@ -1236,14 +1167,14 @@
     return null;
   }
 
-  async function _addEnginePlugin(trackId, plugin, warnings, label) {
-    if (!plugin || !trackId || !HX.mcp || !HX.mcp.call) return null;
+  async function _addEnginePlugin(E, trackId, plugin, warnings, label) {
+    if (!plugin || !trackId || !E || !E.call) return null;
     try {
       if (plugin.pluginId) {
-        return await HX.mcp.call('plugin_add_by_plugin_id', { id: String(trackId), pluginId: plugin.pluginId }, { quiet: true });
+        return await E.call('plugin_add_by_plugin_id', { id: String(trackId), pluginId: plugin.pluginId }, { quiet: true });
       }
       if (plugin.uniqueId) {
-        return await HX.mcp.call('plugin_add_by_unique_id', { id: String(trackId), uniqueId: plugin.uniqueId, type: plugin.type || 'vst3' }, { quiet: true });
+        return await E.call('plugin_add_by_unique_id', { id: String(trackId), uniqueId: plugin.uniqueId, type: plugin.type || 'vst3' }, { quiet: true });
       }
     } catch (err) {
       const pname = plugin.name || plugin.label || plugin.pluginId || 'plugin';
@@ -1252,15 +1183,14 @@
     return null;
   }
 
-  async function _writeEngineAutomation(trackId, trRole, curves, bpm, warnings, trName) {
-    if (!trackId || !curves || !HX.mcp || !HX.mcp.call) return 0;
-    const secPerBeat = 60 / Math.max(40, Number(bpm || 140));
+  async function _writeEngineAutomation(E, trackId, trRole, curves, secOf, warnings, trName) {
+    if (!trackId || !curves || !E || !E.call) return 0;
     let written = 0;
 
     // 1. Discover automatable controls on the newly created track (filter cutoff, reverb mix, gain)
     let controls = [];
     try {
-      const lst = await HX.mcp.call('automation_list', { track_id: String(trackId) }, { quiet: true });
+      const lst = await E.call('automation_list', { track_id: String(trackId) }, { quiet: true });
       controls = (lst && (lst.controls || lst.lanes || lst.items)) || [];
     } catch (err) {
       _warnPush(warnings, 'automation_list on ' + (trName || trackId) + ': ' + (err && err.message ? err.message : String(err)));
@@ -1289,7 +1219,7 @@
       const pts = rawPoints
         .map((pt) => {
           const beat = Number(pt.beat != null ? pt.beat : pt.time || 0);
-          const tSec = Math.round(Math.max(0, beat * secPerBeat) * 1000) / 1000;
+          const tSec = Math.round(Math.max(0, secOf(beat)) * 1000) / 1000;
           let val = transformFn ? transformFn(Number(pt.value || 0), cMin, cMax) : Number(pt.value || 0);
           if (cMin != null && val < cMin) val = cMin;
           if (cMax != null && val > cMax) val = cMax;
@@ -1303,15 +1233,13 @@
       });
       if (uniq.length < 2) return;
       try {
-        await HX.mcp.call('automation_write', {
+        await E.call('automation_write', {
           track_id: String(trackId),
           control: controlName,
           points: uniq,
           mode: 'replace-all',
           curve: 'linear',
           state: 'play',
-          guard: false,
-          force: true,
         }, { quiet: true });
         written += 1;
       } catch (err) {
@@ -1335,18 +1263,8 @@
         });
       }
     }
-    // Riser gain swell on Risers & FX track (sits smoothly under mix: -32 dB -> -15 dB)
-    if (curves.riser_gain && trRole === 'riser') {
-      await writeCurve('gain', curves.riser_gain, (v) => {
-        const clamped = Math.max(0.02, Math.min(1.0, v));
-        return Math.round((20 * Math.log10(clamped) - 15) * 100) / 100;
-      });
-    }
-    // Sidechain pump / dynamic ducking on Pad & Wobble Bass (sits cleanly under user mix: -16 dB -> -24 dB)
-    if (curves.sidechain_duck_db && (trRole === 'pad' || trRole === 'wobble')) {
-      const baseDb = trRole === 'pad' ? -18 : -15;
-      await writeCurve('gain', curves.sidechain_duck_db, (db) => Math.round((Math.max(-10, Math.min(0, db)) + baseDb) * 100) / 100);
-    }
+    /* The swell of the risers and the pump of the pads are not written on the faders: a level line moves by S-curves of at
+       most 3 dB (engineer/automation_rules.py). The blended stems have both in the sound, a pump plug-in does it live. */
     // Reverb wash mix on Pad / Risers (prefer a reverb plug-in's own mix over the synth's internal mix)
     if (curves.reverb_wash_send && (trRole === 'pad' || trRole === 'riser')) {
       const mixCtrl = pickControlObj(/starlight.*mix|supermassive.*mix|reverb.*mix/i)
@@ -1362,6 +1280,62 @@
     return written;
   }
 
+  /* "Conform Tempo to Target BPM" in a song without recordings: the session takes the tempo the new parts were written for */
+  async function conformSession(E, wanted, bpm) {
+    if (!wanted || !(bpm > 0) || !HX.mcp || !Array.isArray(HX.mcp.tools) || !HX.mcp.tools.includes('tempo_set_points')) return;
+    await E.call('tempo_set_points', { mode: 'replace-all', points: [{ bar: 1, beat: 1, bpm: Math.round(bpm * 100) / 100 }] });
+  }
+
+  /* What the panel puts into the song is one step of the undo list, however many engine steps it takes, and one that fails
+     half way leaves nothing behind (js/engine_job.js). `putIn(E)` does the work through E.call, again for a redo. */
+  function asOneStep(label, putIn) {
+    const say = (text) => { state.notice = text; render(); };
+    const run = async () => {
+      const job = HX.engineJob ? await HX.engineJob.begin() : null;
+      let got;
+      if (!job) {                                              // an engine that can't undo
+        got = await putIn(HX.mcp);
+        if (typeof HX.loadFromEngine === 'function') await HX.loadFromEngine();
+        return got;
+      }
+      try { got = await putIn(job); } catch (e) { await job.drop(); throw e; }
+      await job.finish(label, {
+        undone: () => say(label + ': taken out of the song again. Redo brings it back.'),
+        redo: putIn,
+        redone: () => say(label + ': back in the song.'),
+      });
+      return got;
+    };
+    return typeof HX.serial === 'function' ? HX.serial(run) : run();
+  }
+
+  async function setFader(E, trackId, db) {
+    if (HX.mcp.tools && !HX.mcp.tools.includes('track_set_fader_db')) return;
+    try { await E.call('track_set_fader_db', { id: String(trackId), db }, { quiet: true }); } catch (_) {}
+  }
+
+  /* The level line of a track that steps back while other drums play: at most 3 dB down, by S-curves that begin and end on
+     the line it has (engineer/automation_rules.py). `spans` are [from, to] in seconds; two close together are one. */
+  const DUCK_MAX_DB = 3;
+  const DUCK_RAMP_S = 1.2;
+  function duckPoints(spans, lineDb, duckDb) {
+    const joined = [];
+    spans.slice().sort((a, b) => a[0] - b[0]).forEach(([from, to]) => {
+      const last = joined[joined.length - 1];
+      if (last && from - last[1] < 2 * DUCK_RAMP_S) last[1] = Math.max(last[1], to);
+      else joined.push([from, to]);
+    });
+    const low = lineDb + Math.max(-DUCK_MAX_DB, Math.min(0, duckDb));
+    const out = [];
+    const at = (time, value) => out.push({ time: Math.round(time * 1000) / 1000, value: Math.round(value * 100) / 100 });
+    joined.forEach(([from, to]) => {
+      const start = Math.max(0, from - DUCK_RAMP_S);
+      if (to <= start + DUCK_RAMP_S) return;
+      at(start, lineDb); at(start + DUCK_RAMP_S, low); at(to, low); at(to + DUCK_RAMP_S, lineDb);
+    });
+    return out;
+  }
+
   function applyToStudio() {
     if (!state.allowed) return 0;
     const S = HX.S;
@@ -1375,7 +1349,7 @@
     if (state.prefs.delivery_mode === 'transform_existing_fx') {
       return (async () => {
         state.busy = true;
-        state.busyLabel = 'Analyzing existing tracks & inserting genre FX chains…';
+        state.busyLabel = 'Putting effects on your tracks…';
         state.error = '';
         state.notice = '';
         render();
@@ -1406,61 +1380,96 @@
             available_plugins: availPlugins,
           });
           if (!plan || !plan.ok) {
-            throw new Error((plan && plan.error) || 'Could not build FX transform plan.');
+            throw new Error((plan && plan.error) || 'The effects for this style could not be prepared.');
           }
           const list = Array.isArray(plan.tracks_transformed) ? plan.tracks_transformed : [];
           if (!list.length) {
-            state.notice = 'No matching user tracks or installed FX plugins found to insert for ' + (plan.genre_label || state.prefs.genre) + '.';
+            state.notice = 'Nothing to change for ' + (plan.genre_label || state.prefs.genre) + ': the song has no tracks yet, or they already have these effects.';
             return 0;
           }
           let insertedCount = 0;
           const summaryBits = [];
-          for (const item of list) {
-            const addedOnTrack = [];
-            for (const ins of (item.inserts || [])) {
-              let addRes = null;
-              if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-                try {
-                  if (ins.pluginId) {
-                    addRes = await HX.mcp.call('plugin_add_by_plugin_id', { id: String(item.track_id), pluginId: ins.pluginId }, { quiet: true });
-                  } else if (ins.uniqueId) {
-                    addRes = await HX.mcp.call('plugin_add_by_unique_id', { id: String(item.track_id), uniqueId: ins.uniqueId, type: ins.type || 'vst3' }, { quiet: true });
-                  }
-                } catch (_err) { addRes = null; }
-                const pIdx = addRes && (addRes.pluginIndex ?? addRes.index ?? addRes.plugin_index);
-                if (pIdx != null && Array.isArray(ins.params) && ins.params.length) {
+          const missing = [];
+          const live = !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
+          const touched = (S.session.tracks || []).filter((t) => list.some((item) => String(item.track_id) === String(t.id)));
+          let levels = null;                                     // { trackId: the value of the control that sets its level }, once measured
+          const putIn = async (E) => {
+            insertedCount = 0; summaryBits.length = 0; missing.length = 0;
+            const before = live && !levels && HX.songParts && HX.songParts.loudness ? await HX.songParts.loudness(E, touched) : null;
+            const controls = {};
+            const setControl = (id, c, value) => E.call('plugin_set_parameter_by_index_value',
+              { id, pluginIndex: c.pluginIndex, parameterIndex: c.parameterIndex, value }, { quiet: true });
+            for (const item of list) {
+              const addedOnTrack = [];
+              for (const ins of (item.inserts || [])) {
+                let addRes = null;
+                if (live) {
                   try {
-                    const desc = await HX.mcp.call('plugin_get_description', { id: String(item.track_id), pluginIndex: Number(pIdx) }, { quiet: true });
-                    const pList = (desc && (desc.parameters || desc.params)) || [];
-                    for (const want of ins.params) {
-                      const needle = String(want.match || '').toLowerCase();
-                      const hit = pList.find((pp) => String(pp.name || pp.label || pp.id || '').toLowerCase().includes(needle));
-                      if (hit && hit.index != null) {
-                        await HX.mcp.call('plugin_set_parameter_by_index_value', {
-                          id: String(item.track_id),
-                          pluginIndex: Number(pIdx),
-                          parameterIndex: Number(hit.index),
-                          value: Number(want.value),
-                        }, { quiet: true }).catch(() => {});
-                      }
+                    if (ins.pluginId) {
+                      addRes = await E.call('plugin_add_by_plugin_id', { id: String(item.track_id), pluginId: ins.pluginId }, { quiet: true });
+                    } else if (ins.uniqueId) {
+                      addRes = await E.call('plugin_add_by_unique_id', { id: String(item.track_id), uniqueId: ins.uniqueId, type: ins.type || 'vst3' }, { quiet: true });
                     }
-                  } catch (_pe) { /* best-effort param tuning */ }
+                  } catch (_err) { addRes = null; }
+                  const pIdx = addRes && (addRes.pluginIndex ?? addRes.index ?? addRes.plugin_index);
+                  if (pIdx != null && Array.isArray(ins.params) && ins.params.length) {
+                    try {
+                      const desc = await E.call('plugin_get_description', { id: String(item.track_id), pluginIndex: Number(pIdx) }, { quiet: true });
+                      const pList = (desc && (desc.parameters || desc.params)) || [];
+                      for (const want of ins.params) {
+                        const needle = String(want.match || '').toLowerCase();
+                        const label = (pp) => String(pp.name || pp.label || pp.id || '').toLowerCase();
+                        const hit = pList.find((pp) => label(pp) === needle) || pList.find((pp) => label(pp).includes(needle));
+                        if (hit && hit.index != null) {
+                          const c = { pluginIndex: Number(pIdx), parameterIndex: Number(hit.index) };
+                          let value = Number(want.value);
+                          if (ins.level && ins.level.match === want.match) {
+                            if (levels && levels[item.track_id] != null) value = levels[item.track_id];
+                            controls[item.track_id] = Object.assign(c, { value, min: Number(ins.level.min), max: Number(ins.level.max) });
+                          }
+                          await setControl(String(item.track_id), c, value).catch(() => {});
+                        }
+                      }
+                    } catch (_pe) { /* best-effort param tuning */ }
+                  }
+                  if (!addRes) { missing.push(ins.plugin_name); continue; }
+                }
+                insertedCount += 1;
+                if (!(ins.level && ins.params.length === 1)) addedOnTrack.push(ins.plugin_name);     // one that only sets the level needs no word
+              }
+              if (addedOnTrack.length) {
+                summaryBits.push(addedOnTrack.join(' + ') + ' on ' + item.track_name);
+              }
+            }
+            if (live && !insertedCount) throw new Error('None of the effects could be loaded (' + missing.slice(0, 3).join(', ') + ').');
+            /* how much an effect adds depends on the recording, so a few bars are played before and after, and what they
+               differ by is taken back */
+            if (before && Object.keys(before.loudness).length) {
+              state.busyLabel = 'Setting your tracks back to the level they had…';
+              render();
+              const after = await HX.songParts.loudness(E, touched, before);
+              if (after) {
+                levels = {};
+                for (const id of Object.keys(controls)) {
+                  const c = controls[id], a = after.loudness[id], b = before.loudness[id];
+                  if (a == null || b == null) continue;
+                  levels[id] = Math.round(Math.max(c.min, Math.min(c.max, c.value + b - a)) * 10) / 10;
+                  await setControl(id, c, levels[id]).catch(() => {});
                 }
               }
-              insertedCount += 1;
-              addedOnTrack.push(ins.plugin_name);
             }
-            if (addedOnTrack.length) {
-              summaryBits.push(addedOnTrack.join(' + ') + ' on ' + item.track_name);
-            }
-          }
+            return insertedCount;
+          };
+          if (live) await asOneStep('New effects on your tracks', putIn);
+          else await putIn(null);
           if (typeof HX.refreshFromEngine === 'function') {
             await HX.refreshFromEngine('all').catch(() => {});
           }
-          state.notice = 'Transformed ' + list.length + ' existing track' + (list.length === 1 ? '' : 's')
-            + ' for ' + (plan.genre_label || state.prefs.genre)
-            + ' (' + insertedCount + ' FX inserted: ' + summaryBits.slice(0, 4).join(', ')
-            + (summaryBits.length > 4 ? ', …' : '') + ').';
+          state.notice = (plan.genre_label || state.prefs.genre) + ' effects on ' + summaryBits.length + ' track'
+            + (summaryBits.length === 1 ? '' : 's') + ': ' + summaryBits.slice(0, 4).join(', ')
+            + (summaryBits.length > 4 ? ', …' : '') + '.'
+            + (levels && list.every((item) => levels[item.track_id] != null) ? ' Every track is as loud as it was.' : '')
+            + (missing.length ? ' Not loaded: ' + missing.slice(0, 3).join(', ') + '.' : '');
           return insertedCount;
         } catch (err) {
           state.error = (err && err.message) || 'Failed to transform existing tracks.';
@@ -1479,11 +1488,27 @@
       return 0;
     }
     stopAudition(false);
+    const remix = state.remix;
+    const prefs = JSON.parse(JSON.stringify(state.prefs));
+    const conform = conforms();
+    const label = 'New parts' + (remix.genre_label || remix.genre ? ' (' + (remix.genre_label || remix.genre) + ')' : '');
     const bars = state.remix.bars
       || (state.remix.blueprint && state.remix.blueprint.bars)
       || (state.blueprint && state.blueprint.bars)
       || 32;
     const targetBpm = Number(state.remix.target_bpm || state.prefs.target_bpm || S.session.tempo || 140);
+    /* where the remix lies in the session: from the song's first whole bar on, its counted beats where the players put them */
+    const grid = songGrid();
+    const origin = grid && !conform ? grid.origin : 0;
+    const played = Array.isArray(state.remix.played_beats) && state.remix.played_beats.length > 1 ? state.remix.played_beats : null;
+    const secOf = (beat) => {
+      let b = Number(beat) || 0;
+      if (played) {
+        const i = Math.max(0, Math.min(played.length - 2, Math.floor(b)));
+        b = played[i] + (b - i) * (played[i + 1] - played[i]);
+      }
+      return origin + (b * 60) / Math.max(40, targetBpm);
+    };
     const automation = state.remix.automation || state.remix.automation_curves || {};
     const paletteReport = (state.remix && state.remix.palette_report)
       || (state.status && state.status.palette_report)
@@ -1543,6 +1568,7 @@
             bars: state.remix.bars,
             sections: state.remix.sections,
             automation: state.remix.automation,
+            played_beats: state.remix.played_beats || undefined,
             blueprint: state.remix.blueprint ? {
               bpm: state.remix.blueprint.bpm,
               target_bpm: state.remix.blueprint.target_bpm,
@@ -1554,6 +1580,7 @@
               id: t.id,
               name: t.name,
               role: t.role,
+              drum_kit: t.drum_kit || undefined,
               muted_by_default: !!t.muted_by_default,
               notes: (t.notes || []).map((n) => ({
                 pitch: n.pitch,
@@ -1568,6 +1595,7 @@
             remix: slimRemix,
             render_engine: renderEngine,
             host_audio_paths: hostAudioPaths,
+            host_mix: sources.host_mix.length ? sources.host_mix : undefined,
             session_dir: sources.session_dir || undefined,
             bpm: targetBpm,
             daw: state.activeDaw || 'ardour',
@@ -1585,24 +1613,30 @@
           }
 
           stopAudition(false);
-          const beforeIds = new Set(((HX.S && HX.S.session && HX.S.session.tracks) || []).map((tr) => String(tr.id)));
-          await HX.mcp.call('session_import_audio', {
-            paths: stemPaths,
-            mode: 'new_tracks',
-          }, { timeoutMs: 30000 });
-
-          if (typeof HX.loadFromEngine === 'function') {
-            await HX.loadFromEngine();
-          }
-          // Ensure newly imported AI tracks route directly to Master (separate from existing groups) so they pass through DJ Mode's Master FX chain
-          if (HX.mcp && Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('route_set_output_auto')) {
-            const afterTracks = (HX.S && HX.S.session && HX.S.session.tracks) || [];
-            for (const tr of afterTracks) {
-              if (tr && !tr.isMaster && !tr.isReturn && !beforeIds.has(String(tr.id))) {
-                try { await HX.mcp.call('route_set_output_auto', { id: tr.id }); } catch (_) {}
-              }
+          /* level with the song's own parts or a little under them; the judge that heard them together has the last word */
+          const judged = (res.release_gate && res.release_gate.fader_db) || {};
+          const position = Math.round(origin * (Number(S.session.sampleRate || S.session.sr) || 48000));
+          await asOneStep(label, async (E) => {
+            const routes = async () => (((await HX.mcp.call('tracks_list', {}, { quiet: true })) || {}).tracks || []).map((tr) => ({ id: String(tr.id), name: String(tr.name || '') }));
+            const has = (tool) => Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes(tool);
+            const before = new Set((await routes()).map((tr) => tr.id));
+            await conformSession(E, conform, targetBpm);
+            await E.call('session_import_audio', { paths: stemPaths, mode: 'new_tracks', position_samples: position }, { timeoutMs: 600000 });
+            const made = (await routes()).filter((tr) => !before.has(tr.id));
+            if (E.tracks && !made.length) throw new Error('the engine took none of the stems');
+            /* an imported track is called after its file; it gets the part's name, and one that would double a part of the song comes in muted */
+            const fileOf = (st) => String(st.path).split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+            for (const tr of made) {
+              const st = stems.find((x) => x && x.path && fileOf(x) === tr.name);
+              // straight to the master, not into a group that is there, so it passes through its effects as the song does
+              if (has('route_set_output_auto')) { try { await E.call('route_set_output_auto', { route_id: tr.id }); } catch (_) {} }
+              const db = [st && judged[st.role], st && st.fader_db].find((v) => typeof v === 'number' && Number.isFinite(v));
+              if (db !== undefined && has('track_set_fader_db')) await E.call('track_set_fader_db', { id: tr.id, db });
+              if (st && st.name && has('track_rename')) { try { await E.call('track_rename', { id: tr.id, newName: st.name }); } catch (_) {} }
+              if (st && st.muted_by_default && has('track_set_mute')) await E.call('track_set_mute', { id: tr.id, value: true });
             }
-          }
+          });
+          const silent = stems.filter((st) => st && st.path && st.muted_by_default).map((st) => st.name || st.role);
 
           const hostLufsStr = Number.isFinite(Number(res.host_lufs))
             ? ('Host ' + Number(res.host_lufs).toFixed(1) + ' LUFS')
@@ -1620,6 +1654,7 @@
             + (stemPaths.length === 1 ? '' : 's')
             + (hostLufsStr ? ' (' + hostLufsStr + ')' : '')
             + (stemSummary ? ': ' + stemSummary : '')
+            + (silent.length ? '. Muted to begin with, unmute to hear with your song: ' + silent.join(', ') : '')
             + '. Hit Space to play with your song.';
           if (HX.toast) HX.toast(state.notice, 4200);
           return stemPaths.length;
@@ -1652,383 +1687,343 @@
         render();
         const warnings = [];
         try {
-          // 1. Query available plugins from live engine
-          let availPlugins = [];
-          try {
-            const pl = await HX.mcp.call('plugin_list_available', {}, { quiet: true });
-            availPlugins = (pl && (pl.plugins || pl.items || (Array.isArray(pl) ? pl : []))) || [];
-          } catch (err) {
-            _warnPush(warnings, 'plugin_list_available: ' + (err && err.message ? err.message : String(err)));
-          }
-
-          // Strictly split instruments vs audio FX so FX plugins (e.g. a bass splitter) are NEVER passed as track_add_midi instruments
-          const availInstruments = availPlugins.filter((p) => p && p.isInstrument !== false);
-          const availFx = availPlugins.filter((p) => p && p.isInstrument !== true);
-
-          // Prefer smart palette selections from palette_report.recommendation.selected_chain
-          const synthPad = _findPluginFromPalette(availInstruments, selectedChain, ['chords_pad', 'lead_arp'], [/equator\s*2/i, /strobe\s*2/i, /surge\s*xt/i, /vital/i, /ob-?xd/i, /dexed/i, /reasonable\s*synth/i]);
-          const synthEquator = _findAvailablePlugin(availInstruments, [/equator\s*2/i]);
-          const synthStrobe = _findAvailablePlugin(availInstruments, [/strobe\s*2/i]);
-          const synthSub = _findPluginFromPalette(availInstruments, selectedChain, ['sub_bass'], [/strobe\s*2/i, /six\s*sines/i, /surge\s*xt/i, /vital/i, /ob-?xd/i, /dexed/i, /reasonable\s*synth/i]);
-          const synthWobble = _findPluginFromPalette(availInstruments, selectedChain, ['mid_bass', 'sub_bass'], [/strobe\s*2/i, /surge\s*xt/i, /vital/i, /ob-?xd/i, /equator\s*2/i, /dexed/i, /reasonable\s*synth/i]);
-          const synthDrumsFallback = _findAvailablePlugin(availInstruments, [/roli\s*studio\s*drums/i, /ace\s*fluid\s*synth/i, /bloom\s*drum/i]);
-          const fxBassSplit = _findPluginFromPalette(availFx, selectedChain, ['color_fx'], [/bass\s*rift/i]);
-          const fxFilter = _findPluginFromPalette(availFx, selectedChain, ['filter_fx'], [/hypnomix\s*filter/i, /hx.*auto.*filter/i, /filt-?r/i, /auto\s*filter/i, /volcano/i]);
-          const fxReverb = _findPluginFromPalette(availFx, selectedChain, ['space_fx'], [/starlight/i, /valhallasupermassive/i, /hx.*reverb/i, /galactic\s*reverb/i, /neoverb/i]);
-          const fxGate = _findPluginFromPalette(availFx, selectedChain, ['sidechain_fx'], [/gate-?12/i, /shaperbox/i, /lfotool/i, /kickstart/i]);
-
-          // Pre-fetch valid built-in drum kit SF2 (gen:kit:dub / gen:kit:punchy / gen:kit:clean)
-          const drumKitInfo = await _fetchDrumKit(warnings);
-
           let createdCount = 0;
           let importedCount = 0;
           let fxCount = 0;
           let autoCount = 0;
-          let groupCount = 0;
-
-          for (let idx = 0; idx < state.remix.tracks.length; idx++) {
-            const tr = state.remix.tracks[idx];
-            const trName = tr.name || ('AI Dubstep ' + (idx + 1));
+          let carvedDrumsCount = 0;
+          let msg = '';
+          const song = await collectSessionAudioSources();        // what the new tracks are set level with
+          let measured = null;                                    // their faders, in the order they are made: a redo does not measure again
+          const putIn = async (E) => {
+            const made = [];
+            warnings.length = 0;
+            createdCount = importedCount = fxCount = autoCount = carvedDrumsCount = 0;
+            await conformSession(E, conform, targetBpm);
+            const noteGrid = conform ? null : grid;
+            // 1. Query available plugins from live engine
+            let availPlugins = [];
             try {
-              const low = String(trName + ' ' + (tr.role || '')).toLowerCase();
-              const isDrum = low.includes('drum') || tr.role === 'drums';
-              const trRole = isDrum ? 'drums'
-                : low.includes('sub') ? 'sub'
-                : (low.includes('wobble') || low.includes('bass')) ? 'wobble'
-                : (low.includes('riser') || low.includes('fx')) ? 'riser'
-                : 'pad';
+              const pl = await E.call('plugin_list_available', {}, { quiet: true });
+              availPlugins = (pl && (pl.plugins || pl.items || (Array.isArray(pl) ? pl : []))) || [];
+            } catch (err) {
+              _warnPush(warnings, 'plugin_list_available: ' + (err && err.message ? err.message : String(err)));
+            }
 
-              const isMpeTrack = !isDrum && trRole !== 'sub' && (
-                (tr.mpe && tr.mpe.enabled) ||
-                (!!state.prefs.mpe_enabled && (trRole === 'pad' || trRole === 'wobble' || trRole === 'riser'))
-              );
+            // Strictly split instruments vs audio FX so FX plugins (e.g. a bass splitter) are NEVER passed as track_add_midi instruments
+            const availInstruments = availPlugins.filter((p) => p && p.isInstrument !== false);
+            const availFx = availPlugins.filter((p) => p && p.isInstrument !== true);
 
-              // Resolve ranked option list (up to 3 distinct installed synths/kits) when grouped_alternatives is enabled
-              const rawOpts = (state.prefs.grouped_alternatives && Array.isArray(tr.options) && tr.options.length > 1)
-                ? tr.options
-                : null;
-              const resolvedOpts = [];
-              const seenInstIds = new Set();
+            // Prefer smart palette selections from palette_report.recommendation.selected_chain
+            const synthPad = _findPluginFromPalette(availInstruments, selectedChain, ['chords_pad', 'lead_arp'], [/equator\s*2/i, /strobe\s*2/i, /surge\s*xt/i, /vital/i, /ob-?xd/i, /dexed/i, /hypnomix\s*synth/i, /reasonable\s*synth/i]);
+            const synthEquator = _findAvailablePlugin(availInstruments, [/equator\s*2/i]);
+            const synthStrobe = _findAvailablePlugin(availInstruments, [/strobe\s*2/i]);
+            const synthSub = _findPluginFromPalette(availInstruments, selectedChain, ['sub_bass'], [/strobe\s*2/i, /six\s*sines/i, /surge\s*xt/i, /vital/i, /ob-?xd/i, /dexed/i, /hypnomix\s*synth/i, /reasonable\s*synth/i]);
+            const synthWobble = _findPluginFromPalette(availInstruments, selectedChain, ['mid_bass', 'sub_bass'], [/strobe\s*2/i, /surge\s*xt/i, /vital/i, /ob-?xd/i, /equator\s*2/i, /dexed/i, /hypnomix\s*synth/i, /reasonable\s*synth/i]);
+            const synthDrumsFallback = _findAvailablePlugin(availInstruments, [/roli\s*studio\s*drums/i, /ace\s*fluid\s*synth/i, /bloom\s*drum/i]);
+            const fxBassSplit = _findPluginFromPalette(availFx, selectedChain, ['color_fx'], [/bass\s*rift/i]);
+            const fxFilter = _findPluginFromPalette(availFx, selectedChain, ['filter_fx'], [/hypnomix\s*filter/i, /hx.*auto.*filter/i, /filt-?r/i, /auto\s*filter/i, /volcano/i]);
+            const fxReverb = _findPluginFromPalette(availFx, selectedChain, ['space_fx'], [/starlight/i, /valhallasupermassive/i, /hx.*reverb/i, /galactic\s*reverb/i, /neoverb/i]);
+            const fxGate = _findPluginFromPalette(availFx, selectedChain, ['sidechain_fx'], [/gate-?12/i, /shaperbox/i, /lfotool/i, /kickstart/i]);
 
-              if (rawOpts) {
-                const maxGroupOpts = trRole === 'riser' ? 2 : 3;
-                for (let oi = 0; oi < rawOpts.length && resolvedOpts.length < maxGroupOpts; oi++) {
-                  const opt = rawOpts[oi] || {};
-                  const instName = String(opt.instrument || '');
-                  if (isDrum && instName.startsWith('gen:kit:')) {
-                    let kInfo = drumKitInfo;
-                    if (!kInfo || instName !== (state.prefs.substyle === 'heavy_brostep' ? 'gen:kit:punchy' : 'gen:kit:dub')) {
-                      try { kInfo = await apiPost('/api/daw/sounds/kit', { id: instName }); } catch (_) {}
-                    }
-                    if (kInfo && kInfo.path && !seenInstIds.has(kInfo.path)) {
-                      seenInstIds.add(kInfo.path);
-                      const iArg = typeof kInfo.instrument === 'string'
-                        ? kInfo.instrument
-                        : (kInfo.instrument && (kInfo.instrument.uri || kInfo.instrument.pluginId || kInfo.instrument.name));
-                      resolvedOpts.push({
-                        label: opt.label || kInfo.name || instName,
-                        instrumentArg: iArg,
-                        sf2Path: kInfo.path,
-                        muted: resolvedOpts.length > 0,
-                        isMpe: false,
-                      });
-                    }
-                  } else {
-                    const hit = _findPluginByName(availInstruments, instName);
-                    const key = hit && (hit.pluginId || hit.name);
-                    if (hit && key && !seenInstIds.has(key)) {
-                      seenInstIds.add(key);
-                      resolvedOpts.push({
-                        label: opt.label || hit.name,
-                        instrumentArg: key,
-                        sf2Path: null,
-                        muted: resolvedOpts.length > 0,
-                        isMpe: isMpeTrack && /equator|vital|surge|strobe/i.test(String(hit.name || '')),
-                      });
+            const drumKitInfo = await _fetchDrumKit(warnings, remix.tracks.find((t) => t && t.role === 'drums'));
+
+            for (let idx = 0; idx < remix.tracks.length; idx++) {
+              const tr = remix.tracks[idx];
+              const trName = tr.name || ('AI Dubstep ' + (idx + 1));
+              try {
+                const low = String(trName + ' ' + (tr.role || '')).toLowerCase();
+                const isDrum = low.includes('drum') || tr.role === 'drums';
+                const trRole = isDrum ? 'drums'
+                  : low.includes('sub') ? 'sub'
+                  : (low.includes('wobble') || low.includes('bass')) ? 'wobble'
+                  : (low.includes('riser') || low.includes('fx')) ? 'riser'
+                  : 'pad';
+
+                if (!(tr.notes || []).length) continue;          // nothing to play: no empty track
+
+                const isMpeTrack = !isDrum && trRole !== 'sub' && (
+                  (tr.mpe && tr.mpe.enabled) ||
+                  (!!prefs.mpe_enabled && (trRole === 'pad' || trRole === 'wobble' || trRole === 'riser'))
+                );
+
+                // Resolve ranked option list (up to 3 distinct installed synths/kits) when grouped_alternatives is enabled
+                const rawOpts = (prefs.grouped_alternatives && Array.isArray(tr.options) && tr.options.length > 1)
+                  ? tr.options
+                  : null;
+                const resolvedOpts = [];
+                const seenInstIds = new Set();
+
+                if (rawOpts) {
+                  const maxGroupOpts = trRole === 'riser' ? 2 : 3;
+                  for (let oi = 0; oi < rawOpts.length && resolvedOpts.length < maxGroupOpts; oi++) {
+                    const opt = rawOpts[oi] || {};
+                    const instName = String(opt.instrument || '');
+                    if (isDrum && /^gen:(kit|drums):/.test(instName)) {
+                      let kInfo = drumKitInfo;
+                      if (!kInfo || instName !== 'gen:drums:' + tr.drum_kit) {
+                        try { kInfo = await apiPost('/api/daw/sounds/kit', { id: instName }); } catch (_) {}
+                      }
+                      if (kInfo && kInfo.path && !seenInstIds.has(kInfo.path)) {
+                        seenInstIds.add(kInfo.path);
+                        const iArg = typeof kInfo.instrument === 'string'
+                          ? kInfo.instrument
+                          : (kInfo.instrument && (kInfo.instrument.uri || kInfo.instrument.pluginId || kInfo.instrument.name));
+                        resolvedOpts.push({
+                          label: opt.label || kInfo.name || instName,
+                          instrumentArg: iArg,
+                          sf2Path: kInfo.path,
+                          muted: resolvedOpts.length > 0,
+                          isMpe: false,
+                        });
+                      }
+                    } else {
+                      const hit = _findPluginByName(availInstruments, instName);
+                      const key = hit && (hit.pluginId || hit.name);
+                      if (hit && key && !seenInstIds.has(key)) {
+                        seenInstIds.add(key);
+                        resolvedOpts.push({
+                          label: opt.label || hit.name,
+                          instrumentArg: key,
+                          sf2Path: null,
+                          muted: resolvedOpts.length > 0,
+                          isMpe: isMpeTrack && /equator|vital|surge|strobe/i.test(String(hit.name || '')),
+                        });
+                      }
                     }
                   }
                 }
-              }
 
-              // Fallback to single best instrument when no multi-option group resolved
-              if (!resolvedOpts.length) {
-                let instrumentArg = undefined;
-                if (isDrum) {
-                  if (drumKitInfo && drumKitInfo.instrument) {
-                    instrumentArg = typeof drumKitInfo.instrument === 'string'
-                      ? drumKitInfo.instrument
-                      : (drumKitInfo.instrument.uri || drumKitInfo.instrument.pluginId || drumKitInfo.instrument.name);
-                  } else if (synthDrumsFallback) {
-                    instrumentArg = synthDrumsFallback.pluginId || synthDrumsFallback.name;
+                // Fallback to single best instrument when no multi-option group resolved
+                if (!resolvedOpts.length) {
+                  let instrumentArg = undefined;
+                  if (isDrum) {
+                    if (drumKitInfo && drumKitInfo.instrument) {
+                      instrumentArg = typeof drumKitInfo.instrument === 'string'
+                        ? drumKitInfo.instrument
+                        : (drumKitInfo.instrument.uri || drumKitInfo.instrument.pluginId || drumKitInfo.instrument.name);
+                    } else if (synthDrumsFallback) {
+                      instrumentArg = synthDrumsFallback.pluginId || synthDrumsFallback.name;
+                    }
+                  } else if (isMpeTrack && trRole === 'wobble' && synthStrobe) {
+                    instrumentArg = synthStrobe.pluginId || synthStrobe.name;
+                  } else if (trRole === 'sub' && synthSub) {
+                    instrumentArg = synthSub.pluginId || synthSub.name;
+                  } else if (trRole === 'wobble' && synthWobble) {
+                    instrumentArg = synthWobble.pluginId || synthWobble.name;
+                  } else if (synthPad) {
+                    instrumentArg = synthPad.pluginId || synthPad.name;
+                  } else if (isMpeTrack && synthEquator) {
+                    instrumentArg = synthEquator.pluginId || synthEquator.name;
                   }
-                } else if (isMpeTrack && trRole === 'wobble' && synthStrobe) {
-                  instrumentArg = synthStrobe.pluginId || synthStrobe.name;
-                } else if (trRole === 'sub' && synthSub) {
-                  instrumentArg = synthSub.pluginId || synthSub.name;
-                } else if (trRole === 'wobble' && synthWobble) {
-                  instrumentArg = synthWobble.pluginId || synthWobble.name;
-                } else if (synthPad) {
-                  instrumentArg = synthPad.pluginId || synthPad.name;
-                } else if (isMpeTrack && synthEquator) {
-                  instrumentArg = synthEquator.pluginId || synthEquator.name;
+                  resolvedOpts.push({
+                    label: '',
+                    instrumentArg,
+                    sf2Path: (isDrum && drumKitInfo && drumKitInfo.path) ? drumKitInfo.path : null,
+                    muted: false,
+                    isMpe: isMpeTrack,
+                  });
                 }
-                resolvedOpts.push({
-                  label: '',
-                  instrumentArg,
-                  sf2Path: (isDrum && drumKitInfo && drumKitInfo.path) ? drumKitInfo.path : null,
-                  muted: false,
-                  isMpe: isMpeTrack,
-                });
-              }
 
-              const memberIds = [];
-              for (let oi = 0; oi < resolvedOpts.length; oi++) {
-                const opt = resolvedOpts[oi];
-                const fullName = resolvedOpts.length > 1 && opt.label
-                  ? (trName + ' · ' + opt.label + (oi === 0 ? ' ★' : ''))
-                  : trName;
+                const memberIds = [];
+                for (let oi = 0; oi < resolvedOpts.length; oi++) {
+                  const opt = resolvedOpts[oi];
+                  const fullName = resolvedOpts.length > 1 && opt.label
+                    ? (trName + ' · ' + opt.label + (oi === 0 ? ' ★' : ''))
+                    : trName;
 
-                const addArgs = { name: fullName };
-                if (opt.instrumentArg) addArgs.instrument = String(opt.instrumentArg);
-                const res = await HX.mcp.call('track_add_midi', addArgs);
-                let tid = _resolveTrackId(res);
-                if (tid == null) {
+                  const addArgs = { name: fullName };
+                  if (opt.instrumentArg) addArgs.instrument = String(opt.instrumentArg);
+                  const res = await E.call('track_add_midi', addArgs);
+                  let tid = _resolveTrackId(res);
+                  if (tid == null) {
+                    try {
+                      const tl = await E.call('tracks_list', {}, { quiet: true });
+                      const list = (tl && (tl.tracks || tl.routes || tl.items || (Array.isArray(tl) ? tl : []))) || [];
+                      for (let li = list.length - 1; li >= 0; li--) {
+                        if (list[li] && String(list[li].name || '') === fullName) {
+                          tid = _resolveTrackId(list[li]);
+                          if (tid != null) break;
+                        }
+                      }
+                    } catch (err) {
+                      _warnPush(warnings, 'tracks_list fallback for ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
+                    }
+                  }
+                  if (tid == null) {
+                    _warnPush(warnings, 'Could not resolve track ID for ' + fullName);
+                    continue;
+                  }
+                  createdCount += 1;
+                  memberIds.push(String(tid));
+
+                  // Load drum kit SF2 onto the drum track's soundfont player
+                  if (opt.sf2Path) {
+                    const pid = _resolveProcessorId(res);
+                    if (pid != null) {
+                      try {
+                        await E.call('sf2_load', { track_id: String(tid), processor_id: String(pid), path: opt.sf2Path }, { quiet: true });
+                      } catch (err) {
+                        _warnPush(warnings, 'sf2_load on ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
+                      }
+                    } else {
+                      _warnPush(warnings, 'Drum track ' + fullName + ' missing processor_id for sf2_load');
+                    }
+                  }
+
+                  if (opt.instrumentArg && HX.synthSound && HX.synthSound.is(String(opt.instrumentArg))) {
+                    try { await HX.synthSound(E, tid, 0, trRole, targetBpm); } catch (_) { /* it plays its start sound */ }
+                  }
+
+                  // Enable MPE (Lower Zone, 15 member channels, 48-semitone bend) on tracks whose synth plays MPE
+                  if (opt.isMpe && (!HX.mcp.tools || HX.mcp.tools.includes('track_set_mpe'))) {
+                    const mpeCfg = (tr.mpe && typeof tr.mpe === 'object') ? tr.mpe : {};
+                    try {
+                      await E.call('track_set_mpe', {
+                        track_id: String(tid),
+                        zone: mpeCfg.zone || 'lower',
+                        members: Number(mpeCfg.members || 15),
+                        member_bend_range: Number(mpeCfg.member_bend_range || 48),
+                        global_bend_range: Number(mpeCfg.global_bend_range || 2),
+                      }, { quiet: true });
+                    } catch (err) {
+                      _warnPush(warnings, 'track_set_mpe on ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
+                    }
+                  }
+
+                  // Import all generated MIDI notes as a real region on the track (matching pianoroll.js payload)
+                  const midiCh = isDrum ? 10 : 1;
+                  const midi = _notesForEngine(tr.notes, midiCh, isDrum, noteGrid);
+                  if (midi.midi_events.length) {
+                    const startBar = noteGrid ? noteGrid.bar : 1;
+                    const lastOn = (tr.notes || []).reduce((m, n) => Math.max(m, Number(n.start != null ? n.start : n.t) || 0), 0);
+                    const lastBar = noteGrid ? noteGrid.place(lastOn).bar : 1 + Math.floor(lastOn / 4);
+                    const endBar = Math.max(startBar + bars, lastBar + 1);
+                    try {
+                      await E.call('midi_note_import_json_to_new_region_bbt', {
+                        trackId: String(tid),
+                        name: fullName + ' · ' + prefs.substyle,
+                        startBar,
+                        startBeat: 1,
+                        endBar,
+                        endBeat: 1,
+                        midi,
+                      });
+                      importedCount += 1;
+                    } catch (err) {
+                      _warnPush(warnings, 'MIDI import on ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
+                    }
+                  }
+
+                  // Add real FX plugins (Bass splitter, Filter sweeps, Atmospheric Reverb, Sidechain Gate)
+                  if (trRole === 'wobble' && fxBassSplit) {
+                    if (await _addEnginePlugin(E, tid, fxBassSplit, warnings, fullName)) fxCount += 1;
+                  }
+                  if (fxFilter && (trRole === 'wobble' || trRole === 'pad' || trRole === 'drums')) {
+                    if (await _addEnginePlugin(E, tid, fxFilter, warnings, fullName)) fxCount += 1;
+                  }
+                  if (fxReverb && (trRole === 'pad' || trRole === 'riser' || (trRole === 'wobble' && prefs.substyle === 'melodic_chill'))) {
+                    if (await _addEnginePlugin(E, tid, fxReverb, warnings, fullName)) fxCount += 1;
+                  }
+                  if (fxGate && Number(prefs.sidechain_pump || 0) >= 25 && (trRole === 'pad' || trRole === 'wobble')) {
+                    const gAdded = await _addEnginePlugin(E, tid, fxGate, warnings, fullName);
+                    if (gAdded) {
+                      fxCount += 1;
+                      const gIdx = gAdded.pluginIndex != null ? gAdded.pluginIndex : gAdded.index;
+                      if (gIdx != null) {
+                        try {
+                          await E.call('plugin_set_parameter_by_index_value', { id: String(tid), pluginIndex: Number(gIdx), parameterIndex: 0, value: 0.35 }, { quiet: true });
+                        } catch (_) {}
+                      }
+                    }
+                  }
+
+                  // A start that is never loud; once all of them are there each is measured and set beside the song (below)
+                  const roleFaderDb = trRole === 'drums' ? (opt.sf2Path ? -2 : -8) : (trRole === 'sub' ? -10 : (trRole === 'wobble' ? -16 : -14));
+                  await setFader(E, tid, roleFaderDb);
+                  if (midi.midi_events.length) made.push({ id: String(tid), role: trRole, muted: !!(opt.muted || tr.muted_by_default), notes: tr.notes });
+
+                  // Write real automation curves (filter sweeps, risers, sidechain ducking, reverb wash)
+                  autoCount += await _writeEngineAutomation(E, tid, trRole, tr.automation || automation, secOf, warnings, fullName);
+
+                  // Mute alternative options (optIdx > 0) AND tracks muted_by_default (e.g. drums when preserving host drums)
+                  if ((opt.muted || tr.muted_by_default) && (!HX.mcp.tools || HX.mcp.tools.includes('track_set_mute'))) {
+                    try {
+                      await E.call('track_set_mute', { id: String(tid), value: true }, { quiet: true });
+                    } catch (err) {
+                      _warnPush(warnings, 'track_set_mute on ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
+                    }
+                  }
+                }
+
+                // Wrap multi-option tracks into a foldable Group Track folder
+                if (memberIds.length > 1 && (!HX.mcp.tools || HX.mcp.tools.includes('group_create'))) {
                   try {
-                    const tl = await HX.mcp.call('tracks_list', {}, { quiet: true });
-                    const list = (tl && (tl.tracks || tl.routes || tl.items || (Array.isArray(tl) ? tl : []))) || [];
-                    for (let li = list.length - 1; li >= 0; li--) {
-                      if (list[li] && String(list[li].name || '') === fullName) {
-                        tid = _resolveTrackId(list[li]);
-                        if (tid != null) break;
+                    const gName = tr.group_name || ('AI · ' + trName);
+                    for (let n = 1; ; n++) {                  // a second set of the same style is a group of its own
+                      try {
+                        await E.call('group_create', { name: n > 1 ? gName + ' ' + n : gName, track_ids: memberIds }, { quiet: true });
+                        break;
+                      } catch (err) {
+                        if (n >= 20 || !/exists already/.test(String(err && err.message))) throw err;
                       }
                     }
                   } catch (err) {
-                    _warnPush(warnings, 'tracks_list fallback for ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
+                    _warnPush(warnings, 'group_create for ' + trName + ': ' + (err && err.message ? err.message : String(err)));
                   }
                 }
-                if (tid == null) {
-                  _warnPush(warnings, 'Could not resolve track ID for ' + fullName);
-                  continue;
-                }
-                createdCount += 1;
-                memberIds.push(String(tid));
-
-                // Load drum kit SF2 onto the drum track's soundfont player
-                if (opt.sf2Path) {
-                  const pid = _resolveProcessorId(res);
-                  if (pid != null) {
-                    try {
-                      await HX.mcp.call('sf2_load', { track_id: String(tid), processor_id: String(pid), path: opt.sf2Path }, { quiet: true });
-                    } catch (err) {
-                      _warnPush(warnings, 'sf2_load on ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
-                    }
-                  } else {
-                    _warnPush(warnings, 'Drum track ' + fullName + ' missing processor_id for sf2_load');
-                  }
-                }
-
-                // Enable MPE (Lower Zone, 15 member channels, 48-semitone bend) on tracks whose synth plays MPE
-                if (opt.isMpe && (!HX.mcp.tools || HX.mcp.tools.includes('track_set_mpe'))) {
-                  const mpeCfg = (tr.mpe && typeof tr.mpe === 'object') ? tr.mpe : {};
-                  try {
-                    await HX.mcp.call('track_set_mpe', {
-                      track_id: String(tid),
-                      zone: mpeCfg.zone || 'lower',
-                      members: Number(mpeCfg.members || 15),
-                      member_bend_range: Number(mpeCfg.member_bend_range || 48),
-                      global_bend_range: Number(mpeCfg.global_bend_range || 2),
-                    }, { quiet: true });
-                  } catch (err) {
-                    _warnPush(warnings, 'track_set_mpe on ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
-                  }
-                }
-
-                // Import all generated MIDI notes as a real region on the track (matching pianoroll.js payload)
-                const midiCh = isDrum ? 10 : 1;
-                const events = _notesToEngineEvents(tr.notes, midiCh);
-                if (events.length) {
-                  const maxEventBar = events.reduce((m, e) => Math.max(m, e.bar || 1), 1);
-                  const endBar = Math.max(bars + 1, maxEventBar + 1);
-                  try {
-                    await HX.mcp.call('midi_note_import_json_to_new_region_bbt', {
-                      trackId: String(tid),
-                      name: fullName + ' · ' + state.prefs.substyle,
-                      startBar: 1,
-                      startBeat: 1,
-                      endBar,
-                      endBeat: 1,
-                      midi: {
-                        ticks_per_quarter: 960,
-                        time_signature: '4/4',
-                        channel_base: 'one',
-                        channel: midiCh,
-                        is_drum_mode: isDrum,
-                        midi_events: events,
-                      },
-                    });
-                    importedCount += 1;
-                  } catch (err) {
-                    _warnPush(warnings, 'MIDI import on ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
-                  }
-                }
-
-                // Add real FX plugins (Bass splitter, Filter sweeps, Atmospheric Reverb, Sidechain Gate)
-                if (trRole === 'wobble' && fxBassSplit) {
-                  if (await _addEnginePlugin(tid, fxBassSplit, warnings, fullName)) fxCount += 1;
-                }
-                if (fxFilter && (trRole === 'wobble' || trRole === 'pad' || trRole === 'drums')) {
-                  if (await _addEnginePlugin(tid, fxFilter, warnings, fullName)) fxCount += 1;
-                }
-                if (fxReverb && (trRole === 'pad' || trRole === 'riser' || (trRole === 'wobble' && state.prefs.substyle === 'melodic_chill'))) {
-                  if (await _addEnginePlugin(tid, fxReverb, warnings, fullName)) fxCount += 1;
-                }
-                if (fxGate && Number(state.prefs.sidechain_pump || 0) >= 25 && (trRole === 'pad' || trRole === 'wobble')) {
-                  const gAdded = await _addEnginePlugin(tid, fxGate, warnings, fullName);
-                  if (gAdded) {
-                    fxCount += 1;
-                    const gIdx = gAdded.pluginIndex != null ? gAdded.pluginIndex : gAdded.index;
-                    if (gIdx != null && HX.mcp && HX.mcp.call) {
-                      try {
-                        await HX.mcp.call('plugin_set_parameter_by_index_value', { id: String(tid), pluginIndex: Number(gIdx), parameterIndex: 0, value: 0.35 }, { quiet: true });
-                      } catch (_) {}
-                    }
-                  }
-                }
-
-                // Keep live init synth tracks gently tucked behind the song until custom presets are picked
-                const roleFaderDb = trRole === 'drums' ? -18 : (trRole === 'sub' ? -22 : (trRole === 'wobble' ? -24 : (trRole === 'riser' ? -24 : -26)));
-                if (!HX.mcp.tools || HX.mcp.tools.includes('track_set_fader_db')) {
-                  try {
-                    await HX.mcp.call('track_set_fader_db', { id: String(tid), db: roleFaderDb }, { quiet: true });
-                  } catch (_) {}
-                }
-
-                // Write real automation curves (filter sweeps, risers, sidechain ducking, reverb wash)
-                autoCount += await _writeEngineAutomation(tid, trRole, tr.automation || automation, targetBpm, warnings, fullName);
-
-                // Mute alternative options (optIdx > 0) AND tracks muted_by_default (e.g. drums when preserving host drums)
-                if ((opt.muted || tr.muted_by_default) && (!HX.mcp.tools || HX.mcp.tools.includes('track_set_mute'))) {
-                  try {
-                    await HX.mcp.call('track_set_mute', { id: String(tid), value: true }, { quiet: true });
-                  } catch (err) {
-                    _warnPush(warnings, 'track_set_mute on ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
-                  }
-                }
+              } catch (trErr) {
+                _warnPush(warnings, trName + ' failed: ' + (trErr && trErr.message ? trErr.message : String(trErr)));
               }
-
-              // Wrap multi-option tracks into a foldable Group Track folder
-              if (memberIds.length > 1 && (!HX.mcp.tools || HX.mcp.tools.includes('group_create'))) {
-                try {
-                  await HX.mcp.call('group_create', {
-                    name: tr.group_name || ('AI · ' + trName),
-                    track_ids: memberIds,
-                  }, { quiet: true });
-                  groupCount += 1;
-                } catch (err) {
-                  _warnPush(warnings, 'group_create for ' + trName + ': ' + (err && err.message ? err.message : String(err)));
-                }
-              }
-            } catch (trErr) {
-              _warnPush(warnings, trName + ' failed: ' + (trErr && trErr.message ? trErr.message : String(trErr)));
             }
-          }
 
-          // Apply non-destructive drop ducking / HPF carving to existing user drum tracks in AI Groove + Align mode
-          let carvedDrumsCount = 0;
-          const alignPlan = state.remix && state.remix.user_drum_align_plan;
-          if (state.prefs.drum_groove_mode === 'ai_sets_groove' && alignPlan) {
-            const existingTracks = Array.isArray(S.session.tracks) ? S.session.tracks : [];
-            const userDrumTracks = existingTracks.filter((tr) => {
-              if (!tr || isGeneratedRemixTrack(tr)) return false;
-              const trType = String(tr.type || '').toLowerCase();
-              if (trType === 'midi' || trType === 'bus' || trType === 'master' || trType === 'return') return false;
-              return classifyAudioTrack(tr) === 'drum' && tr.id != null;
-            });
+            if (!createdCount) throw new Error(warnings[0] || 'the engine made no track');
 
-            if (userDrumTracks.length) {
-              const secPerBeat = 60 / Math.max(40, targetBpm);
-              const duckDb = Number.isFinite(Number(alignPlan.duck_db_during_drop))
-                ? Number(alignPlan.duck_db_during_drop)
-                : -6.0;
-              const sections = state.remix.sections
-                || (state.remix.blueprint && state.remix.blueprint.sections)
-                || (state.blueprint && state.blueprint.sections)
-                || [];
-              const dropSections = sections.filter((s) =>
-                String((s && (s.kind || s.role || s.type || s.name || s.label)) || '').toLowerCase().includes('drop')
-              );
+            if (!measured) {
+              state.busyLabel = 'Setting the new tracks level with your song…';
+              render();
+              const got = await HX.songParts.levels(E, made, { secOf, bars, origin: grid ? grid.origin : 0, host_mix: song.host_mix,
+                balance: prefs.companion_balance || remix.companion_balance, taste: remix.taste });
+              measured = made.map((m) => (got[m.id] ? got[m.id].fader_db : null));
+            }
+            for (let i = 0; i < made.length; i++) if (measured[i] != null) await setFader(E, made[i].id, measured[i]);
 
-              const duckPts = [];
-              if (dropSections.length) {
-                dropSections.forEach((ds) => {
-                  const stBeat = ds.start_beat != null ? Number(ds.start_beat) : Math.max(0, (Number(ds.start_bar || 1) - 1) * 4);
-                  const enBeat = ds.end_beat != null ? Number(ds.end_beat) : Math.max(stBeat + 4, Number(ds.end_bar || 1) * 4);
-                  const stSec = Math.round(Math.max(0, stBeat * secPerBeat) * 1000) / 1000;
-                  const enSec = Math.round(Math.max(stSec + 0.1, enBeat * secPerBeat) * 1000) / 1000;
-                  const preSec = Math.round(Math.max(0, stSec - 0.05) * 1000) / 1000;
-                  const postSec = Math.round((enSec + 0.05) * 1000) / 1000;
-                  if (preSec < stSec) duckPts.push({ time: preSec, value: 0 });
-                  duckPts.push({ time: stSec, value: duckDb });
-                  duckPts.push({ time: enSec, value: duckDb });
-                  duckPts.push({ time: postSec, value: 0 });
+            // New Beat: the drums that are in the song step back a little while the new ones play
+            const alignPlan = remix.user_drum_align_plan;
+            if (prefs.drum_groove_mode === 'ai_sets_groove' && alignPlan) {
+              const drops = (remix.sections || (remix.blueprint && remix.blueprint.sections) || [])
+                .filter((x) => String((x && (x.kind || x.role || x.type || x.name || x.label)) || '').toLowerCase().includes('drop'))
+                .map((x) => {
+                  const at = HX.songParts.section(x);
+                  return [secOf(at.from), secOf(at.to)];
                 });
-              } else {
-                const totalSec = Math.round(Math.max(4, bars * 4 * secPerBeat) * 1000) / 1000;
-                duckPts.push({ time: 0, value: duckDb }, { time: totalSec, value: duckDb });
-              }
-              duckPts.sort((a, b) => a.time - b.time);
-              const uniqDuck = [];
-              duckPts.forEach((p) => {
-                if (!uniqDuck.length || Math.abs(uniqDuck[uniqDuck.length - 1].time - p.time) > 0.002) uniqDuck.push(p);
-              });
-
-              const hpfPlugin = Number(alignPlan.hpf_hz_during_drop || 0) > 0
-                ? _findAvailablePlugin(availFx, [/hypnomix\s*filter/i, /hx.*auto.*filter/i, /filt-?r/i, /auto\s*filter/i])
-                : null;
-
-              for (let udi = 0; udi < userDrumTracks.length; udi++) {
-                const uTr = userDrumTracks[udi];
-                let carvedThis = false;
-                if (uniqDuck.length >= 2) {
-                  try {
-                    await HX.mcp.call('automation_write', {
-                      track_id: String(uTr.id),
-                      control: 'gain',
-                      points: uniqDuck,
-                      mode: 'replace-all',
-                      curve: 'linear',
-                      state: 'play',
-                      guard: false,
-                      force: true,
-                    }, { quiet: true });
-                    autoCount += 1;
-                    carvedThis = true;
-                  } catch (err) {
-                    _warnPush(warnings, 'User drum drop ducking on ' + (uTr.name || uTr.id) + ': ' + (err && err.message ? err.message : String(err)));
-                  }
+              const duckDb = Number.isFinite(Number(alignPlan.duck_db_during_drop)) ? Number(alignPlan.duck_db_during_drop) : -DUCK_MAX_DB;
+              const userDrums = (S.session.tracks || []).filter((tr) => tr && tr.id != null && !isGeneratedRemixTrack(tr)
+                && HX.songParts.kindOf(tr) === 'audio' && classifyAudioTrack(tr) === 'drum');
+              for (const uTr of drops.length ? userDrums : []) {
+                const line = Number(uTr.faderDb) || 0;
+                if (line < -60) continue;                                  // it is not heard
+                try {
+                  const lane = await E.call('automation_get', { track_id: String(uTr.id), control: 'gain' }, { quiet: true });
+                  if (lane && ((lane.pointList || []).length || Number(lane.points) > 0)) continue;   // it has level moves of its own: those stay
+                  const points = duckPoints(drops, line, duckDb);
+                  if (!points.length) continue;
+                  await E.call('automation_write', {
+                    track_id: String(uTr.id), control: 'gain', points, mode: 'replace-all', curve: 's_curve', state: 'play',
+                  }, { quiet: true });
+                  carvedDrumsCount += 1;
+                } catch (err) {
+                  _warnPush(warnings, 'Lowering ' + (uTr.name || uTr.id) + ' in the drops: ' + (err && err.message ? err.message : String(err)));
                 }
-                if (hpfPlugin) {
-                  const hasFilterAlready = Array.isArray(uTr.devices)
-                    && uTr.devices.some((d) => /filter|filt-?r|eq/i.test(String((d && d.name) || d || '')));
-                  if (!hasFilterAlready) {
-                    if (await _addEnginePlugin(uTr.id, hpfPlugin, warnings, uTr.name || String(uTr.id))) {
-                      fxCount += 1;
-                      carvedThis = true;
-                    }
-                  }
-                }
-                if (carvedThis) carvedDrumsCount += 1;
               }
             }
-          }
-
-          if (typeof HX.loadFromEngine === 'function') {
-            await HX.loadFromEngine();
-          }
-          let msg = 'Added ' + createdCount + ' live MIDI track' + (createdCount === 1 ? '' : 's')
+            return createdCount;
+          };
+          await asOneStep(label, putIn);
+          msg = 'Added ' + createdCount + ' live MIDI track' + (createdCount === 1 ? '' : 's')
             + ' (' + importedCount + ' MIDI clip' + (importedCount === 1 ? '' : 's')
             + ', ' + fxCount + ' FX plugins, ' + autoCount + ' automation lane' + (autoCount === 1 ? '' : 's')
-            + (carvedDrumsCount ? ', carved ' + carvedDrumsCount + ' user drum track' + (carvedDrumsCount === 1 ? '' : 's') : '')
+            + (carvedDrumsCount ? ', ' + carvedDrumsCount + ' of your drum tracks step' + (carvedDrumsCount === 1 ? 's' : '') + ' back in the drops' : '')
             + ') to your session! Hit Space to play with your song.';
           if (warnings.length) {
             const shown = warnings.slice(0, 3).join('; ');
@@ -2110,7 +2105,7 @@
 
     const doApply = () => {
       addedTracks.forEach((t) => tracks.push(t));
-      if (state.prefs.conform_tempo && Number.isFinite(targetBpm) && targetBpm > 0) {
+      if (conforms() && Number.isFinite(targetBpm) && targetBpm > 0) {
         S.session.tempo = targetBpm;
         const tEl = $('#tempo');
         if (tEl) tEl.textContent = targetBpm.toFixed(2);
@@ -2672,6 +2667,9 @@
           onchange: (e) => { state.prefs.conform_tempo = !!e.target.checked; },
         }),
         h('span', null, 'Conform Tempo to Target BPM')),
+      state.prefs.conform_tempo && hasRecordings()
+        ? h('div.gs-hint', { id: 'gsConformHint' }, 'Your recordings keep the tempo they were played in, so new parts are made at '
+          + Math.round(getSessionContext().bpm) + ' BPM, the song\'s own.') : null,
       h('label.gs-check', null,
         h('input', {
           id: 'gsAutoSections',
@@ -2851,13 +2849,12 @@
             : null,
           hasSections
             ? h('div.gs-chips', null,
-              bp.sections.map((sec) => {
-                const name = String(sec.name || sec.type || 'Section');
+              bp.sections.map((sec, i) => {
+                const at = HX.songParts.section(sec, i);
+                const name = at.name;
                 const cls = name.toLowerCase().includes('drop') ? '.drop'
                   : (name.toLowerCase().includes('build') ? '.buildup' : '');
-                const range = (sec.start_bar != null && sec.end_bar != null)
-                  ? (' b' + sec.start_bar + '–' + sec.end_bar) : '';
-                return h('span.gs-chip' + cls, null, name + range);
+                return h('span.gs-chip' + cls, null, name + ' ' + at.bars + (at.bars === 1 ? ' bar' : ' bars'));
               }))
             : null));
       }

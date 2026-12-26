@@ -78,7 +78,8 @@ class TestRemixSnapshotsAndClipboard(unittest.TestCase):
             folder = Path(td) / "SongDemo"
             folder.mkdir()
             main_ardour = folder / "SongDemo.ardour"
-            main_ardour.write_text("<Session><Routes><Route id='1'/><Route id='2'/></Routes></Session>", encoding="utf-8")
+            main_ardour.write_text('<Session><Routes><Route id="1" name="Master" default-type="audio"/>'
+                                   '<Route id="2" name="Bass" audio-playlist="20"/><Route id="3" name="Keys" midi-playlist="30"/></Routes></Session>', encoding="utf-8")
             (folder / "SongDemo.autosave.ardour").write_text("<Session/>", encoding="utf-8")
 
             eng = _FakeEngine(main_ardour)

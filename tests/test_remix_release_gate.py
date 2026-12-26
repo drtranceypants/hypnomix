@@ -332,10 +332,10 @@ class RenderCarriesTheGate(unittest.TestCase):
 
 class PanelUsesTheJudgedFaders(unittest.TestCase):
     def test_python_start_faders_match_the_panel_table(self):
-        start = JS.index("    const bal = String(state.prefs.companion_balance || 'tucked');")
+        start = JS.index("    const bal = String(prefs.companion_balance || 'tucked');")
         end = JS.index("};", JS.index("const roleFaderDb = {")) + 2
         for bal in ("tucked", "balanced", "forward"):
-            script = f"var state = {{prefs: {{companion_balance: '{bal}'}}}};\n" + JS[start:end] + "\nconsole.log(JSON.stringify(roleFaderDb));"
+            script = f"var prefs = {{companion_balance: '{bal}'}};\n" + JS[start:end] + "\nconsole.log(JSON.stringify(roleFaderDb));"
             table = json.loads(self._node(script))
             self.assertGreaterEqual(len(table), 11)
             for role, db in table.items():
@@ -351,9 +351,9 @@ class PanelUsesTheJudgedFaders(unittest.TestCase):
         return out.stdout.strip()
 
     def test_imported_tracks_get_the_judged_fader(self):
-        start = JS.index("    const bal = String(state.prefs.companion_balance || 'tucked');")
+        start = JS.index("    const bal = String(prefs.companion_balance || 'tucked');")
         end = JS.index("\n\n", JS.index("const faderDbFor = (role) =>"))
-        script = ("var state = {prefs: {companion_balance: 'tucked'}};\n"
+        script = ("var prefs = {companion_balance: 'tucked'};\n"
                   "var renderRes = {release_gate: {fader_db: {drums: -9.5, pad: -6.5, sub_bass: null}}};\n"
                   + JS[start:end] +
                   "\nconsole.log(JSON.stringify([faderDbFor('drums'), faderDbFor('pad'), faderDbFor('sub_bass'), faderDbFor('zzz')]));")
@@ -386,6 +386,25 @@ console.log(JSON.stringify([
         self.assertNotIn("down", up)
         self.assertIn("adjusted by up to 2.5 dB", both)
         self.assertIn("phase problem", both, "every check has plain words, not a bare number")
+
+    def test_notice_tells_the_songs_own_faults_from_the_remixs(self):
+        # the demo song peaks at +4.4 dBFS by itself; the notice blamed the remix laid next to it
+        start = JS.index("  const GATE_PLAIN = {")
+        end = JS.index("  async function generateAndAddRemix() {")
+        script = JS[start:end] + r"""
+console.log(JSON.stringify([
+  remixGateNote({ran: true, verdict: 'review', failed_checks: [3], song_failed_checks: ['clicks_clipping_and_true_peak']}),
+  remixGateNote({ran: true, verdict: 'review', failed_checks: [3, 9], song_failed_checks: ['clicks_clipping_and_true_peak', 'loudness_and_crest']}),
+  remixGateNote({ran: true, verdict: 'review', failed_checks: [9], song_failed_checks: ['clicks_clipping_and_true_peak']}),
+  GATE_NAMES,
+]));"""
+        song, mixed, remix, names = json.loads(self._node(script))
+        self.assertTrue(song.startswith("Release Gate: your song has this without the remix too: "), song)
+        self.assertEqual(mixed.count("without the remix too"), 1)
+        self.assertLess(mixed.index("the vocal sits low under the music"), mixed.index("Your song has this without the remix too"))
+        self.assertNotIn("without the remix", remix)
+        from hypnomix.ears.release_gate import CHECK_NAMES
+        self.assertEqual(names, list(CHECK_NAMES), "the page must count the checks as the gate does")
 
 
 class EndToEndCeiling(unittest.TestCase):

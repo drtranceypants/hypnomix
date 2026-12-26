@@ -56,7 +56,7 @@ class TestDrumSectionsNeedTheWholeSong(unittest.TestCase):
         self.assertIsNotNone(secs)
         self.assertTrue(any(s["role"] == "drop" for s in secs))
 
-    def test_the_drum_reader_flags_a_partial_read(self):
+    def test_the_drum_reader_reads_every_clip(self):
         import tempfile
 
         import numpy as np
@@ -79,7 +79,9 @@ class TestDrumSectionsNeedTheWholeSong(unittest.TestCase):
             many = DR._extract_drum_groove(drum_sources=paths, fallback_sources=[], bpm=120.0, bars=16, sr=sr)
         self.assertTrue(few.get("has_user_drums"))
         self.assertFalse(few.get("partial"))
-        self.assertTrue(many.get("partial"))
+        self.assertFalse(many.get("partial"))                                   # it used to stop after six clips
+        self.assertEqual([bool(b["kicks"]) for b in few["bars"]], [True] * 12 + [False] * 4)
+        self.assertEqual([bool(b["kicks"]) for b in many["bars"]], [True] * 16)
 
 
 class TestMidiChordsFillTheSong(unittest.TestCase):

@@ -382,6 +382,8 @@ KITS = {
     "lofi": dict(name="Lo-Fi Kit", kick=(115, 45, 0.048, 0.34, 1.8), snare=(155, 0.19, 0.55), hat=4600, tone=4200, drive=2.4),
     "techno": dict(name="Techno Kit", kick=(240, 46, 0.025, 0.30, 3.4), snare=(200, 0.14, 0.85), hat=9000, tone=None, drive=2.3),
     "electro": dict(name="Electro Kit", kick=(210, 48, 0.024, 0.24, 2.1), snare=(220, 0.16, 0.88), hat=8800, tone=None, drive=1.7),
+    "halftime": dict(name="Half-Time Kit", kick=(145, 42, 0.032, 0.14, 1.4), snare=(190, 0.14, 0.85), hat=7600, tone=None, drive=1.25,
+                     tail=0.55),
     "dub": dict(name="Dub Kit", kick=(130, 40, 0.040, 0.42, 1.5), snare=(172, 0.22, 0.70), hat=6000, tone=5800, drive=1.4),
 }
 VOICES = [("kick", "Kick"), ("snare", "Snare"), ("clap", "Clap"), ("hat", "Hat closed"), ("ohat", "Hat open"),
@@ -410,6 +412,8 @@ def hit(kit, voice):
         t = _t(decay * 4)
         body = (np.sin(2 * np.pi * f * t) + 0.5 * np.sin(2 * np.pi * f * 1.78 * t)) * np.exp(-t / (decay * 0.45))
         y = body * 0.6 + _filt(_noise(len(t), seed), "highpass", 1400) * np.exp(-t / decay) * nz
+        if k.get("tail"):                                      # a plate behind the snare
+            y += _filt(_noise(len(t), seed + 1), "bandpass", (600, 4200)) * np.exp(-t / 0.16) * (1 - np.exp(-t / 0.015)) * k["tail"]
     elif voice == "clap":
         t = _t(0.42)
         n = _filt(_noise(len(t), seed), "bandpass", (900, 3400))
@@ -1322,14 +1326,18 @@ KIT_FORMAT = 3                 # in the file's name: a change to what is written
 
 
 def _sf2(name, voices):
-    """SoundFont 2.01 bytes: one drum kit, as bank 128 program 0 and as bank 0 program 0. voices: [(label, mono float array, keys, pan)]."""
+    """SoundFont 2.01 bytes: one drum kit, as bank 128 program 0 and as bank 0 program 0. voices: [(label, mono float array, keys, pan)],
+    each with an optional fifth {vel: (from, to), choke: group}: the velocities this sample answers, and which others it stops."""
     pad = lambda b: b + b"\0" * (len(b) & 1)
     ck = lambda tag, data: tag + struct.pack("<I", len(data)) + pad(data)
     lst = lambda kind, *chunks: ck(b"LIST", kind + b"".join(chunks))
     zs = lambda text, n: text.encode("ascii", "replace")[:n - 1].ljust(n, b"\0")
     smpl, shdr, ibag, igen = b"", b"", b"", b""
     gens = 0
-    for label, y, keys, pan in voices:
+    for label, y, keys, pan, *more in voices:
+        extra = more[0] if more else {}
+        lo, hi = extra.get("vel") or (0, 127)
+        choke = int(extra.get("choke", 1 if label in ("hat", "ohat") else 0))     # a closed hat cuts the open one
         pcm = (np.clip(y, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
         start = len(smpl) // 2
         smpl += pcm + b"\0" * 92                               # 46 silent frames after every sample, as the format asks
@@ -1338,10 +1346,11 @@ def _sf2(name, voices):
         for key in keys:
             ibag += struct.pack("<HH", gens, 0)
             zone = [(43, key | key << 8),                      # this key only
+                    *([(44, lo | hi << 8)] if extra.get("vel") else []),     # and these velocities (must be second)
                     (17, int(pan * 500) & 0xFFFF),             # pan, in tenths of a percent
                     (38, 2400),                                # release 4 s: a short note still plays the whole hit
                     (58, key),                                 # root key: played at its own pitch (1.0x original pitch)
-                    (57, 1 if label in ("hat", "ohat") else 0),   # a closed hat cuts the open one
+                    (57, choke),
                     (54, 0),                                   # no loop
                     (53, len(shdr) // 46 - 1)]                 # the sample (must be last)
             igen += b"".join(struct.pack("<HH", g, v) for g, v in zone)
@@ -1370,6 +1379,9 @@ def kit_file(item_id=None):
     if item_id is not None and not isinstance(item_id, str):
         raise ValueError("unknown kit")
     kit = (item_id or "gen:kit:clean").rsplit(":", 1)[-1]
+    if (item_id or "").startswith("gen:drums:"):               # a kit as a remix plays it (daw_drum_kits)
+        from hypnomix.app import daw_drum_kits
+        return daw_drum_kits.kit_file(item_id[len("gen:drums:"):])
     if not re.fullmatch(r"gen:kit:[a-z]+", item_id or "gen:kit:clean") or kit not in KITS:
         raise ValueError("unknown kit")
     name = KITS[kit]["name"]
