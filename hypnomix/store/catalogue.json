@@ -4262,7 +4262,7 @@
       ],
       "macos_arm64": true,
       "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
-      "about": "An MPE bass synth: wavetable plus 6-operator FM, ZDF filters, a 3-band OTT, a 16-stage disperser and DJ FX, plus a 7-mode Dubstep Mode with beat-locked wobble curves, 6-bank Push 3 Remote Controls, 177 synth presets and 25 DJ FX chains.",
+      "about": "An MPE bass synth: wavetable plus 6-operator FM, ZDF filters, a 3-band OTT, a 16-stage disperser and DJ FX, plus a 7-mode Dubstep Mode with beat-locked wobble curves, 6-bank Push 3 Remote Controls, 200 synth presets and 29 DJ FX chains.",
       "source": {
         "type": "page",
         "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
