@@ -188,6 +188,8 @@
       return next;
     }
     const { app, root, col } = bound;
+    const at = document.activeElement;
+    const hadFocus = at && root.contains && root.contains(at) ? at : null;
     const prev = currentMode;
     currentMode = next;
     if (next !== 'float') lastDockMode = next;
@@ -215,6 +217,10 @@
       applySideW(sideWidth);
     }
 
+    /* moving the panel to another side takes it out of the page for a moment: whoever was typing keeps the cursor */
+    if (hadFocus && document.activeElement !== hadFocus && hadFocus.isConnected) {
+      try { hadFocus.focus({ preventScroll: true }); } catch (_) {}
+    }
     syncDockClasses(next);
     if (!o.skipSave) {
       const map = savedModesMap();

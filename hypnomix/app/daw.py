@@ -3621,7 +3621,10 @@ class Engine:
         with self.lock:
             if self.mode == "engine" and self.proc and self.proc.poll() is None:
                 return self.status()
-            if is_engine(self.attach_url):
+            # nobody there is known at once; a busy computer can keep a real window from answering in time, so a
+            # listener gets one patient second look before it counts as somebody else
+            there = _listens(self.attach_url)
+            if there and (is_engine(self.attach_url) or is_engine(self.attach_url, timeout=5)):
                 if self.mode != "attached":
                     self._clean()
                 self.mode, self.state, self.error = "attached", "attached", ""
@@ -3631,7 +3634,7 @@ class Engine:
                 self.error = (NO_ENGINE_YET + " yet. Add it in Setup → Extras. If a HypnoDAW window is already open, switch on "
                               "Preferences → Control Surfaces → MCPHttp in it, and HypnoMix uses that window."
                               + (f" Another program answers at {self.attach_url}; it was left alone."
-                                 if answers(self.attach_url, timeout=0.4) else ""))
+                                 if there and answers(self.attach_url, timeout=0.4) else ""))
             return self.status()
 
     @staticmethod

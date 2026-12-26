@@ -2,7 +2,9 @@
 // Runs in both the standalone app (/) and as a modal overlay inside HypnoDAW (/daw/).
 (() => {
 const IN_DAW = !!(window.HX && typeof location !== 'undefined' && location.pathname.startsWith('/daw'));
-const APP_NAME = IN_DAW ? 'HypnoDAW' : 'HypnoMix';   // the app this setup is opened in
+const HAS_DAW = IN_DAW || (typeof DAW_MODE !== 'undefined' && DAW_MODE === true);     // HypnoDAW's own pages, and its app tabs (Songs, Store, …) opened on their own
+const CHAT_GUIDE = !IN_DAW && typeof DAW_MODE !== 'undefined' && !DAW_MODE;      // the app without HypnoDAW: its first run is the guide in the chat
+const APP_NAME = HAS_DAW ? 'HypnoDAW' : 'HypnoMix';   // the app this setup is opened in
 const _$ = s => (typeof $ === 'function' ? $(s) : document.querySelector(s));
 const _esc = s => (typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])));
 const _tok = () => (typeof TOKEN !== 'undefined' && TOKEN && !/^__/.test(TOKEN) ? TOKEN : (window.HX_TOKEN && !/^__/.test(window.HX_TOKEN) ? window.HX_TOKEN : ''));
@@ -43,7 +45,7 @@ const css = `
 #su h2{margin:0 0 4px;font-size:1.38rem;line-height:1.25;color:var(--tx0,var(--ink,#f2f5fa));letter-spacing:-.01em}#su h2:focus{outline:none}#su .sub{color:var(--tx2,var(--mute,#9ca7b8));margin:0 0 16px;font-size:.94rem}
 #su p{margin:0 0 10px}
 #su .su-body p,#su .su-body .sub{max-width:76ch}
-#su .box:has(.modes){width:min(calc(1080px * var(--ui-scale, 1)), 96vw)}
+#su .box:has(.modes),#su .box:has(.can){width:min(calc(1080px * var(--ui-scale, 1)), 96vw)}
 #su button{font:inherit;color:var(--tx0,var(--ink,#f2f5fa));background:var(--bg3,#242b38);border:1px solid var(--line2,var(--line,#374357));border-radius:7px;padding:7px 14px;cursor:pointer;transition:background 140ms ease,border-color 140ms ease,box-shadow 140ms ease}
 #su button:hover:not(:disabled){background:var(--bg4,#2d3646);border-color:var(--acc,var(--accent,#f5a623));border-color:color-mix(in srgb,var(--acc,var(--accent,#f5a623)) 55%,var(--line2,#374357))}
 #su button:disabled{opacity:.45;cursor:default}
@@ -63,6 +65,10 @@ const css = `
 #su .pills{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px}#su .pills button{border:1px solid var(--line2,var(--line,#374357));background:var(--bg3,#242b38);color:var(--tx0,var(--ink,#f2f5fa));border-radius:99px;padding:5px 12px;cursor:pointer;font:inherit;font-size:.88rem}
 #su .pills button:hover:not(:disabled){background:var(--bg4,#2d3646);border-color:var(--acc,var(--accent,#f5a623))}
 #su .pills button.sel{background:var(--acc,var(--accent,#f5a623));color:var(--acc-ink,var(--accent-ink,#140d02));border-color:var(--acc,var(--accent,#f5a623));font-weight:600}
+#su .can{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:10px;margin:0 0 14px}
+@media (min-width:860px){#su .can{grid-template-columns:repeat(3,minmax(0,1fr))}}
+#su .can section{display:flex;flex-direction:column;border:1px solid var(--line,#283140);border-radius:10px;padding:12px 14px;background:var(--bg0,var(--bg,#0f1217))}
+#su .can h3{margin:0 0 3px;font-size:1rem;line-height:1.3;color:var(--tx0,var(--ink,#f2f5fa))}#su .can p{margin:0;font-size:.88rem;line-height:1.45}#su .can .pills{margin:auto 0 0;padding-top:9px}
 #su ol{padding-left:20px;margin:6px 0 12px}#su ol li{margin:4px 0}
 #su label.f{display:block;font-size:.8rem;color:var(--tx2,var(--mute,#9ca7b8));margin:10px 0 3px}
 #su input[type=text],#su input[type=password],#su select{width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid var(--line2,var(--line,#374357));border-radius:7px;background:var(--bg0,var(--bg,#0f1217));color:var(--tx0,var(--ink,#f2f5fa));font:inherit;box-shadow:inset 0 1px 2px rgba(0,0,0,.22)}
@@ -99,7 +105,9 @@ const css = `
 #su-banner .su-b-skip:hover{background:var(--bg3,#242b38);color:var(--tx0,var(--ink,#f2f5fa))}
 #su-banner :focus-visible{outline:2px solid var(--focus,#fbbf24);outline-offset:2px}
 @media (max-width: 540px){#su{padding:10px 8px}#su .box{width:100%;max-width:calc(100vw - 16px);max-height:94vh}#su .su-head{padding:12px 14px 10px}#su .su-body{padding:14px}#su .nav{padding:10px 14px;flex-wrap:wrap}#su .modes{grid-template-columns:1fr!important}#su-banner{right:12px;left:12px;width:auto;bottom:48px}}`;
-const st = document.createElement('style'); st.textContent = css + css.replace(/#su(?![-\w])/g, '#su-plug'); document.head.appendChild(st);   // the plug-in question looks like the setup dialog
+// over HypnoDAW's drawers and HypnoJam (935-1030), under its menus, messages and confirmations (1045 and up)
+const LAYER = IN_DAW ? '#su,#su-can,#su-plug{z-index:1040}' : '';
+const st = document.createElement('style'); st.textContent = css + css.replace(/#su(?![-\w])/g, '#su-plug') + css.replace(/#su(?![-\w])/g, '#su-can') + LAYER; document.head.appendChild(st);   // the plug-in question and "What … can do" look like the setup dialog
 
 let U = null, step = 0, mode = '', daw = '', teach = '', prov = 'gemini', loc = 'ollama', cliPick = 'claude', key = '', model = '', listen = true, msg = null, busy = false, liveLog = '', cliDone = null;
 const DAWNAME = {live: 'Ableton Live', reaper: 'REAPER', hypnomix: 'HypnoDAW'};       // the DAWs the teacher courses exist for
@@ -233,6 +241,7 @@ function placeDawBanner() {
   const b = document.getElementById('su-banner');
   if (!b || b.hidden || !b.getBoundingClientRect) return;
   placeByAssistant();
+  if (b.style.visibility === 'hidden') return;
   const heads = document.querySelector('.arr-headers'), body = document.querySelector('.arr-body');
   if (!heads || !body || !heads.getBoundingClientRect) return;
   const start = document.getElementById('noEngine');                /* "Start the engine / Practice with the demo song" lies over the tracks: its corner is the free one */
@@ -245,16 +254,23 @@ function placeDawBanner() {
 function placeByAssistant() {
   const b = document.getElementById('su-banner');
   if (!b || b.hidden || !b.getBoundingClientRect) return;
-  b.style.bottom = ''; b.style.right = '';
+  b.style.bottom = ''; b.style.right = ''; b.style.visibility = '';
+  const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+  const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+  const gap = 8;
+  /* The Gen AI panel fills the right edge: the card goes to its left, and waits while the panel leaves no room there. */
+  const gen = document.getElementById('genSidebar'), gr = gen && !gen.hidden && gen.getBoundingClientRect ? gen.getBoundingClientRect() : null;
+  if (gr && gr.width > 0 && gr.height > 0) {
+    const w = b.getBoundingClientRect().width;
+    if (gr.left - w - gap >= 8) b.style.right = Math.round(vw - gr.left + gap) + 'px';
+    else { b.style.visibility = 'hidden'; return; }
+  }
   const as = document.getElementById('assistant');
   if (!as || !as.getBoundingClientRect) return;
   const ar = as.getBoundingClientRect(), br = b.getBoundingClientRect();
   const cs = getComputedStyle(as);
   if (!(ar.width > 0 && ar.height > 0) || cs.display === 'none' || cs.visibility === 'hidden') return;
   if (!(br.left < ar.right && br.right > ar.left && br.top < ar.bottom && br.bottom > ar.top)) return;
-  const vw = window.innerWidth || document.documentElement.clientWidth || 0;
-  const vh = window.innerHeight || document.documentElement.clientHeight || 0;
-  const gap = 8;
   if (ar.top - br.height - gap >= 56) b.style.bottom = Math.round(vh - ar.top + gap) + 'px';          // above it (clear of the top bars)
   else if (ar.left - br.width - gap >= 8) b.style.right = Math.round(vw - ar.left + gap) + 'px';     // beside it
 }
@@ -269,6 +285,8 @@ function watchBannerPlace() {
   const mo = (typeof MutationObserver === 'function') ? new MutationObserver(again) : null;
   if (mo) {
     if (as) mo.observe(as, { attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+    const app = document.getElementById('app');
+    if (app) mo.observe(app, { attributes: true, attributeFilter: ['class'] });      // gen-open: the Gen AI panel came or went
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-layout-mode', 'class'] });
   }
   /* tracks come and go and views change under the card, as under the offer of the tour */
@@ -285,7 +303,7 @@ function showDawBanner(startHidden) {
     b.setAttribute('role', 'region');
     b.setAttribute('aria-label', APP_NAME + ' guided setup');
     b.innerHTML = `<div class="su-b-head"><b>Welcome to ${APP_NAME}</b><button type="button" class="su-b-x" data-su="skip" aria-label="Dismiss setup prompt">×</button></div>
-      <p>Two-minute guided setup for your DAW, AI assistant &amp; extras — or start using HypnoDAW right away.</p>
+      <p>Record, write, remix, mix and master in one place. Two minutes of setup show you what it can do, or start right away.</p>
       <div class="su-b-acts"><button type="button" class="su-b-go" data-su="open">Start setup</button><button type="button" class="su-b-skip" data-su="skip">Skip setup</button></div>`;
     document.body.appendChild(b);
   }
@@ -300,17 +318,19 @@ function clearDawPending(action) {
   if (typeof HX.emit === 'function') HX.emit('setup:closed', { daw: daw || (U && U.daw) || '', action: action || 'close' });
 }
 
-let opening = null;
+let opening = null, asked = false;
 function openOnce(force, atStep) {    // one open at a time: a double-click on Setup asks once
+  if (opening && force && !asked) return track(opening.then(() => open(true, atStep)), true);      // the page's own look at its start is still under way: a click (or /#setup) is not lost in it
   return opening || track(open(force, atStep), force);
 }
 function track(p, force) {            // the open in progress, its failure said (when asked for) and never left unhandled
-  opening = p.catch(err => {
+  asked = !!force;
+  const mine = opening = p.catch(err => {
     clearDawPending('error');
     if (force) (typeof showMsg === 'function' ? showMsg : alert)((err && err.message) || 'Setup could not open.');
   });
-  opening.then(() => { opening = null; });
-  return opening;
+  mine.then(() => { if (opening === mine) opening = null; });
+  return mine;
 }
 async function open(force, atStep) {
   if (IN_DAW && window.HX) {
@@ -320,6 +340,7 @@ async function open(force, atStep) {
   try { U = tidyState(await _get('/api/setup/state')); } catch (e) { clearDawPending('error'); if (force) throw e; return; }
   const plLoad = _get('/api/setup/plugins').then(tidyPlugins, () => tidyPlugins(null));        // an older server has none: nothing is shown
   if (U.done && !force) { clearDawPending('already-done'); PL.data = await plLoad; pluginPrompt(); return; }
+  if (CHAT_GUIDE && !force) return;      // the first run is guided in the chat (onboarding.js): one guide, not two
   plLoad.then(d => { PL.data = d; if (document.getElementById('su') && steps()[step] === 'Extras') draw(); });                 // never holds up the first screen
   // 'ardour' was saved by 0.3.0's Setup: the same DAW as 'hypnomix'
   mode = U.mode || ''; daw = U.daw === 'ardour' ? 'hypnomix' : (U.daw || '');
@@ -392,9 +413,12 @@ async function finish(a) {
       else location.href = '/#teach';
     } else if (a === 'finish' && teach) {
       if (typeof HX.openAppOverlay === 'function') HX.openAppOverlay('teach');
-    }
+    } else if (a === 'can') openCan();
+    else if (/^go:/.test(a || '')) runGo(a.slice(3));
     return;
   }
+  if (a === 'can') return openCan();
+  if (/^go:/.test(a || '')) return runGo(a.slice(3));
   if (a === 'finish' && typeof go === 'function') go(teach ? 'teach' : mode === 'key' || mode === 'local' || mode === 'cli' ? 'chat' : 'home');
 }
 window.openSetup = (at) => openOnce(true, typeof at === 'string' ? at : undefined);
@@ -420,8 +444,8 @@ function draw() {
   if (!same) { const h = d.querySelector('h2'); if (h) { h.tabIndex = -1; h.focus({preventScroll: true}); } }
 }
 // Tab goes round inside the dialog (a browser without `inert` would let it out behind the dialog).
-function trap(e) {
-  const box = document.querySelector('#su .box'); if (!box) return;
+function trap(e, inBox) {
+  const box = inBox || document.querySelector('#su .box'); if (!box) return;
   const f = [...box.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(x => x.offsetParent !== null);
   if (!f.length) return;
   const i = f.indexOf(document.activeElement);
@@ -430,16 +454,111 @@ function trap(e) {
   else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
 }
 
+// ---- What the app can do: one list for the first page of the setup, the last one, and Help -> What HypnoDAW Can Do. Each entry: a
+// title, one plain sentence or two, and the places that open it ([key, label], see runGo).
+const CAN = HAS_DAW ? [
+  ['Record and play', 'Record your voice and your instruments, play software instruments, and build beats and loops.',
+    [['record', 'Record'], ['beat', 'Make a beat'], ['loops', 'Play with loops']]],
+  ['New parts that follow your playing', 'Ask for drums, bass, guitar or keys for the bars you choose. Each take comes on its own new track and follows your timing. Human Feel sets how closely.',
+    [['part', 'Add a part'], ['jam', 'Jam along'], ['feel', 'Human Feel']]],
+  ['Remix and sample', 'Turn a song into a remix, split it into voice, drums, bass and the rest, turn audio into notes, or chop it onto pads. Splitting needs a free extra.',
+    [['remix', 'Remix Mode'], ['stems', 'Split a song'], ['notes', 'Audio to notes']]],
+  ['Sounds and effects', 'Our own instruments and effects, an amp studio for guitar and bass, and a Store full of free plug-ins.',
+    [['amp', 'Amp & Tone Studio'], ['store', 'Store'], ['sounds', 'Browse sounds']]],
+  ['Mix and master', 'Review finds clicks, late hits, flat notes and sounds that clash. You hear each fix, then say yes or no. Auto-Mix balances the song and masters it.',
+    [['review', 'Review'], ['automix', 'Auto-Mix & Master'], ['time', 'Earlier versions']]],
+  ['Ask, learn and share', 'Tell the Assistant what you want in plain words, take a course in the Teacher, or let your band listen and leave notes on their phones. AI is optional.',
+    [['assistant', 'Assistant'], ['teach', 'Teacher'], ['share', 'Share']]],
+] : [
+  ['Listen and rate', 'Play every version of your songs in the Listening Zone. Give stars, and leave a note at the second you mean.',
+    [['listen', 'Listening Zone']]],
+  ['Talk about your song', 'Say what you want in plain words. Use an AI you already have, a free key, a free model on this computer, or no AI at all.',
+    [['assistant', 'Assistant']]],
+  ['Fix what is off', 'A scan finds clicks, late hits, flat notes, hiss and sounds that clash. You hear each fix, then say yes or no.',
+    [['scan', 'Scan a song']]],
+  ['Mix and master', 'A folder of tracks becomes a balanced, mastered song, with a note that explains every move.',
+    [['automix', 'Mix a folder of tracks'], ['master', 'Master a mix']]],
+  ['Make new parts', 'Drum parts, bass lines, harmonies, echoes and textures, made from your own song.',
+    [['workshop', 'Workshop']]],
+  ['Work beside your DAW', 'It reads Ableton Live, REAPER and HypnoDAW projects, and works in the open Live or REAPER after your OK. Our own plug-ins come with it.',
+    [['plugins', 'Plug-ins'], ['store', 'Store'], ['teach', 'Teacher']]],
+];
+const CAN_SAFE = 'Your recordings are never written over: new parts and fixes come on new tracks or as new files' + (HAS_DAW ? ', and Undo takes you a step back.' : '.');
+const canLinks = go => `<div class="pills">${go.map(([k, label]) => `<button type="button" data-su="go" data-go="${_esc(k)}">${_esc(label)}</button>`).join('')}</div>`;
+const canCards = links => `<div class="can">${CAN.map(([t, what, go]) => `<section><h3>${_esc(t)}</h3><p>${_esc(what)}</p>${links ? canLinks(go) : ''}</section>`).join('')}</div>`;
+
+// Opens a place of the list. In HypnoDAW it is the menu entry of the same thing, so it behaves the same from here and from the menu.
+const GO_DAW = {record: '[data-view-menu="record"]', beat: '#btnToolGrooveDrummer', loops: '[data-view-menu="session"]', jam: '#btnToolHypnoJam', feel: '#btnToolHumanFeel',
+  remix: '[data-view-menu="remix"]', stems: '#btnToolStemSeparate', notes: '#btnToolSliceMidi', amp: '#btnToolAmpStudio', store: '#btnToolStore', sounds: '#btnCreateBrowse',
+  review: '[data-view-menu="review"]', automix: '#btnToolAutomixGenres', teach: '#btnHelpTeacher', share: '#btnToolCollab'};
+function runGo(k) {
+  if (IN_DAW) {
+    if (k === 'assistant') { if (HX.focusAssistant) HX.focusAssistant(); return; }
+    if (k === 'part' && HX.studioTools) { HX.studioTools.matchPart('bass'); return; }   // the tool that follows the playing in the chosen bars
+    if (k === 'time' && HX.studioTools) { HX.studioTools.timeTravel(); return; }        // the menu's entry would close a drawer that is open already
+    if (!(GO_DAW[k] && HX.triggerNativeMenu && HX.triggerNativeMenu(GO_DAW[k])) && HX.toast) HX.toast('That does not open right now. Open a song first, then try again.', 3200);
+    return;
+  }
+  if (k === 'daw') { location.href = '/daw/'; return; }
+  if (k === 'plugins') { openOnce(true, 'extras'); return; }
+  if ((k === 'automix' || k === 'master') && typeof openTool === 'function') { openTool(k, true); return; }
+  const zone = k === 'listen' && typeof WS !== 'undefined' && WS ? 'listening' : 'home';
+  if (typeof go === 'function') go({assistant: 'chat', workshop: 'create', store: 'store', teach: 'teach', listen: zone}[k] || 'home');
+}
+
+// "What HypnoDAW can do", any time after the setup too (Help, the command palette, the Assistant).
+let canOpener = null;
+function openCan() {
+  if (document.getElementById('su-can')) return;
+  canOpener = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+  const links = IN_DAW || !HAS_DAW;           // HypnoDAW's tabs opened on their own have no tracks to open these in
+  const d = document.createElement('div'); d.id = 'su-can'; d.className = 'su-enter';
+  d.innerHTML = `<div class="box" role="dialog" aria-modal="true" aria-labelledby="su-can-t">
+    <div class="su-head"><div><h2 id="su-can-t" tabindex="-1">What ${APP_NAME} can do</h2></div><button type="button" class="su-close" data-can="close" aria-label="Close">×</button></div>
+    <div class="su-body">${canCards(links)}<p class="small" style="margin:0;max-width:none">${_esc(CAN_SAFE)}</p></div>
+    <div class="nav"><div><button type="button" class="ghost" data-can="close">Close</button></div>
+      <div>${links ? '<button type="button" class="primary" data-can="setup">Open the setup</button>' : '<button type="button" class="primary" data-su="go" data-go="daw">Open HypnoDAW</button>'}</div></div></div>`;
+  document.body.appendChild(d);
+  setTimeout(() => d.classList.remove('su-enter'), 200);
+  const h = d.querySelector('#su-can-t'); if (h && h.focus) h.focus({preventScroll: true});
+}
+function closeCan(refocus) {
+  const d = document.getElementById('su-can'); if (!d) return;
+  d.remove();
+  const back = canOpener; canOpener = null;
+  if (refocus && back && document.contains(back) && back.focus) back.focus({preventScroll: true});
+}
+window.openWhatItCanDo = openCan;
+window.WHAT_IT_CAN_DO = CAN.map(([title, what]) => ({title, what}));      // the guide in the chat tells the same (onboarding.js)
+document.addEventListener('click', e => {
+  const d = document.getElementById('su-can'); if (!d) return;
+  if (e.target === d) return closeCan(true);
+  const b = e.target && e.target.closest ? e.target.closest('#su-can [data-can], #su-can [data-go]') : null; if (!b) return;
+  closeCan(!b.dataset.go && b.dataset.can !== 'setup');
+  if (b.dataset.go) runGo(b.dataset.go);
+  else if (b.dataset.can === 'setup') openOnce(true);
+});
+document.addEventListener('keydown', e => {      // first in line: the page behind has its own Escape and letter keys
+  const d = document.getElementById('su-can'); if (!d) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeCan(true); }
+  else if (e.key === 'Tab') trap(e, d.querySelector('.box'));
+  if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
+}, true);
+
 function welcome() {
-  return `<h2>Welcome to ${APP_NAME}</h2><p class="sub">Two minutes of setup. You can change any of it later with the <b>Setup</b> button.</p>
-  <p>${APP_NAME} finds the technical problems in a song (clicks, late hits, flat notes, hiss, clashing frequencies, loudness) and proposes a fix for each. You hear it, then approve or skip it. It never changes your original set.</p>
-  <p>First, how do you want to work: on your own in the app, or with an AI to explain things and do the clicking? Every way gives you the same tools. Then choose HypnoMix or HypnoDAW: <b>HypnoMix</b> (Plugin Suite and DAW companion) works beside the DAW you already use (Ableton Live, REAPER or another one); <b>HypnoDAW</b> is our full desktop DAW, an add-on you add only if you want it.</p>
-  <p>On the next steps you can turn on <b>teacher mode</b>: a guided tour of HypnoMix in your DAW if you already engineer, or a 101 crash course from an empty song to a finished master if you're new to audio.</p>`;
+  return `<h2>Welcome to ${APP_NAME}</h2><p class="sub">${HAS_DAW
+    ? 'A free studio for making music, from the first idea to the finished master. You play and decide. HypnoDAW helps when you ask.'
+    : 'A helper for your songs, beside the music program you already use. You play and decide. HypnoMix helps when you ask.'}</p>
+  ${canCards(false)}
+  <p>${_esc(CAN_SAFE)}</p>
+  <p class="small">Next: two minutes of setup. With or without an AI, every tool is there. ${HAS_DAW
+    ? 'Already work in Ableton Live, REAPER or another program? Say so on the way, and HypnoMix, the helper inside this app, works beside it.'
+    : 'Want a whole studio too? Choose HypnoDAW on the way: a free add-on, downloaded only when you click Add.'}</p>`;
 }
 
 const fmtInline = (s) => _esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 function choose() {
-  return `<h2>How do you want to work?</h2><p class="sub">Pick one option to continue. Costs are rough estimates for one song, from scan to approved fixes (prices checked ${_esc(U.prices_checked)}).</p>
+  return `<h2>How do you want to work?</h2><p class="sub">Pick one option to continue. Every tool is there in each of them; an AI only talks with you and does the clicking. Costs are rough estimates for one song, from scan to approved fixes (prices checked ${_esc(U.prices_checked)}).</p>
   <div class="modes">${U.modes.map(m => `<button class="mode choice ${mode === m.id ? 'sel' : ''}" data-mode="${_esc(m.id)}">
     <b>${_esc(m.title)}</b><span class="tag">${_esc(m.tag)}</span><p>${fmtInline(m.what)}</p>
     <div class="cost">${_esc(m.cost)}</div><div class="two">${list(m.pros, 'pro')}${list(m.cons, 'con')}</div></button>`).join('')}</div>`;
@@ -447,7 +566,7 @@ function choose() {
 
 function connect() {
   if (mode === 'app') return `<h2>Nothing to connect</h2><p class="sub">You're working in the app on your own.</p>
-    <p>Start on the <b>Songs</b> tab: choose a song's Live set (or a folder of stems), click <b>Scan</b>, then go through the review. The <b>Wiki</b> tab has short lessons with videos for every step.</p>
+    <p>${HAS_DAW ? 'Record something, make a beat, or open a song you already have.' : "Choose a song's project, a folder of its tracks or a mix, then listen, fix, mix and master it."} The <b>Teacher</b> and the <b>Wiki</b> show every step.</p>
     <p class="small">Later you can add an AI from the <b>Assistant</b> tab, or run this setup again.</p>`;
   if (mode === 'key') {
     if (!U.providers[prov] && Object.keys(U.providers).length) prov = Object.keys(U.providers)[0];
@@ -528,7 +647,7 @@ function desktop() {
 
 function pickDaw() {
   const pick = d => `<button class="mode choice ${daw === d.id ? 'sel' : ''}" data-daw="${_esc(d.id)}"><b>${_esc(d.title)}</b><p>${_esc(d.note)}</p></button>`;
-  return `<h2>Which DAW do you use?</h2><p class="sub">Pick one option to continue — you can change this anytime. Choose <b>HypnoDAW</b> (built-in DAW add-on; downloads nothing until you click Add) or <b>HypnoMix</b> (Plugin Suite and DAW companion) beside the DAW you already use.</p>
+  return `<h2>Which DAW do you use?</h2><p class="sub">Your DAW is the program you record and mix in. New to this, or want everything in one place? Choose <b>HypnoDAW</b>. It is free. Already have one? Choose it, and <b>HypnoMix</b> works beside it. You can change this anytime.</p>
   <div class="modes" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))">${U.daws.map(pick).join('')}</div>`;
 }
 
@@ -536,9 +655,9 @@ function pickTeach() {
   return `<h2>Want a guided course?</h2>
   <p class="sub">Pick one option to continue. Teacher mode opens a guided course in the <b>Teacher</b> tab for ${_esc(DAWNAME[daw] || 'your DAW')} — no AI needed${mode === 'key' || mode === 'local' || mode === 'cli' ? '; the Assistant can explain any step in more detail' : ''}. ${daw === 'live' || daw === 'reaper' ? `HypnoMix can do the hands-on steps in ${DAWNAME[daw]} for you, asking first each time.` : daw === 'hypnomix' ? 'For HypnoDAW it shows you where to click, and you make each change yourself.' : 'Courses exist for Live, REAPER and HypnoDAW.'}</p>
   <div class="modes" style="grid-template-columns:1fr 1fr">${[
-    ['', 'No thanks', 'Straight to the app. You can start a course later from the Teacher tab.'],
-    ['tour', 'Show me HypnoMix', `For people who already record and mix: HypnoMix with ${DAWNAME[daw] || 'your DAW'}, the devices we've built for it, the song card, A/B inside the DAW, the mastering chain.`],
-    ['101', 'The 101 crash course', 'New to audio? The words and the screen, recording to a click (with a drum beat to play over, if you like), arming a track and setting the input gain, each effect as you add it, mastering, then the HypnoMix tour.'],
+    ['', 'No thanks', 'Straight to the app. You can start a course any time from the Teacher tab.'],
+    ['tour', daw === 'hypnomix' ? 'Show me HypnoDAW' : 'Show me HypnoMix', `For people who already record and mix: ${daw === 'hypnomix' ? 'your way around HypnoDAW' : `HypnoMix with ${DAWNAME[daw] || 'your DAW'}`}, the devices we've built for it, the song card, A/B inside the DAW, the mastering chain.`],
+    ['101', 'The 101 crash course', 'New to audio? The words and the screen, recording to a click (with a drum beat to play over, if you like), arming a track and setting the input gain, each effect as you add it, mastering, then the tour of the app.'],
     ['az', 'The complete course, A to Z', 'Everything, from what sound is: gear and rooms, recording, editing, mixing and mastering in depth, releasing a song, troubleshooting and cheat sheets, with audio examples, quizzes and a glossary. The 101 crash course is inside it.'],
   ].map(([id, t, d]) => `<button class="mode choice ${teach === id ? 'sel' : ''}" data-teach="${id}" ${daw === 'other' && id ? 'disabled' : ''}><b>${t}</b><p>${_esc(d)}</p></button>`).join('')}</div>`;
 }
@@ -565,7 +684,7 @@ function dawStep() {
     ${teach ? '<p>The Teacher tab shows you where to click in HypnoDAW for every step.</p>' : ''}<p class="small">See Wiki → HypnoDAW.</p>`;
   if (daw === 'hypnomix') {
     if (U.engine && U.engine.bundled) {
-      return `<h2>HypnoDAW</h2><p class="sub">Built right into this HypnoMix installer — ready to record, mix, and master with no extra download.</p>
+      return `<h2>HypnoDAW</h2><p class="sub">Built in and ready, with no extra download: record, write, remix, mix and master.</p>
       <div class="msg ok">HypnoDAW is included and ready to open.</div>${msgHtml()}
       <p class="small">${_esc(U.engine.licence)}</p>`;
     }
@@ -683,15 +802,19 @@ async function refreshExtras() {
 
 function done() {
   const m = U.modes.find(x => x.id === mode), E = tidyEngine(U.engine);
-  const next = teach ? `Open the <b>Teacher</b> tab: ${teach === 'tour' ? `the tour starts with how HypnoMix works and connecting it to ${_esc(DAWNAME[daw] || 'your DAW')}` : teach === 'az' ? 'the course starts with what sound is' : `the first lesson is the words and the screen of ${_esc(DAWNAME[daw] || 'your DAW')}`}. Go at your own pace; it remembers where you are.` : { app: 'Open the <b>Songs</b> tab and scan your first song.', key: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.',
-    local: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.', cli: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.', desktop: 'Open your AI app in the AI agent folder and ask it to scan a song.' }[mode] || '';
+  const ASK = `Open the <b>Assistant</b> and tell it what you want, in your own words: "${HAS_DAW ? 'Make a beat for this song' : 'Do a first pass on my song'}", "What is wrong with my mix?" or "Master this".`;
+  const next = teach ? `Open the <b>Teacher</b> tab: ${teach === 'tour' ? `the tour starts with how HypnoMix works and connecting it to ${_esc(DAWNAME[daw] || 'your DAW')}` : teach === 'az' ? 'the course starts with what sound is' : `the first lesson is the words and the screen of ${_esc(DAWNAME[daw] || 'your DAW')}`}. Go at your own pace; it remembers where you are.` : { app: HAS_DAW ? 'Record something, make a beat, or open a song you already have.' : 'Drop in a song or a folder of tracks, and start with one of these.', key: ASK, local: ASK, cli: ASK,
+    desktop: 'Open your AI app in the AI agent folder and tell it what you want: a first pass on a song, a new part, a mix or a master.' }[mode] || '';
   const ai = (mode === 'key' || mode === 'local' || mode === 'cli') && tested !== 'ok';      // asked for an AI, and no test of it passed here: do not say it is set
   const aiNote = !ai ? '' : tested === 'bad'
     ? `<div class="msg bad">The AI is not connected yet: the last connection test did not pass. Open the <b>Assistant</b> tab to ${mode === 'key' ? 'add or fix the key' : 'check the connection'}. Everything else works without it.</div>`
     : `<div class="msg">The AI connection was not tested in this setup. If you already added ${mode === 'key' ? 'a key' : 'a local model'}, it is still saved; to add or check ${mode === 'key' ? 'one' : 'it'}, open the <b>Assistant</b> tab. Everything else works without it.</div>`;      // an untested AI is not "not connected": an earlier session may have saved a working one
-  const dawQuick = IN_DAW ? `<div class="pills" style="margin-top:12px"><button type="button" data-su="scan">${daw === 'hypnomix' || !daw ? 'Open Review &amp; Scan' : 'Scan a song'}</button><button type="button" data-su="demo">Load demo song</button>${teach ? '<button type="button" data-su="teach">Open Teacher</button>' : ''}</div>` : '';
-  return `<h2>${ai ? 'Setup saved' : "You're set"}</h2>${aiNote}<p class="sub">${m ? _esc(m.title) : 'Setup'}${daw ? ' · ' + _esc((U.daws.find(d => d.id === daw) || {}).title || DAWNAME[daw] || '') : ''}${daw === 'hypnomix' ? (E.versions.length || E.bundled ? ' (added)' : ' (not added yet)') : ''}${daw === 'live' && U.live.installed ? ' · Live connected' : ''}${teach === 'tour' ? ' · teacher mode: the tour' : teach === '101' ? ' · teacher mode: the 101 course' : teach === 'az' ? ' · teacher mode: the complete course' : ''}</p>
-    <p>${next}</p>${dawQuick}<p class="small">Change any of this later: the <b>Setup</b> button at the top, or the Assistant tab's settings. The Wiki's "Choosing how to work with AI" compares the options in more detail.</p>`;
+  const pill = (k, label) => `<button type="button" data-su="go" data-go="${k}">${label}</button>`;
+  const all = `<button type="button" data-su="can">Everything ${APP_NAME} can do</button>`;
+  const quick = !IN_DAW ? (HAS_DAW ? '' : `<div class="pills" style="margin-top:12px">${pill('scan', 'Scan a song')}${pill('listen', 'Listening Zone')}${pill('workshop', 'Make a part')}${all}</div>`)
+    : `<div class="pills" style="margin-top:12px">${pill('record', 'Record something')}${pill('beat', 'Make a beat')}<button type="button" data-su="scan">${daw === 'hypnomix' || !daw ? 'Open Review &amp; Scan' : 'Scan a song'}</button><button type="button" data-su="demo">Load demo song</button>${teach ? '<button type="button" data-su="teach">Open Teacher</button>' : ''}${all}</div>`;
+  return `<h2>${ai ? 'Setup saved' : "You're set"}</h2>${aiNote}<p class="sub">${m ? _esc(m.title) : 'Setup'}${daw ? ' · ' + _esc((U.daws.find(d => d.id === daw) || {}).title || DAWNAME[daw] || '') : ''}${daw === 'hypnomix' && !(IN_DAW && HX.mode === 'engine') ? (E.versions.length || E.bundled ? ' (added)' : ' (not added yet)') : ''}${daw === 'live' && U.live.installed ? ' · Live connected' : ''}${teach === 'tour' ? ' · teacher mode: the tour' : teach === '101' ? ' · teacher mode: the 101 course' : teach === 'az' ? ' · teacher mode: the complete course' : ''}</p>
+    <p>${next}</p>${quick}<p class="small">Change any of this later: ${IN_DAW ? '<b>Help</b>, then <b>Guided Setup Wizard</b>, or the Assistant\'s settings' : CHAT_GUIDE ? '<b>Setup</b> under <b>More</b>, or the button with the AI\'s name above the chat' : 'the <b>Setup</b> button at the top, or the Assistant\'s settings'}. The Wiki's "Choosing how to work with AI" compares the options in more detail.</p>`;
 }
 
 // a step the person still has to do (paste the key first) is not a bug to report: only a real failure offers Report this
@@ -807,7 +930,8 @@ document.addEventListener('click', async e => {
   }
   if (a === 'close') return (U && U.done) ? close() : finish('skip');
   if (a === 'skip' || a === 'finish') return finish(a);
-  if (a === 'scan' || a === 'demo' || a === 'teach') return finish(a);
+  if (a === 'scan' || a === 'demo' || a === 'teach' || a === 'can') return finish(a);
+  if (a === 'go') return finish('go:' + t.dataset.go);
 });
 document.addEventListener('keydown', e => {
   if (!document.getElementById('su')) return;
@@ -866,6 +990,7 @@ async function plRefresh() { try { PL.data = tidyPlugins(await _get('/api/setup/
 function plClose() { const p = document.getElementById('su-plug'); if (p) p.remove(); }
 function pluginPrompt() {
   const d = PL.data;
+  if (CHAT_GUIDE && typeof WS !== 'undefined' && WS && WS.guiding()) return;      // the guide in the chat asks this itself
   if (!d || !d.prompt_due || PL.dismissed || document.getElementById('su-plug') || document.getElementById('su')) return;
   if (IN_DAW && typeof activeStudioDialog === 'function' && activeStudioDialog()) return;
   const p = document.createElement('div'); p.id = 'su-plug'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-modal', 'true');

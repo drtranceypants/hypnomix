@@ -1189,7 +1189,60 @@ class RealBrowserKeyboardAndWcag(unittest.TestCase):
                     f"{where}: Option+Tab (WebKit's key for reaching buttons and links) does not move the focus")
         page.evaluate("() => HX.setView('arrange')")
 
+    # ── a bar that is laid out again keeps the focus ──
+    def test_a_toolbar_that_is_laid_out_again_keeps_the_focus(self):
+        """The bars with a More folder are measured again after a window closes, on a slow computer a moment after the
+        focus went back to the button. Every control was taken out of the page for that and lost the focus."""
+        for name, _browser in self.engines():
+            page, events = self.open_a11y(name)
+            got = page.evaluate("""() => {
+                const lost = []; let n = 0, folder = 0;
+                document.querySelectorAll('.hx-single-row').forEach((bar) => {
+                    if (!bar._hxOverflow || bar.clientWidth < 40) return;
+                    const more = bar._hxOverflow.btn;
+                    [...bar.querySelectorAll('button, input, select')].filter((b) => b.offsetWidth && !b.disabled && b !== more).forEach((b) => {
+                        b.focus();
+                        if (document.activeElement !== b) return;
+                        n++;
+                        HX.reflowToolbars();
+                        if (document.activeElement !== b) lost.push((b.id || b.textContent.trim()) + ' in ' + (bar.id || bar.className));
+                    });
+                    /* the bar gets too narrow for the control that has the focus: the focus goes to the folder that holds it now */
+                    const last = [...bar.querySelectorAll('button')].filter((b) => b.offsetWidth && !b.disabled && !bar._hxOverflow.wrap.contains(b)).pop();
+                    if (!last) return;
+                    last.focus();
+                    const was = bar.style.cssText;
+                    bar.style.cssText += ';width:160px !important;max-width:160px !important;flex:none !important';
+                    HX.reflowToolbars();
+                    if (bar._hxOverflow.pop.contains(last) && more.offsetWidth) {
+                        folder++;
+                        if (document.activeElement !== more) lost.push('More folder of ' + (bar.id || bar.className));
+                    }
+                    bar.style.cssText = was;
+                    HX.reflowToolbars();
+                });
+                document.activeElement.blur();
+                return { lost, n, folder };
+            }""")
+            self.assertGreaterEqual(got["n"], 15, f"{name}: {got}")
+            self.assertGreaterEqual(got["folder"], 1, f"{name}: {got}")
+            self.assertEqual(got["lost"], [], f"{name}: these lost the focus when their bar was laid out again")
+            self.assertEqual(events, [], f"{name}:\n" + "\n".join(events[:30]))
+            page.context.close()
+
     # ── Enter opens, Escape closes, the focus goes back ──
+    def test_a_bar_that_fits_itself_again_keeps_the_focus(self):
+        """The bar moves its buttons when it measures them again (a font arrives, the window or the text size changes)."""
+        for name, _browser in self.engines():
+            page, events = self.open_a11y(name, layout="simple")
+            self.state(page, "simple", "dark", "arrange", name)
+            for tid in ("btnSettings", "btnFileMenu"):
+                got = page.evaluate("""(id) => { const b = document.getElementById(id); b.focus(); const had = document.activeElement === b;
+                    let bar = b.parentElement; while (bar && !bar._hxOverflow) bar = bar.parentElement;
+                    if (bar) bar._hxOverflow.reflow();
+                    return [had, !!bar, document.activeElement === b]; }""", tid)
+                self.assertEqual(got, [True, True, True], f"{name}: #{tid} lost the focus")
+
     def test_enter_opens_and_escape_closes_every_menu_dialog_and_popover(self):
         opened_js = """([id, base]) => { const b = document.getElementById(id);
             return b.getAttribute('aria-expanded') === 'true' || HX.modalOpen() || window.__hxA11y.shownCount() > base + 3; }"""

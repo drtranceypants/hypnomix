@@ -74,10 +74,10 @@ _ROOM: dict[str, tuple[float, float, bool]] = {
 }
 _ROOM_DEFAULT = (0.28, -16.0, False)
 
-# General MIDI drum key -> voice; a key the kit has nothing for is a tambourine
+# General MIDI drum key -> voice (congas and bongos are the kit's toms); a key the kit has nothing for is a tambourine
 VOICE_KEYS: dict[str, tuple[int, ...]] = {
     "kick": (35, 36), "sidestick": (37,), "snare": (38, 40), "clap": (39,), "closed_hat": (42,), "pedal_hat": (44,),
-    "open_hat": (46,), "low_tom": (41, 43), "mid_tom": (45, 47), "high_tom": (48, 50), "crash": (49, 52, 55, 57),
+    "open_hat": (46,), "low_tom": (41, 43), "mid_tom": (45, 47, 61, 64), "high_tom": (48, 50, 60, 62, 63), "crash": (49, 52, 55, 57),
     "ride": (51, 53, 59), "tamb": (54, 56), "shaker": (69, 70, 82),
 }
 _VOICE_OF = {key: voice for voice, keys in VOICE_KEYS.items() for key in keys}
@@ -358,7 +358,7 @@ def render(notes: Iterable[dict[str, Any]], n_samples: int, sr: int, bpm: float,
 
 # ---------------------------------------------------------------- the same kit as an instrument
 KIT_ID_PREFIX = "gen:drums:"            # the id of a kit from here in a plan and in POST /api/daw/sounds/kit
-KIT_FILE_FORMAT = 1                     # in the file's name: a change to what is written makes a new file
+KIT_FILE_FORMAT = 2                     # in the file's name: a change to what is written makes a new file
 _LAYERS = ((1, 48, 1), (49, 92, 3), (93, 127, 5))      # from velocity, to velocity, which shade
 
 

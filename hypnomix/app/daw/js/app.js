@@ -599,6 +599,14 @@
     }
     return val;
   };
+  /* "Open Full Compose Studio" in a dialog or the side panel: the person asked for Compose, so its tab is switched on when it was off */
+  HX.openCompose = function () {
+    if (!HX.getGenerativeMode()) {
+      HX.setGenerativeMode(true);
+      if (HX.toast) HX.toast('The Compose tab is on now. You can hide it again in Settings, under Generative Music.', 5000);
+    }
+    if (HX.setView) HX.setView('create');
+  };
 
   /* ── views ── */
   let recordSavedBottom = null;
@@ -1416,7 +1424,7 @@
     bindClick('btnCreateGroup', () => HX.groups && HX.groups.create && HX.groups.create());
     bindClick('btnCreateLocator', () => HX.locators && HX.locators.add && HX.locators.add());
     bindClick('btnCreateAiPart', () => {
-      if (HX.openAiPartModal) HX.openAiPartModal();
+      if (HX.openAiPartModal) HX.openAiPartModal({ asked: true });
       else if (HX.setView && HX.getGenerativeMode && HX.getGenerativeMode()) HX.setView('create');
       else HX.settings && HX.settings.open('generative');
     });
@@ -1508,6 +1516,7 @@
     bindClick('btnOptSettings', () => HX.settings && HX.settings.open && HX.settings.open());
 
     /* Help ▾ */
+    bindClick('btnHelpCan', () => { if (typeof window.openWhatItCanDo === 'function') window.openWhatItCanDo(); });
     bindClick('btnHelpTour', () => { const b = HX.$('#btnTour'); if (b) b.click(); });
     bindClick('btnHelpSetup', () => { if (typeof window.openSetup === 'function') window.openSetup(); else if (HX.openAppOverlay) HX.openAppOverlay('setup'); });
     bindClick('btnHelpShortcuts', () => HX.showHelp && HX.showHelp());
@@ -1693,51 +1702,36 @@
           wrap.append(HX.h('div.hx-ov-card', null, HX.h('b', null, 'Preferences'), HX.h('p', null, 'No preferences loaded from server.')));
         }
         rows.forEach((item) => {
-          const curVal = item.value != null ? String(item.value) : String(item.default != null ? item.default : '');
+          const words = HX.settings.prefWords(item);
+          const save = async (e) => {
+            const nv = e.target.value;
+            try {
+              await postJson('/api/prefs', { [item.key]: nv });
+              item.value = nv;
+              if (HX.toast) HX.toast('Saved. ' + words.title.split(' (')[0], 1800);
+            } catch (err) {
+              if (HX.toast) HX.toast('Could not save that: ' + err.message, 2400);
+            }
+          };
           let ctrl;
-          if (Array.isArray(item.options) && item.options.length) {
-            ctrl = HX.h('select.hx-ov-sel', {
-              'aria-label': item.key,
-              onchange: async (e) => {
-                const nv = e.target.value;
-                try {
-                  const payload = {};
-                  payload[item.key] = nv;
-                  await postJson('/api/prefs', payload);
-                  item.value = nv;
-                  if (HX.toast) HX.toast('Saved ' + item.key + ' = ' + nv, 1600);
-                } catch (err) {
-                  if (HX.toast) HX.toast('Could not save preference: ' + err.message, 2400);
-                }
-              },
-            }, ...item.options.map((opt) => HX.h('option', { value: String(opt), selected: String(opt) === curVal }, String(opt))));
-            ctrl.value = curVal;
+          if (words.options.length) {
+            ctrl = HX.h('select.hx-ov-sel', { 'aria-label': words.title, onchange: save },
+              ...words.options.map((o) => HX.h('option', { value: o.value, selected: o.value === words.now }, o.label)));
+            ctrl.value = words.now;
           } else {
-            ctrl = HX.h('input.hx-ov-in', {
-              type: 'text',
-              value: curVal,
-              'aria-label': item.key,
-              onchange: async (e) => {
-                const nv = e.target.value;
-                try {
-                  const payload = {};
-                  payload[item.key] = nv;
-                  await postJson('/api/prefs', payload);
-                  item.value = nv;
-                  if (HX.toast) HX.toast('Saved ' + item.key, 1600);
-                } catch (err) {
-                  if (HX.toast) HX.toast('Could not save preference: ' + err.message, 2400);
-                }
-              },
-            });
+            ctrl = HX.h('input.hx-ov-in', { type: 'text', value: words.now, placeholder: item.hint || '', 'aria-label': words.title, onchange: save });
           }
           wrap.append(HX.h('div.hx-ov-row', null,
             HX.h('div.hx-ov-row-info', null,
-              HX.h('b', null, item.key),
-              HX.h('p', null, item.ask || ''),
-              item.why ? HX.h('small', null, item.why) : null),
+              HX.h('b', null, words.title),
+              words.why ? HX.h('small', null, words.why) : null),
             HX.h('div.hx-ov-row-ctl', null, ctrl)));
         });
+        wrap.append(HX.h('div.hx-ov-row', null,
+          HX.h('div.hx-ov-row-info', null,
+            HX.h('b', null, 'Studio Link'),
+            HX.h('small', null, 'Lets the HypnoMix app on a phone or tablet you pair play, stop and mix the open session and, if you allow it, send notes and orders for your remixes. Off unless you turn it on.')),
+          HX.h('div.hx-ov-row-ctl', null, HX.h('a.btn.sm', { href: '/studio-link', target: '_blank', rel: 'noopener' }, 'Open Studio Link ↗'))));
         pane.replaceChildren(wrap);
       }
 
@@ -2152,13 +2146,10 @@
           '.hx-store-rating-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}',
           '.hx-store-stars{display:inline-flex;align-items:center;gap:1px}',
           '.hx-store-star{appearance:none;border:0;background:transparent;padding:1px 2px;font-size:max(13px, calc(11.5px * var(--ui-scale, 1.45)));line-height:1;cursor:pointer;color:rgba(150,140,127,.38);border-radius:4px;transition:transform .1s,color .12s}',
-          '.hx-store-star.full{color:#f2b84b}',
-          '.hx-store-star.half{background:linear-gradient(90deg,#f2b84b 52%,rgba(150,140,127,.38) 52%);-webkit-background-clip:text;background-clip:text;color:transparent}',
-          '.hx-store-star:hover{transform:scale(1.18);color:#f2b84b;background:transparent;-webkit-text-fill-color:#f2b84b}',
-          '.hx-store-score{font-size:max(11.5px, calc(10.5px * var(--ui-scale, 1.45)));font-weight:700;color:#f2b84b;font-variant-numeric:tabular-nums}',
-          '.hx-store-pop{font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;border:1px solid var(--line2);background:var(--bg1);color:var(--tx2)}',
-          '.hx-store-pop.top{border-color:rgba(242,184,75,.55);color:#f2b84b;background:rgba(242,184,75,.11)}',
-          '.hx-store-pop.popular{border-color:var(--acc);border-color:color-mix(in srgb,var(--acc) 45%,var(--line2));color:var(--tx0)}',
+          '.hx-store-star.on{color:#f2b84b}',
+          '.hx-store-star:hover{transform:scale(1.18);color:#f2b84b;background:transparent}',
+          '.hx-store-yours{font-size:max(11px, calc(10px * var(--ui-scale, 1.45)));color:var(--tx2)}',
+          '.hx-store-pick{font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;border:1px solid rgba(242,184,75,.55);color:#f2b84b;background:rgba(242,184,75,.11)}',
           '.hx-store-urate{appearance:none;font-size:11px;font-weight:650;padding:2px 7px;border-radius:999px;border:1px solid var(--acc);background:var(--acc-bg,rgba(224,137,93,.15));color:var(--acc);cursor:pointer}',
           '.hx-store-more{font-size:max(11px, calc(10.5px * var(--ui-scale, 1.45)));color:var(--tx1)}',
           '.hx-store-more summary{cursor:pointer;color:var(--tx2);font-weight:600}',
@@ -2185,20 +2176,19 @@
           'Analyzer & Utility', 'Sample Pack & Loops',
         ];
         const SORT_MODES = [
-          ['best', 'Best & Most Popular (★ High → Low)'],
-          ['popular', 'Most Popular'],
-          ['worst', 'Worst / Least Popular (★ Low → High)'],
-          ['type', 'Plugin Type (A → Z)'],
-          ['format', 'Format (LV2 / VST3 / AU / CLAP)'],
+          ['best', 'Our picks first'],
+          ['stars', 'Your stars'],
           ['name', 'Name (A → Z)'],
-          ['installed', 'Installed First'],
+          ['type', 'Type (A → Z)'],
+          ['format', 'Format (LV2 / VST3 / AU / CLAP)'],
+          ['installed', 'Installed first'],
         ];
         const FMT_ORDER = ['LV2', 'VST3', 'AU', 'CLAP', 'VST', 'AAX', 'SFZ', 'SF2', 'WAV', 'FLAC'];
 
         const getPType = (it) => it.plugin_type || 'Analyzer & Utility';
-        const getRating = (it) => (typeof it.rating === 'number' ? it.rating : 4.2);
-        const getPop = (it) => (typeof it.popularity === 'number' ? it.popularity : 50);
-        const getTier = (it) => it.popularity_tier || (getPop(it) >= 88 ? 'Top Pick' : (getPop(it) >= 62 ? 'Popular' : 'Niche'));
+        const getOrder = (it) => (typeof it.order === 'number' ? it.order : 50);
+        const getMine = (it) => (typeof it.user_rating === 'number' ? it.user_rating : 0);
+        const byPick = (a, b, nmA, nmB) => ((b.pick ? 1 : 0) - (a.pick ? 1 : 0)) || (getOrder(b) - getOrder(a)) || nmA.localeCompare(nmB);
         const getFmtRank = (it) => {
           const fmts = Array.isArray(it.formats) ? it.formats : [];
           let best = 999;
@@ -2262,10 +2252,10 @@
           try {
             const res = await postJson('/api/store/rate', { id: it.id, stars });
             if (res && typeof res === 'object') Object.assign(it, res);
-            if (HX.toast) HX.toast(stars ? ('Rated ' + it.name + ' ' + stars + '★') : ('Cleared rating for ' + it.name), 1800);
+            if (HX.toast) HX.toast(stars ? ('Your stars for ' + it.name + ': ' + stars) : ('Cleared your stars for ' + it.name), 1800);
             draw();
           } catch (err) {
-            if (HX.toast) HX.toast('Store rating: ' + err.message, 2400);
+            if (HX.toast) HX.toast('Your stars were not saved: ' + err.message, 2400);
           }
         }
 
@@ -2273,49 +2263,49 @@
           const arr = list.slice();
           arr.sort((a, b) => {
             const nmA = String(a.name || a.id || ''), nmB = String(b.name || b.id || '');
-            if (sortBy === 'popular') return (getPop(b) - getPop(a)) || (getRating(b) - getRating(a)) || ((b.reviews || 0) - (a.reviews || 0)) || nmA.localeCompare(nmB);
-            if (sortBy === 'worst') return (getRating(a) - getRating(b)) || (getPop(a) - getPop(b)) || ((a.reviews || 0) - (b.reviews || 0)) || nmA.localeCompare(nmB);
-            if (sortBy === 'type') return getPType(a).localeCompare(getPType(b)) || (getRating(b) - getRating(a)) || (getPop(b) - getPop(a)) || nmA.localeCompare(nmB);
-            if (sortBy === 'format') return (getFmtRank(a) - getFmtRank(b)) || ((b.formats || []).length - (a.formats || []).length) || (getRating(b) - getRating(a)) || nmA.localeCompare(nmB);
+            if (sortBy === 'stars') return (getMine(b) - getMine(a)) || byPick(a, b, nmA, nmB);
+            if (sortBy === 'type') return getPType(a).localeCompare(getPType(b)) || byPick(a, b, nmA, nmB);
+            if (sortBy === 'format') return (getFmtRank(a) - getFmtRank(b)) || ((b.formats || []).length - (a.formats || []).length) || byPick(a, b, nmA, nmB);
             if (sortBy === 'name') return nmA.localeCompare(nmB, undefined, { sensitivity: 'base' });
-            if (sortBy === 'installed') return ((isInstalled(b) ? 1 : 0) - (isInstalled(a) ? 1 : 0)) || (getRating(b) - getRating(a)) || (getPop(b) - getPop(a)) || nmA.localeCompare(nmB);
-            return (getRating(b) - getRating(a)) || (getPop(b) - getPop(a)) || ((b.reviews || 0) - (a.reviews || 0)) || nmA.localeCompare(nmB);
+            if (sortBy === 'installed') return ((isInstalled(b) ? 1 : 0) - (isInstalled(a) ? 1 : 0)) || byPick(a, b, nmA, nmB);
+            return byPick(a, b, nmA, nmB);
           });
           return arr;
         }
 
         function buildRatingRow(it) {
-          const score = getRating(it);
-          const tier = getTier(it);
-          const tierCls = tier === 'Top Pick' ? '.top' : (tier === 'Popular' ? '.popular' : '');
+          const mine = getMine(it);
+          const nm = it.name || it.id;
           const starBtns = [];
           for (let n = 1; n <= 5; n++) {
-            const cls = score >= n - 0.2 ? '.full' : (score >= n - 0.7 ? '.half' : '');
-            starBtns.push(HX.h('button.hx-store-star' + cls, {
+            const again = mine === n;
+            starBtns.push(HX.h('button.hx-store-star' + (n <= mine ? '.on' : ''), {
               type: 'button',
-              title: 'Rate ' + (it.name || it.id) + ' ' + n + (n === 1 ? ' star' : ' stars'),
-              'aria-label': 'Rate ' + (it.name || it.id) + ' ' + n + (n === 1 ? ' star' : ' stars'),
-              onclick: () => submitRating(it, n),
-            }, '★'));
+              'aria-pressed': n <= mine ? 'true' : 'false',
+              title: again ? 'Clear your stars' : 'Give ' + nm + ' ' + n + (n === 1 ? ' star' : ' stars'),
+              'aria-label': again ? 'Clear your stars for ' + nm : 'Give ' + n + (n === 1 ? ' star' : ' stars') + ' to ' + nm,
+              onclick: () => submitRating(it, again ? 0 : n),
+            }, n <= mine ? '★' : '☆'));
           }
-          const userPill = it.user_rating
+          const clearBtn = mine
             ? HX.h('button.hx-store-urate', {
               type: 'button',
-              title: 'Click to clear your rating',
+              title: 'Clear your stars',
+              'aria-label': 'Clear your stars for ' + nm,
               onclick: () => submitRating(it, 0),
-            }, 'Your rating: ' + it.user_rating + '★ ×')
+            }, '×')
             : null;
           return HX.h('div.hx-store-rating-row', null,
-            HX.h('span.hx-store-stars', { role: 'group', 'aria-label': 'Star rating for ' + (it.name || it.id) }, ...starBtns),
-            HX.h('span.hx-store-score', null, score.toFixed(1)),
-            HX.h('span.hx-store-pop' + tierCls, null, tier),
-            userPill);
+            HX.h('span.hx-store-stars', { role: 'group', 'aria-label': 'Your stars for ' + nm }, ...starBtns),
+            clearBtn,
+            HX.h('span.hx-store-yours', null, 'Your stars'),
+            it.pick ? HX.h('span.hx-store-pick', { title: 'Recommended by the makers of HypnoMix' }, 'Our pick') : null);
         }
 
         function buildCard(it) {
           const installed = isInstalled(it);
           let actBtn;
-          if (!installed && (it.method === 'page' || it.only_for_macs) && it.homepage) {
+          if (!installed && (it.method === 'page' || it.here === false) && it.homepage) {
             actBtn = HX.h('a.btn.sm.primary', {
               href: it.homepage, target: '_blank', rel: 'noopener',
             }, 'Get Free ↗');
@@ -2390,8 +2380,8 @@
           }[it.verification];
           const lines = [
             it.note ? HX.h('p', null, it.note) : null,
-            it.only_for_macs ? HX.h('p', null, 'The Store’s own download is for Macs. The maker’s page shows whether there is one for this computer.') : it.method === 'pkg' ? HX.h('p', null, 'It comes as an installer from its maker: the Store downloads it, and you read it and run it yourself.') : null,
-            check && it.method !== 'page' && !it.only_for_macs ? HX.h('p', null, check) : null,
+            it.here === false ? HX.h('p', null, 'The Store’s own download is for Macs. The maker’s page shows whether there is one for this computer.') : it.method === 'pkg' ? HX.h('p', null, 'It comes as an installer from its maker: the Store downloads it, and you read it and run it yourself.') : null,
+            check && it.method !== 'page' && it.here !== false ? HX.h('p', null, check) : null,
             /^https:\/\//i.test(String(from || '')) ? HX.h('p', null, src.type === 'github' ? 'Source: ' : 'Maker: ', HX.h('a', { href: from, target: '_blank', rel: 'noopener' }, String(from).replace(/^https:\/\//i, '').replace(/\/$/, '')), host ? '. The file comes from ' + host + '.' : null) : null,
           ].filter(Boolean);
           if (!lines.length) return null;
@@ -2687,7 +2677,7 @@
 
       function ensureAppOverlay() {
         if (appOv) return appOv;
-        appTitleEl = HX.h('b', null, 'HypnoMix');
+        appTitleEl = HX.h('b', null, 'HypnoDAW');
         appSubEl = HX.h('small', null, 'Studio');
         appFullLink = HX.h('a.btn.sm.ghost', {
           href: '/#home', target: '_blank', rel: 'noopener',
@@ -2698,7 +2688,7 @@
           onclick: () => HX.closeAppOverlay(),
         }, 'Close ×');
 
-        const sidebar = HX.h('nav.hx-app-nav', { 'aria-label': 'HypnoMix sections' });
+        const sidebar = HX.h('nav.hx-app-nav', { 'aria-label': 'Sections of the app' });
         APP_TABS.forEach((tab) => {
           const btn = HX.h('button.hx-app-tab', {
             type: 'button',
@@ -3332,6 +3322,8 @@
             const csFocus = typeof getComputedStyle === 'function' ? getComputedStyle(prevFocus) : null;
             if (!inHidden && (!csFocus || (csFocus.display !== 'none' && csFocus.visibility !== 'hidden'))) {
               try { prevFocus.focus({ preventScroll: true }); } catch (_) { prevFocus.focus(); }
+            } else if (popEl.hidden && !menuWrap.hidden && popEl.contains(prevFocus)) {
+              moreBtn.focus({ preventScroll: true });   /* it is in the closed More folder now: the focus waits at its button */
             }
           }
         }
@@ -3667,6 +3659,8 @@
         opts.before && opts.before();
         const st = await HX.api.post(url, Object.assign({}, body, g));
         if (g.save || g.discard) { HX.dirty = false; dirtyAt = performance.now(); }
+        /* another song is open from here on: what reads the song's folder must not get the folder of the one before */
+        if (st && st.connected && st.session) { HX.engineState = st; HX.engineSessionPath = st.session; if (st.pid != null) HX.enginePid = st.pid; }
         opts.after && opts.after(st);
         return st;
       } catch (e) {
@@ -4145,7 +4139,7 @@
       body.replaceChildren(
         h('strong.noeng-tagline', null, 'Human-First AI Music Studio'),
         h('span.noeng-promise', null, 'AI molds around your human feel — your takes are never overwritten.'),
-        h('span', null, 'Import a project from another DAW, open an existing session, or start a new project.'));
+        h('span', null, 'Record, write, remix, mix and master in one app. Import a project from another DAW, open one you have, or start a new one.'));
       const importBtn = mkBtn('Import Project (.als / DAW)', 'primary.noeng-hero-btn', () => {
         HX.importProject('', false).catch((e) => HX.toast('Could not import: ' + e.message, 8000));
       });
@@ -4160,7 +4154,8 @@
         if (HX.templates && typeof HX.templates.open === 'function') HX.templates.open();
         else HX.openNewSetDialog();
       });
-      const subRow = h('div.noeng-sub-row', null, demoLink, tplLink);
+      const canLink = mkBtn('What can it do?', 'noeng-sub-btn', () => { if (typeof window.openWhatItCanDo === 'function') window.openWhatItCanDo(); });
+      const subRow = h('div.noeng-sub-row', null, demoLink, tplLink, canLink);
       btns.replaceChildren(heroRow, subRow);
     } else if (st.binary && st.state === 'failed') {
       /* failed to start (e.g. session path moved or renamed): let the person open another session right here */
@@ -4957,7 +4952,7 @@
         type: 'button',
         id: 'btnScanLocalProjects',
         onclick: async () => {
-          if (!HX.api || !HX.api.inApp) { HX.toast('Scanning requires the HypnoMix app'); return; }
+          if (!HX.api || !HX.api.inApp) { HX.toast('Scanning needs HypnoDAW: open the song there'); return; }
           scanBtn.disabled = true;
           scanBtn.textContent = 'Scanning…';
           statusLine.textContent = 'Scanning ~/Music, ~/Desktop, ~/Documents, and ~/Downloads for compatible DAW sessions…';
@@ -5800,9 +5795,17 @@
     if ((act('solo') || (!HX.matchAction && !mod && !e.altKey && !e.shiftKey && (k === 's' || k === 'S'))) && sel && !sel.isMaster) {
       e.preventDefault();
       if (e.repeat) return;
-      const trackId = sel.id, prevSolo = !!sel.solo, name = sel.name;
-      HX.edit({ trackId, param: 'solo' }, !prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + name);
-      latchStart(String(e.key || '').toLowerCase(), () => { const cur = HX.track(trackId); if (cur && !!cur.solo !== prevSolo) HX.edit({ trackId, param: 'solo' }, prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + cur.name); });
+      const trackId = sel.id, prevSolo = !!sel.solo, others = HX.allTracks().filter((t) => t.solo && t.id !== trackId).map((t) => t.id);
+      HX.soloTrack(sel, false);
+      latchStart(String(e.key || '').toLowerCase(), () => {
+        const cur = HX.track(trackId);
+        if (!cur || !!cur.solo === prevSolo) return;
+        /* Exclusive Solo took other tracks' solo away: letting go of S gives it back in the same step */
+        const back = others.map((id) => HX.track(id)).filter((t) => t && !t.solo);
+        const label = (prevSolo ? 'Unsolo ' : 'Solo ') + cur.name;
+        if (!back.length) { HX.edit({ trackId, param: 'solo' }, prevSolo, label); return; }
+        HX.commit(label, [{ trackId, param: 'solo', before: !prevSolo, after: prevSolo }, ...back.map((t) => ({ trackId: t.id, param: 'solo', before: false, after: true }))]);
+      });
       return;
     }
     switch (true) {
@@ -6363,6 +6366,7 @@
       timeTravel: [HX.timeTravelDrawer, (d) => d.state.open],
       ampModeler: [HX.ampModeler, (d) => d.getState().open && !d.getState().inline],   // one built into the page stays
       automixGenres: [HX.automixGenres, (d) => d.getState().open],
+      aiArranger: [HX.aiArranger, (d) => d.state.open],
       collab: [HX.collab, () => true],                                                 // its close() does nothing when shut
     };
     Object.keys(drawers).forEach((name) => {
@@ -6398,7 +6402,9 @@
     collab: () => (HX.collab ? HX.collab.open() : missing('Share & Mobile Collab')),
     humanFeel: () => (HX.humanFeel ? HX.humanFeel.open() : missing('Human Feel Profile')),
     voiceConvert: () => HX.openVoiceConvert(),
+    stemBatch: () => (HX.stemBatch ? HX.stemBatch.open() : missing('Stem separation')),
     deepStems: (role) => {
+      if (!role && HX.stemBatch && HX.stemBatch.count() > 1) return HX.stemBatch.open();   // several clips are selected: all of them
       if (!HX.stemSeparate || !HX.stemSeparate.openModeSelector) return missing('Stem separation');
       if (HX.noEngineScreen && HX.noEngineScreen()) {
         HX.toast('Open a song and select an audio clip first to split stems.', 4000);
@@ -6406,7 +6412,7 @@
       }
       const hit = findAudioClip(role) || findAudioClip();
       if (!hit) { HX.toast('Add or record an audio clip first, then split it into stems.', 4000); return null; }
-      return HX.stemSeparate.openModeSelector(hit.track, hit.clip);
+      return HX.stemSeparate.openModeSelector(hit.track, hit.clip, role === 'drums' ? { initialMode: 'drum_explode' } : undefined);
     },
     /* a new part on its own take lane that follows what you played */
     matchPart: (role) => {

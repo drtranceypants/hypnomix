@@ -748,8 +748,8 @@ footer.status .ptog.gen-pill.on,
   border: 1px solid var(--line);
   border-radius: var(--r1);
   padding: 1px 5px;
-  white-space: nowrap;
 }
+.gs-advisor-top .gs-badge { flex: 0 0 auto; }
 .gs-advisor-why {
   font-size: var(--fs-2xs);
   color: var(--tx1);

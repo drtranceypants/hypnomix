@@ -707,7 +707,7 @@ class ThePage(AppCase):
 
 # ---------------------------------------------------------------- what a real browser showed (each was also checked in Chrome)
 DRAWERS = {"human_feel.js": "humanFeel", "mix_snapshots.js": "timeTravel", "amp_modeler.js": "ampModeler",
-           "automix_genres.js": "automixGenres", "collab_panel.js": "collab"}
+           "automix_genres.js": "automixGenres", "collab_panel.js": "collab", "ai_arranger.js": "aiArranger"}
 
 
 def contrast(ink, ground):
@@ -733,10 +733,10 @@ class WhatARealBrowserShowed(AppCase):
         src = text("js/app.js")
         body = re.search(r"(?ms)^  HX\.closeOtherStudioDrawers = .*?^  \};$", src)[0]
         out = run_node("""
-const open = { humanFeel: true, timeTravel: true, ampModeler: true, automixGenres: true, collab: true }, inline = { on: false };
+const open = { humanFeel: true, timeTravel: true, ampModeler: true, automixGenres: true, collab: true, aiArranger: true }, inline = { on: false };
 const drawer = (n) => ({ getState: () => ({ open: open[n], inline: n === 'ampModeler' && inline.on }), state: { get open() { return open[n]; } },
   close: () => { open[n] = false; } });
-for (const n of ['humanFeel', 'ampModeler', 'automixGenres', 'collab']) HX[n] = drawer(n);
+for (const n of ['humanFeel', 'ampModeler', 'automixGenres', 'collab', 'aiArranger']) HX[n] = drawer(n);
 HX.timeTravelDrawer = drawer('timeTravel');
 %s
 HX.closeOtherStudioDrawers('ampModeler');
@@ -1052,6 +1052,36 @@ class NewcomerPolishRegressions(unittest.TestCase):
         self.assertIsNone(res["ret"])
         self.assertEqual(res["opened"], [])
         self.assertTrue(any("Open a song" in t for t in res["toasts"]), res["toasts"])
+
+    def test_explode_drum_stems_opens_on_explode_drums_and_escape_closes_it(self):
+        app_src = code_only(text("js/app.js"))
+        fn_src = re.search(r"deepStems:\s*\(role\)\s*=>\s*\{.*?\n    \},", app_src, flags=re.S).group(0).rstrip(",")
+        res = run_node(
+            "const heard = {};\nglobalThis.window = { HX };\n"
+            "const node = (tag) => ({ tag, children: [], attrs: {}, listeners: {}, className: '', isConnected: true,\n"
+            "  setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; },\n"
+            "  addEventListener(k, f) { this.listeners[k] = f; }, focus() { document.activeElement = this; },\n"
+            "  appendChild(c) { c.parentNode = this; this.children.push(c); return c; },\n"
+            "  removeChild(c) { this.children = this.children.filter((x) => x !== c); c.isConnected = false; },\n"
+            "  all() { return [this].concat(...this.children.map((c) => c.all())); },\n"
+            "  contains(x) { return this.all().includes(x); },\n"
+            "  querySelector() { return this.all().find((x) => x.className === 'hx-stem-sel-item active') || null; } });\n"
+            "const from = node('button');\n"
+            "globalThis.document = { body: node('body'), createElement: node, activeElement: from,\n"
+            "  addEventListener: (k, f) => { heard[k] = f; }, removeEventListener: (k) => { delete heard[k]; } };\n"
+            + text("js/stem_separate.js") + "\n"
+            "const missing = (w) => ({ missing: w });\n"
+            "const findAudioClip = () => ({ track: { name: 'Drums' }, clip: { id: 'c1', name: 'Drums', kind: 'audio' } });\n"
+            "const tools = { " + fn_src + " };\n"
+            "const pressed = (el) => el.all().filter((x) => x.attrs['aria-pressed'] === 'true').map((x) => x.attrs['data-mode']);\n"
+            "const drums = pressed(tools.deepStems('drums')), focus = document.activeElement.attrs['data-mode'];\n"
+            "heard.keydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });\n"
+            "const left = document.body.children.length, back = document.activeElement === from, still = Object.keys(heard);\n"
+            "const plain = pressed(tools.deepStems());\n"
+            "console.log(JSON.stringify({ drums, focus, left, back, still, plain }));\n",
+            {},
+        )
+        self.assertEqual(res, {"drums": ["drum_explode"], "focus": "drum_explode", "left": 0, "back": True, "still": [], "plain": ["4stem"]})
 
     def test_stem_picker_overflow_guard_and_amp_rigs_tablet_grid(self):
         snap_css = code_only(text("css/mix_snapshots.css"))

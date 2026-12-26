@@ -57,6 +57,7 @@
   }
   HX._toEngineArgs = toEngineArgs;
 
+  const IMPORTING = 'your audio is still being added to the song. Try again in a moment';
   const mcp = (HX.mcp = {
     endpoint: viaProxy ? '/mcp' : DIRECT,
     connected: false,
@@ -70,7 +71,7 @@
       const body = { jsonrpc: '2.0', method };
       if (params !== undefined) body.params = params;
       if (mcp._starting && method === 'tools/call') throw new Error('engine is starting; try again');
-      if (mcp._importing && method === 'tools/call' && params && params.name !== 'session_import_audio') throw new Error('busy importing; try again');   // the engine's one thread is copying files: the app would only answer 503
+      if (mcp._importing && method === 'tools/call' && params && params.name !== 'session_import_audio') throw new Error(IMPORTING);   // the engine's one thread is copying files: the app would only answer 503
 
       if (!isNotification) body.id = ++mcp._id;
       const limit = timeoutMs > 0 ? timeoutMs : mcp.timeoutMs;
@@ -91,13 +92,13 @@
         /* the limit covers the body as well: headers that arrive and a body that never ends used to wait for ever */
         if (!isNotification && res.status !== 403) text = await res.text();
       } catch (e) {
-        throw new Error(e.name === 'AbortError' ? 'timed out after ' + limit + ' ms' : 'cannot reach ' + mcp.endpoint + (location.protocol === 'file:' ? ' (from file:// the browser blocks it: open it from the HypnoMix app, /daw/)' : ''));
+        throw new Error(e.name === 'AbortError' ? 'timed out after ' + limit + ' ms' : 'cannot reach ' + mcp.endpoint + (location.protocol === 'file:' ? ' (from file:// the browser blocks it: open it from HypnoDAW, /daw/)' : ''));
       } finally {
         clearTimeout(timer);
         if (long) mcp.busy = Math.max(0, (mcp.busy || 0) - 1);
       }
       if (isNotification) return null;
-      if (res.status === 403) throw new Error('the app refused the call: reload the page from the HypnoMix app');
+      if (res.status === 403) throw new Error('the app refused the call: reload the page from HypnoDAW');
       let msg;
       try { msg = JSON.parse(text); } catch (e) { throw new Error(res.ok ? 'reply is not JSON' : 'HTTP ' + res.status + ' from ' + mcp.endpoint); }
       if (!msg || typeof msg !== 'object') throw new Error(res.ok ? 'reply is not JSON' : 'HTTP ' + res.status + ' from ' + mcp.endpoint);
@@ -105,7 +106,8 @@
       if (msg.error) {
         const code = msg.error.code;
         const plain = { '-32602': 'Invalid parameters', '-32601': 'Not found', '-32600': 'Invalid request', '-32603': 'Engine error', '-32000': 'Engine busy' }[String(code)];
-        const rawMsg = typeof msg.error.message === 'string' ? msg.error.message.trim() : '';
+        const said = typeof msg.error.message === 'string' ? msg.error.message.trim() : '';
+        const rawMsg = /^busy importing/.test(said) ? IMPORTING : said;   // the app's own words for the same thing
         const err = new Error(rawMsg || plain || 'Engine request failed');
         err.code = code;
         throw err;
@@ -153,7 +155,8 @@
         const txt = r && r.content && r.content[0] && r.content[0].text;
         try { return JSON.parse(txt); } catch (e) { return txt; }
       } catch (e) {
-        if (!(opts && opts.quiet)) HX.log('err', name + ' ' + JSON.stringify(args || {}) + '  · ' + e.message + (e.code != null ? ' [' + e.code + ']' : ''));
+        /* having to wait for files that are being added is not a fault */
+        if (!(opts && opts.quiet)) HX.log(e.message === IMPORTING ? 'mcp' : 'err', name + ' ' + JSON.stringify(args || {}) + '  · ' + e.message + (e.code != null ? ' [' + e.code + ']' : ''));
         if (!READS.test(name) && /^timed out/.test(String(e && e.message)) && HX.markDirty) HX.markDirty();   // the engine may still make the change: the app's own count decides
         throw e;
       } finally {
@@ -170,7 +173,7 @@
         return out;
       }
       if (mcp._starting) throw new Error('engine is starting; try again');
-      if (mcp._importing) throw new Error('busy importing; try again');
+      if (mcp._importing) throw new Error(IMPORTING);
       const results = [];
       let anyWrite = false;
       for (let off = 0; off < calls.length; off += 45) {
@@ -216,7 +219,7 @@
           clearTimeout(timer);
           if (long) mcp.busy = Math.max(0, (mcp.busy || 0) - 1);
         }
-        if (res.status === 403) throw failed('the app refused the call: reload the page from the HypnoMix app');
+        if (res.status === 403) throw failed('the app refused the call: reload the page from HypnoDAW');
         let arr;
         try { arr = JSON.parse(text); } catch (e) { throw failed(res.ok ? 'reply is not JSON' : 'HTTP ' + res.status + ' from ' + mcp.endpoint); }
         if (res.ok && arr && typeof arr === 'object') mcp.lastReplyAt = performance.now();
@@ -308,7 +311,7 @@
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), limit);
       try { return await fetch(u, Object.assign({}, init, { signal: ctl.signal })); }
-      catch (e) { throw e && e.name === 'AbortError' ? new Error('the HypnoMix app did not answer within ' + Math.round(limit / 1000) + ' s') : e; }
+      catch (e) { throw e && e.name === 'AbortError' ? new Error('HypnoDAW did not answer within ' + Math.round(limit / 1000) + ' s') : e; }
       finally { clearTimeout(timer); }
     },
     async get(u, opts) { const r = await HX.api._fetch(u, { cache: 'no-store' }, (opts && opts.timeoutMs) || HX.api.timeoutMs); const j = await r.json().catch(() => ({})); if (!r.ok) throw httpError(r, j); return j; },

@@ -249,7 +249,8 @@ HX.loadMock();
 HX.S.ui.clipId = null;
 const noClipOk = HX.loopToSelectedClip();
 
-/* 2. Clip selected, loop OFF -> sets range AND toggles loop on */
+/* 2. Clip selected, loop OFF, playing -> sets range AND toggles loop on */
+HX.T.playing = true;
 const clip = HX.S.session.tracks[0].clips[0];
 HX.S.ui.clipId = clip.id;
 HX.S.session.loop.on = false;
@@ -272,9 +273,15 @@ Promise.resolve().then(() => {
   const loopAfter2 = Object.assign({}, HX.S.session.loop);
 
   Promise.resolve().then(() => {
+    const callsAfter2 = calls.splice(0);
+    /* 4. Stopped: only the range goes out. The engine's loop switch would start playback. */
+    HX.T.playing = false;
+    HX.S.session.loop.on = false;
+    HX.loopToSelectedClip();
     console.log(JSON.stringify({
       noClipOk, ok1, loopAfter1, callsAfter1,
-      ok2, loopAfter2, callsAfter2: calls,
+      ok2, loopAfter2, callsAfter2,
+      stopped: calls.map((c) => c[0]), stoppedOn: HX.S.session.loop.on,
       clip1Range: [clip.start, clip.start + clip.len],
       clip2Range: [clip2.start, clip2.start + clip2.len],
     }));
@@ -293,6 +300,7 @@ Promise.resolve().then(() => {
         self.assertTrue(res["loopAfter2"]["on"])
         self.assertEqual([res["loopAfter2"]["start"], res["loopAfter2"]["end"]], res["clip2Range"])
         self.assertEqual([c[0] for c in res["callsAfter2"]], ["range"])
+        self.assertEqual((res["stopped"], res["stoppedOn"]), (["range"], True))
 
     def test_inline_track_rename_commit_cancel_and_master_guard(self):
         script = _DOM_HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR))) + r"""

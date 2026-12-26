@@ -120,6 +120,87 @@ run(async () => { out({ a: SP.kindOf({ type: 'MIDI' }), b: SP.kindOf({ kind: 'au
         self.assertEqual(r, {"a": "midi", "b": "audio", "c": "bus", "d": "", "e": ""})
 
 
+class HearTests(unittest.TestCase):
+    """What a new part for some selected bars is written to: the chords and the drum hits of exactly those bars."""
+
+    def test_only_the_selected_bars_are_heard_once_and_without_earlier_takes(self):
+        r = _pagejs.run(self, SETUP + """
+run(async () => {
+  const asked = [];
+  HX.api = { post: async (path, body) => { asked.push([path, body]);
+    return { blueprint: { bar_chords: [{ label: 'Am', tones: [9, 0, 4] }], drum_groove: { has_user_drums: true, bars: [] } } }; } };
+  const midi = (id, name, notes) => ({ id, name, kind: 'midi', clips: [{ id: id + 'c', kind: 'midi', start: 0, len: 32, notes }] });
+  HX.S.session.tracks = [
+    midi('k', 'Keys', [{ t: 0, len: 4, note: 60 }, { t: 16, len: 4, note: 57 }, { t: 20, len: 4, note: 53 }]),
+    midi('d', 'Drums', [{ t: 0, len: 0.25, note: 36 }, { t: 17.05, len: 0.25, note: 38 }]),
+    midi('a', 'AI Keys · Bars 5–8 · Take A', [{ t: 16, len: 4, note: 71 }])];
+  const got = await SP.hear(5, 8, { root: 'A', scale: 'Minor' });
+  await SP.hear(5, 8, { root: 'A', scale: 'Minor' });
+  const same = asked.length;
+  HX.S.session.tracks[0].clips[0].notes.push({ t: 24, len: 4, note: 60 });
+  await SP.hear(5, 8, { root: 'A', scale: 'Minor' });
+  const b = asked[0][1];
+  HX.S.session.tracks = [];
+  const nothing = await SP.hear(5, 8, {});
+  HX.api.post = async () => { throw new Error('no'); };
+  HX.S.session.tracks = [midi('k', 'Keys', [{ t: 0, len: 4, note: 62 }])];
+  out({ got, path: asked[0][0], same, after: asked.length, bars: b.bars, bpm: b.bpm, nothing, failed: await SP.hear(1, 4, {}),
+    keys: b.harmonic_midi_notes.map((n) => [n.start, n.pitch]), drums: b.drum_midi_notes.map((n) => [round(n.start, 100), n.pitch]) });
+});
+""")
+        self.assertEqual((r["path"], r["bars"], r["bpm"]), ("/api/daw/remix/analyze", 4, 120))
+        self.assertEqual([k for k in r["keys"] if k[0] >= 0], [[0, 57], [4, 53]], "counted from the first selected bar, no earlier take")
+        self.assertEqual([d for d in r["drums"] if d[0] >= 0], [[1.05, 38]])
+        self.assertEqual(r["got"]["bar_chords"][0]["label"], "Am")
+        self.assertTrue(r["got"]["drum_groove"]["has_user_drums"])
+        self.assertEqual((r["same"], r["after"]), (1, 2), "an unchanged song is heard once, a changed one again")
+        self.assertEqual((r["nothing"], r["failed"]), ({}, {}), "nothing to hear, or an error: the part is made without it")
+
+
+class LongWorkTests(unittest.TestCase):
+    """A remix renders for minutes: what is put in afterwards belongs to the song it was made from."""
+
+    def test_an_undo_or_another_song_meanwhile_is_noticed_and_new_tracks_are_fine(self):
+        r = _pagejs.run(self, SETUP + """
+const song = () => ({ path: '/a', tempo: 96, tracks: [{ id: 1, name: 'Keys', clips: [{ id: 'c' }] }, { id: 2, name: 'R1 · Drums', clips: [{ id: 'd' }] }, { id: 3, name: 'Empty', clips: [] }] });
+const after = (change) => { HX.S.session = song(); const ok = SP.stillThere(); change(HX.S.session); return ok(); };
+run(async () => out({
+  same: after(() => {}),
+  added: after((s) => s.tracks.push({ id: 9, name: 'New', clips: [{ id: 'n' }] })),
+  olderRemixGone: after((s) => { s.tracks.splice(1, 1); }),
+  importUndone: after((s) => { s.tracks = s.tracks.slice(2); }),
+  clipGone: after((s) => { s.tracks[0].clips = []; }),
+  otherSong: after((s) => { s.path = '/b'; }),
+  otherTempo: after((s) => { s.tempo = 120; }),
+}));
+""")
+        self.assertEqual(r, {"same": True, "added": True, "olderRemixGone": True, "importUndone": False, "clipGone": False,
+                             "otherSong": False, "otherTempo": False})
+
+    def test_both_ways_to_add_a_remix_look_again_before_they_add_anything(self):
+        for page, begin in (("remix_mode.js", "HX.engineJob.begin()"), ("gen_sidebar.js", "await asOneStep(label, async (E) => {\n            const routes")):
+            js = (_pagejs.DAW_JS / page).read_text(encoding="utf-8")
+            check, start = js.index("if (!stillThere()) throw new Error(HX.songParts.CHANGED);"), js.index(begin)
+            self.assertTrue(0 < start - check < 300, page)
+            self.assertLess(js.index("const stillThere = HX.songParts.stillThere();"), check, page)
+
+    def test_an_imported_clip_gets_the_name_of_its_part(self):
+        r = _pagejs.run(self, SETUP + """
+run(async () => {
+  const did = [];
+  HX.mcp.has = (t) => t === 'region/rename';
+  HX.mcp.call = async (tool, args) => { did.push([tool, args.id]); return { regions: [{ regionId: 7, name: '07_reverse_keys_swells' }, { regionId: 8, name: 'Reverse Keys Swells' }] }; };
+  const job = { call: async (tool, args) => { did.push([tool, args.region_id, args.name]); } };
+  await SP.nameClips(job, '5', 'Reverse Keys Swells');
+  await SP.nameClips(job, '5', '');
+  HX.mcp.has = () => false;
+  await SP.nameClips(job, '5', 'X');
+  out(did);
+});
+""")
+        self.assertEqual(r, [["track_get_regions", "5"], ["region/rename", "7", "Reverse Keys Swells"]])
+
+
 class RulerBehindTests(unittest.TestCase):
     def test_a_steady_part_behind_the_song_sets_one_tempo_on_its_first_bar(self):
         r = _pagejs.run(self, SETUP + """

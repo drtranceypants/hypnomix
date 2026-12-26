@@ -22,9 +22,11 @@
     return ['session_undo', 'session_redo', 'markers_add', 'track_remove'].every(has);
   }
 
-  /* how many steps the engine can take back now: no tool says it without one, so a marker is set and taken back at once */
+  /* how many steps the engine can take back now: no tool says it without one, so a marker is set and taken back at once.
+     The engine could redo that marker: js/store.js knows it by its name and leaves it out. */
+  const PROBE = 'HypnoDAW undo check';
   async function depth() {
-    await call('markers_add', { name: 'undo', type: 'mark', bar: 1, beat: 1 });
+    await call('markers_add', { name: PROBE, type: 'mark', bar: 1, beat: 1 });
     const r = await call('session_undo', { count: 1 });
     return Number(r && r.undoDepthAfter) || 0;
   }
@@ -163,8 +165,10 @@
   function pruneRedo() {
     const list = HX.S && HX.S.future;
     if (!Array.isArray(list)) return;
+    /* a track made from slices or from a clip's notes is made anew by its redo as well */
+    const anew = (e) => !!e && (e.anew || (Array.isArray(e.ops) && e.ops.length > 0 && e.ops.every((o) => o && o.param === 'sliceMidiTrack')));
     let from = list.length;
-    while (from > 0 && list[from - 1] && list[from - 1].anew) from--;
+    while (from > 0 && anew(list[from - 1])) from--;
     list.splice(0, from);
   }
 
@@ -175,5 +179,53 @@
     return makeJob(base);
   }
 
-  HX.engineJob = { begin, pruneRedo };
+  /* For an edit that makes its track itself: takes the engine back from step `end` to step `base`, when `end` is still its
+     last one. True when it did; steps that came after it stay. */
+  async function backTo(base, end) {
+    if (!able() || !(end > base)) return false;
+    const r = await call('session_undo', { count: 1 });
+    if (!(r.undoDepthAfter < r.undoDepthBefore)) return false;
+    if (r.undoDepthBefore !== end) { await call('session_redo', { count: 1 }); return false; }
+    if (r.undoDepthAfter > base) await call('session_undo', { count: r.undoDepthAfter - base });
+    return true;
+  }
+
+  /* One Undo for work the app itself does in the engine (a drum part, a built device, a pasted track): the page sees only
+     what is there before and after it. `work` runs again for a redo and gives back what the app answered. o.tracks: tracks
+     that stay and may get effects; o.done(answer) false: it did nothing worth keeping, so what is there is taken back. */
+  const chain = async (id) => (((await call('track_get_info', { id }).catch(() => null)) || {}).plugins || []).map((p) => p.displayName || p.name || '');
+  const racks = async () => {
+    if (!(HX.mcp.tools || []).includes('rack_list')) return [];
+    const r = await call('rack_list').catch(() => null);
+    return ((r && r.racks) || []).map((x) => String(x.rack_id != null ? x.rack_id : x.rackId != null ? x.rackId : x.id));
+  };
+  function around(label, work, o) {
+    const opt = o || {};
+    const staying = (opt.tracks || []).filter(Boolean).map(String);
+    const run = async () => {
+      const job = await begin();
+      if (!job) { const got = await work(); await reload(); return got; }
+      const put = async (on) => {
+        const had = await routes(), was = [], hadRacks = staying.length ? await racks() : [];
+        for (const id of staying) was.push([id, await chain(id)]);
+        try { return await work(); } finally {
+          (await routes().catch(() => had)).forEach((id) => { if (!had.includes(id)) on.tracks.push(id); });
+          for (const [id, before] of was) {
+            const left = before.slice(), more = [];
+            (await chain(id)).forEach((name, i) => { const at = left.indexOf(name); if (at >= 0) left.splice(at, 1); else more.push({ name, i }); });
+            more.forEach((m) => on.takeBack(() => takePlugin(id, { pluginIndex: m.i, plugin: { name: m.name } })));
+          }
+          if (staying.length) (await racks()).filter((id) => !hadRacks.includes(id)).forEach((id) => on.takeBack(() => call('rack_delete', { rack_id: id, keep_plugins: true, confirm: true })));
+        }
+      };
+      let got;
+      try { got = await put(job); } catch (e) { await job.drop(); throw e; }
+      if (opt.done && !opt.done(got)) { await job.drop(); return got; }
+      await job.finish(label, { redo: put, undone: opt.undone, redone: opt.redone });
+      return got;
+    };
+    return typeof HX.serial === 'function' ? HX.serial(run) : run();
+  }
+
+  HX.engineJob = { begin, around, pruneRedo, PROBE, depth: () => (able() ? depth() : Promise.resolve(null)), backTo };
 })();

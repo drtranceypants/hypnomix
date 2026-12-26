@@ -2,8 +2,8 @@
 """The HypnoMix store from the command line: free and open-source plug-ins, synths, instruments, drum kits and
 sample packs, from their publishers' own downloads. The app's Store tab does the same with buttons.
 
-On Windows and Linux only the sound sets install: the plug-in downloads are Mac builds, and for those it names the
-maker's page instead.
+Plug-ins are macOS only for now: their downloads in the catalogue are Mac files. On Windows and Linux this command installs
+the sounds, and for a plug-in it names the publisher's page and installs nothing.
 
   hypnomix store                       list everything, with what is installed
   hypnomix store search reverb         search names, makers and descriptions

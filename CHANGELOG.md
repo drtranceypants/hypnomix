@@ -10,7 +10,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   arrive on new tracks or as new files, so your recordings are never written over. **Human Feel Profile** (Tools menu) sets
   how closely new parts follow your timing, and buttons such as Too Busy, Too Robotic and Keep My Timing shape the next ones.
 - **New parts for just the bars you select:** ask for drums, bass, guitar, keys and more, up to three takes, each on its
-  own new track.
+  own new track. They follow the chords of those bars and the timing of your drums, at about the level of your own parts.
 - **Remix a clip on your own computer:** the AI Arranger has a new free engine that needs no Python setup. **Remix** plays a
   clip, or a mix of tracks, again in another style and puts it on a new track. Choose Close, Free or Freest; Close keeps
   your notes and your beat. Remix mode has a button for it. The download is 2.6 or 3.7 GB, can be stopped and continued,
@@ -20,6 +20,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Deep Stem Splits:** split drums into kick, snare, toms, hi-hat, crash and ride, split a vocal into lead and backing,
   or take the room sound off a vocal. Your original stays in the song, muted, and one Undo puts everything back. The
   splitting models are an optional extra (Setup → Extras).
+- **Split the stems of many clips at once:** select several audio clips, right-click and choose **Split Stems for N Clips**,
+  or give it files or a whole folder. They are split one after another in the background while you work, with Pause, Cancel
+  (what is finished stays) and Try again for one that failed. The stems of each clip come in their own folded group at the
+  clip's place, the clips stay in the song, muted, and one Undo takes the whole batch back. It tells you the disk space it
+  needs before it starts. If you close the app in the middle, it offers to go on next time you open the song.
 - **Time Travel:** save a milestone before you try something bold, then restore it or turn it into a second version of the
   song. Restoring always saves a backup of your current mix first. If the song isn't saved yet, Time Travel asks you to
   save it first, and shows a Practice Preview timeline where you can try branching and restoring without touching any
@@ -54,6 +59,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   at a second, stars and recordings, and order a fix or a new remix. A second switch lets an order start an AI agent (T3 Code)
   in a project folder you choose on this computer. The agent reports with the new `hypnomix remix-desk` command, and its
   version waits for your approval. No sound file is changed or deleted. See docs/APP.md.
+- **Chat and listen side by side:** HypnoMix without HypnoDAW opens on the new Workspace: a chat with your AI beside your songs,
+  with one player for the whole app. Answers appear while they are written, with the thinking and each step to open. You can
+  write the next message meanwhile. Beginner shows a little, Advanced shows more, and a reload loses nothing.
+- **The Listening Zone:** play your songs, and what you mixed, mastered or exported. Switch versions at the same second, give
+  stars, and write or speak a note at a moment. Ask the chat about what you are hearing: the AI is told which file and which
+  second to measure. **Send to fix** orders a better version. If you allow it, that starts an AI agent (T3 Code), and the new
+  version waits for your approval. No sound file is changed.
+- **A first start that talks to you:** a short guide in the chat finds the AI programs on your computer, connects one or takes a
+  key, asks for your music program and adds a first song. It needs no AI itself, and every step can be skipped. HypnoDAW keeps
+  its own setup.
 - **Human-first starting taste:** before the app knows your preferences, every feature starts from six plain defaults — your
   song's own parts stay and are heard, separated stems are for measuring only (never sound in the result unless you ask),
   natural and organic sounds with few effects, your players' timing as the grid (nothing you played is quantized), added parts
@@ -64,6 +79,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   beside yours with `hypnomix levels`, and states what it will do in three plain lines. Moving a fader afterwards keeps it
   yours and teaches Taste Memory. Bold choices (replace, flip, rearrange, club) stay one click away; existing users keep their
   chosen settings and see one line about the new start once.
+- **"What can it do?":** a new page in the Help menu and in setup shows what you can do here, from recording and remixing to
+  mixing, mastering and sharing. Every entry has a button that opens the tool. Setup's welcome and first messages now tell
+  the whole story too, not only how to find problems in a mix.
 - **Guided first sessions:** on your first three remixes, mixes, masters, fixes or new parts, the Assistant, Remix Mode,
   `hypnomix guide` (`next`, `answer`) and `hypnomix mcp` (`guide_next`, `guide_answer`) ask one short question at a time with
   2 or 3 clickable options, a recommended start, and a one-line explanation of what each does to the sound — then taper off.
@@ -84,8 +102,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **The AI agent folder comes with the app:** instructions, skills and the MCP file for your AI program are in
   `AI agent` inside your songs folder after the first start, and are brought up to date with the app. A file you changed is kept.
 - **More dubstep:** six new Dubstep Mode styles and four new bass effects in DJ Mode, where growl, drive and pump move
-  together, and eighteen new HypnoBass sounds in two packs ("Coupled-Mod Dubstep Lab" and "Sunburst FM Dubstep Lab"), with four
-  automation clips and four DJ chains.
+  together, and twenty-three new HypnoBass sounds in two packs ("Coupled-Mod Dubstep Lab" and "Sunburst FM Dubstep Lab"), with eight
+  automation clips and four DJ chains. HypnoBass now has 200 sounds.
+- **Find rings in HypnoChannel and HypnoVocal:** a room, a drum or a microphone can ring at one pitch while the music moves on.
+  Play the song and press Find rings. After three seconds the plug-in marks up to eight of these tones and cuts them gently.
+  One knob, Amount, sets how much. You can listen to one tone alone at a safe level, click it to switch its cut off, or clear
+  all, and Undo takes a search back. It would rather miss a ring than cut a note, so it finds most in drums, voices and room
+  recordings, and less under dense chords. Songs you already made sound as they did, and it adds no delay. The plug-ins' own
+  window is on Mac only: on Windows, Find Rings, Ring Amount and Listen to Ring are in the list of controls your DAW shows.
+- **The app offers the new HypnoBass, HypnoChannel and HypnoVocal** as an update when you already have the older ones.
 - **One Assistant chat in every view:** the same conversation follows you from Arrange to Review. Answers appear while they
   are written, long jobs show their progress and can be paused or cancelled, and you can queue, edit or resend a message.
   Dock the chat left, right or at the bottom, or let it float; HypnoDAW remembers the place for each view. Suggestions
@@ -116,8 +141,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   with a whole new drop, played by HypnoBass and HypnoDAW's built-in drums.
 - **Three more free plug-ins in the Store:** Neural Amp Modeler (NAM), OpenHorn (wind and brass) and Vorago (drones). The
   Store in HypnoDAW now shows how far an install is, asks when it needs your answer, and says when something went wrong.
+- **Clip commands in the Command Palette (`⇧⌘P`):** select an audio clip and type "separate", "melody", "slice" or "remix" to
+  split it into stems, turn it into notes, cut it into slices or remix it. **HypnoJam** opens from there too.
 
 ### Changed
+- **Setup, the first Wiki page, the guides and the course tell what the app really does:** record, write parts, remix, sample,
+  jam, mix, master, learn and share. **What HypnoDAW can do** (or HypnoMix) shows it on one page with a button to each part, and
+  eight new short lessons cover the big new features.
+- The Store shows your own stars and our picks. The earlier rating and popularity numbers were our own estimates, not votes, so they are gone.
+- **Reading an open Ableton Live set is much faster.** `hypnomix live snapshot`, `restore`, `tracks` and `params` ask for
+  all the values together and not one at a time. With 30 tracks and two returns a snapshot takes about half a second where
+  it took about 16 (measured against a stand-in for Live). There is nothing to install.
 - **One name for the DAW: HypnoDAW.** The window title, menus, help and setup used to mix it with "HypnoMix Studio". It is
   the same program, and your songs and settings stay where they are. HypnoMix is still the name of the plug-ins and the
   companion for the DAW you already use.
@@ -137,6 +171,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Pads and presets are named after what they do.** Songs saved with the old names still open.
 
 ### Fixed
+- **Menu entries that did nothing or left your song:** Create → AI Compose / Add Instrument Part and Open Full Compose Studio
+  now open when Generative Music is switched off, and Tools → Free Plug-In Store opens over your song.
+- **Setup is no longer hidden behind an open side panel** in HypnoDAW.
+- **On Windows and Linux the Store no longer copies a Mac plug-in into your plug-in folder,** where it could never load. The
+  sounds install as before, and each plug-in has a button to its publisher's page.
+- **The keyboard focus stays where it was** when the top bar rearranges its buttons, for example after the text size changes.
+- **An open HypnoDAW window is found on a busy computer too.** The app gave up after a second and a half.
 - **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took
   about two seconds each time, and the page looked again every three.
 - **A music model you just added is noticed at once on Windows**, too.
@@ -148,10 +189,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   a tempo no longer changes how long your recordings are drawn.
 - **Stems recorded to a click get that click's tempo,** even when the drummer drags for a few bars.
 - **Bar numbers follow the tempo map everywhere:** in dialogs, exports, markers, takes, lyrics and slices.
+- **A typed tempo or time signature can be undone.** It was missing from the Undo list, and Undo then refused the edits before
+  it. In a song whose tempo changes, another time signature now leaves every beat on the music.
 - **MIDI clips are as long as you asked in songs whose tempo changes.** Their last notes could be cut off.
 - **Slicing, audio to MIDI, playable pads, Voice Convert, Tune & Align, chord detection, lyrics and the groove tools work on
   songs you open again and on cut clips.** Slicing never makes up notes, and lyrics appear where the voice is in the song.
+  Chords are found, and sent to MIDI, on the bars of songs whose tempo changes or that are not in 4/4.
 - **A remix's bass, pads and chops are really heard,** and its sections, markers and scenes start on the right bar.
+- **A drum kit you double-click in the Library plays.** The new drum track, and an imported one without an instrument, stayed
+  silent. One Undo takes the new track away again.
 - **New beats hear your kick, snare and hats as they are.** Every eighth note could be taken for a snare.
 - **Reverb and Delay returns, the HypnoMix Synth and Looper buttons, and the Step Sequencer's "print to MIDI clip" work.** The
   Assistant can add a plug-in to several tracks at once.

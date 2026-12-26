@@ -105,6 +105,12 @@ class TestAssistantMemoryTabBrowser(unittest.TestCase):
             # it begins at its top, not where the conversation stood (2.3.0)
             self.assertEqual(body.evaluate("(e) => e.parentElement.scrollTop"), 0)
 
+            # with the chat at the bottom of the window the page has room to be read (it was a strip two lines high)
+            page.evaluate("() => window.HX.chatDock.setMode('bottom')")
+            page.wait_for_selector(".app.as-bottom-dock.as-card-asks", timeout=5000)
+            page.wait_for_function("() => document.querySelector('.as-mem').parentElement.clientHeight >= 130", timeout=5000)
+            page.evaluate("() => window.HX.chatDock.setMode('right')")
+
             # 1. Remember turns the proposal into a saved note
             prop.get_by_role("button", name="Remember: Always gain-stage before compressing", exact=True).click()
             page.wait_for_function("() => !document.querySelector('.as-mem-prop')", timeout=10000)

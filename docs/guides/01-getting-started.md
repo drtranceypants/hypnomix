@@ -5,16 +5,16 @@ subtitle: What HypnoMix is, how it thinks, and your first hour with it
 
 # Welcome
 
-HypnoMix is a free mixing and mastering engineer for any kind of music, recorded or made in the box. It
-does the slow, technical jobs (clicks, timing, tuning, lining up doubles, hiss, levels, sidechains, loudness)
-and explains every move in plain words. The playing, the sounds, the arrangement and every taste call stay
+**HypnoDAW** is a free, open-source studio for Mac and Windows: record, write, remix, mix and master in one app.
+**HypnoMix** is the same helper for the DAW you already use: it listens to your versions with you, makes parts,
+fixes, mixes and masters, and explains every move in plain words. The playing, the sounds and every taste call stay
 yours.
 
 <!--toc-->
 
 ## The promise: nothing changes without your yes
 
-Every part of HypnoMix follows the same rules. They are why you can let it loose on a song you care about.
+Every part of the app follows the same rules. They are why you can let it loose on a song you care about.
 
 | rule | what it means for you |
 |---|---|
@@ -32,10 +32,10 @@ Every part of HypnoMix follows the same rules. They are why you can let it loose
 
 | you'd rather… | use | start with |
 |---|---|---|
-| click | **the app**: a page on your own computer with players, Approve / Skip buttons and forms for every tool | `hypnomix app` |
+| click | **the app**: HypnoDAW to record, write and remix in; the review with players and Approve / Skip buttons; the Workshop for new parts; forms for every tool | open the installed app, or `hypnomix app` |
 | stay in Live | **the Live devices**: the Hypnomix device (steps through findings) and Hypnomix Align (vocal alignment) | `hypnomix device`, `hypnomix aligndevice` |
 | type | **the terminal**: every feature is a command | `hypnomix` |
-| talk | **an AI agent** (Claude Code): it runs the same commands and asks you about each item | "Do a first pass on my song" |
+| talk | **the Assistant** in the app, or **an AI agent** (Claude Code): it runs the same tools and asks you about each item | "Give me a bass line for bars 9 to 16", "Do a first pass on my song" |
 
 They all drive the same commands and follow the same rules, so you can mix them: scan in the app, review
 from inside Live, apply in the app.
@@ -46,9 +46,9 @@ approved fixes are written into a new file of the same kind. Any other DAW works
 
 ## Install
 
-Most people should use the **HypnoMix installer** for Mac (Apple silicon or Intel, macOS 12 Monterey / 12.7.6 or later) or Windows from hypnomix.bradfieldenterprises.org/download (one
-installer for everyone; HypnoDAW, HypnoMix's own DAW, is an add-on you can add from Setup — for Apple-silicon
-Macs, with beta builds for Intel Macs and Windows): no
+Most people should use an **installer** for Mac (Apple silicon or Intel, macOS 12 Monterey / 12.7.6 or later) or Windows from hypnomix.bradfieldenterprises.org/download. There are two: **HypnoDAW**, the whole studio, and
+**HypnoMix**, for the DAW you already have (you can add HypnoDAW to it later from Setup). The DAW's engine is for
+Apple-silicon Macs, with beta builds for Intel Macs and Windows. No
 terminal, and a guided setup on first open. The guide "Setting Up, and Choosing an AI" covers it. The steps below are the
 **source install**, for the terminal and for working on HypnoMix itself. (The installed app also installs the
 optional extras from its setup, and gives Claude Code the HypnoMix skills.)
@@ -71,6 +71,11 @@ only for the commands that talk to an open set (`live`, `loop`, `chain`); everyt
 or audio files runs without it.
 
 ## Your first hour
+
+**Want to make music first?** In HypnoDAW: build a beat with **Tools → Groove Drummer**, record something over it, then
+select a few bars, right-click, choose **Ask AI about** them and **Regenerate Selection** for a bass line. Before you try
+something bold, save a milestone in **Tools → Time Travel**. The steps below are the other half: cleaning up and
+finishing a song you have, in any DAW.
 
 ### 0. Try it on a song that cannot be hurt (optional)
 

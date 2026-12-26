@@ -157,7 +157,7 @@
             missing: 'The timeline is in the Arrange view. Open the Arrange view to see it.' },
           { id: 'automation', title: 'Automation lanes', target: ['autoToggle', 'tempoBtn'], view: 'arrange',
             say: ['An **automation lane** moves a control over time, such as volume or pan. Click **A** on a track header to show a lane, or **Tempo** at the top for the tempo track.',
-              'HypnoMix keeps level moves smooth: gentle S-curves, at most 3 dB from the original line (4 dB for a trim), under 7 dB/s. It never automates a bus carrying non-vocal tracks, plug-ins included.'],
+              'HypnoDAW keeps level moves smooth: gentle S-curves, at most 3 dB from the original line (4 dB for a trim), under 7 dB/s. It never automates a bus carrying non-vocal tracks, plug-ins included.'],
             missing: 'The A button sits on each track header in the Arrange view, and Tempo is in the bar above the timeline. Open the Arrange view to see them.' },
           { id: 'mixer', title: 'The mixer', target: 'strip', view: 'mixer',
             say: ['This is the **mixer**. Each track has a **channel strip** with a **fader** (the volume slider), a **pan** knob, and mute and solo buttons.',
@@ -171,7 +171,7 @@
             say: ['The **browser** lists effects, sounds and the pieces of your project. Double-click an effect to add it to the selected track.'],
             missing: 'The browser is hidden because this window is narrow. Make the window wider (about 1100 pixels), or press {mod}Alt+B if you hid it.' },
           { id: 'review', title: 'Review', target: 'reviewPane', view: 'review',
-            say: ['**Review** is where HypnoMix listens for you. **Scan** looks for things that may need fixing and lists each one.',
+            say: ['**Review** is where HypnoDAW listens for you. **Scan** looks for things that may need fixing and lists each one.',
               'You hear a fix before you approve it, and nothing is written until you press Apply. The Scan and review tour walks through it.'],
             missing: 'Review is one of the views at the top. Open the Review view to see it.' },
           { id: 'assistant', title: 'The Assistant', target: 'assistant',
@@ -294,7 +294,7 @@
         blurb: 'Save and scan, read a finding, hear it before and after, approve it, and write a new snapshot.',
         steps: [
           { id: 'open', title: 'Open Review', target: 'reviewTab', wait: 'view-review',
-            say: ['**Review** is the HypnoMix loop: it scans your song, lists what may need fixing, lets you hear each fix, and only then writes anything.',
+            say: ['**Review** scans your song, lists what may need fixing, lets you hear each fix, and only then writes anything.',
               'Open it with the Review button, or with {mod}4.'],
             chords: ['4'], doing: 'Press Review, or {mod}4.', done: 'You are in Review.',
             missing: 'The view buttons are at the top of the window. Make the window wider to see them.' },
@@ -442,6 +442,11 @@
       const topbarR = visRect('.topbar');
       const browserR = visRect('#browser');
       const asR = visRect('#assistant');
+      const genR = visRect('#genSidebar');
+      const noRoom = !!genR && genR.left - 12 - 220 < (browserR ? browserR.right + 16 : 8);       // the panel is all there is: the offer waits behind it
+      const wait = noRoom || !!visRect('#viewCreate') || !!visRect('#viewRemix');      // Compose and Remix fill the page with things to choose: the offer waits there too
+      el.style.visibility = wait ? 'hidden' : '';
+      if (wait) return;
       let minBottom = statusR ? Math.max(12, Math.ceil(vh - statusR.top) + 10) : 44;
       const topFloor = topbarR ? Math.ceil(topbarR.bottom) + 8 : 8;
       if (asR && asR.top > topFloor + 160) {
@@ -450,8 +455,8 @@
       el.style.top = 'auto';
       el.style.bottom = minBottom + 'px';
       if (vw > 600) {
-        const rightGap = 16;
-        const maxAllowedW = browserR ? Math.max(220, Math.floor(vw - browserR.right - rightGap - 16)) : Math.min(312, vw - 32);
+        const rightGap = genR ? Math.ceil(vw - genR.left) + 12 : 16;       // the Gen AI panel fills the right edge: beside it
+        const maxAllowedW = browserR ? Math.max(220, Math.floor(vw - browserR.right - rightGap - 16)) : Math.min(312, vw - rightGap - 16);
         const targetW = Math.min(312, maxAllowedW);
         el.style.left = 'auto';
         el.style.right = rightGap + 'px';
@@ -471,7 +476,7 @@
       }
       /* Final safety: if #browser is visible and still intersects on any layout, shift right of #browser */
       const over = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-      if (browserR && over(el.getBoundingClientRect(), browserR) && vw - browserR.right >= 180) {
+      if (!genR && browserR && over(el.getBoundingClientRect(), browserR) && vw - browserR.right >= 180) {
         el.style.left = Math.round(browserR.right + 12) + 'px';
         el.style.right = '12px';
         el.style.width = 'auto';

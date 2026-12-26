@@ -186,6 +186,9 @@ def _https_ok(url):
         return False
 
 
+OLD_SCORE_FIELDS = ("rating", "popularity", "reviews")
+
+
 def validate(data):
     """-> a list of problems (empty when the catalogue is good)."""
     errs = []
@@ -248,12 +251,13 @@ def validate(data):
             errs.append(f"{where}: category {it['category']!r} is not one of {CATEGORIES}")
         if "plugin_type" in it and it["plugin_type"] not in PLUGIN_TYPES:
             errs.append(f"{where}: plugin_type {it['plugin_type']!r} is not one of {PLUGIN_TYPES}")
-        if "rating" in it and (isinstance(it["rating"], bool) or not isinstance(it["rating"], (int, float)) or not (1.0 <= float(it["rating"]) <= 5.0)):
-            errs.append(f"{where}: rating must be a number from 1.0 to 5.0")
-        if "popularity" in it and (isinstance(it["popularity"], bool) or not isinstance(it["popularity"], int) or not (1 <= it["popularity"] <= 100)):
-            errs.append(f"{where}: popularity must be an integer from 1 to 100")
-        if "reviews" in it and (isinstance(it["reviews"], bool) or not isinstance(it["reviews"], int) or it["reviews"] < 0):
-            errs.append(f"{where}: reviews must be a non-negative integer")
+        for old in OLD_SCORE_FIELDS:
+            if old in it:
+                errs.append(f"{where}: '{old}' is gone: the Store shows no rating, popularity or review numbers. Use 'order' (1 to 100, higher first) and 'pick': true")
+        if "order" in it and (isinstance(it["order"], bool) or not isinstance(it["order"], int) or not (1 <= it["order"] <= 100)):
+            errs.append(f"{where}: order must be an integer from 1 to 100")
+        if "pick" in it and not isinstance(it["pick"], bool):
+            errs.append(f"{where}: pick must be true or false")
         if "tags" in it and (not isinstance(it["tags"], list) or not all(isinstance(t, str) and t.strip() and t == t.lower() for t in it["tags"])):
             errs.append(f"{where}: tags must be a list of non-empty lower-case strings")
         if "daws" in it and (not isinstance(it["daws"], list) or not it["daws"] or any(d not in DAWS for d in it["daws"])):
@@ -429,31 +433,17 @@ def by_plugin_type(its):
     return groups
 
 
-def community_rating(it):
-    """Curated baseline community star rating (1.0 .. 5.0, 1 decimal)."""
-    val = it.get("rating", 4.2)
-    return round(min(5.0, max(1.0, float(val))), 1)
-
-
-def popularity_of(it):
-    """Community adoption / popularity score (1 .. 100)."""
-    val = int(it.get("popularity", 50))
+def order_of(it):
+    """Where the makers of HypnoMix put the item in the list (1 .. 100, higher first). Our own order, not a vote."""
+    val = it.get("order", 50)
+    if isinstance(val, bool) or not isinstance(val, int):
+        return 50
     return min(100, max(1, val))
 
 
-def reviews_of(it):
-    """Community vote / GitHub-star proxy count."""
-    return max(0, int(it.get("reviews", 25)))
-
-
-def popularity_tier(popularity):
-    """Human-readable popularity tier badge."""
-    p = int(popularity)
-    if p >= 88:
-        return "Top Pick"
-    if p >= 62:
-        return "Popular"
-    return "Niche"
+def is_pick(it):
+    """True for the items the makers of HypnoMix recommend ("Our pick")."""
+    return it.get("pick") is True
 
 
 def search(its, q="", kind="", fmt="", licence="", open_source=None, mpe=None, category="", tag="", daw="", plugin_type=""):

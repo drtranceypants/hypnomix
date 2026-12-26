@@ -1250,7 +1250,7 @@
     }
 
     const autoRow = h('label.rv-auto-row', {
-      'data-info': 'When on, HypnoMix automatically approves and applies all checked fix categories right after the scan finishes (unchecked categories stay open for manual review)',
+      'data-info': 'When on, HypnoDAW automatically approves and applies all checked fix categories right after the scan finishes (unchecked categories stay open for manual review)',
     },
       h('input#rvAutoApplyScanChk', {
         type: 'checkbox',
@@ -3319,7 +3319,7 @@
         requirements: '1 Google Gemini API key (free tier available) or 1 OpenRouter API key.',
         steps: [
           'Open aistudio.google.com/apikey, sign in with any Google account, and click Create API Key.',
-          'Open HypnoMix Setup (/#setup) or Assistant → Settings (/#chat) and paste your key (stored privately in ~/.hypnomix/ai.json on your computer).',
+          'Open Setup (/#setup) or Assistant → Settings (/#chat) and paste your key (stored privately in ~/.hypnomix/ai.json on your computer).',
           'Check Gemini 4 Carbon in Review (enabled by default with TinyMU + MIR), keep “Connect AI Listener” checked, and click Scan session.',
         ],
         tip: 'Already wired into hypnomix/ears/critique.py as the default cloud listener. Stems never leave your computer — only a reduced mono preview + text metrics are sent on click.',
@@ -3354,7 +3354,7 @@
         summary: 'Anthropic’s flagship Claude Opus 5.5 reasoning model — excels at synthesizing DSP/MIR measurements into prioritized, musical mix-engineer decisions and fix plans.',
         requirements: 'Claude Code CLI login (subscription, no API key), Anthropic API key, or OpenRouter API key.',
         steps: [
-          'Sign in with Claude Code (`claude`), or paste an Anthropic / OpenRouter API key in HypnoMix Setup (/#setup).',
+          'Sign in with Claude Code (`claude`), or paste an Anthropic / OpenRouter API key in Setup (/#setup).',
           'Check Claude Opus 5.5 in Review alongside MIR Pipeline / Built-in DSP (or Gemini 4 Carbon for audio-first hearing) and click Scan session.',
         ],
         tip: 'Pairs brilliantly with Gemini 4 Carbon + MIR Pipeline: Gemini hears the audio directly while Claude Opus 5.5 synthesizes the surgical fix plan.',
@@ -3389,7 +3389,7 @@
         requirements: '1 Google Gemini API key or 1 OpenRouter API key.',
         steps: [
           'Use the same Google Gemini key from aistudio.google.com/apikey (or OpenRouter key).',
-          'Paste it once in HypnoMix Setup (/#setup) or Assistant → Settings (/#chat).',
+          'Paste it once in Setup (/#setup) or Assistant → Settings (/#chat).',
           'Check Gemini 4 Hydrogen and click Scan session.',
         ],
         tip: 'Fast second opinion during active mixing.',
@@ -3423,7 +3423,7 @@
         requirements: '1 OpenRouter API key (same key works for Gemini models too).',
         steps: [
           'Create an API key at openrouter.ai/keys.',
-          'Open HypnoMix Setup (/#setup) or Assistant → Settings (/#chat), pick OpenRouter under Listening, and paste your key.',
+          'Open Setup (/#setup) or Assistant → Settings (/#chat), pick OpenRouter under Listening, and paste your key.',
           'Check Qwen3-Omni in Review and click Scan session.',
         ],
         tip: 'Runs in the cloud via OpenRouter so your DAW retains full RAM/CPU for plugins.',
@@ -3459,7 +3459,7 @@
         requirements: '1 Google Gemini API key or 1 OpenRouter API key.',
         steps: [
           'Get a free-tier Gemini key at aistudio.google.com/apikey.',
-          'Save it in HypnoMix Setup (/#setup) or Assistant → Settings (/#chat).',
+          'Save it in Setup (/#setup) or Assistant → Settings (/#chat).',
           'Check Gemini 3.5 Flash and click Scan session.',
         ],
         tip: 'Best for rapid arrangement/mix sanity checks.',
@@ -3521,7 +3521,7 @@
       help: 'Dedicated Music Information Retrieval (tempo, key chroma, mood tags & reference similarity embeddings) running locally to ground scan measurements.',
       stages: ['MIR Pipeline: tempo grid, chroma key & mood embeddings'],
       wiki: {
-        summary: 'Deterministic Music Information Retrieval extractors (HPSS chroma, novelty section boundaries, loudness/spectral balance, and audio embeddings) built into HypnoMix.',
+        summary: 'Deterministic Music Information Retrieval extractors (HPSS chroma, novelty section boundaries, loudness/spectral balance, and audio embeddings) built into HypnoDAW.',
         requirements: 'No API key required. Built in locally.',
         steps: [
           'Works out of the box with zero API keys.',
@@ -3594,7 +3594,7 @@
         requirements: 'No API key needed. Recommended: Apple Silicon Mac (16GB+ RAM) or GPU (8GB+ VRAM), ~5.5 GB disk space for 4-bit weights.',
         steps: [
           'Download the open weights from Hugging Face (nvidia/music-flamingo-hf) in 4-bit MLX or GGUF format.',
-          'Place the weights in ~/.hypnomix/models/music-flamingo (or point HypnoMix Setup to your local OpenAI-compatible audio server).',
+          'Place the weights in ~/.hypnomix/models/music-flamingo (or point Setup to your local OpenAI-compatible audio server).',
           'Check Music Flamingo 8B in Review and click Scan session for private, timestamp-accurate chord, tempo-ramp, and solo commentary.',
         ],
         tip: 'Great 100% private alternative or second opinion alongside Gemini 4 Carbon.',
@@ -3629,7 +3629,7 @@
         requirements: 'No API key needed. Recommended: Apple Silicon Mac (16GB+ RAM) or GPU (8GB+ VRAM), ~4.8 GB disk space for 4-bit weights.',
         steps: [
           'Download the open weights from Hugging Face (nvidia/audio-flamingo-3) in 4-bit MLX or GGUF format.',
-          'Place the weights in ~/.hypnomix/models/audio-flamingo-3 (or point HypnoMix Setup to your local OpenAI-compatible audio server).',
+          'Place the weights in ~/.hypnomix/models/audio-flamingo-3 (or point Setup to your local OpenAI-compatible audio server).',
           'Check Audio Flamingo 3 in Review and click Scan session for private mix A/B and audio-artifact reasoning.',
         ],
         tip: 'Pairs naturally with Music Flamingo 8B: Music Flamingo tracks bar-level chords and timing while Audio Flamingo 3 focuses on mix A/B comparison and audio artifacts.',
@@ -4363,7 +4363,7 @@
       } else if (S.scanned && HX.mcp.connected) {
         box.append(
           h('h3.hx-empty-title', null, 'No findings to show'),
-          h('p.hx-empty-sub', null, 'The session was saved. The findings in this view are scripted for the practice song, so they do not apply to this session. Scan a real session from Songs in the HypnoMix app.'),
+          h('p.hx-empty-sub', null, 'The session was saved. The findings in this view are scripted for the practice song, so they do not apply to this session. Open one of your own songs to scan it.'),
           h('div.hx-empty-acts', null,
             h('button.btn.ai', { type: 'button', onclick: () => HX.runScan() }, 'Rescan session'),
             guideBtn));
@@ -4372,7 +4372,7 @@
           h('h3.hx-empty-title', null, 'Find what needs fixing'),
           h('p.hx-empty-sub', null, connectOn
             ? ('Listening with: ' + activeNames + '. Press a scan to hear what each AI listener says, get one combined summary, and have your song sections and chords added to the Arrangement automatically.')
-            : 'HypnoMix scans the mix the way an engineer would: vocal level line to line, harmonies over the melody, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC.'),
+            : 'HypnoDAW scans the mix the way an engineer would: vocal level line to line, harmonies over the melody, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC.'),
           h('div.hx-empty-acts', null,
             h('button.btn.ai', { type: 'button', onclick: () => HX.runScan() }, '🎚 Quick Mix & Master'),
             h('button.btn', { type: 'button', onclick: () => HX.runScan() }, '⚡ Initial / Quick Scan'),
@@ -4552,7 +4552,7 @@
     const ops = fixOps(f, f.fix.amount);
     const whatAmtEl = h('span.mono', { style: { color: 'var(--ai)' } }, fmtAmt(f));
     const fx = h('div.rv-fix', null,
-      h('div.fx', null, h('span.label', null, 'Proposed fix'), h('span.what', null, f.fix.label + '  ', whatAmtEl), h('span.tool', null, ops.length ? 'via ' + f.fix.tool : 'via HypnoMix bridge → new snapshot')));
+      h('div.fx', null, h('span.label', null, 'Proposed fix'), h('span.what', null, f.fix.label + '  ', whatAmtEl), h('span.tool', null, ops.length ? 'via ' + f.fix.tool : 'made as new files → new snapshot')));
     const curPct = mockPctOf(f);
     const strRow = h('div.fx.rv-fx-strength', null,
       h('span.label', null, 'Strength'),

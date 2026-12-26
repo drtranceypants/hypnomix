@@ -52,7 +52,8 @@ folder (that is where HypnoDAW keeps its own snapshots, and where it looks for t
 finds the same recordings; nothing is copied or moved). The original is never touched; the new file is read back and
 checked, and what changed is listed. Track names and order, vocal stacks, timing, sidechain and tuning stay by hand
 (harmony balance becomes balanced copies of the parts in SCAN_DIR/fixed/voices, not automation in the session).
-Written and re-read by HypnoMix; NOT YET OPENED IN A RELEASED DAW (HypnoDAW is new and not every step has been tried in it; see the HypnoDAW wiki article for what to check there).
+Written and re-read by HypnoMix. HypnoDAW is young and not every kind of fix has been tried in it by ear: open the new
+snapshot and listen before you go on (the HypnoDAW wiki article says what to check there).
 
 What happens to each approved finding (see REVIEW.md for the ids):
   set     written into ONE new set next to the original, in this order: distortion parameter fixes,

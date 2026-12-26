@@ -577,6 +577,21 @@ class Cards(Base):
         i = K.add("choices", "Which?", dict(QUESTION, reply="chat", other=False))
         self.assertFalse(K.act(i, "other", "x", K.get(i)["rev"])["ok"])
 
+    def test_a_typed_answer_without_an_ai_leaves_the_question_open(self):
+        c = CH.load_conf()
+        p, d, model, base, _key = CH.active()
+        i = K.add("choices", "Which?", dict(QUESTION, reply="chat"))
+        with mock.patch.object(CH, "active", lambda provider=None: (p, d, model, base, "")):
+            r = K.act(i, "other", "both", K.get(i)["rev"])
+        self.assertEqual((r["ok"], r["card"]["state"]), (False, "open"))
+        self.assertIn("No AI is connected yet", r["why"])
+        self.assertEqual(self.texts("user"), [])
+        self.assertEqual(CH.load_conf(), c)
+        self.script(["ok"])                                                    # connected now: the same question takes the answer
+        self.assertTrue(K.act(i, "other", "both", K.get(i)["rev"])["ok"])
+        self.idle()
+        self.assertEqual(self.texts("user"), ["both"])
+
     def test_the_model_can_only_ask_a_question_never_make_a_card_that_acts(self):
         self.assertEqual([t["name"] for t in CH.TOOLS if "card" in t["name"] or "choice" in t["name"]], ["ask_choice"])
         for bad in ({}, {"question": "q", "options": "a, b"}, {"question": "q", "options": ["one"]}, {"question": "", "options": ["a", "b"]}):

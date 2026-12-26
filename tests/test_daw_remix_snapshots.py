@@ -201,6 +201,8 @@ class TestRemixSnapshotsAndClipboard(unittest.TestCase):
                             "gainDb": -1.5,
                             "sourceFiles": [str(ch_l), str(ch_r)],
                         }]})}]}
+                    if name == "tempo_get_map" and getattr(self, "tempo_map", None):
+                        return {"content": [{"text": json.dumps(self.tempo_map)}]}
                     if name == "session_get_info":
                         return {"content": [{"text": json.dumps({
                             "sampleRate": 48000,
@@ -240,6 +242,14 @@ class TestRemixSnapshotsAndClipboard(unittest.TestCase):
             self.assertEqual(imp_call["paths"], [str(ch_l), str(ch_r)])
             # At 120 BPM 4/4 48kHz, 1 bar = 2.0s = 96000 samples; bar_shift = +4 bars -> 384000 samples
             self.assertEqual(imp_call["position_samples"], 384000)
+
+            # a song that goes from 120 to 60 BPM at bar 3: bar 5 starts at 4 + 8 = 12 s, wherever the playhead is
+            eng.tempo_map = {"tempos": [{"quarters": 0, "time": 0, "bpm": 120.0}, {"quarters": 8, "time": 4.0, "bpm": 60.0}],
+                             "meters": [{"bbt": {"bar": 1}, "divisionsPerBar": 4, "noteValue": 4}]}
+            eng.calls.clear()
+            self.assertTrue(DRS.paste_into_session(eng, target_bar=5, base_dir=td_path)["ok"])
+            imp_call = next(a for n, a in eng.calls if n == "session_import_audio")
+            self.assertEqual(imp_call["position_samples"], 12 * 48000)
 
 
 if __name__ == "__main__":

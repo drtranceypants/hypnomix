@@ -1,35 +1,64 @@
 <!--
 title: What it is
-sub: a mixing and mastering assistant, in its own DAW or as plug-ins in Live and REAPER
+sub: a free studio to record, write, remix, mix and master · or a helper beside the DAW you already use
 group: Start here
-teaser: HypnoMix is a free, open-source mixing and mastering assistant for Mac and Windows. Work in its own built-in DAW, or use it as plug-ins inside Ableton Live and REAPER.
+teaser: HypnoDAW is a free, open-source studio for Mac and Windows: record, write, remix, mix and master in one app, with an assistant that helps when you ask. HypnoMix is the same helper for people who already have a DAW, such as Ableton Live or REAPER.
 -->
 <div class="prose paper">
-      <p>HypnoMix is a free, open-source mixing and mastering assistant for Mac and Windows. Work in its own built-in <a data-wiki="ardour" href="#">DAW</a>, or use it as plug-ins inside Ableton Live and REAPER. It takes on the technical chores, from cleaning up recordings, timing and tuning to balance, clashing frequencies and loudness for release, for any kind of music: a band, a voice and guitar, a vocal over a beat, or a track built entirely in the box. It proposes each fix, lets you hear before and after, and changes nothing until you say yes. Click through the app yourself, or let your AI agent drive it. It was built by <a target="_blank" rel="noopener" href="https://drtrance.bradfieldenterprises.org/">Dr. Trance</a>, who writes, plays, records, mixes and masters every part of his own music.</p>
-      <p>You can use it three ways. <strong>First pass:</strong> point it at a Live set, a REAPER project, a HypnoDAW session, or a folder of recordings from any DAW. It runs every check at once, changes nothing, and writes one review list with before-and-after clips. You approve, skip or change each item, and only the approved fixes go into a <em>new</em> set next to your original. <strong>Engineer mode:</strong> give it a folder of stems and it cleans them up, balances them, compresses, EQs, pans, adds reverb and masters the result, then writes <code>MIX NOTES.md</code> explaining every decision. <strong>Hands-on mode:</strong> keep your own session and let HypnoMix set exact fader levels and plug-in parameters in the open Live set, record A/B loops, and measure what each change did. In REAPER it builds the mastering chain in the open session.</p>
-      <p><strong>How it decides.</strong> Everything is measurement plus the rules an engineer would use. There are no black-box models in the mixing chain, so every decision can be written down and argued with. Its checks measure rather than listen; for an opinion by ear, the optional <a data-wiki="assistant" href="#">Listener</a> lets a Google model hear a bounce. Treat its work as a strong first pass by an assistant, then make the taste calls yourself.</p>
-      <p><strong>It learns how <em>you</em> work.</strong> It asks your preferences once (loudness target, tracks never to touch, what is deliberate), reads your own finished songs to learn your habits (how far your harmonies sit under the lead, how you pan, which effect moves you draw), and remembers what you approve and skip. Proposals then start from your standards, not from someone else's numbers.</p>
-      <p><strong>It keeps the performance human.</strong> Timing fixes move only the hits that are clearly out, and only part of the way. Tuning moves the centre of a note and keeps the vibrato and slides. A full snap to the grid is refused.</p>
-      <p><strong>It never needs a paid plug-in.</strong> Its own processing is built in, and anything it does offline it can also build inside Live from the stock devices every Live Standard or Suite owner already has, or in REAPER from its own stock plug-ins.</p>
-      <p><strong>New to audio?</strong> The app's <a data-wiki="teacher" href="#">Teacher</a> tab is a free course in your own DAW: the complete course from what sound is to releasing a song, a 101 crash course, or a tour of HypnoMix for engineers.</p>
+      <p class="lead"><b>HypnoDAW</b> is a free, open-source studio for Mac and Windows: record, write, remix, mix and master in one app, with an assistant that helps when you ask. <b>HypnoMix</b> is the same helper for people who already have a DAW (the program you make music in).</p>
+      <p>You play and you decide. New parts and fixes go on new tracks or into new files, and your recordings are never written over.</p>
     </div>
-    <h3 class="sub-h">The workflow at a glance</h3>
-    <div class="flow" aria-label="Workflow: record, first pass, vocals, feel, mix, master, check, release">
-      <div class="step"><b>Record</b><span>soundcheck · takes</span></div><span class="arrow">→</span>
-      <div class="step"><b>First pass</b><span>scan · review · fix</span></div><span class="arrow">→</span>
-      <div class="step"><b>Vocals</b><span>tune · vocalign · voices</span></div><span class="arrow">→</span>
-      <div class="step"><b>Feel</b><span>timing · breathe · motion</span></div><span class="arrow">→</span>
-      <div class="step"><b>Mix</b><span>automix · masking</span></div><span class="arrow">→</span>
-      <div class="step"><b>Master</b><span>master · chain</span></div><span class="arrow">→</span>
-      <div class="step"><b>Check</b><span>translate · qc</span></div><span class="arrow">→</span>
-      <div class="step"><b>Release</b><span>🎉</span></div>
+    <h3 class="sub-h">What you can do in HypnoDAW</h3>
+    <div class="prose paper">
+      <ol>
+        <li><b>Record and play.</b> Sing or play into it (<a data-wiki="record" href="#">Record mode</a>), play software instruments, draw notes, build a beat with the <a data-wiki="groove" href="#">Groove Drummer</a>, or launch loops in the Session view.</li>
+        <li><b>Get new parts that follow your playing.</b> Select four bars and ask for a bass line, drums, guitar or keys. Each take you add lands on its own new track, and <a data-wiki="human-feel" href="#">Human Feel</a> sets how closely it follows your timing. On an Apple-silicon Mac, HypnoJam listens and plays along (a large optional download).</li>
+        <li><b>Remix and sample.</b> Hear a clip in another style, made by a <a data-wiki="ai-arranger" href="#">free music model on your own computer</a>, <a data-wiki="deep-stems" href="#">split a song</a> into voice, drums and bass, turn audio into notes, or <a data-wiki="simpler-sampler" href="#">chop a clip</a> onto up to 64 pads.</li>
+        <li><b>Find sounds and effects.</b> Use our own plug-ins, find a guitar tone in the <a data-wiki="amp-tone" href="#">Amp &amp; Tone Studio</a>, add free instruments from the <a data-wiki="store" href="#">Store</a>, or begin with one of <a data-wiki="automix-genres" href="#">20 genre starting points</a>.</li>
+        <li><b>Mix and master.</b> <a data-wiki="quick-listen" href="#">Review</a> finds clicks, late hits, flat notes and sounds that get in each other's way. You hear each fix and say yes or no. Then master for release. <a data-wiki="time-travel" href="#">Time Travel</a> brings back any version you saved.</li>
+        <li><b>Ask, learn and share.</b> Ask the <a data-wiki="assistant" href="#">Assistant</a> in plain words (AI is optional), take a free course with the <a data-wiki="teacher" href="#">Teacher</a>, and let bandmates <a data-wiki="mobile-companion" href="#">listen and leave notes on their phones</a>.</li>
+      </ol>
+      <p>New here? Read <a data-wiki="daw" href="#">DAW mode</a>, or take the <a data-wiki="daw-tour" href="#">tour of the DAW</a>.</p>
     </div>
-    <div class="term" data-label="stems in, song out">
+    <h3 class="sub-h">What you can do in HypnoMix, beside your own DAW</h3>
+    <div class="prose paper">
+      <ol>
+        <li><b>Listen and rate.</b> The Listening Zone plays every version of your songs. Leave a note at a second, and give one to five stars.</li>
+        <li><b>Talk about your song.</b> <a data-wiki="assistant" href="#">Chat</a> with an AI you already have, with a free key, or with a <a data-wiki="local" href="#">free model on this computer</a>. The rest works with no AI at all.</li>
+        <li><b>Fix what is off.</b> <a data-wiki="loop" href="#">Scan a song</a>, hear each fix before and after, and approve only what you like.</li>
+        <li><b>Mix and master.</b> Give it a folder of tracks and get a balanced, mastered song, with notes that explain every move.</li>
+        <li><b>Make new parts.</b> The <a data-wiki="create" href="#">Workshop</a> makes drum parts, bass lines, harmonies, echoes and textures from your own song, by fixed rules.</li>
+        <li><b>Work beside your DAW.</b> It reads Ableton Live, <a data-wiki="reaper" href="#">REAPER</a> and HypnoDAW projects and works in the open Live or REAPER session after your OK. With <a data-wiki="other-daws" href="#">any other DAW</a>, you export your tracks. Our plug-ins, the Store and the Teacher come along.</li>
+      </ol>
+      <p><b>Which one?</b> Take HypnoDAW if you want one app for everything. Take HypnoMix if you like the DAW you have. Both are free, and you can add HypnoDAW to HypnoMix later. <a data-wiki="install" href="#">Install</a> has both downloads; the Intel Mac and Windows versions of the DAW's engine are a beta.</p>
+    </div>
+    <h3 class="sub-h">From an idea to a finished song</h3>
+    <div class="flow" aria-label="Workflow: idea, record, parts, remix, mix, master, share">
+      <div class="step"><b>Idea</b><span>a beat · a few chords</span></div><span class="arrow">→</span>
+      <div class="step"><b>Record</b><span>voice · instruments</span></div><span class="arrow">→</span>
+      <div class="step"><b>Parts</b><span>bass · drums · keys</span></div><span class="arrow">→</span>
+      <div class="step"><b>Remix</b><span>split · chop · restyle</span></div><span class="arrow">→</span>
+      <div class="step"><b>Mix</b><span>review · balance</span></div><span class="arrow">→</span>
+      <div class="step"><b>Master</b><span>loudness · checks</span></div><span class="arrow">→</span>
+      <div class="step"><b>Share</b><span>export · phones 🎉</span></div>
+    </div>
+    <h3 class="sub-h">How it decides</h3>
+    <div class="prose paper">
+      <p><b>Mixing decisions are measured.</b> Review, the mix and the master use measurements and an engineer's rules, so every move comes with its reason. They measure, they do not listen; the optional <a data-wiki="assistant" href="#">Listener</a> lets an AI hear a bounce if you want a second opinion.</p>
+      <p><b>Some tools do use AI models,</b> and they say so: splitting a song into stems, Remix this clip, HypnoJam and <a data-wiki="voice-conversion" href="#">Voice Convert</a>. Those are optional extras that run on your own computer. A cloud AI is used only when you connect one, and your keys stay on this computer.</p>
+      <p><b>Your playing stays human.</b> Timing fixes move only the hits that are clearly out, and only part of the way. Tuning moves the centre of a note and keeps the vibrato and slides.</p>
+      <p><b>It learns your taste.</b> It remembers, on your computer, what you approve and skip. See and undo every lesson in <a data-wiki="taste-memory" href="#">Taste Memory</a>.</p>
+      <p>You never need a paid plug-in. HypnoMix was built by <a target="_blank" rel="noopener" href="https://drtrance.bradfieldenterprises.org/">Dr. Trance</a>, who writes, plays, records, mixes and masters every part of his own music.</p>
+    </div>
+    <h3 class="sub-h">Prefer a terminal?</h3>
+    <div class="prose paper">
+      <p>Every HypnoMix tool is also a command, so an AI agent can run it too. This one turns a folder of tracks into a mastered song:</p>
+    </div>
+    <div class="term" data-label="tracks in, song out">
 <pre><span class="p">$</span> hypnomix automix "My Song stems/" --reference "song I love.wav"
 <span class="c">prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …</span>
   Kick          kick          <span class="c">(by name)</span>
   Bass DI       bass          <span class="c">(by name)</span>
-  Gtr L         guitar        <span class="c">(by name)</span>
   Lead Vox      lead vocal    <span class="c">(by name)</span>
   …
 <span class="o">→ My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json</span></pre></div>

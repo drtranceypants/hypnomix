@@ -416,6 +416,22 @@ class TestInventedSongsDefaultRemix(Home):
 class TestGuidedFirstSessions(Home):
     """guidance.py, Assistant prompt/card/heard, CLI `hypnomix guide`, and MCP `guide_next`/`guide_answer`."""
 
+    def test_opening_the_page_does_not_use_up_a_question(self):
+        """Remix mode shows the same question until it is answered, or until a remix was made without an answer."""
+        from hypnomix.app import ai_memory as AM
+        ctx = {"has": ["vocals", "drums", "bass"]}
+        look = lambda n: AM.tab_post("guide_next", {"kind": "remix", "context": ctx, "session": f"open{n}", "mark": False},
+                                   self.home)["question"]["id"]
+        self.assertEqual({look(n) for n in range(5)}, {"remix_drums"})
+        AM.tab_post("guide_finished", {"kind": "remix", "session": "open4", "has": ctx["has"], "asked": "remix_drums"}, self.home)
+        after = look(5)
+        self.assertNotEqual(after, "remix_drums")
+        AM.tab_post("guide_answer", {"id": after, "choice": "decide", "session": "open5"}, self.home)
+        self.assertNotEqual(look(5), after)
+        js = (Path(GD.__file__).parent / "daw" / "js" / "remix_mode.js").read_text(encoding="utf-8")
+        self.assertIn("mark: false,", js[js.index("action: 'guide_next'"):][:80])
+        self.assertIn("asked: state.guideQuestion ? state.guideQuestion.id : undefined,", js)
+
     def test_first_three_remixes_ask_up_to_three_then_fourth_asks_none(self):
         ctx = {"has": ["vocals", "drums", "bass", "guitars"]}
         # Session 1: up to 3 unique questions, never the same twice

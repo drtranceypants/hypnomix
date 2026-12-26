@@ -337,8 +337,8 @@
     if (o.silent !== true && prev !== next && typeof HX.toast === 'function') {
       HX.toast(
         next === 'simple'
-          ? 'HypnoMix Simple Mode — clean studio + Voice AI'
-          : 'HypnoMix Advanced Mode — full studio controls',
+          ? 'Simple layout: the tools you need most'
+          : 'Advanced layout: every control',
         2400
       );
     }
@@ -389,6 +389,7 @@
 
   if (typeof HX.openStemSeparate !== 'function') {
     HX.openStemSeparate = function (mode) {
+      if (!mode && HX.stemBatch && HX.stemBatch.count() > 1) return HX.stemBatch.open();
       const target = findTargetAudioClip();
       if (!target) {
         if (typeof HX.toast === 'function') HX.toast('Select or add an audio clip first to run AI Stem Separation', 3400);
@@ -404,6 +405,10 @@
 
   if (typeof HX.openSliceMidi !== 'function') {
     HX.openSliceMidi = function (mode) {
+      if (HX.noEngineScreen && HX.noEngineScreen()) {
+        if (typeof HX.toast === 'function') HX.toast('Open a song and select an audio clip first to turn audio into notes.', 4000);
+        return false;
+      }
       const target = findTargetAudioClip();
       if (!target) {
         if (typeof HX.toast === 'function') HX.toast('Select or add an audio clip first to run Audio-to-MIDI', 3400);
@@ -488,11 +493,13 @@
         break;
       }
       case 'workshop':
-        if (typeof HX.leavePage === 'function') HX.leavePage('/#create');
+        if (typeof HX.openAppOverlay === 'function') HX.openAppOverlay('create');      // over the song, like the Workshop tab in the top bar
+        else if (typeof HX.leavePage === 'function') HX.leavePage('/#create');
         else if (typeof rootWin.location !== 'undefined') rootWin.location.href = '/#create';
         break;
       case 'store':
-        if (typeof HX.leavePage === 'function') HX.leavePage('/#store');
+        if (typeof HX.openAppOverlay === 'function') HX.openAppOverlay('store');
+        else if (typeof HX.leavePage === 'function') HX.leavePage('/#store');
         else if (typeof rootWin.location !== 'undefined') rootWin.location.href = '/#store';
         break;
       default:

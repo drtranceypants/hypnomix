@@ -312,6 +312,9 @@
     return null;
   };
 
+  /* "Group Drums", but never "Group Group 1" */
+  const groupNamed = (name) => (/^group\b/i.test(String(name || '')) ? String(name) : 'Group ' + name);
+
   function recordGroupUndo(label, undoFn, redoFn) {
     if (typeof HX.commitUndoable === 'function') {
       HX.commitUndoable(label, { undo: undoFn, redo: redoFn, skipDo: true });
@@ -461,7 +464,7 @@
     G.closeMenu();
     const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: 16, bottom: 16 };
     const pop = h('div.grp-pop', {
-      role: 'dialog', 'aria-label': 'Group ' + g.name + ' options',
+      role: 'dialog', 'aria-label': groupNamed(g.name) + ' options',
       style: { left: Math.max(8, Math.min(r.left, (window.innerWidth || 800) - 224)) + 'px', top: (r.bottom + 4) + 'px' },
     });
     pop.append(h('div.grp-pop-hd', null, g.name + ' · Share'));
@@ -576,7 +579,7 @@
       const arm = el.querySelector('.tog.r'); if (arm) arm.remove();   // a bus is not recorded onto
       const n = el.querySelector('.s-name');
       if (n) {
-        n.dataset.info = 'Group ' + g.name + ' · Right-click group button for options & Delete / Ungroup';
+        n.dataset.info = groupNamed(g.name) + ' · Right-click group button for options & Delete / Ungroup';
         if (!n._hxGroupMenu) {   /* a strip that is decorated again keeps one listener, and opens the group as it is now */
           n._hxGroupMenu = true;
           n.addEventListener('contextmenu', (e) => {
@@ -687,7 +690,7 @@
     catch (e) { HX.toast('Grouped as ' + made + ', but the view could not read the session again: ' + errMsg(e) + ' (it tries again in a few seconds)', 5200); }
     if (liveGroupId) {
       const g = G.list.find((x) => x && String(x.groupId) === String(liveGroupId)) || (r && r.group) || {};
-      recordGroup('Group ' + made, Object.assign(partsOf(g), { groupId: String(liveGroupId), name: made, ids: groupedIds }), true);
+      recordGroup('Group ' + groupedIds.length + ' track' + (groupedIds.length > 1 ? 's' : '') + (/^group$/i.test(made) ? '' : ' as ' + made), Object.assign(partsOf(g), { groupId: String(liveGroupId), name: made, ids: groupedIds }), true);
     }
   };
 
@@ -705,7 +708,7 @@
     apply(G.list.filter((x) => x !== g)); sig = '';   // the tracks are free at once: Group… does not wait for the next read
     try { await reread(); }
     catch (e) { HX.toast('Ungrouped ' + g.name + ', but the view could not read the session again: ' + errMsg(e) + ' (it tries again in a few seconds)', 5200); }
-    if (n) recordGroup('Ungroup ' + g.name, parts, false);
+    if (n) recordGroup('Ungroup ' + (/^group$/i.test(g.name) ? 'tracks' : g.name), parts, false);
   };
 
   document.addEventListener('keydown', (e) => {

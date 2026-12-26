@@ -475,6 +475,49 @@ SEPARATOR_FOLDERS = frozenset({
 })
 
 
+# In a stem folder only while it is being written, with the number of the program that writes it. A folder that still has it
+# when that program is gone (the power went, the app was closed by force) holds half files, and is removed at the next look.
+UNFINISHED_MARKER = ".hypnomix-unfinished"
+
+
+def sweep_unfinished(stems_root: Path) -> int:
+    """Remove the stem folders in `stems_root` that a program which is gone was still writing. Returns how many."""
+    from hypnomix.app.guided_hooks import pid_alive
+
+    gone = 0
+    try:
+        folders = [d for d in stems_root.iterdir() if _STEM_FOLDER_RE.search(d.name) and not d.is_symlink()]
+    except OSError:
+        return 0
+    for d in folders:
+        note = d / UNFINISHED_MARKER
+        if not note.is_file() or (d / STEM_MARKER).exists():
+            continue
+        try:
+            pid = note.read_text(encoding="utf-8").strip()
+            if not pid or pid_alive(pid):
+                continue
+        except (OSError, ValueError):
+            continue
+        _cleanup_failed_dir(d, True)
+        gone += not d.exists()
+    return gone
+
+
+def stop_all(wait_s: float = 5.0) -> None:
+    """The app is closing: stop every split and give each a moment to remove its half files."""
+    with _JOBS_LOCK:
+        ids = list(_CANCEL_EVENTS)
+    for jid in ids:
+        cancel_job(jid)
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end:
+        with _JOBS_LOCK:
+            if not any(jid in _CANCEL_EVENTS for jid in ids):
+                return
+        time.sleep(0.05)
+
+
 def write_stem_marker(out_dir: Path, mode: str, model: str, stems: list[dict[str, Any]]) -> None:
     """Note in the stem folder which of its files are separated stems. The split stands even if this cannot be written."""
     doc = {"format": "hypnomix-separated-stem", "version": 1, "mode": mode, "model": model,
@@ -1093,7 +1136,14 @@ def run_separation(
     # Only a folder this call created may be removed again after a failure.
     created_here = not out_dir.exists()
     new_parents.extend(p for p in out_dir.parents if not p.exists())
+    sweep_unfinished(out_dir.parent)
     out_dir.mkdir(parents=True, exist_ok=True)
+    unfinished = out_dir / UNFINISHED_MARKER
+    if created_here:
+        try:
+            unfinished.write_text(str(os.getpid()), encoding="utf-8")
+        except OSError:
+            pass
     _report(0.3, "running")
 
     def _within(lo: float, hi: float) -> Callable[[float, str], None]:
@@ -1274,6 +1324,10 @@ def run_separation(
         }
 
     write_stem_marker(out_dir, mode, str(model_used or ""), stems)
+    try:
+        unfinished.unlink()
+    except OSError:
+        pass
 
     # The finished result is returned below; the caller attaches the stem list
     # and the "done" status together, so no "done" is reported from here.
@@ -1310,7 +1364,7 @@ def _clear_dir_files(path: Path) -> None:
         return
     for entry in entries:
         try:
-            if entry.is_file() and not entry.is_symlink():
+            if entry.is_file() and not entry.is_symlink() and entry.name != UNFINISHED_MARKER:
                 entry.unlink()
         except OSError:
             pass
@@ -1576,6 +1630,9 @@ def _extract_query_param(path: str, query: dict[str, Any] | None, key: str) -> s
 def handle_get(path: str, query: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]] | None:
     """Handle ``GET /api/daw/separate-stems/status?job_id=...`` (and mode metadata)."""
     clean_path = urlsplit(str(path or "")).path
+    if clean_path == "/api/daw/separate-stems/batch":
+        from hypnomix.app import daw_stem_batch
+        return daw_stem_batch.handle_get(_extract_query_param(path, query, "id"))
 
     if clean_path == "/api/daw/separate-stems/status":
         job_id = _extract_query_param(path, query, "job_id") or _extract_query_param(path, query, "job")
@@ -1638,6 +1695,9 @@ def handle_post(
     """Handle ``POST /api/daw/separate-stems`` and ``POST /api/daw/separate-stems/cancel``
     (alias ``/api/daw/stems/cancel``)."""
     clean_path = urlsplit(str(path or "")).path
+    if clean_path == "/api/daw/separate-stems/batch" or clean_path.startswith("/api/daw/separate-stems/batch/"):
+        from hypnomix.app import daw_stem_batch
+        return daw_stem_batch.handle_post(clean_path, body, engine)
     if clean_path not in ("/api/daw/separate-stems", "/api/daw/separate-stems/cancel", "/api/daw/stems/cancel"):
         return None
 

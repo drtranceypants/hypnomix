@@ -421,7 +421,7 @@ class PageRules(unittest.TestCase):
         js = src("setup.js")
         self.assertIn("x.inert = true", js)                                                    # the page behind takes no focus
         self.assertIn("h.focus(", js)                                                          # on every step the heading gets the keyboard
-        self.assertIn("function trap(e)", js)
+        self.assertIn("function trap(e, inBox)", js)
         self.assertIn("if (e.key === 'Escape') { e.preventDefault(); finish('skip'); }", js)   # the same path as the Skip setup button
         self.assertIn("if (a === 'skip' || a === 'finish') return finish(a);", js)
         self.assertIn("/api/setup/finish", js[js.index("async function finish"):js.index("function draw")])

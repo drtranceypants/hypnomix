@@ -1691,7 +1691,7 @@ __BODY__
   out.engineOnly = await run(() => { HX.api.inApp = false; HX.mcp.connected = true; });
 """)
         hint = "Open a song and select an audio clip first to split stems"
-        for key, want in (("unknown", "could not be found"), ("demoSong", hint), ("noSong", hint), ("engineOnly", "HypnoMix app")):
+        for key, want in (("unknown", "could not be found"), ("demoSong", hint), ("noSong", hint), ("engineOnly", "needs HypnoDAW")):
             with self.subTest(key=key):
                 made, toasts, urls, ids, mutes, history = out[key]
                 self.assertIsNone(made)

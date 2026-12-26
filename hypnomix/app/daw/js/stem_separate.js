@@ -911,7 +911,7 @@
     if (!inApp && !engineIsOn()) return runDemoSeparation(track, clip, chosenMode);   /* the demo page on the website */
     if (HX.userMock) return stemFail(NO_CLIP_MESSAGE);                                /* the sample song has no audio files */
     if (!inApp || typeof HX.api.post !== 'function' || typeof HX.api.get !== 'function') {
-      return stemFail('Splitting stems needs the HypnoMix app. Open this song there and try again.');
+      return stemFail('Splitting stems needs HypnoDAW. Open this song there and try again.');
     }
     return runLiveSeparation(track, clip, chosenMode, opts);
   }
@@ -966,15 +966,7 @@
   }
 
   let pickerEl = null;
-
-  function closeModeSelector() {
-    if (pickerEl && pickerEl.parentNode) {
-      pickerEl.parentNode.removeChild(pickerEl);
-    }
-    pickerEl = null;
-    document.removeEventListener('keydown', onPickerKey, true);
-    document.removeEventListener('pointerdown', onPickerOutside, true);
-  }
+  let pickerFrom = null;                             /* what had the focus before: it gets it back */
 
   /* Escape closes the picker, and so does a click anywhere else: it must not stay over the song or another view */
   function onPickerKey(e) {
@@ -986,6 +978,21 @@
 
   function onPickerOutside(e) {
     if (pickerEl && !pickerEl.contains(e.target)) closeModeSelector();
+  }
+
+  function closeModeSelector() {
+    const from = pickerFrom;
+    const had = !!(pickerEl && pickerEl.contains && pickerEl.contains(document.activeElement));
+    if (pickerEl && pickerEl.parentNode) {
+      pickerEl.parentNode.removeChild(pickerEl);
+    }
+    pickerEl = null;
+    pickerFrom = null;
+    if (document.removeEventListener) {
+      document.removeEventListener('keydown', onPickerKey, true);
+      document.removeEventListener('pointerdown', onPickerOutside, true);
+    }
+    if (had && from && from.isConnected && typeof from.focus === 'function') from.focus();
   }
 
   function renderModeSelector(containerEl, opts) {
@@ -1097,11 +1104,15 @@
       },
     }));
     modal.appendChild(body);
+    pickerFrom = document.activeElement || null;
     document.body.appendChild(modal);
     pickerEl = modal;
-    document.addEventListener('keydown', onPickerKey, true);
-    document.addEventListener('pointerdown', onPickerOutside, true);
-    closeBtn.focus({ preventScroll: true });
+    if (document.addEventListener) {
+      document.addEventListener('keydown', onPickerKey, true);
+      document.addEventListener('pointerdown', onPickerOutside, true);
+    }
+    const first = modal.querySelector ? modal.querySelector('.hx-stem-sel-item.active') : null;
+    if (first && typeof first.focus === 'function') first.focus();
     return modal;
   }
 

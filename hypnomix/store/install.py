@@ -1,7 +1,8 @@
 """Download, unpack and install store items, and remove exactly what was installed.
 
-Plug-ins install on a Mac only: every plug-in download in the catalogue is the maker's Mac build (only_for_macs).
-Sound sets install on macOS, Windows and Linux; any other system gets a plain message (check_platform).
+Sounds (instruments, drum kits, sample packs) install on macOS, Windows and Linux. The plug-in downloads in the catalogue
+are the publishers' Mac files, so on another system a plug-in is not installed: the message names the publisher's page
+(see check_item).
 
 Safety rules, all enforced here:
   - downloads are HTTPS only, redirects included, and a redirect to another host never carries a token; a sha256 is
@@ -141,10 +142,25 @@ def check_platform():
         raise StoreError(PLATFORM_NOTE)
 
 
-def only_for_macs(item, platform=None):
-    """True when this item's download is a Mac plug-in and this computer is not a Mac. Sound sets work everywhere;
-    every plug-in download in the catalogue is the maker's Mac build."""
-    return root() is None and _platform(platform) != "darwin" and item.get("method") in ("pkg", "bundles")
+# What the page says at the top on Windows and Linux, where only the sounds can be installed from here.
+SOUNDS_ONLY_NOTE = ("On this computer the Store installs sounds: instruments, drum kits and sample packs. The plug-in "
+                    "downloads it knows are for the Mac, so each plug-in has a button that opens its publisher's page, "
+                    "where many of them also offer a version for Windows or Linux.")
+
+
+def item_supported(item, platform=None):
+    """Whether this item's download is made for this computer. Every plug-in in the catalogue names the publisher's Mac
+    file (method "bundles" or "pkg"): copied into a Windows or Linux plug-in folder it could never load."""
+    if not supported(platform):
+        return False
+    return item.get("method") not in ("bundles", "pkg") or _platform(platform) == "darwin" or root() is not None
+
+
+def check_item(item):
+    check_platform()
+    if not item_supported(item):
+        raise StoreError(f"{item['name']}: the download the Store knows is for the Mac, so nothing was installed. See "
+                         f"whether its publisher has a version for this computer: {item['homepage']}")
 
 
 def root():
@@ -963,10 +979,7 @@ def install(item, confirm_overwrite=False, progress=None, archive=None, info=Non
     cancel: a function that returns True to stop (checked while downloading and unpacking)."""
     if item["method"] == "page" or item["source"]["type"] == "page":
         raise StoreError(f"{item['name']} can't be downloaded by the store: open {item['homepage']} and get it there")
-    check_platform()
-    if only_for_macs(item):
-        raise StoreError(f"the Store's download of {item['name']} is for Macs only, so nothing was installed: "
-                         f"see {item['homepage']} for this computer's version")
+    check_item(item)
     if not re.match(r"^[a-z0-9][a-z0-9-]*$", str(item["id"])):
         raise StoreError(f"{item['id']!r} is not a valid item id")
     with _lock:

@@ -60,6 +60,38 @@ HX.mockSyncTools.call('link_get_state', {}).then(function (s0) {
         self.assertGreaterEqual(len(r["ports"]["outputs"]), 2)
 
 
+class LinkIsRemembered(unittest.TestCase):
+    def test_a_new_engine_gets_the_saved_link_switches_and_the_button_saves_them(self):
+        r = run_js(
+            self,
+            TRACKS
+            + r"""
+var saved = { link_enabled: true, link_start_stop: true }, calls = [];
+HX.settings = {
+  get: function (s, k, f) { return k in saved ? saved[k] : f; },
+  set: function (s, k, v) { saved[k] = v; return Promise.resolve({}); },
+};
+HX.mcp = {
+  connected: true, tools: ['link_get_state', 'link_set_enabled', 'link_set_start_stop_sync'], has: function () { return true; },
+  call: function (name, a) { if (name !== 'link_get_state') calls.push(name + ' ' + a.enabled); return Promise.resolve({}); },
+};
+var out = {};
+HX.sync.applySavedLink().then(function () { return HX.sync.applySavedLink(); }).then(function () {
+  out.calls = calls.splice(0); out.on = HX.sync.state.linkEnabled;
+  return HX.sync.setLinkEnabled(false);
+}).then(function () {
+  out.saved = saved.link_enabled;
+  print(JSON.stringify(out));
+  HX.sync.setLinkEnabled(false);
+});
+""",
+            ["util.js", "store.js", "mock.js", "sync.js"],
+        )
+        self.assertEqual(r["calls"], ["link_set_start_stop_sync true", "link_set_enabled true"])
+        self.assertTrue(r["on"])
+        self.assertFalse(r["saved"])
+
+
 class SyncBarUI(unittest.TestCase):
     def test_transport_controls_and_popover_in_demo_mode(self):
         r = run_js(

@@ -75,9 +75,8 @@
         "HypnoDAW"
       ],
       "plugin_type": "Synth",
-      "rating": 4.9,
-      "popularity": 99,
-      "reviews": 4820
+      "order": 100,
+      "pick": true
     },
     {
       "id": "six-sines",
@@ -116,9 +115,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Synth",
-      "rating": 4.5,
-      "popularity": 72,
-      "reviews": 540
+      "order": 48
     },
     {
       "id": "js80p",
@@ -156,9 +153,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Synth",
-      "rating": 4.3,
-      "popularity": 66,
-      "reviews": 380
+      "order": 35
     },
     {
       "id": "overtonium",
@@ -196,9 +191,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Synth",
-      "rating": 4.0,
-      "popularity": 47,
-      "reviews": 145
+      "order": 15
     },
     {
       "id": "ca-72",
@@ -237,9 +230,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Synth",
-      "rating": 4.1,
-      "popularity": 52,
-      "reviews": 180
+      "order": 21
     },
     {
       "id": "resonarium",
@@ -277,9 +268,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Synth",
-      "rating": 4.1,
-      "popularity": 50,
-      "reviews": 165
+      "order": 20
     },
     {
       "id": "sfizioso-player",
@@ -317,9 +306,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 4.0,
-      "popularity": 49,
-      "reviews": 160
+      "order": 18
     },
     {
       "id": "vaporizer2",
@@ -361,9 +348,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Synth",
-      "rating": 4.4,
-      "popularity": 73,
-      "reviews": 620
+      "order": 45
     },
     {
       "id": "plugdata",
@@ -403,9 +388,8 @@
         "HypnoDAW"
       ],
       "plugin_type": "Multi-FX & Modular",
-      "rating": 4.8,
-      "popularity": 89,
-      "reviews": 2410
+      "order": 91,
+      "pick": true
     },
     {
       "id": "dexed",
@@ -444,9 +428,8 @@
         "HypnoDAW"
       ],
       "plugin_type": "Synth",
-      "rating": 4.7,
-      "popularity": 89,
-      "reviews": 2540
+      "order": 83,
+      "pick": true
     },
     {
       "id": "cardinal",
@@ -487,9 +470,8 @@
         "HypnoDAW"
       ],
       "plugin_type": "Multi-FX & Modular",
-      "rating": 4.8,
-      "popularity": 91,
-      "reviews": 2680
+      "order": 94,
+      "pick": true
     },
     {
       "id": "mpe-emulator",
@@ -526,9 +508,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Analyzer & Utility",
-      "rating": 3.8,
-      "popularity": 37,
-      "reviews": 88
+      "order": 2
     },
     {
       "id": "ob-xf",
@@ -564,9 +544,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Synth",
-      "rating": 4.6,
-      "popularity": 80,
-      "reviews": 860
+      "order": 66
     },
     {
       "id": "ob-xd",
@@ -600,9 +578,8 @@
         "HypnoDAW"
       ],
       "plugin_type": "Synth",
-      "rating": 4.7,
-      "popularity": 88,
-      "reviews": 1920
+      "order": 81,
+      "pick": true
     },
     {
       "id": "odin2",
@@ -638,9 +615,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Synth",
-      "rating": 4.6,
-      "popularity": 83,
-      "reviews": 1240
+      "order": 70
     },
     {
       "id": "shortcircuit-xt",
@@ -677,9 +652,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 4.3,
-      "popularity": 70,
-      "reviews": 520
+      "order": 40
     },
     {
       "id": "sfizz",
@@ -716,9 +689,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 4.7,
-      "popularity": 87,
-      "reviews": 1480
+      "order": 79
     },
     {
       "id": "chowkick",
@@ -754,9 +725,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 4.5,
-      "popularity": 76,
-      "reviews": 780
+      "order": 54
     },
     {
       "id": "membrum",
@@ -792,9 +761,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 4.2,
-      "popularity": 60,
-      "reviews": 270
+      "order": 32
     },
     {
       "id": "airwindows-consolidated",
@@ -833,9 +800,8 @@
         "HypnoDAW"
       ],
       "plugin_type": "Multi-FX & Modular",
-      "rating": 4.8,
-      "popularity": 89,
-      "reviews": 1860
+      "order": 89,
+      "pick": true
     },
     {
       "id": "dragonfly-reverb",
@@ -870,9 +836,8 @@
         "HypnoDAW"
       ],
       "plugin_type": "Reverb & Space",
-      "rating": 4.8,
-      "popularity": 92,
-      "reviews": 2140
+      "order": 94,
+      "pick": true
     },
     {
       "id": "chowtapemodel",
@@ -907,9 +872,8 @@
         "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
-      "rating": 4.8,
-      "popularity": 90,
-      "reviews": 2290
+      "order": 93,
+      "pick": true
     },
     {
       "id": "chowmatrix",
@@ -943,9 +907,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Delay & Echo",
-      "rating": 4.5,
-      "popularity": 77,
-      "reviews": 810
+      "order": 55
     },
     {
       "id": "byod",
@@ -981,9 +943,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
-      "rating": 4.6,
-      "popularity": 81,
-      "reviews": 1090
+      "order": 67
     },
     {
       "id": "valentine",
@@ -1017,9 +977,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Compressor & Dynamics",
-      "rating": 4.4,
-      "popularity": 69,
-      "reviews": 450
+      "order": 42
     },
     {
       "id": "gate12",
@@ -1054,9 +1012,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Modulation & Stereo",
-      "rating": 4.5,
-      "popularity": 74,
-      "reviews": 590
+      "order": 50
     },
     {
       "id": "reevr",
@@ -1093,9 +1049,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Reverb & Space",
-      "rating": 4.4,
-      "popularity": 71,
-      "reviews": 510
+      "order": 44
     },
     {
       "id": "time12",
@@ -1131,9 +1085,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Delay & Echo",
-      "rating": 4.5,
-      "popularity": 73,
-      "reviews": 560
+      "order": 49
     },
     {
       "id": "filtr",
@@ -1167,9 +1119,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "EQ & Filter",
-      "rating": 4.4,
-      "popularity": 70,
-      "reviews": 480
+      "order": 43
     },
     {
       "id": "wolf-shaper",
@@ -1204,9 +1154,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
-      "rating": 4.6,
-      "popularity": 84,
-      "reviews": 1290
+      "order": 71
     },
     {
       "id": "zl-equalizer-2",
@@ -1243,9 +1191,8 @@
         "HypnoDAW"
       ],
       "plugin_type": "EQ & Filter",
-      "rating": 4.8,
-      "popularity": 88,
-      "reviews": 1520
+      "order": 87,
+      "pick": true
     },
     {
       "id": "zl-compressor",
@@ -1281,9 +1228,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Compressor & Dynamics",
-      "rating": 4.5,
-      "popularity": 76,
-      "reviews": 720
+      "order": 52
     },
     {
       "id": "master-me",
@@ -1323,9 +1268,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Limiter & Mastering",
-      "rating": 4.5,
-      "popularity": 75,
-      "reviews": 680
+      "order": 51
     },
     {
       "id": "chowmultitool",
@@ -1361,9 +1304,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
-      "rating": 4.2,
-      "popularity": 62,
-      "reviews": 310
+      "order": 33
     },
     {
       "id": "noise-repellent",
@@ -1399,9 +1340,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Vocal & Pitch",
-      "rating": 4.4,
-      "popularity": 71,
-      "reviews": 530
+      "order": 44
     },
     {
       "id": "rnnoise-voice",
@@ -1436,9 +1375,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Vocal & Pitch",
-      "rating": 3.9,
-      "popularity": 51,
-      "reviews": 190
+      "order": 12
     },
     {
       "id": "aida-x",
@@ -1474,9 +1411,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
-      "rating": 4.6,
-      "popularity": 82,
-      "reviews": 1180
+      "order": 69
     },
     {
       "id": "qpitch",
@@ -1508,9 +1443,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Vocal & Pitch",
-      "rating": 3.6,
-      "popularity": 31,
-      "reviews": 64
+      "order": 1
     },
     {
       "id": "stftpitchshift",
@@ -1545,9 +1478,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Vocal & Pitch",
-      "rating": 4.0,
-      "popularity": 48,
-      "reviews": 150
+      "order": 16
     },
     {
       "id": "fire",
@@ -1586,9 +1517,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Multi-FX & Modular",
-      "rating": 4.3,
-      "popularity": 68,
-      "reviews": 430
+      "order": 39
     },
     {
       "id": "zam-plugins",
@@ -1625,9 +1554,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
-      "rating": 4.3,
-      "popularity": 67,
-      "reviews": 410
+      "order": 38
     },
     {
       "id": "ildaeil",
@@ -1663,9 +1590,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Analyzer & Utility",
-      "rating": 3.8,
-      "popularity": 42,
-      "reviews": 118
+      "order": 6
     },
     {
       "id": "salamander-grand-piano",
@@ -1701,9 +1626,8 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 4.8,
-      "popularity": 88,
-      "reviews": 1740
+      "order": 88,
+      "pick": true
     },
     {
       "id": "vsco2-ce",
@@ -1738,9 +1662,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 4.6,
-      "popularity": 82,
-      "reviews": 1150
+      "order": 68
     },
     {
       "id": "vcsl",
@@ -1774,9 +1696,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Sample Pack & Loops",
-      "rating": 4.5,
-      "popularity": 76,
-      "reviews": 740
+      "order": 53
     },
     {
       "id": "muldjordkit",
@@ -1811,9 +1731,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 4.3,
-      "popularity": 65,
-      "reviews": 360
+      "order": 34
     },
     {
       "id": "big-rusty-drums",
@@ -1847,9 +1765,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 4.3,
-      "popularity": 66,
-      "reviews": 390
+      "order": 36
     },
     {
       "id": "virtuosity-drums",
@@ -1883,9 +1799,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 4.4,
-      "popularity": 68,
-      "reviews": 420
+      "order": 41
     },
     {
       "id": "freepats-synthesizer-percussion",
@@ -1918,9 +1832,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 4.0,
-      "popularity": 50,
-      "reviews": 170
+      "order": 19
     },
     {
       "id": "freepats-world-percussion",
@@ -1955,9 +1867,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 4.1,
-      "popularity": 56,
-      "reviews": 230
+      "order": 26
     },
     {
       "id": "freepats-colomboadk",
@@ -1991,9 +1901,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 3.9,
-      "popularity": 46,
-      "reviews": 140
+      "order": 11
     },
     {
       "id": "freepats-hang",
@@ -2028,9 +1936,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 4.1,
-      "popularity": 51,
-      "reviews": 175
+      "order": 20
     },
     {
       "id": "freepats-timpani",
@@ -2065,9 +1971,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 4.0,
-      "popularity": 48,
-      "reviews": 155
+      "order": 17
     },
     {
       "id": "freepats-glass",
@@ -2102,9 +2006,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 3.8,
-      "popularity": 41,
-      "reviews": 115
+      "order": 5
     },
     {
       "id": "gogodze-phu",
@@ -2138,9 +2040,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 4.0,
-      "popularity": 45,
-      "reviews": 130
+      "order": 13
     },
     {
       "id": "body-percussion",
@@ -2176,9 +2076,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 3.9,
-      "popularity": 44,
-      "reviews": 125
+      "order": 9
     },
     {
       "id": "frankensnare",
@@ -2212,9 +2110,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 4.1,
-      "popularity": 52,
-      "reviews": 185
+      "order": 22
     },
     {
       "id": "swirly-drums",
@@ -2249,9 +2145,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 4.1,
-      "popularity": 53,
-      "reviews": 195
+      "order": 23
     },
     {
       "id": "unruly-drums",
@@ -2285,9 +2179,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 3.9,
-      "popularity": 43,
-      "reviews": 120
+      "order": 8
     },
     {
       "id": "the-hat-with-the-phat",
@@ -2322,9 +2214,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 3.8,
-      "popularity": 39,
-      "reviews": 98
+      "order": 4
     },
     {
       "id": "naked-drums",
@@ -2360,9 +2250,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 4.2,
-      "popularity": 58,
-      "reviews": 250
+      "order": 31
     },
     {
       "id": "drskit",
@@ -2398,9 +2286,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
-      "rating": 4.1,
-      "popularity": 55,
-      "reviews": 220
+      "order": 25
     },
     {
       "id": "black-and-blue-basses",
@@ -2435,9 +2321,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 4.2,
-      "popularity": 57,
-      "reviews": 240
+      "order": 30
     },
     {
       "id": "meatbass",
@@ -2472,9 +2356,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 4.1,
-      "popularity": 54,
-      "reviews": 210
+      "order": 24
     },
     {
       "id": "weresax",
@@ -2509,9 +2391,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 3.9,
-      "popularity": 44,
-      "reviews": 128
+      "order": 10
     },
     {
       "id": "bear-sax",
@@ -2546,9 +2426,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 4.0,
-      "popularity": 46,
-      "reviews": 136
+      "order": 14
     },
     {
       "id": "war-tuba",
@@ -2583,9 +2461,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 3.9,
-      "popularity": 42,
-      "reviews": 112
+      "order": 7
     },
     {
       "id": "string-cyborgs",
@@ -2620,9 +2496,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 3.8,
-      "popularity": 38,
-      "reviews": 94
+      "order": 3
     },
     {
       "id": "horse-pulse",
@@ -2657,9 +2531,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 3.9,
-      "popularity": 40,
-      "reviews": 105
+      "order": 7
     },
     {
       "id": "sitala",
@@ -2694,10 +2566,8 @@
       "method": "page",
       "size": "35 MB",
       "plugin_type": "Drum Machine & Kits",
-      "rating": 4.7,
-      "popularity": 86,
-      "reviews": 1610,
-      "note": "Sitala 1.0 is the free version and downloads without an account; the maker sells version 2 separately."
+      "note": "Sitala 1.0 is the free version and downloads without an account; the maker sells version 2 separately.",
+      "order": 76
     },
     {
       "id": "tal-noisemaker",
@@ -2732,9 +2602,8 @@
       "method": "page",
       "size": "15 MB",
       "plugin_type": "Synth",
-      "rating": 4.7,
-      "popularity": 88,
-      "reviews": 2050
+      "order": 82,
+      "pick": true
     },
     {
       "id": "tyrell-n6",
@@ -2769,9 +2638,7 @@
       "method": "page",
       "size": "45 MB",
       "plugin_type": "Synth",
-      "rating": 4.6,
-      "popularity": 85,
-      "reviews": 1540
+      "order": 72
     },
     {
       "id": "podolski",
@@ -2806,9 +2673,7 @@
       "method": "page",
       "size": "30 MB",
       "plugin_type": "Synth",
-      "rating": 4.4,
-      "popularity": 74,
-      "reviews": 670
+      "order": 46
     },
     {
       "id": "zebralette",
@@ -2843,9 +2708,7 @@
       "method": "page",
       "size": "40 MB",
       "plugin_type": "Synth",
-      "rating": 4.7,
-      "popularity": 85,
-      "reviews": 1490
+      "order": 75
     },
     {
       "id": "ott",
@@ -2880,9 +2743,8 @@
       "method": "page",
       "size": "10 MB",
       "plugin_type": "Compressor & Dynamics",
-      "rating": 4.9,
-      "popularity": 96,
-      "reviews": 3920
+      "order": 98,
+      "pick": true
     },
     {
       "id": "klanghelm-mjuc-jr",
@@ -2917,9 +2779,7 @@
       "method": "page",
       "size": "18 MB",
       "plugin_type": "Compressor & Dynamics",
-      "rating": 4.7,
-      "popularity": 87,
-      "reviews": 1790
+      "order": 80
     },
     {
       "id": "klanghelm-ivgi",
@@ -2954,9 +2814,7 @@
       "method": "page",
       "size": "18 MB",
       "plugin_type": "Distortion & Saturation",
-      "rating": 4.7,
-      "popularity": 86,
-      "reviews": 1680
+      "order": 78
     },
     {
       "id": "voxengo-span",
@@ -2992,9 +2850,8 @@
       "method": "page",
       "size": "25 MB",
       "plugin_type": "Analyzer & Utility",
-      "rating": 4.9,
-      "popularity": 96,
-      "reviews": 3890
+      "order": 97,
+      "pick": true
     },
     {
       "id": "youlean-loudness-meter",
@@ -3029,10 +2886,9 @@
       "method": "page",
       "size": "35 MB",
       "plugin_type": "Analyzer & Utility",
-      "rating": 4.9,
-      "popularity": 95,
-      "reviews": 3640,
-      "note": "The free edition downloads without an account; the maker sells a paid Pro edition on the same page."
+      "note": "The free edition downloads without an account; the maker sells a paid Pro edition on the same page.",
+      "order": 96,
+      "pick": true
     },
     {
       "id": "loudmax",
@@ -3067,9 +2923,7 @@
       "method": "page",
       "size": "5 MB",
       "plugin_type": "Limiter & Mastering",
-      "rating": 4.7,
-      "popularity": 86,
-      "reviews": 1640
+      "order": 77
     },
     {
       "id": "tal-chorus-lx",
@@ -3105,9 +2959,8 @@
       "method": "page",
       "size": "12 MB",
       "plugin_type": "Modulation & Stereo",
-      "rating": 4.8,
-      "popularity": 89,
-      "reviews": 2120
+      "order": 90,
+      "pick": true
     },
     {
       "id": "tal-filter-2",
@@ -3144,9 +2997,7 @@
       "method": "page",
       "size": "12 MB",
       "plugin_type": "Modulation & Stereo",
-      "rating": 4.5,
-      "popularity": 78,
-      "reviews": 890
+      "order": 56
     },
     {
       "id": "tdr-molotok",
@@ -3181,9 +3032,8 @@
       "method": "page",
       "size": "30 MB",
       "plugin_type": "Compressor & Dynamics",
-      "rating": 4.8,
-      "popularity": 90,
-      "reviews": 2180
+      "order": 92,
+      "pick": true
     },
     {
       "id": "tdr-prism",
@@ -3218,9 +3068,7 @@
       "method": "page",
       "size": "30 MB",
       "plugin_type": "Analyzer & Utility",
-      "rating": 4.7,
-      "popularity": 83,
-      "reviews": 1120
+      "order": 74
     },
     {
       "id": "drumgroovepro",
@@ -3257,9 +3105,7 @@
       "method": "bundles",
       "size": "19 MB",
       "note": "The macOS build is not notarised, so macOS asks you to approve it once in System Settings, Privacy and Security.",
-      "rating": 4.2,
-      "popularity": 61,
-      "reviews": 215
+      "order": 32
     },
     {
       "id": "ordrumbox",
@@ -3296,9 +3142,7 @@
       "method": "bundles",
       "size": "8 MB",
       "note": "This entry installs the MIT-licensed CLAP plug-in directly; VST3 and stand-alone macOS builds are also on the project's download page. Because the build is unsigned, approve it once in System Settings, Privacy and Security.",
-      "rating": 4.3,
-      "popularity": 67,
-      "reviews": 395
+      "order": 37
     },
     {
       "id": "hydrogen",
@@ -3335,9 +3179,7 @@
       "method": "page",
       "size": "82 MB",
       "note": "Runs as a companion drum sequencer application rather than an in-track plug-in: sync it over MIDI clock or export MIDI and multi-track WAV or FLAC stems into your DAW.",
-      "rating": 4.5,
-      "popularity": 80,
-      "reviews": 1360
+      "order": 57
     },
     {
       "id": "drumgizmo",
@@ -3373,9 +3215,7 @@
       "method": "page",
       "size": "15 MB",
       "note": "Official macOS builds on drumgizmo.org target LV2 and VST (Intel/Rosetta); SFZ ports of several DrumGizmo multi-mic kits (MuldjordKit, DRSKit) are also in this store for sfizz.",
-      "rating": 4.4,
-      "popularity": 74,
-      "reviews": 680
+      "order": 47
     },
     {
       "id": "vitalium",
@@ -3412,9 +3252,8 @@
       "method": "page",
       "note": "The GPL-3.0 licence covers this community build of the plug-in; the original synth it is built from is a separate product with its own terms.",
       "size": "45 MB",
-      "rating": 4.8,
-      "popularity": 92,
-      "reviews": 2840
+      "order": 95,
+      "pick": true
     },
     {
       "id": "valhalla-supermassive",
@@ -3450,9 +3289,8 @@
       },
       "method": "page",
       "size": "15 MB",
-      "rating": 4.9,
-      "popularity": 97,
-      "reviews": 4680
+      "order": 99,
+      "pick": true
     },
     {
       "id": "valhalla-freq-echo",
@@ -3487,9 +3325,7 @@
       },
       "method": "page",
       "size": "10 MB",
-      "rating": 4.7,
-      "popularity": 87,
-      "reviews": 1940
+      "order": 81
     },
     {
       "id": "valhalla-space-modulator",
@@ -3524,9 +3360,7 @@
       },
       "method": "page",
       "size": "10 MB",
-      "rating": 4.6,
-      "popularity": 82,
-      "reviews": 1240
+      "order": 69
     },
     {
       "id": "starlight-shimmer",
@@ -3562,9 +3396,7 @@
       },
       "method": "page",
       "size": "5 MB",
-      "rating": 4.8,
-      "popularity": 84,
-      "reviews": 760
+      "order": 85
     },
     {
       "id": "dusk-multi-comp",
@@ -3604,9 +3436,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Compressor & Dynamics",
-      "rating": 4.6,
-      "popularity": 75,
-      "reviews": 120
+      "order": 64
     },
     {
       "id": "dusk-4k-eq",
@@ -3645,9 +3475,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "EQ & Filter",
-      "rating": 4.6,
-      "popularity": 75,
-      "reviews": 120
+      "order": 65
     },
     {
       "id": "dusk-multi-q",
@@ -3685,9 +3513,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "EQ & Filter",
-      "rating": 4.6,
-      "popularity": 75,
-      "reviews": 120
+      "order": 63
     },
     {
       "id": "dusk-tapemachine",
@@ -3727,9 +3553,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
-      "rating": 4.6,
-      "popularity": 75,
-      "reviews": 120
+      "order": 62
     },
     {
       "id": "dusk-duskverb",
@@ -3768,9 +3592,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Reverb & Space",
-      "rating": 4.6,
-      "popularity": 75,
-      "reviews": 120
+      "order": 61
     },
     {
       "id": "zl-warm",
@@ -3808,9 +3630,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
-      "rating": 4.6,
-      "popularity": 75,
-      "reviews": 120
+      "order": 57
     },
     {
       "id": "satcomp-suite",
@@ -3847,9 +3667,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
-      "rating": 4.6,
-      "popularity": 75,
-      "reviews": 120
+      "order": 60
     },
     {
       "id": "vst-craft-suite",
@@ -3887,9 +3705,7 @@
       ],
       "plugin_type": "Limiter & Mastering",
       "size": "35 MB",
-      "rating": 4.6,
-      "popularity": 75,
-      "reviews": 120
+      "order": 58
     },
     {
       "id": "topology-audio-suite",
@@ -3926,9 +3742,7 @@
       ],
       "plugin_type": "Distortion & Saturation",
       "size": "35 MB",
-      "rating": 4.6,
-      "popularity": 75,
-      "reviews": 120
+      "order": 59
     },
     {
       "id": "unracked",
@@ -3965,9 +3779,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Multi-FX & Modular",
-      "rating": 4.8,
-      "popularity": 82,
-      "reviews": 190
+      "order": 84
     },
     {
       "id": "intersect",
@@ -4003,9 +3815,7 @@
         "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
-      "rating": 4.7,
-      "popularity": 76,
-      "reviews": 140
+      "order": 73
     },
     {
       "id": "neuralnote",
@@ -4042,9 +3852,8 @@
         "HypnoDAW"
       ],
       "plugin_type": "Analyzer & Utility",
-      "rating": 4.8,
-      "popularity": 88,
-      "reviews": 610
+      "order": 86,
+      "pick": true
     },
     {
       "id": "neural-amp-modeler",
@@ -4083,7 +3892,8 @@
         "REAPER",
         "HypnoDAW"
       ],
-      "plugin_type": "Distortion & Saturation"
+      "plugin_type": "Distortion & Saturation",
+      "order": 29
     },
     {
       "id": "openhorn",
@@ -4121,7 +3931,8 @@
         "REAPER",
         "HypnoDAW"
       ],
-      "plugin_type": "Synth"
+      "plugin_type": "Synth",
+      "order": 28
     },
     {
       "id": "vorago",
@@ -4159,7 +3970,8 @@
         "REAPER",
         "HypnoDAW"
       ],
-      "plugin_type": "Synth"
+      "plugin_type": "Synth",
+      "order": 27
     }
   ],
   "first_party": [
@@ -4262,7 +4074,7 @@
       ],
       "macos_arm64": true,
       "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
-      "about": "An MPE bass synth: wavetable plus 6-operator FM, ZDF filters, a 3-band OTT, a 16-stage disperser and DJ FX, plus a 7-mode Dubstep Mode with beat-locked wobble curves, 6-bank Push 3 Remote Controls, 177 synth presets and 25 DJ FX chains.",
+      "about": "An MPE bass synth: wavetable plus 6-operator FM, ZDF filters, a 3-band OTT, a 16-stage disperser and DJ FX, plus a 7-mode Dubstep Mode with beat-locked wobble curves, 6-bank Push 3 Remote Controls, 200 synth presets and 29 DJ FX chains.",
       "source": {
         "type": "page",
         "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."

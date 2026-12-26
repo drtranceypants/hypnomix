@@ -250,7 +250,8 @@
   min-width: 0;
   max-width: 100%;
 }
-.hx-item.replaced {
+.hx-item.replaced,
+.msg.replaced {
   opacity: 0.45;
   text-decoration: line-through;
 }

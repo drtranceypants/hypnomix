@@ -266,7 +266,7 @@
 
   /** Why no clip of this page can be read at all, or ''. */
   function clipsUnusable() {
-    if (!HX.api || !HX.api.inApp || !HX.stemSeparate || !HX.stemSeparate.clipSource) return 'Open a song in the HypnoMix app first';
+    if (!HX.api || !HX.api.inApp || !HX.stemSeparate || !HX.stemSeparate.clipSource) return 'Open a song in HypnoDAW first';
     if (HX.userMock) return 'The demo song has no audio files. Open your own song first';
     return '';
   }

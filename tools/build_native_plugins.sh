@@ -41,15 +41,66 @@ plugins=(
 
 rm -rf "$out"; mkdir -p "$out/CLAP" "$out/VST3" "$out/Components" "$work"
 start=$(date +%s)
+ccache_args=()
+if command -v ccache >/dev/null 2>&1; then
+  ccache_args=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+fi
+# Build up to 3 plug-ins concurrently so single-threaded CMake configure/link steps overlap.
+max_parallel=3
+if [ "$jobs" -lt "$max_parallel" ]; then max_parallel="$jobs"; fi
+per_plugin_jobs=$(( (jobs + max_parallel - 1) / max_parallel ))
+if [ "$per_plugin_jobs" -lt 1 ]; then per_plugin_jobs=1; fi
+
+build_one() {
+  local entry="$1"
+  local dir target art
+  IFS=: read -r dir target art <<<"$entry"
+  local log="$work/${dir}.log"
+  {
+    echo "== $dir ($target, $archs, -j $per_plugin_jobs)"
+    cmake -S "$root/native/$dir" -B "$work/$dir" -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_OSX_ARCHITECTURES="$archs" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+      "${ccache_args[@]}" \
+      -DHYPNOBASS_BUILD_TESTS=OFF -DHYPNOBOARD_BUILD_TESTS=OFF -DHYPNOHARMONY_BUILD_TESTS=OFF \
+      -DHYPNOJAM_BUILD_TESTS=OFF -DHYPNORACK_BUILD_TESTS=OFF -DHYPNOTIZER_BUILD_TESTS=OFF \
+      -DHYPNOSAMPLER_BUILD_TESTS=OFF -DHYPNODRUMGATE_BUILD_TESTS=OFF -DHYPNOSHIMMER_BUILD_TESTS=OFF
+    cmake --build "$work/$dir" --config Release --target "$target" -j "$per_plugin_jobs"
+  } >"$log" 2>&1
+}
+
+pids=()
+dirs=()
+failed=0
+for entry in "${plugins[@]}"; do
+  IFS=: read -r dir _ _ <<<"$entry"
+  build_one "$entry" &
+  pids+=("$!")
+  dirs+=("$dir")
+  if [ "${#pids[@]}" -ge "$max_parallel" ]; then
+    if ! wait "${pids[0]}"; then
+      echo "::error::Plug-in build failed for ${dirs[0]}" >&2
+      cat "$work/${dirs[0]}.log" >&2
+      failed=1
+    else
+      echo "== ${dirs[0]} OK"
+    fi
+    pids=("${pids[@]:1}")
+    dirs=("${dirs[@]:1}")
+  fi
+done
+for i in "${!pids[@]}"; do
+  if ! wait "${pids[$i]}"; then
+    echo "::error::Plug-in build failed for ${dirs[$i]}" >&2
+    cat "$work/${dirs[$i]}.log" >&2
+    failed=1
+  else
+    echo "== ${dirs[$i]} OK"
+  fi
+done
+[ "$failed" -eq 0 ] || exit 1
+
 for entry in "${plugins[@]}"; do
   IFS=: read -r dir target art <<<"$entry"
-  echo "== $dir ($target, $archs)"
-  cmake -S "$root/native/$dir" -B "$work/$dir" -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_OSX_ARCHITECTURES="$archs" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
-    -DHYPNOBASS_BUILD_TESTS=OFF -DHYPNOBOARD_BUILD_TESTS=OFF -DHYPNOHARMONY_BUILD_TESTS=OFF \
-    -DHYPNOJAM_BUILD_TESTS=OFF -DHYPNORACK_BUILD_TESTS=OFF -DHYPNOTIZER_BUILD_TESTS=OFF \
-    -DHYPNOSAMPLER_BUILD_TESTS=OFF -DHYPNODRUMGATE_BUILD_TESTS=OFF -DHYPNOSHIMMER_BUILD_TESTS=OFF
-  cmake --build "$work/$dir" --config Release --target "$target" -j "$jobs"
   found=0
   while IFS= read -r b; do
     case "$b" in

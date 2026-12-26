@@ -166,6 +166,28 @@ SCENARIOS = {
       out.otherSession = HX.isProjectEmptyForTempoDrop();
       return out;
     """,
+    "meter_undo": r"""
+      const out = {}; const E = await fresh(); E.tempos = [{ bar: 1, beat: 1, bpm: 96 }, { bar: 3, beat: 1, bpm: 120 }];
+      await HX.loadFromEngine(); await settle(); HX.S.history = [];
+      const at = () => [E.tempos.map((p) => [p.bar, p.beat, p.bpm]), HX.S.session.meter.join('/'), HX.S.history.map((h) => h.label)];
+      out.before = at();
+      await HX.tempo.setMeter('3/4'); await settle(); out.done = at(); out.toast = toasts[toasts.length - 1].msg;
+      await HX.undo(); await settle(); out.undone = at();
+      await HX.redo(); await settle(); out.redone = at();
+      return out;
+    """,
+    "typed_undo": r"""
+      const out = {}; const E = await fresh();
+      const at = () => [E.tempos.map((p) => p.bpm), HX.S.session.tempo, !!HX.S.session._userSetTempo, HX.S.history.map((h) => h.label), E.undo.length];
+      out.before = at();
+      await HX.tempo.setBpm(100); await settle(); out.typed = at();
+      await HX.tempo.setBpm(101); await HX.tempo.setBpm(102); await settle(); out.turned = at();   // a knob: many in a row
+      await HX.undo(); await settle(); out.undone = at();
+      await HX.redo(); await settle(); out.redone = at();
+      HX.S.history[0].t -= 5000; await HX.tempo.setBpm(140); await settle(); out.later = HX.S.history.map((h) => h.label);
+      out.refused = toasts.map((t) => t.msg).filter((m) => /Not undone|Not redone/.test(m));
+      return out;
+    """,
     "h2_import_undo": r"""
       const E = await fresh(); fakeApi(FIRST); const out = {};
       await HX.importAudio(['/x/loop95.wav'], { beat: 0 });
@@ -252,7 +274,7 @@ SCENARIOS = {
       out.refused = await press({ ok: false, error: 'already answered' });
       out.noAnswer = await press(undefined);
       out.other = await press({ ok: true }, 'keep_editing');
-      out.ok = await press({ ok: true }); out.toast = toasts.map((t) => t.msg);
+      await press({ ok: true }); await untilTrue(() => now(E).hist.length && toasts.length); out.ok = now(E); out.toast = toasts.map((t) => t.msg);
       await HX.undo(); await settle(); out.undone = now(E);
       return out;
     """,
@@ -277,6 +299,27 @@ class Checks:
         self.assertEqual(r["typed140"]["after"], [140, "4/4", [140]])
         self.assertIn("the song is 140", r["typed140"]["toast"])
         self.assertTrue(r["otherSession"])
+
+    def test_a_new_time_signature_is_one_undo_and_keeps_tempo_changes_on_the_music(self):
+        r = self.run_js("meter_undo")
+        was = [[1, 1, 96], [3, 1, 120]]
+        self.assertEqual(r["before"], [was, "4/4", []])
+        # eight beats in, as before: bar 3, beat 3 of bars of three (the engine alone would leave it at bar 3, two beats early)
+        self.assertEqual(r["done"], [[[1, 1, 96], [3, 3, 120]], "3/4", ["Time signature 3/4"]])
+        self.assertIn("The beats stay on the music", r["toast"])
+        self.assertEqual(r["undone"], [was, "4/4", []])
+        self.assertEqual(r["redone"], r["done"])
+
+    def test_a_typed_tempo_can_be_undone(self):
+        """it was missing from the Undo list: the engine had the step, so Undo then refused every edit before it"""
+        r = self.run_js("typed_undo")
+        self.assertEqual(r["before"], [[120], 120, False, [], 0])
+        self.assertEqual(r["typed"], [[100], 100, True, ["Tempo: 100 BPM"], 1])
+        self.assertEqual(r["turned"], [[102], 102, True, ["Tempo: 102 BPM"], 3])
+        self.assertEqual(r["undone"], r["before"])
+        self.assertEqual(r["redone"], r["turned"])
+        self.assertEqual(r["later"], ["Tempo: 102 BPM", "Tempo: 140 BPM"])
+        self.assertEqual(r["refused"], [])
 
     def test_h2_one_undo_takes_back_the_import_and_its_tempo(self):
         r = self.run_js("h2_import_undo")
@@ -437,7 +480,8 @@ class InChrome(Checks, unittest.TestCase):
     def test_m8_a_drop_reports_failed_files_under_a_tempo_message(self):
         r = self.page().evaluate("async () => {" + self.DROP + r"""
           const two = [new File(['x'], 'loop95.wav'), new File(['x'], 'bad.wav')], out = {};
-          HX.importAudio = real; await drop(['Files'], {}, two); await settle(200); out.whole = toasts.map((t) => t.msg);
+          HX.importAudio = real; await drop(['Files'], {}, two);
+          await untilTrue(() => toasts.length && !/^Importing/.test(toasts[toasts.length - 1].msg)); out.whole = toasts.map((t) => t.msg);
           /* an import that put up a message without naming them (another caller's) is still reported */
           toasts.length = 0; HX.importAudio = async () => ({ imported: ['/up/a'], failed: [{ error: 'no' }], _tempoToastShown: true });
           await drop(['Files'], {}, two); out.bare = toasts.map((t) => t.msg);
@@ -472,6 +516,26 @@ class ChosenTempoOutsideTheTransport(unittest.TestCase):
             answer = lambda e, tool, args: ((ok, {}) if tool == "tempo_set_points" else (True, {"track_id": "7"}))
             with mock.patch.object(DW, "ENGINE", eng), mock.patch.object(GD, "_engine_call", side_effect=answer):
                 self.assertIs(GD.apply_song_to_engine(song, None, sync_tempo=sync)["tempo_set"], want)
+
+    def test_the_groove_drummer_makes_one_track_with_the_ids_the_engine_gives(self):
+        from unittest import mock
+
+        from hypnomix.app import daw as DW
+        from hypnomix.app import daw_groove_drummer as GD
+        song = {"style": sorted(GD.GD.STYLES)[0], "bpm": 95, "clips": [], "locators": []}
+        eng = mock.Mock()
+        eng.connected.return_value = True
+        eng.tools.return_value = [{"name": n} for n in ("track_add_midi", "tracks_add", "plugin_add_by_unique_id", "plugin_set_property")]
+        calls = []
+
+        def answer(e, tool, args):
+            calls.append((tool, args))
+            return True, ({"trackId": "7", "instrument": {"processorId": "9", "pluginIndex": 0}} if tool == "track_add_midi" else {})
+        kit = {"label": "Studio", "sfz_path": "/k.sfz"}
+        with mock.patch.object(DW, "ENGINE", eng), mock.patch.object(GD, "_engine_call", side_effect=answer):
+            got = GD.apply_song_to_engine(song, kit)
+        self.assertEqual((got["track_id"], got["kit_loaded"]), ("7", True))
+        self.assertEqual([t for t, _ in calls], ["track_add_midi", "plugin_set_property"])      # no second, empty track
 
     def test_the_app_says_whether_it_made_the_session(self):
         from hypnomix.app import daw as DW

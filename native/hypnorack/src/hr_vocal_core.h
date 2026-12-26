@@ -1,6 +1,6 @@
 /*
  * HypnoVocal — AI Vocal Suite DSP Core (C99)
- * Chain: Input -> Breath/Gate & HPF -> Auto-Level (Vocal Rider) -> Split-Band De-Esser ->
+ * Chain: Input -> Ring cuts -> Breath/Gate & HPF -> Auto-Level (Vocal Rider) -> Split-Band De-Esser ->
  *        4-Band Vocal EQ (Body/De-Mud/Presence/Air) -> Dual Serial Compressor (Optical + FET) ->
  *        12AX7 Tube Saturation -> Dimension Doubler/Chorus -> Vintage Plate Reverb & Stereo Delay -> Output + Vocal Listen DSP.
  */
@@ -8,6 +8,7 @@
 #define HR_VOCAL_CORE_H
 
 #include "hr_dsp_common.h"
+#include "hr_rings.h"
 
 #define HV_DEL_MAX 131072
 #define HV_DEL_MASK (HV_DEL_MAX - 1)
@@ -55,7 +56,9 @@ enum {
   HV_P_DLY_MIX,
   HV_P_DLY_MS,
   HV_P_DLY_FB,
-  HV_NUM_PARAMS
+  /* Ring finder: one block at the end, see hr_rings.h */
+  HV_P_RINGS,
+  HV_NUM_PARAMS = HV_P_RINGS + HR_RP_COUNT
 };
 
 static const hr_param_desc hv_param_table[HV_NUM_PARAMS] = {
@@ -98,7 +101,9 @@ static const hr_param_desc hv_param_table[HV_NUM_PARAMS] = {
   {HV_P_REV_DECAY,  "Plate Decay",      "s",    0.3f,   4.5f,   1.6f, 0},
   {HV_P_DLY_MIX,    "Tape Delay",       "%",    0.0f, 100.0f,  12.0f, 0},
   {HV_P_DLY_MS,     "Delay Time",       "ms",  60.0f, 650.0f, 280.0f, 0},
-  {HV_P_DLY_FB,     "Delay Feedback",   "%",    0.0f,  80.0f,  32.0f, 0}
+  {HV_P_DLY_FB,     "Delay Feedback",   "%",    0.0f,  80.0f,  32.0f, 0},
+
+  HR_RING_PARAM_TABLE(HV_P_RINGS)
 };
 
 /* Sample-rate-scaled 4-comb + 2-allpass vintage plate reverb (zero-heap, up to 192 kHz) */
@@ -149,6 +154,7 @@ typedef struct {
   int ai_dirty;
   int coeffs_dirty;
   hr_smooth sm; /* gain / mix / bypass smoothing */
+  hr_rings rings;
 } hv_dsp;
 
 static inline void hv_update_coeffs(hv_dsp *d) {
@@ -206,6 +212,7 @@ static inline void hv_reset_state(hv_dsp *d) {
   d->dly_a = d->dly_b = -1; d->dly_fade = 0;
   d->comp_gr_db = 0.0f; d->max_gr_db = 0.0f;
   hv_init_reverb_lens(d);
+  hr_rings_reset(&d->rings);
   hv_update_coeffs(d);
 }
 
@@ -219,6 +226,7 @@ static inline void hv_init(hv_dsp *d, float sr) {
   d->dly_a = d->dly_b = -1; /* no delay tap yet (0 would start a crossfade from a 0-sample tap) */
   hv_init_reverb_lens(d);
   hr_analyzer_init(&d->an, d->sr);
+  hr_rings_init(&d->rings, d->sr);
   hv_update_coeffs(d);
 }
 
@@ -321,6 +329,8 @@ static inline void hv_process(hv_dsp *d, const float *in_l, const float *in_r,
                               float *out_l, float *out_r, uint32_t n) {
   /* GUI queue is drained by the CLAP wrapper (hr_clap_plugin.c) so host gesture/param events are never dropped. */
   if (d->coeffs_dirty) hv_update_coeffs(d);
+  float *ring_p = &d->p[HV_P_RINGS];
+  hr_rings_begin(&d->rings, ring_p, d->sr);
 
   float byp_t = d->p[HV_P_BYPASS] > 0.5f ? 1.0f : 0.0f;
   float in_g_t = hr_db2lin(d->p[HV_P_IN_GAIN]);
@@ -374,6 +384,7 @@ static inline void hv_process(hv_dsp *d, const float *in_l, const float *in_r,
     float raw_r = hr_in_safe(in_r[i]);
     float l = raw_l;
     float r = raw_r;
+    hr_rings_listen(&d->rings, ring_p, raw_l, raw_r);
 
     /* Smoothed controls (gain / mix / bypass): no zipper or click on automation */
     float byp   = hr_sm_step(&d->sm.v[0], byp_t, sm_cb, snap);
@@ -384,14 +395,18 @@ static inline void hv_process(hv_dsp *d, const float *in_l, const float *in_r,
     float dly_mix = hr_sm_step(&d->sm.v[5], dly_mix_t, sm_c, snap);
 
     if (byp >= 1.0f) {
-      out_l[i] = raw_l;
-      out_r[i] = raw_r;
+      hr_rings_solo(&d->rings, ring_p, raw_l, raw_r, &l, &r, d->sr, sm_c);
+      out_l[i] = l;
+      out_r[i] = r;
       hr_analyzer_push(&d->an, raw_l, raw_r, d->sr);
       continue;
     }
 
     l *= in_g;
     r *= in_g;
+
+    /* 0. Rings out first, so nothing after this reacts to them */
+    if (d->rings.any) hr_rings_cut(&d->rings, &l, &r, sm_c);
 
     /* 1. HPF + Breath Gate (with 40 ms hold + 3 dB hysteresis) */
     l = hr_bq_proc(&d->hpf_l, l);
@@ -561,6 +576,7 @@ static inline void hv_process(hv_dsp *d, const float *in_l, const float *in_r,
       l += (raw_l - l) * byp;
       r += (raw_r - r) * byp;
     }
+    hr_rings_solo(&d->rings, ring_p, raw_l, raw_r, &l, &r, d->sr, sm_c);
     out_l[i] = hr_flush_denorm(l);
     out_r[i] = hr_flush_denorm(r);
     /* Tap pre-FX input during Vocal Listen so AI analysis is idempotent */

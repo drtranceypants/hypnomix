@@ -717,9 +717,7 @@
               return null;
             }
             const sess = S.session;
-            const fallbackBase = (sess && (sess.exportDir || sess.dir || sess.folder))
-              ? String(sess.exportDir || sess.dir || sess.folder).replace(/[\\/]+$/, '')
-              : '~/Music/HypnoMix Exports';
+            const fallbackBase = String((sess && sess.exportDir) || HX.songParts.folder() || '~/Music/HypnoMix Exports').replace(/[\\/]+$/, '');
             outPath = fallbackBase + '/' + spec.fileName;
           }
           const bounceArgs = {
@@ -991,9 +989,7 @@
         HX.toast && HX.toast('Bounce failed: ' + msg, 4000);
         throw new Error(msg);
       }
-      const fallbackBase = (sess && (sess.exportDir || sess.dir || sess.folder))
-        ? String(sess.exportDir || sess.dir || sess.folder).replace(/[\\/]+$/, '')
-        : '~/Music/HypnoMix Exports';
+      const fallbackBase = String((sess && sess.exportDir) || HX.songParts.folder() || '~/Music/HypnoMix Exports').replace(/[\\/]+$/, '');
       const sep = (fallbackBase.includes('\\') && (!fallbackBase.includes('/') || /^[A-Za-z]:\\|^\\\\/.test(fallbackBase))) ? '\\' : '/';
       outPath = fallbackBase + sep + fileName;
     }
@@ -2431,8 +2427,8 @@
     let xfRow = null;
     if (!t.isMaster) {
       const muteClick = (e) => { e && e.stopPropagation && e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); };
-      const soloClick = (e) => { e && e.stopPropagation && e.stopPropagation(); HX.soloTrack(t, !!(e && e.altKey)); };
-      const armClick = (e) => { e && e.stopPropagation && e.stopPropagation(); HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name); };
+      const soloClick = (e) => { e && e.stopPropagation && e.stopPropagation(); HX.soloTrack(t, !!(e && e.altKey), e); };
+      const armClick = (e) => { e && e.stopPropagation && e.stopPropagation(); HX.armTrack(t, e); };
       const frzClick = (e) => { e && e.stopPropagation && e.stopPropagation(); HX.toggleFreeze(t); };
       if (emu === 'ableton') {
         r.m = h('button.tog.m.emu-abl-act', { type: 'button', onclick: muteClick, 'data-info': 'Track Activator (Mute ' + t.name + ')', 'aria-label': 'Mute ' + t.name }, String(num));

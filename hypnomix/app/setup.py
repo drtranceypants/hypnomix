@@ -76,20 +76,20 @@ def modes():
     return [
         dict(id="app", title="Just the app", tag="free · no account",
              cost="$0",
-             what="You click through it yourself: scan a song, read each finding, hear the before and after, approve or skip, then apply. The Wiki tab teaches every step.",
+             what="You click through it yourself: make parts, fix, mix and master, and hear each change before you keep it. The Teacher and the Wiki show every step.",
              pros=["Free, nothing to sign up for", "Nothing leaves your computer", "Every tool works: the AI options only explain and drive them"],
-             cons=["You read the reports and decide on your own", "No one to ask \"what does this mean?\" in plain words"]),
+             cons=["You find your way and decide on your own", "No one to ask \"what does this mean?\" in plain words"]),
         dict(id="cli", title="Use an installed AI CLI (subscription, no API key)", tag="existing CLI login",
              cost="Included in your Claude, OpenAI Codex, Google Gemini, or Antigravity (Neon) CLI subscription",
-             what="Connect Claude Code (claude), OpenAI Codex CLI (codex), Google Gemini CLI (gemini), or Antigravity / Neon CLI (agy) directly inside HypnoMix's Assistant tab and Studio dock using your existing terminal login — no API key needed.",
-             pros=["Works right inside HypnoMix with no API key",
-                   "Uses your existing CLI login (HypnoMix never reads or stores CLI credentials)",
-                   "All HypnoMix safety gates stay active: mutating changes still wait for your click"],
+             what="Connect Claude Code (claude), OpenAI Codex CLI (codex), Google Gemini CLI (gemini), or Antigravity / Neon CLI (agy) to the Assistant, with the login you already have. It makes parts, checks, mixes and masters when you ask. No API key needed.",
+             pros=["Works right inside the app, with no API key",
+                   "Uses the login you already have (the app never reads or stores it)",
+                   "Every safety check stays on: a change to your song still waits for your click"],
              cons=["Requires claude, codex, gemini, or agy installed and signed in on this computer",
                    "Subject to your CLI subscription's usage limits"]),
         dict(id="key", title="Assistant with an API key", tag="recommended to start: Gemini free tier",
              cost=f"Gemini free tier $0 (daily limits) · Gemini paid {c['gemini-flash']} per song · Claude Haiku {c['claude-haiku-5-5']} ({longhaiku} on a very long song), Sonnet {c['claude-sonnet-5-5']}, Opus {c['claude-opus-5-5']} per song",
-             what="The Assistant tab explains each finding, answers questions, runs the scans and checks for you, and asks before anything changes a set. You paste a key from the AI company; you pay them per use (or not at all on Gemini's free tier).",
+             what="You say what you want and the Assistant does the work: it answers questions, runs the checks and explains what they found, makes parts, mixes and masters. It asks before anything changes your song. You paste a key from the AI company; you pay them per use (or not at all on Gemini's free tier).",
              pros=["Works right inside the app, no other program", "Pay only for what you use; Gemini's free tier costs nothing",
                    "Gemini can also be the Listener: it hears a bounce and gives notes by ear (off until you turn it on)"],
              cons=["You need an account and a key with that company", "The text reports (not your audio, unless you allow a listen) go to that company",
@@ -101,9 +101,9 @@ def modes():
              pros=["Free and fully private, works offline", "No account, no key, no usage limits"],
              cons=["Needs a recent computer: 16 GB of memory for a good model (8 GB for a small one)", "Slower, and small models make more mistakes when running tools",
                    "A few GB download per model"]),
-        dict(id="desktop", title="A desktop AI app drives HypnoMix", tag="most capable · subscription",
+        dict(id="desktop", title="A desktop AI app does the work", tag="most capable · subscription",
              cost="Recommended to start ($20 / month): Claude Pro (Claude Code Opus 5.5) or Google AI Pro (Antigravity Neon 4). Higher tiers for heavy use; other agents have their own plans",
-             what="Claude Code (Opus 5.5) or Google Antigravity (Neon 4) — plus other agents like Codex or Cursor — runs HypnoMix commands, reads the reports and works through a whole song with you. This sets up a `hypnomix` command and a folder with the instructions the agent reads.",
+             what="Claude Code (Opus 5.5) or Google Antigravity (Neon 4) — plus other agents like Codex or Cursor — works for you: checks, new parts, mixing and mastering, through a whole song or many. This sets up a `hypnomix` command and a folder with the instructions the agent reads.",
              pros=["The strongest option for long, many-step work: whole songs, batches, your own requests", "Flat $20 / month plans to start (Claude Code Opus 5.5 or Google Antigravity Neon 4) instead of paying per use",
                    "Comes with HypnoMix skills and agent instructions (CLAUDE.md / AGENTS.md) ready for Claude Code, Google Antigravity, Codex, and Cursor"],
              cons=["A monthly subscription, with usage limits", "Happens in a chat with the agent, beside the app rather than inside it",
@@ -199,10 +199,10 @@ def live_status():
 
 
 DAWS = [
-    dict(id="hypnomix", title="HypnoDAW", note="the DAW built in: an optional add-on (the next step says whether it can be added on this computer)"),
-    dict(id="live", title="Ableton Live", note="the most depth: HypnoMix reads, fixes and drives Live 11 and 12"),
-    dict(id="reaper", title="REAPER", note="reads and writes projects, and drives the open REAPER through its bridge"),
-    dict(id="other", title="Something else", note="any other DAW: export your tracks and scan the folder"),
+    dict(id="hypnomix", title="HypnoDAW", note="our own free studio: record, write, remix, mix and master in one place (the next step says whether it runs on this computer)"),
+    dict(id="live", title="Ableton Live", note="HypnoMix reads your sets and works in the open Live 11 or 12 after your OK: the most it can do beside another DAW"),
+    dict(id="reaper", title="REAPER", note="HypnoMix reads and writes your projects, and works in the open REAPER after your OK"),
+    dict(id="other", title="Something else", note="any other DAW: export your tracks, and HypnoMix listens, fixes, mixes and masters them as new files"),
 ]
 
 
@@ -227,6 +227,41 @@ def reaper_status():
     except Exception:
         alive = False
     return dict(found=bool(reaper_executable()), running=alive)
+
+
+OLLAMA_URL = "http://127.0.0.1:11434/api/tags"
+FOUND_SECONDS = 0.8                                  # the guided setup waits for this answer: a slow Ollama is "not running"
+
+
+def ollama_status(timeout=None):
+    """Is Ollama on this computer, does it answer, and which chat models does it hold? Asks only this computer."""
+    import http.client
+    from hypnomix.core import loopback
+    found = bool(shutil.which("ollama")) or (sys.platform == "darwin" and Path("/Applications/Ollama.app").exists())
+    try:
+        with loopback.urlopen(OLLAMA_URL, timeout=FOUND_SECONDS if timeout is None else timeout) as r:
+            got = json.loads(r.read(2_000_000).decode("utf-8", "replace"))
+        rows = got.get("models") if isinstance(got, dict) else None
+        names = [str(m.get("name")) for m in rows or [] if isinstance(m, dict) and m.get("name")]
+    except (OSError, ValueError, http.client.HTTPException):
+        return dict(found=found, running=False, models=[])
+    return dict(found=True, running=True, models=[n for n in names if "embed" not in n.lower()][:50])
+
+
+def found_view():
+    """What the guided setup in the chat says it found on this computer. Names and yes/no only: no key and no path."""
+    from hypnomix.app import chat as CH
+    sv = CH.settings_view()
+    mac = sys.platform == "darwin"
+    app = lambda name: mac and any(next(d.glob(name), None) for d in (Path("/Applications"), Path.home() / "Applications"))
+    live, reaper = live_status(), reaper_status()
+    return dict(
+        clis=[dict(id=c["id"], name=c.get("name", c["id"]), available=bool(c.get("available")),
+                   login=str(c.get("login_cmd") or "")) for c in sv["clis"]],
+        ollama=ollama_status(),
+        keys=[dict(id=p["id"], label=p["label"]) for p in sv["providers"] if p.get("key_hint") and not p.get("no_key")],
+        daws=dict(live=bool(live["ableton"]), live_ready=bool(live["installed"]), reaper=bool(reaper["found"]),
+                  reaper_running=bool(reaper["running"]), logic=app("Logic P*.app")))
 
 
 def setup_reaper():
@@ -378,9 +413,14 @@ def connect(body):
     if "listen_provider" in body:
         upd["listen_provider"] = body["listen_provider"]
     # a test that fails puts back the AI the Assistant was using (the typed key and model stay saved for a retry)
-    was = CH.load_conf().get("provider") if CH.CONF.exists() else None
+    first = not CH.CONF.exists()
+    was = CH.load_conf().get("provider")
 
     def failed(error, input=False):
+        # on a first try a key that was typed keeps its AI chosen (the key may be right and the internet off); an AI that
+        # needs no key would look connected without being there, and hide the "Turn on Free AI" card
+        if first and not CH.PROVIDERS.get(p, {}).get("no_key") and p != "custom":
+            return 400, dict(ok=False, error=error, input=input, settings=CH.settings_view())
         if was and was != p and was in CH.PROVIDERS:
             c = CH.load_conf()
             c["provider"] = was
@@ -453,6 +493,8 @@ def engine_post(what, body):
 def handle_get(path, q):
     if path == "/api/setup/state":
         return 200, state_view()
+    if path == "/api/setup/found":                    # the guided setup in the chat: AI programs, Ollama, keys, DAWs on this computer
+        return 200, found_view()
     if path == "/api/setup/extras":
         from hypnomix import extras as X
         return 200, X.status()

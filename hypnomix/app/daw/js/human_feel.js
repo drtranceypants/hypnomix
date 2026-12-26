@@ -748,7 +748,7 @@
   }
 
   function failureReason(res) {
-    if (!res) return 'The HypnoMix app did not answer';
+    if (!res) return 'HypnoDAW did not answer';
     return String((res.data && res.data.error) || ('HTTP ' + res.status));
   }
 

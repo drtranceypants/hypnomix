@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import re
 from pathlib import Path
 
 from hypnomix.app import ai_memory as AM
 from hypnomix.store import taste_memory as TM
 
+# the line the workspace adds under a message ("[Listening: … at 1:24]"): the app's words, not the person's
+_APP_LINE = re.compile(r"\n*^\[Listening: [^\n]*\][ \t]*$", re.M)
 TOOL_SUBJECT = {"tune": "tuning", "timing": "timing", "align": "timing", "vocalign": "timing"}
 REMIX_STEP_DB = 2.0
 REMIX_ROLES = {
@@ -44,6 +47,7 @@ def _hash(*parts: object) -> str:
 def said(text, chat_id="", project="", where="chat"):
     """The person's own message to the Assistant (typed or spoken). Kept only when it plainly says something about the sound."""
     from hypnomix.app import guidance as GD
+    text = _APP_LINE.sub("", str(text or ""))
     if GD.heard(text, str(chat_id or ""), project):
         return
     if TM.read_words(text):

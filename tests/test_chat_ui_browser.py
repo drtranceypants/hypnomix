@@ -492,6 +492,168 @@ class ChatCoreBrowserTests(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_the_end_of_an_answer_is_in_sight_and_the_chat_knows_at_once_that_it_ended(self):
+        """2.3.0 walk: in the low chat at the bottom the suggestions pushed the answer out of sight; the stream said the
+        answer was finished, but Stop stayed until the next poll; and a suggestion stood there twice."""
+        from tests import _chatfake as F
+        words = [("sleep", 0.6)] + [f"Sentence {i} of a long answer, long enough to fill a line or two of the chat at the bottom. " for i in range(40)]
+        patches = F.Script([words]).patches()
+        for p in patches:
+            p.start()
+        ctx, page = self._open_daw((1440, 900))
+        try:
+            page.evaluate("() => { document.getElementById('app').classList.remove('dock-min', 'as-clip-hide', 'as-view-hide'); HX.chatDock.setMode('bottom'); HX.setView('arrange'); }")
+            # the poll while an answer is written comes a minute late here: only the stream can say that it ended
+            page.evaluate("() => { const t = window.setTimeout; window.setTimeout = (f, ms, ...a) => t(f, ms === 700 ? 60000 : ms, ...a); }")
+            box = page.locator("#assistant input[placeholder^='Ask, or']").first
+            box.fill("tell me all of it")
+            box.press("Enter")
+            done = "() => [...document.querySelectorAll('#asBody .msg.ai')].some(m => m.textContent.includes('Sentence 39'))"
+            page.wait_for_function(done, timeout=20000)
+            page.wait_for_function("() => !![...document.querySelectorAll('#asBody .as-quick-prompts button')].length", timeout=20000)
+            page.wait_for_timeout(300)
+            r = page.evaluate("""() => {
+              const b = document.getElementById('asBody'), v = b.getBoundingClientRect();
+              const ans = [...b.querySelectorAll('.msg.ai')].filter(m => m.textContent.includes('Sentence 39')).pop().getBoundingClientRect();
+              const names = [...b.querySelectorAll('.as-quick-prompts button, .as-next button')].map(x => x.textContent);
+              return { low: v.height, end: ans.bottom - v.top, twice: names.filter((n, i) => names.indexOf(n) !== i) };
+            }""")
+            self.assertGreater(r["end"], 0, f"the answer is above the visible part: {r}")
+            self.assertLessEqual(r["end"], r["low"] + 60, f"the end of the answer is below the visible part: {r}")
+            self.assertEqual(r["twice"], [])
+            # hidden and back (Review has a chat of its own): it stands where it was left
+            page.evaluate("() => { document.getElementById('asBody').scrollTop = 40; }")
+            page.wait_for_timeout(200)
+            page.evaluate("() => { document.getElementById('assistant').style.display = 'none'; }")
+            page.wait_for_timeout(200)
+            page.evaluate("() => { document.getElementById('assistant').style.display = ''; }")
+            page.wait_for_timeout(300)
+            self.assertAlmostEqual(page.evaluate("() => document.getElementById('asBody').scrollTop"), 40, delta=5)
+        finally:
+            ctx.close()
+            for p in patches:
+                p.stop()
+
+    def test_typing_editing_and_taking_back_a_message_in_the_low_chat(self):
+        """2.3.0 walk, in the chat at the bottom: the first commands of the list were cut off (Enter ran one nobody saw), and it
+        stayed open over the chat once the field was empty again; a message being edited lost its text when anything new
+        arrived; and a queued message taken back with the up arrow was sent all the same."""
+        from hypnomix.app import chat as CH
+        from tests import _chatfake as F
+        go = threading.Event()
+        patches = F.Script([[("wait", go), "First answer."], ["Second answer."]]).patches()
+        for p in patches:
+            p.start()
+        ctx, page = self._open_daw((1440, 900))
+        try:
+            page.evaluate("() => { document.getElementById('app').classList.remove('dock-min', 'as-clip-hide', 'as-view-hide'); HX.chatDock.setMode('bottom'); HX.setView('arrange'); }")
+            box = page.locator("#assistant input[placeholder^='Ask, or']").first
+            box.fill("t")
+            seen = page.evaluate("""() => { const on = document.querySelector('#assistant .palette .pal-item.on'), r = on.getBoundingClientRect();
+              return on.contains(document.elementFromPoint(r.left + 40, r.top + r.height / 2)); }""")
+            self.assertTrue(seen, "the line that Enter runs is not in sight")
+            box.fill("")
+            self.assertFalse(page.locator("#assistant .palette").is_visible())
+
+            def said(kind):
+                return [x["text"] for x in CH.state()["items"] if x["kind"] == kind]
+
+            def waits(want):
+                end = time.time() + 10
+                while time.time() < end and [q["text"] for q in CH.state()["queue"]["items"]] != want:
+                    page.wait_for_timeout(50)
+                self.assertEqual([q["text"] for q in CH.state()["queue"]["items"]], want)
+
+            for text in ("first", "second", "third"):
+                box.fill(text)
+                box.press("Enter")
+                page.wait_for_timeout(300)
+            waits(["second", "third"])
+            box.press("ArrowUp")
+            self.assertEqual(box.input_value(), "third")
+            waits(["second"])
+            box.fill("")
+            page.locator(".as-queued button", has_text="Edit").click()
+            page.keyboard.type(" and more")
+            page.evaluate("() => { HX.setView('mixer'); HX.setView('arrange'); }")
+            page.locator("#assistant button[title^='Assistant menu']").focus()
+            page.evaluate("() => HX.chat.sync(true)")
+            page.wait_for_timeout(300)
+            field = page.locator("#asBody input[aria-label='Edit queued message']")
+            self.assertEqual(field.input_value(), "second and more")
+            field.press("Enter")
+            waits(["second and more"])
+            go.set()
+            page.wait_for_function("() => HX.chat.getState().items.some(i => i.text === 'Second answer.' && !i.live)", timeout=15000)
+            self.assertEqual(said("user"), ["first", "second and more"])
+        finally:
+            go.set()
+            ctx.close()
+            for p in patches:
+                p.stop()
+
+    def test_what_a_yes_would_change_is_in_sight_in_every_dock(self):
+        """2.3.0 walk: at the bottom only Approve was in sight and not what it approves; at the side the new value was cut off."""
+        from tests import _chatfake as F
+        patches = F.Script([[("call", "daw_track_set_fader_db", {"id": "149", "db": -6})], ["Left as it was."]]).patches()
+        for p in patches:
+            p.start()
+        ctx, page = self._open_daw((1440, 900))
+        look = """() => { const b = document.getElementById('asBody').getBoundingClientRect(), c = document.querySelector('#asBody .card'), q = c.getBoundingClientRect(),
+          v = c.querySelector('td.after').getBoundingClientRect(), y = c.querySelector('[data-approve]').getBoundingClientRect();
+          return { body: b.height, above: b.top - q.top, below: y.bottom - b.bottom, right: v.right - q.right }; }"""
+        try:
+            page.evaluate("() => { document.getElementById('app').classList.remove('dock-min', 'as-clip-hide', 'as-view-hide'); document.getElementById('app').classList.add('bottom-min'); HX.chatDock.setMode('bottom'); HX.setView('arrange'); }")
+            box = page.locator("#assistant input[placeholder^='Ask, or']").first
+            box.fill("bass down")
+            box.press("Enter")
+            page.wait_for_selector("#asBody [data-approve]", timeout=15000)
+            for dock in ("bottom", "right", "float"):
+                page.evaluate("(m) => HX.chatDock.setMode(m)", dock)
+                page.wait_for_timeout(500)
+                r = page.evaluate(look)
+                self.assertLessEqual(r["above"], 2, f"{dock}: the top of the card is out of sight: {r}")
+                self.assertLessEqual(r["below"], 2, f"{dock}: Approve is out of sight: {r}")
+                self.assertLessEqual(r["right"], 1, f"{dock}: the new value is cut off: {r}")
+            page.evaluate("() => HX.chatDock.setMode('bottom')")
+            page.wait_for_timeout(400)
+            tall = page.evaluate(look)["body"]
+            page.locator("#asBody .card button", has_text="Cancel").click()
+            page.wait_for_function("() => !document.getElementById('app').classList.contains('as-asking')", timeout=15000)
+            page.wait_for_timeout(500)
+            self.assertLess(page.evaluate("() => document.getElementById('asBody').getBoundingClientRect().height"), tall)
+        finally:
+            ctx.close()
+            for p in patches:
+                p.stop()
+
+    def test_hypnodaw_keeps_its_own_chat_and_its_first_page_beside_the_new_workspace(self):
+        """The workspace belongs to the app without HypnoDAW: with it, / has no workspace, its Assistant tab still opens, and the
+        dock shows a tool row as before, whatever the row now also carries."""
+        from hypnomix.app import chat as CH, daw as DW
+        with mock.patch.dict(DW.STATE, {"daw": True}):
+            ctx, page = self._open_daw((1440, 900))
+            try:
+                CH.add_item(dict(kind="user", text="What songs are there?"))
+                CH.add_item(dict(kind="tool", name="list_songs", text="Looks up your songs", label="Looked up your songs", state="ok", ms=12,
+                                 detail="2 songs", progress="", input='{"q": "RAWINPUT"}', output="RAWOUTPUT"))
+                CH.add_item(dict(kind="assistant", text="Two songs."))
+                page.wait_for_function("() => /Two songs/.test(document.getElementById('assistant').textContent)", timeout=15000)
+                text = page.evaluate("() => document.getElementById('assistant').textContent")
+                self.assertNotIn("RAWINPUT", text)
+                self.assertNotIn("RAWOUTPUT", text)
+                self.assertFalse(page.evaluate("() => !!document.getElementById('ws') || document.documentElement.classList.contains('ws')"))
+
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(self.base + "/#chat", wait_until="domcontentloaded", timeout=30000)
+                page.wait_for_function("() => /Two songs/.test(document.body.innerText)", timeout=15000)
+                self.assertIsNone(page.evaluate("() => (typeof WS === 'undefined' ? null : WS)"))
+                self.assertFalse(page.evaluate("() => !!document.getElementById('ws') || document.documentElement.classList.contains('ws')"))
+                self.assertEqual(errors, [])
+            finally:
+                ctx.close()
+
     def test_1000_items_virtualization_single_token_speed_and_visual_screenshots(self):
         shots_dir = os.environ.get("HX_CHAT_SHOTS_DIR", "")
         if shots_dir:

@@ -339,7 +339,7 @@
     state.busy = true;
     refreshArrange();
     try {
-      const sessDir = S && S.session ? S.session.dir : null;
+      const sessDir = HX.songParts.folder() || null;
       const clip = opts.clip && (opts.clip.real || clipPath(opts.clip)) ? opts.clip : null;
       const clips = await collectSessionClips(clip);
       let res = null;
@@ -388,7 +388,7 @@
         res = await apiPost('/api/daw/tempo-map/solve', {
           key: state.key,
           path: state.path,
-          session_dir: S && S.session ? S.session.dir : null,
+          session_dir: HX.songParts.folder() || null,
           fixes: state.fixes,
         });
       } else {
@@ -523,7 +523,7 @@
       const pv = await apiPost('/api/daw/tempo-map/click-preview', {
         key: state.key,
         path: state.path,
-        session_dir: S && S.session ? S.session.dir : null,
+        session_dir: HX.songParts.folder() || null,
         fixes: state.fixes,
         post_card: true,
       });

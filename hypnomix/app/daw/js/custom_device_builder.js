@@ -2,7 +2,7 @@
  *
  * Lets any producer click "+ Custom AI Device" (or run via Command Palette / AI Assistant) to:
  *   1. Pick MIDI Instrument or FX Device + describe the sound in plain English (or click a starter chip)
- *   2. Prioritize Sonic Quality (with live rating-gated >=4.6★ free Store upgrade offers that can be
+ *   2. Prioritize Sonic Quality (with live free Store upgrade offers that can be
  *      installed in 1 click OR declined for immediate offline built-in building)
  *   3. Review & edit the 8 Macro Knobs that wrap the custom device
  *   4. Build it on HypnoDAW's engine (an instrument on a new MIDI track, an effect on the selected track), audition a
@@ -149,7 +149,7 @@
       name: chip ? chip.label : 'Custom Synth Instrument',
       kind: st.kind,
       archetype_id: st.archetypeId || 'dubstep_growl',
-      description: 'Preview only: HypnoMix did not answer, so nothing can be built yet.',
+      description: 'Preview only: HypnoDAW did not answer, so nothing can be built yet.',
       devices: st.kind === 'fx_rack'
         ? [{ name: 'HypnoMix Filter', role: 'fx' }, { name: 'HypnoMix Drive', role: 'fx' }, { name: 'ACE EQ', role: 'fx' }]
         : [{ name: 'HypnoMix Synth', role: 'instrument' }, { name: 'HypnoMix Filter', role: 'fx' }, { name: 'ACE EQ', role: 'fx' }],
@@ -165,7 +165,7 @@
     st.wtNote = '';
     st.statusText = st.qualityPriority === 'fast'
       ? 'Designing custom patch with built-in tools…'
-      : 'Designing custom patch & checking top-rated free Store tools…';
+      : 'Designing custom patch & checking free Store tools we recommend…';
     st.statusKind = '';
     render();
     try {
@@ -187,12 +187,12 @@
         st.statusKind = 'ok';
       } else {
         st.plan = buildFallbackPlan();
-        st.statusText = 'HypnoMix did not answer, so this is only a preview. Click Design Patch to try again.';
+        st.statusText = 'HypnoDAW did not answer, so this is only a preview. Click Design Patch to try again.';
         st.statusKind = 'err';
       }
     } catch (_) {
       st.plan = buildFallbackPlan();
-      st.statusText = 'HypnoMix did not answer, so this is only a preview. Click Design Patch to try again.';
+      st.statusText = 'HypnoDAW did not answer, so this is only a preview. Click Design Patch to try again.';
       st.statusKind = 'err';
     }
     st.planning = false;
@@ -202,19 +202,19 @@
   async function installStoreOffer(offer) {
     if (!offer || !offer.id || st.installingStoreId || offer.installable === false) return;
     st.installingStoreId = offer.id;
-    st.statusText = 'Installing ' + offer.name + ' from the HypnoMix Store…';
+    st.statusText = 'Installing ' + offer.name + ' from the Store…';
     st.statusKind = '';
     render();
     const SI = HX.storeInstall;
     const later = ' You can still build with the built-in tools.';
     try {
       let r = await SI.start(offer, { quiet: true });
-      while (r && r.kind === 'ask') {   // a download nobody can check, or a copy that is already there: the person decides
+      const said = {};
+      while (r && r.kind === 'ask' && !said[r.want]) {   // a download nobody can check, or a copy that is already there: the person decides
         const yes = HX.confirm && await HX.confirm('Install ' + offer.name + '?', r.text, r.want === 'replace' ? 'Replace it' : 'Install anyway');
         if (!yes) { SI.forget(offer.id); break; }
-        const before = r.want;
-        r = await SI.start(offer, { quiet: true, unverified: true, replace: before === 'replace' });
-        if (r && r.kind === 'ask' && r.want === before) break;
+        said[r.want] = true;
+        r = await SI.start(offer, { quiet: true, unverified: !!said.unverified, replace: !!said.replace });
       }
       st.statusText = !r || r.kind === 'ask' ? offer.name + ' was not installed.' + later
         : r.kind === 'err' ? offer.name + ' was not installed. ' + r.text + later
@@ -250,9 +250,9 @@
     } catch (e) {
       const why = (e && e.body && e.body.surge) || null;
       if (why) plan.surge_wtscript = Object.assign({}, wt, { surge: why });
-      st.wtNote = why ? '' : 'Nothing was saved: ' + ((e && e.message) || 'HypnoMix did not answer.');
+      st.wtNote = why ? '' : 'Nothing was saved: ' + ((e && e.message) || 'HypnoDAW did not answer.');
       st.wtNoteKind = 'err';
-      if (HX.toast) HX.toast((e && e.message) || 'HypnoMix did not answer.', 3200);
+      if (HX.toast) HX.toast((e && e.message) || 'HypnoDAW did not answer.', 3200);
     }
     st.wtBusy = false;
     render();
@@ -324,7 +324,7 @@
     if (st.building) return;
     const plan = st.plan;
     if (!plan || plan.fallback) {
-      st.statusText = 'Nothing to build yet: HypnoMix did not answer. Click Design Patch to try again.';
+      st.statusText = 'Nothing to build yet: HypnoDAW did not answer. Click Design Patch to try again.';
       st.statusKind = 'err';
       render();
       return;
@@ -341,20 +341,29 @@
     st.statusKind = '';
     render();
     try {
-      const res = await apiPost('/api/daw/custom-device/build', {
-        plan: plan,
-        name: plan.name,
-        macros: plan.macros,
-        track_id: trackId,
-        save_to_library: true,
-      });
+      let first = true;                                      // a redo builds it again and does not save it a second time
+      const build = async () => {
+        const got = await apiPost('/api/daw/custom-device/build', {
+          plan: plan,
+          name: plan.name,
+          macros: plan.macros,
+          track_id: trackId,
+          save_to_library: first,
+        });
+        first = false;
+        return got;
+      };
+      const live = !!(HX.mcp && HX.mcp.connected && HX.engineJob && HX.engineJob.around);
+      const res = live
+        ? await HX.engineJob.around('Build ' + plan.name, build, { tracks: trackId ? [trackId] : [], done: (r) => !!(r && r.built) })
+        : await build();
       st.builtResult = res || null;
       if (res && res.built) {
         st.statusText = 'Built "' + plan.name + '": ' + res.summary + '. ' +
           (res.library_note ? res.library_note : (res.saved_chain ? 'Saved to your Library.' : ''));
         st.statusKind = 'ok';
         if (HX.toast) HX.toast('Built "' + plan.name + '"', 3200);
-        if (typeof HX.loadFromEngine === 'function') { try { await (HX.reloadKeepingHistory || HX.loadFromEngine)(); } catch (_) {} }
+        if (!live && typeof HX.loadFromEngine === 'function') { try { await (HX.reloadKeepingHistory || HX.loadFromEngine)(); } catch (_) {} }
       } else {
         st.statusText = (res && res.offline_note) || ('Saved "' + plan.name + '" to your Library. It is not on a track.');
         st.statusKind = 'err';
@@ -496,7 +505,7 @@
             el('button.cdb-seg-btn' + (st.qualityPriority === 'quality' ? '.active' : ''), {
               type: 'button',
               id: 'cdbPriorityQuality',
-              title: 'Best sound: may suggest a top-rated free plug-in from the HypnoMix Store',
+              title: 'Best sound: may suggest a free plug-in we recommend from the Store',
               onclick: () => { st.qualityPriority = 'quality'; st.storeDeclined = false; refreshPlan(); },
             }, 'Studio Quality'),
             el('button.cdb-seg-btn' + (st.qualityPriority === 'fast' ? '.active' : ''), {
@@ -535,23 +544,23 @@
             },
           }, chip.label))),
 
-        /* Quality-Gated Free Store Upgrade Offer (only shown when >=4.6★, free & installable) */
+        /* Quality-Gated Free Store Upgrade Offer (only shown for our picks and the top of our list: free & installable) */
         showStoreCard ? el('div.cdb-card.cdb-store-card', { id: 'cdbStoreOfferCard' },
           el('div.cdb-card-title', null,
-            el('span', null, 'Top-Rated Free Store Upgrade Available'),
+            el('span', null, 'Free Store Upgrade Available'),
             el('button.cdb-btn', {
               type: 'button',
               id: 'cdbBtnDeclineStore',
               onclick: () => { st.storeDeclined = true; render(); },
             }, 'Skip Download (Use Built-in)')),
           el('p.cdb-sub', null,
-            'These highly rated free tools from the HypnoMix Store elevate sound quality for this request. Install for best quality, or skip to build immediately offline.'),
+            'These free tools from the Store elevate sound quality for this request. Install for best quality, or skip to build immediately offline.'),
           el('div.cdb-store-offers-grid', null,
             ...offers.slice(0, 2).map((o) => el('div.cdb-store-offer', null,
               el('div.cdb-store-meta', null,
                 el('div', null,
                   el('span.cdb-store-name', null, o.name),
-                  Number(o.rating) > 0 ? el('span.cdb-store-rating', null, '★ ' + Number(o.rating).toFixed(1)) : null),
+                  o.pick ? el('span.cdb-store-rating', { title: 'Recommended by the makers of HypnoDAW' }, 'Our pick') : null),
                 el('p.cdb-sub', null, licenceSummary(o))),
               el('button.cdb-btn.primary', {
                 type: 'button',

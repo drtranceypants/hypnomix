@@ -526,3 +526,120 @@
   color: var(--tx1);
   cursor: pointer;
 }
+
+/* Stem splits of many clips: the small panel while they run, and the question before */
+.hx-stem-batch {
+  position: fixed;
+  right: 16px;
+  bottom: 44px;
+  z-index: 940;
+  width: min(320px, calc(100vw - 32px));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--bg1);
+  color: var(--tx0);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+}
+.hx-stem-batch [hidden] {
+  display: none;
+}
+.hx-sb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.hx-stem-batch small {
+  color: var(--tx1);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.hx-stem-batch .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hx-sb-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg3);
+  overflow: hidden;
+}
+.hx-sb-bar i {
+  display: block;
+  height: 100%;
+  background: var(--acc);
+}
+.hx-stem-batch ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.hx-stem-batch li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 3px 0;
+  color: var(--tx1);
+  font-size: 11px;
+}
+.hx-stem-batch li .hx-sb-name {
+  flex: 1;
+  min-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tx0);
+}
+.hx-stem-batch li.bad span:nth-child(2) {
+  flex-basis: 100%;
+  order: 3;
+  color: var(--tx1);
+}
+.hx-sb-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hx-sb-ask p {
+  margin: 0 0 6px;
+}
+.hx-sb-ask .hx-sb-about {
+  color: var(--tx1);
+}
+.hx-sb-ask .hx-sb-room {
+  min-height: 1.4em;
+  margin: 0;
+}
+.hx-sb-ask .hx-sb-room.bad {
+  color: var(--tx0);
+  font-weight: 600;
+}
+.hx-sb-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 16px 12px;
+  border: 1px dashed var(--line2);
+  border-radius: 8px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.hx-sb-drop .row {
+  justify-content: center;
+}
+.hx-sb-drop.over {
+  border-color: var(--acc);
+  background: var(--acc-bg);
+}

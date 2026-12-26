@@ -658,9 +658,7 @@ console.log(JSON.stringify({{ pills, states }}));
 """
         res = _run_node(self, script)
         pill_map = {p["id"]: p["backed"] for p in res["pills"]}
-        self.assertEqual(pill_map["gain"], "true")
-        for tg in ("pan", "transpose", "filter", "modulation"):
-            self.assertEqual(pill_map[tg], "false", tg)
+        self.assertEqual(pill_map, {"gain": "true"})            # what this engine cannot play is not offered for a real clip
 
         self.assertEqual(res["states"]["gain"]["secBacked"], "true")
         self.assertTrue(res["states"]["gain"]["badgeHidden"])
@@ -669,7 +667,7 @@ console.log(JSON.stringify({{ pills, states }}));
             self.assertEqual(st["secBacked"], "false", tg)
             self.assertEqual(st["badgeBacked"], "false", tg)
             self.assertFalse(st["badgeHidden"], tg)
-            self.assertEqual(st["badgeText"], "Preview only (Gain writes to engine)", tg)
+            self.assertEqual(st["badgeText"], "Preview only: you will not hear this one", tg)
 
     def test_warp_ui_surfaces_four_engine_modes_and_marks_unbacked_formants_envelope(self):
         script = _DOM_HARNESS + f"""

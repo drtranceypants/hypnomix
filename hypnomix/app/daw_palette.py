@@ -921,7 +921,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             (
                 "equator2",
                 "licensed",
-                "Expressive MPE hybrid wavetable + sampler engine producing cinematic, evolving dubstep pads that surpass free synths",
+                "Expressive MPE hybrid wavetable + sampler engine producing cinematic, evolving dubstep pads",
                 "Cinematic Lush Swell Pad, Slow Attack 120ms, Stereo Spread",
             ),
             (

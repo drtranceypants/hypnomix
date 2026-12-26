@@ -524,6 +524,64 @@ class TempoCommands(Base):
         with self.assertRaises(SystemExit):
             TA.follow(self.args(conform=True, follow=False, apply="x.ardour"), p, t, clip, m)
 
+    def follow(self, m, start=0.0, **kw):
+        """tempomap --follow on the drums, written into a new snapshot: (the grid's clock, its meters)."""
+        from hypnomix.session import tempo_ardour as TA
+        d = self.make()
+        p = PJ.load(d)
+        t = p.track("Drums")
+        self.assertEqual(TA.follow(self.args(apply="Demo (map).ardour", **kw), p, t, t.clips[0], m), 0)
+        q = PJ.load(d / "Demo (map).ardour")
+        clock, *_ = AR.tempo_map(q.native, SR, 7003, [])
+        return clock, [(int(x.get("divisions-per-bar")), int(x.get("note-value")), x.get("bbt"))
+                       for x in q.native.iter("Meter")]
+
+    def test_a_take_that_starts_almost_at_once_gets_a_short_first_bar(self):
+        for start, short in ((0.45, (1, 4)), (0.1, (1, 8)), (0.03, (1, 32))):
+            with self.subTest(start=start):           # a whole bar before it would be faster than the engine can go
+                beats = [start + 0.5 * k for k in range(24)]
+                clock, meters = self.follow(dict(beats=beats, down=0, snapped=0.9))
+                self.assertEqual(meters, [(*short, "1|1|0"), (4, 4, "2|1|0")])
+                q0 = short[0] * 4.0 / short[1]
+                for k in range(5):
+                    self.assertAlmostEqual(clock.beats_to_s(q0 + 4 * k), beats[4 * k], delta=0.002)
+
+    @staticmethod
+    def steady(first, bars=8):
+        rows = [dict(kind="bar", num=4, den=4, bpm=120.0, start=first + 2 * k, end=first + 2 * k + 2) for k in range(bars)]
+        return dict(beats=[], down=0, snapped=0.9, map=dict(steady=True, bpm=120.0, meters=[{}], bars=rows))
+
+    def test_a_steady_song_whose_music_starts_later_has_its_bars_on_the_music(self):
+        clock, meters = self.follow(self.steady(2.7))
+        self.assertEqual(meters, [(4, 4, "1|1|0")])
+        for k in range(4):                            # one bar of lead-in; the grid used to start at 0, 0.7 s beside the music
+            self.assertAlmostEqual(clock.beats_to_s(4 + 4 * k), 2.7 + 2 * k, delta=0.002)
+        clock, meters = self.follow(self.steady(4.0))  # two empty bars at the tempo of the song: still one tempo
+        self.assertAlmostEqual(clock.beats_to_s(8), 4.0, delta=0.002)
+        self.assertEqual(len(clock.tempos), 1)
+
+    def test_the_open_engine_gets_the_meters_and_the_tempos_that_go_with_them(self):
+        bars = [dict(beat=0.0, bar=1, num=1, den=4), dict(beat=1.0, bar=2, num=4, den=4), dict(beat=9.0, bar=4, num=6, den=8)]
+        pts = [dict(beat=b, bpm=v, bpm_end=v) for b, v in ((0, 133.0), (1.0, 120.0), (5.0, 118.0), (12.0, 121.0))]
+        calls = []
+
+        class Eng:
+            meters = [{"bbt": {"bar": 1}, "divisionsPerBar": 4, "noteValue": 4}]
+
+            def call(self, tool, args):
+                calls.append((tool, args))
+                return {"meters": self.meters}
+        AA.write_tempo_engine(Eng(), pts, 4, bars)
+        self.assertEqual([(a["bar"], a["divisions_per_bar"], a["note_value"]) for n, a in calls if n == "tempo_set_meter"],
+                         [(1, 1, 4), (2, 4, 4), (4, 6, 8)])
+        self.assertEqual([(p["bar"], p["beat"], p["bpm"]) for p in calls[-1][1]["points"]],
+                         [(1, 1, 133.0), (2, 1, 120.0), (3, 1, 118.0), (5, 1, 121.0)])
+        calls.clear()                                  # a song with a meter change the map does not have: nothing is written
+        Eng.meters = Eng.meters + [{"bbt": {"bar": 7}, "divisionsPerBar": 3, "noteValue": 4}]
+        with self.assertRaises(ValueError):
+            AA.write_tempo_engine(Eng(), pts, 4, bars)
+        self.assertEqual([n for n, _ in calls], ["tempo_get_map"])
+
     def test_breathe_needs_grid_only_when_the_session_has_audio(self):
         from hypnomix.session import tempo_ardour as TA
         d = self.make()

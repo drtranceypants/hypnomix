@@ -36,6 +36,9 @@
     return typeof HX.mcp.has === 'function' && !!HX.mcp.has(name);
   };
 
+  /* the practice song shows every menu; with an engine, only what it has a command for */
+  const canDo = (...names) => !isConnected() || names.some(hasDeclaredTool);
+
   function parseAudioInputs(res) {
     const raw = Array.isArray(res)
       ? res
@@ -405,7 +408,7 @@
   async function disconnectAllAudioInputs(t, ioSnap) {
     if (!isConnected() || !t || !t.real) return;
     if (!hasTool('track_disconnect_input')) {
-      if (HX.toast) HX.toast('This engine does not expose track_disconnect_input', 3400);
+      if (HX.toast) HX.toast('This engine can not switch the input of a track off', 3400);
       return;
     }
     const io = ioSnap || await getTrackIo(t);
@@ -539,7 +542,7 @@
               if (HX.toast) HX.toast('Track-to-track audio routing failed: ' + e.message, 3600);
             }
           } else if (HX.toast) {
-            HX.toast('This engine does not expose track_connect_input', 3400);
+            HX.toast('This engine can not change where a track gets its sound from', 3400);
           }
         } else if (HX.log) {
           HX.log('mock', 'track_set_audio_from ' + JSON.stringify({ track_id: String(t.id), source_track_id: String(srcId), tap: nextTap }));
@@ -571,7 +574,7 @@
               if (HX.toast) HX.toast('Input routing failed: ' + e.message, 3600);
             });
           } else if (HX.toast) {
-            HX.toast('This engine does not expose track_connect_input', 3400);
+            HX.toast('This engine can not change where a track gets its sound from', 3400);
           }
         } else if (HX.log) {
           HX.log('mock', 'track_connect_input ' + JSON.stringify({ track_id: String(t.id), channel: 0, port, exclusive: true }));
@@ -622,7 +625,7 @@
           } else if (hasTool('track_connect_input')) {
             if (HX.toast) HX.toast('No hardware audio input ports detected', 3200);
           } else if (HX.toast) {
-            HX.toast('This engine does not expose track_connect_input', 3400);
+            HX.toast('This engine can not change where a track gets its sound from', 3400);
           }
         } else if (HX.log) {
           HX.log('mock', 'io_routing_source ' + JSON.stringify({ route_id: t.id, audioFrom: nextFrom }));
@@ -776,7 +779,7 @@
               if (HX.toast) HX.toast('MIDI output routing failed: ' + e.message, 3600);
             });
           } else {
-            const msg = 'Live MIDI output routing is not exposed by this engine (track MIDI feeds its own instrument chain).';
+            const msg = 'The notes of this track play its own instrument.';
             if (HX.log) HX.log('info', 'midi_to · ' + msg);
             if (HX.toast) HX.toast(msg, 3600);
           }
@@ -791,7 +794,7 @@
         } else {
           const targetTrack = nextMidiTo.startsWith('track:') ? (HX.track && HX.track(nextMidiTo.slice(6))) : null;
           const targetName = targetTrack ? targetTrack.name : nextMidiTo;
-          const msg = 'Live MIDI To (' + targetName + ') is not exposed by this engine; use an instrument plug-in on this track or a MIDI send.';
+          const msg = 'This engine can not send the notes on to ' + targetName + '. They play the instrument on this track.';
           if (HX.log) HX.log('info', 'midi_to · ' + msg);
           if (HX.toast) HX.toast(msg, 3600);
         }
@@ -817,7 +820,7 @@
           });
         } else {
           const chLbl = nextMidiCh === 'all' ? 'All' : ('Ch ' + nextMidiCh);
-          const msg = 'Per-track MIDI channel routing (' + chLbl + ') is not exposed by this engine; set note channels in the Piano Roll or MPE settings.';
+          const msg = 'This engine can not set one MIDI channel for the whole track (' + chLbl + ').';
           if (HX.log) HX.log('info', 'midi_channel · ' + msg);
           if (HX.toast) HX.toast(msg, 3600);
         }
@@ -984,11 +987,10 @@
         st.midiChannel,
         (val) => IO.setRouting(t, { midiChannel: val }, t.name + ' MIDI Ch ' + val)
       );
-      sec.append(
-        h('div.io-row', null, h('span.io-lbl', null, 'M-In'), midiFrom),
-        h('div.io-row', null, h('span.io-lbl', null, 'M-To'), midiTo),
-        h('div.io-row', null, h('span.io-lbl', null, 'Ch'), midiCh)
-      );
+      sec.append(h('div.io-row', null, h('span.io-lbl', null, 'M-In'), midiFrom));
+      /* a menu this engine cannot carry out is not shown (one that was set earlier stays, so it can be put back) */
+      if (canDo('midi_track_connect_output') || st.midiTo !== 'none') sec.append(h('div.io-row', null, h('span.io-lbl', null, 'M-To'), midiTo));
+      if (canDo('midi_track_set_channel', 'midi_track_set_output_channel') || st.midiChannel !== 'all') sec.append(h('div.io-row', null, h('span.io-lbl', null, 'Ch'), midiCh));
     } else if (!t.isReturn) {
       const audioFromOpts = IO.listAudioFromOptions(t);
       const audioFrom = makeSelect(
@@ -1003,7 +1005,7 @@
         }
       );
       sec.append(h('div.io-row', null, h('span.io-lbl', null, 'From'), audioFrom));
-      if (st.audioFrom && st.audioFrom.startsWith('track:')) {
+      if (st.audioFrom && st.audioFrom.startsWith('track:') && canDo('track_set_audio_from')) {      // without it the sound is always taken after the effects
         const tapSel = makeSelect(
           'io-audio-tap',
           t.name + ' Audio From Tap',

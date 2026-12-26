@@ -322,6 +322,35 @@ print(JSON.stringify({ ok: ok, cap: cap, errMsg: errMsg, starts: starts, held: h
         self.assertEqual(out["starts"], 1)
         self.assertTrue(out["held"])
 
+    def test_a_dropped_folder_passes_over_what_is_not_audio(self):
+        from tests.test_chat_ui_browser import NODE_DOM_STUB
+
+        script = (NODE_DOM_STUB + "\n" + (DAW_JS / "chat_cards.js").read_text(encoding="utf-8") + "\n"
+                  + (DAW_JS / "chat_core.js").read_text(encoding="utf-8") + r"""
+function fileEntry(n) { return { isFile: true, name: n, file: function (ok) { ok({ name: n }); } }; }
+function folder(n, names) {
+  return { isDirectory: true, name: n, createReader: function () {
+    var left = names.map(fileEntry);
+    return { readEntries: function (ok) { ok(left.splice(0)); } };
+  } };
+}
+function drop(entries) {
+  return HX.chatDrop.extractDropped({ items: entries.map(function (e) { return { webkitGetAsEntry: function () { return e; } }; }) });
+}
+Promise.all([
+  drop([folder('Ideas', ['Bass.wav', 'notes.txt', '.DS_Store', '.old.wav', 'Song.als'])]),
+  drop([folder('Texts', ['notes.txt'])]),
+  drop([fileEntry('notes.txt')]),
+]).then(function (r) {
+  print(JSON.stringify(r.map(function (x) { return { files: x.files.map(function (f) { return f.name; }), errors: x.errors }; })));
+});
+""")
+        mixed, texts, single = _run_node(self, script)
+        self.assertEqual(mixed, {"files": ["Bass.wav", "Song.als"], "errors": []})
+        self.assertEqual(texts["files"], [])
+        self.assertIn("no audio in the folder 'Texts'", texts["errors"][0])
+        self.assertEqual(single["files"], ["notes.txt"])          # a file dropped by itself still gets its answer
+
 
 class SpokenMemoryAndAttachmentsBackendTests(unittest.TestCase):
     """Backend tests for spoken Taste Memory + D3-b audio drag-and-drop, privacy, restart & Disk care."""
@@ -416,12 +445,13 @@ class SpokenMemoryAndAttachmentsBackendTests(unittest.TestCase):
         # The copy that is played is the file that was dropped (served over HTTP: test_fable_fixes_chat_slice_remix.py)
         self.assertEqual(Path(self.CA.audio_path(att["id"])).read_bytes(), orig_bytes)
 
-        # Action: reference -> matches via ears/match.py & remembers song reference
+        # Action: reference -> compared with the mix & remembered for the song
         mix = _write_wav(self.user_home / "MyMix.wav", seconds=1.5, freqs=(110.0, 220.0, 440.0), amp=0.2)
         act_res = K.act(card["id"], "reference", {"mix_path": str(mix)}, rev=card["rev"])
         self.assertTrue(act_res["ok"])
         self.assertEqual(act_res["card"]["state"], "done")
-        self.assertIn("ears/match.py", act_res["card"]["result"])
+        self.assertIn("Compared your mix with", act_res["card"]["result"])
+        self.assertNotIn(".py", act_res["card"]["result"])
         remembered = self.CA.song_reference("DemoSong")
         self.assertIsNotNone(remembered)
         self.assertEqual(remembered["attachment_id"], att["id"])
@@ -440,7 +470,8 @@ class SpokenMemoryAndAttachmentsBackendTests(unittest.TestCase):
         self.assertTrue(rem_res["ok"])
         self.assertTrue(rem_res["card"]["data"]["own_parts_only"])
         self.assertTrue(rem_res["card"]["data"]["no_demucs"])
-        self.assertIn("never demucs", rem_res["card"]["result"].lower())
+        self.assertIn("never split", rem_res["card"]["result"].lower())
+        self.assertTrue(rem_res["card"]["data"]["import_path"])       # the page puts it on a new track and opens Remix
 
         # Taste Memory learns usual choice after 2 reference picks
         res4 = self.CA.add_local_paths([str(src)], song="DemoSong", sync_analysis=True)
@@ -479,6 +510,39 @@ class SpokenMemoryAndAttachmentsBackendTests(unittest.TestCase):
         for a in res["attachments"]:
             fc = K.get(a["card_id"])
             self.assertEqual(fc["state"], "done")
+
+    def test_a_dropped_project_says_how_to_open_it(self):
+        import io
+
+        r = self.CA.save_uploaded_file(io.BytesIO(b"x"), 1, "My Song.rpp")
+        self.assertEqual(r["kind"], "set")
+        self.assertIn("File → Open Set…", r["message"])
+        self.assertNotIn("Routed", r["message"])
+
+    def test_import_all_tells_the_page_every_file_and_the_question_speaks_plainly(self):
+        """'Import all 2 as tracks' was marked done and brought nothing in: the page was never told which files."""
+        from hypnomix.app import chat_cards as K
+        folder = self.user_home / "Two"
+        for n in ("One.wav", "Two.wav"):
+            _write_wav(folder / n, seconds=0.5)
+        res = self.CA.add_local_paths([str(folder)], song="BatchSong", sync_analysis=True)
+        card = K.get(res["batch_card_id"])
+        said = " ".join(o["label"] + " " + o["why"] for o in card["data"]["options"])
+        for word in (".py", "Demucs", "human-first"):
+            self.assertNotIn(word, said)
+        done = K.act(card["id"], "choose", "import", rev=card["rev"])["card"]
+        self.assertEqual(done["data"]["action_taken"], "import")
+        self.assertEqual(sorted(f["name"] for f in done["data"]["files"]), ["One.wav", "Two.wav"])
+        for f in done["data"]["files"]:
+            self.assertTrue(Path(f["path"]).is_file())
+        # the chat's copies are gone: it says so instead of "done (0 files)"
+        res2 = self.CA.add_local_paths([str(folder)], song="BatchSong", sync_analysis=True)
+        for a in res2["attachments"]:
+            Path(self.CA.audio_path(a["id"])).unlink()
+        gone = K.get(res2["batch_card_id"])
+        out = K.act(gone["id"], "choose", "import", rev=gone["rev"])["card"]
+        self.assertEqual(out["state"], "failed")
+        self.assertIn("Drop them again", out["result"])
 
     def test_privacy_listener_consent_gate_and_critique_block(self):
         from hypnomix.app import chat_cards as K

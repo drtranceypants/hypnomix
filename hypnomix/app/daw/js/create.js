@@ -83,13 +83,13 @@
       return 'Could not generate musical ideas right now. Please try again.';
     }
     if (/traceback|file\s+"|internal server error|^http\s+5\d\d/i.test(raw)) {
-      return 'The Compose service hit a server error. Make sure HypnoMix is running and try again.';
+      return 'The Compose service hit a server error. Make sure HypnoDAW is running and try again.';
     }
     if (/^http\s+4\d\d/i.test(first)) {
       return 'Compose could not accept those settings. Check the tempo, length, and engine, then try again.';
     }
     if (/failed to fetch|networkerror|load failed|econnrefused/i.test(raw)) {
-      return 'Could not reach the HypnoMix app. Make sure it is running and try again.';
+      return 'Could not reach HypnoDAW. Make sure it is running and try again.';
     }
     return first.replace(/\bundefined\b|\bNaN\b/g, 'unknown');
   }
@@ -417,7 +417,7 @@
     try {
       await (HX.serial || ((fn) => fn()))(async () => {
         const job = HX.engineJob ? await HX.engineJob.begin() : null;
-        if (!job) { await put(HX.mcp); if (HX.loadFromEngine) await HX.loadFromEngine(); return; }
+        if (!job) { await put(HX.mcp); if (HX.loadFromEngine) await (HX.reloadKeepingHistory || HX.loadFromEngine)(); return; }
         try { await put(job); } catch (e) { await job.drop(); throw e; }
         await job.finish(what, { redo: put, undone: () => setKey(keyBefore), redone: () => setKey(key) });
       });
@@ -795,8 +795,10 @@
   }
   HX.closeAiPartModal = closeAiPartModal;
 
-  HX.openAiPartModal = function () {
-    if (!(HX.getGenerativeMode && HX.getGenerativeMode())) return;
+  /* Generative Music Mode keeps the Compose tab and its toolbar button out of sight; somebody who chose "Add a part" in a menu
+     (asked) has asked for exactly this, so the dialog opens either way. */
+  HX.openAiPartModal = function (opts) {
+    if (!(opts && opts.asked) && !(HX.getGenerativeMode && HX.getGenerativeMode())) return;
     const opener = (typeof document !== 'undefined' && document.activeElement) || null;
     closeAiPartModal();
     partModalPrevFocus = opener;
@@ -888,7 +890,7 @@
       const foot = h('div.cr-modal-f', null,
         h('button.btn.ghost', {
           type: 'button',
-          onclick: () => { closeAiPartModal(); state.mode = 'song'; HX.setView && HX.setView('create'); },
+          onclick: () => { closeAiPartModal(); state.mode = 'song'; if (HX.openCompose) HX.openCompose(); },
         }, 'Open Full Compose Studio →'));
       modal.append(head, body, foot);
     };

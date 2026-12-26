@@ -6,8 +6,7 @@ teaser: The Workshop tools make new material for a song from the song's own fact
 
 # Making new parts
 
-Most of HypnoMix finds problems. The **Workshop** tools do the other half: they make something new for a song,
-from the song. A drum part that sits where your drummer sits. A bass that locks to your kick. A pad that moves
+The **Workshop** tools make something new for a song, from the song itself. A drum part that sits where your drummer sits. A bass that locks to your kick. A pad that moves
 smoothly between your chords. A cloud made of your own vocal, a room for a dry part, a choir built from one voice.
 Each one gives you **takes to choose from**, as files you can drag into any session and edit.
 
@@ -532,7 +531,7 @@ code translated to C; they have not been judged by ear, and the check is not REA
 
 ## Asking the Assistant
 
-In the app's Assistant tab (your own key, or a model on your own computer) you can ask for a part in plain words: "a slow
+In the app's chat (your own key, or a model on your own computer) you can ask for a part in plain words: "a slow
 bass under the chorus". The Assistant reads a one-page text summary of the song (bars, key, sections, chords, how your players
 sit, where the vocal sings: no audio, no notes), writes a small **part request**, and shows you a plain plan. Only when you click
 does it call the rule-based tools to make takes. **The model chooses and tunes the settings; the rules write every note.** The same

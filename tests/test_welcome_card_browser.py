@@ -214,6 +214,63 @@ class WelcomeCardLeavesTheAssistantFree(unittest.TestCase):
         finally:
             ctx.close()
 
+    # "What HypnoDAW can do": each button, and what is on the screen once it was pressed
+    OPENS = {
+        "record": "HX.S.ui.view === 'record'", "loops": "HX.S.ui.view === 'session'", "remix": "HX.S.ui.view === 'remix'",
+        "review": "HX.S.ui.view === 'review'", "beat": "seen('.gd-modal')", "part": "seen('#hxAskAiRegenerateBtn')",
+        "jam": "seen('#btnCloseHypnoJam')", "feel": "seen('#hxHumanFeelTitle')", "amp": "seen('#hxAmpModeler')",
+        "automix": "seen('#hxAmxSearch')", "time": "seen('#hxMixSnaps') && /Time Travel/.test(document.querySelector('.hx-ms-heading').textContent)", "share": "seen('#hxCollabTitle')",
+        "store": "seen('#appOverlay')", "teach": "seen('#appOverlay')",
+        "stems": "said() || seen('[role=dialog]')", "notes": "said() || seen('[role=dialog]')",
+        "sounds": "document.activeElement.tagName === 'INPUT' && !document.querySelector('#assistant').contains(document.activeElement)",
+        "assistant": "document.activeElement.tagName === 'INPUT' && document.querySelector('#assistant').contains(document.activeElement)",
+    }
+
+    def test_every_button_of_what_it_can_do_opens_its_place(self):
+        ctx, page = self._open(1440, 900)
+        try:
+            page.evaluate("""() => {
+                window.seen = q => [...document.querySelectorAll(q)].some(e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden');
+                window.said = () => (window.__toasts || []).length > 0;
+                const t = HX.toast; HX.toast = function (m) { (window.__toasts = window.__toasts || []).push(String(m)); return t.apply(this, arguments); };
+            }""")
+            page.click("#btnHelpMenu")
+            page.click("#btnHelpCan")
+            keys = page.eval_on_selector_all("#su-can [data-go]", "bs => bs.map(b => b.dataset.go)")
+            self.assertEqual(sorted(keys), sorted(self.OPENS), "a button without a check, or a check without its button")
+            box = page.evaluate("() => { const b = document.querySelector('#su-can .box'); return [b.scrollWidth, b.clientWidth, document.activeElement.id]; }")
+            self.assertLessEqual(box[0], box[1] + 1, "the page scrolls sideways")
+            self.assertEqual(box[2], "su-can-t", "the page takes the focus")
+            page.keyboard.press("Escape")
+            self.assertEqual(page.locator("#su-can").count(), 0, "Escape closes it")
+            # also over a drawer that is open already: Help is one click away from everywhere
+            page.evaluate("() => { HX.studioTools.timeTravel(); window.openWhatItCanDo(); }")
+            top = page.evaluate("() => { const r = document.querySelector('#hxMixSnaps').getBoundingClientRect(); return !!document.elementFromPoint(r.left + 40, r.top + 20).closest('#su-can'); }")
+            self.assertTrue(top, "an open drawer lies over the page")
+            page.keyboard.press("Escape")
+            for key in keys:
+                with self.subTest(key):
+                    page.evaluate("() => { window.__toasts = []; HX.setView('arrange'); if (document.activeElement) document.activeElement.blur(); window.openWhatItCanDo(); }")
+                    page.click(f"#su-can [data-go={key}]")
+                    page.wait_for_function("() => " + self.OPENS[key], timeout=15000)
+                    self.assertEqual(page.locator("#su-can").count(), 0)
+                    self.assertIn("/daw/", page.url, "it stays in the song")
+                    page.evaluate("() => { if (HX.closeAppOverlay) HX.closeAppOverlay(); }")
+                    for _ in range(3):
+                        page.keyboard.press("Escape")
+        finally:
+            ctx.close()
+
+    def test_a_part_can_be_added_from_the_menu_and_compose_opens_when_asked(self):
+        ctx, page = self._open(1440, 900)
+        try:
+            self.assertFalse(page.evaluate("() => HX.getGenerativeMode()"))
+            page.evaluate("() => HX.triggerNativeMenu('#btnCreateAiPart')")       # used to do nothing at all with the mode off
+            page.click(".cr-part-ov button:has-text('Open Full Compose Studio')")
+            page.wait_for_function("() => HX.S.ui.view === 'create' && !document.getElementById('tabCreate').hidden", timeout=10000)
+        finally:
+            ctx.close()
+
 
 if __name__ == "__main__":
     unittest.main()

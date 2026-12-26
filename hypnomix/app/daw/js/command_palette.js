@@ -92,7 +92,7 @@
     const emuDefs = (HX.emulator && Array.isArray(HX.emulator.EMULATORS) && HX.emulator.EMULATORS.length)
       ? HX.emulator.EMULATORS
       : [
-        { id: 'default', name: 'HypnoMix Native Layout', description: 'Default HypnoDAW chrome', badge: 'Native' },
+        { id: 'default', name: 'HypnoDAW Native Layout', description: 'Default HypnoDAW chrome', badge: 'Native' },
         { id: 'ableton', name: 'Session-style Layout', description: 'Session/Arrange control bar & right-side track headers', badge: 'Session' },
         { id: 'logic', name: 'Logic-style Layout', description: 'Dual Channel Strip Inspector, glass LCD & Smart Controls', badge: 'Logic-style' },
         { id: 'pt', name: 'PT-style Layout', description: 'Edit/Mix tools, Smart Tool & dual-green counters', badge: 'PT-style' },
@@ -132,7 +132,7 @@
     add('act:addMidi', 'Track', 'Insert MIDI Track', 'Add a new MIDI instrument track', '⇧⌘T', 'new track midi synth', () => {
       if (typeof HX.addTrack === 'function') HX.addTrack('midi');
     });
-    add('act:customDevice', 'AI', 'Create Custom MIDI Instrument / FX Device…', 'Design a custom synth, dubstep bass, or FX rack with 8 macros and optional free HypnoMix Store upgrades', '', 'custom instrument synth dubstep bass ai device plugin builder', () => {
+    add('act:customDevice', 'AI', 'Create Custom MIDI Instrument / FX Device…', 'Design a custom synth, dubstep bass, or FX rack with 8 macros and optional free upgrades from the Store', '', 'custom instrument synth dubstep bass ai device plugin builder', () => {
       if (HX.customDeviceBuilder && HX.customDeviceBuilder.open) HX.customDeviceBuilder.open({ kind: 'instrument_rack' });
     });
     add('act:addReturn', 'Track', 'Insert Return / Bus Track', 'Add a new aux return bus', '⌥⌘T', 'new return aux bus', () => {
@@ -187,6 +187,9 @@
     add('act:settings', 'App', 'Open Settings…', 'Audio devices, buffer latency, MIDI, plug-ins & Look', '⌘,', 'preferences audio buffer', () => {
       if (HX.settings && HX.settings.open) HX.settings.open();
     });
+    add('act:whatItCanDo', 'App', 'What HypnoDAW Can Do…', 'Everything the app does, with buttons that open each part', '', 'help features overview tour start begin new learn', () => {
+      if (typeof window.openWhatItCanDo === 'function') window.openWhatItCanDo();
+    });
     add('act:shortcuts', 'App', 'Keyboard Shortcuts & Rebind…', 'View, search, rebind, or export keyboard shortcuts', '?', 'keys hotkeys keymap', () => {
       if (typeof HX.showHelp === 'function') HX.showHelp();
     });
@@ -213,6 +216,42 @@
       if (typeof HX.reverseClip === 'function' && cid) HX.reverseClip(cid);
       else if (HX.toast) HX.toast('Select a clip first to reverse it', 2000);
     });
+    /* The selected audio clip: the same functions its right-click menu calls. */
+    const selectedAudio = (what) => {
+      const id = HX.S && HX.S.ui && HX.S.ui.clipId;
+      const found = id && typeof HX.findClip === 'function' ? HX.findClip(id) : null;
+      if (found && found.track && found.clip && found.clip.kind === 'audio') return found;
+      if (HX.toast) HX.toast('Select an audio clip first ' + what, 2400);
+      return null;
+    };
+    const onClip = (id, title, subtitle, keywords, what, run) => {
+      add(id, 'Clip', title, subtitle, '', 'clip selected audio ' + keywords, () => {
+        const f = selectedAudio(what);
+        if (!f) return;
+        Promise.resolve(run(f.track, f.clip)).catch((e) => { if (HX.toast) HX.toast(String((e && e.message) || e), 4000); });
+      });
+    };
+    if (HX.stemSeparate && typeof HX.stemSeparate.separateClip === 'function') {
+      onClip('act:clipStems4', 'Split Clip into 4 Stems', 'Vocals, drums, bass and other, each on its own track', 'separate stems vocals drums bass instrumental acapella', 'to split it into stems',
+        (t, c) => HX.stemSeparate.separateClip(t, c, '4stem'));
+      onClip('act:clipStems6', 'Split Clip into 6 Stems', 'Vocals, drums, bass, guitar, piano and other, each on its own track', 'separate stems vocals drums bass guitar piano', 'to split it into stems',
+        (t, c) => HX.stemSeparate.separateClip(t, c, '6stem'));
+    }
+    if (HX.sliceMidi && typeof HX.sliceMidi.convertClip === 'function') {
+      [['melody', 'Melody', 'one line of notes'], ['harmony', 'Harmony', 'chords and several notes at once'], ['drums', 'Drums', 'kick, snare and hats']].forEach(([mode, name, sub]) => {
+        onClip('act:clipTo' + name, 'Audio to MIDI: ' + name, 'Writes ' + sub + ' on a new MIDI track', 'convert transcribe notes audio to midi ' + mode, 'to turn it into MIDI',
+          (t, c) => HX.sliceMidi.convertClip(t, c, mode));
+      });
+      onClip('act:clipSlice', 'Slice Clip to MIDI Track', 'Cuts at the hits and puts the slices on pads', 'chop slices sampler pads simpler transients', 'to slice it',
+        (t, c) => HX.sliceMidi.sliceClip(t, c, 'transients'));
+    }
+    if (typeof HX.openAiArranger === 'function') {
+      onClip('act:clipRemix', 'Remix This Clip…', 'Plays the clip again in another style, with the music model on your computer', 'ai arranger remix style replay local', 'to remix it',
+        () => { HX.openAiArranger('remix'); });
+    }
+    if (typeof HX.openHypnoJam === 'function') {
+      add('act:hypnoJam', 'AI', 'AI Jam Track — HypnoJam…', 'An AI player that joins in while you play', '', 'jam from here live accompaniment bandmate hypnojam', () => { HX.openHypnoJam(); });
+    }
     add('act:insertMidi', 'Create', 'Insert Empty MIDI Clip', 'Create a blank MIDI clip at the playhead or selection', '⇧⌘M', 'new midi clip notes', () => {
       if (typeof HX.insertEmptyMidiClip === 'function') HX.insertEmptyMidiClip();
     });
@@ -305,6 +344,9 @@
       add('act:' + id, cat, title, sub, '', words, () => {
         if (HX.studioTools && typeof HX.studioTools[id] === 'function') HX.studioTools[id]();
       });
+    });
+    add('act:stemBatch', 'AI', 'Split Stems of Many Clips or Files', 'The selected audio clips, or files and folders you choose, one after another in the background', '', 'batch stems split separate many clips files folder queue unmix', () => {
+      if (HX.studioTools && typeof HX.studioTools.stemBatch === 'function') HX.studioTools.stemBatch();
     });
     add('act:automixGenres', 'AI', 'Auto-Mix & Master Genres', '20 gentle genre starting points for Main (tone & gentle compression), with a slider for your dynamics', '', 'auto mix automix master mastering genre genres preset human dynamics loudness lufs glue chain', () => {
       if (HX.studioTools && typeof HX.studioTools.automixGenres === 'function') HX.studioTools.automixGenres();

@@ -231,6 +231,29 @@ class TestDawRemixModeBackend(unittest.TestCase):
             self.assertGreaterEqual(len(res["scenes"]), 1)
             self.assertTrue(all(Path(c["path"]).is_file() for sc in res["scenes"] for c in sc["clips"]))
 
+    def test_parts_are_named_after_what_they_are_made_of(self):
+        """A song with keys and no guitar gets reversed keys, not a "reversed guitar" or "violins" nobody played."""
+        def names(files):
+            with tempfile.TemporaryDirectory(prefix="hypnomix-names-") as td:
+                d = Path(td)
+                host = [str(_make_sine_wav(d / f, freq_hz=220.0 * (i + 1), duration_s=8.0, sr=22050, stereo=True)) for i, f in enumerate(files)]
+                res = DR.render_blended_stems({
+                    "genre": "sample_flip", "substyle": "psych_breakbeat", "bpm": 120.0, "bars": 8, "sr": 22050, "render_engine": "dsp",
+                    "out_dir": str(d / "stems"), "host_audio_paths": host, "add_to_session_scenes": False,
+                    "techniques": ["reverse_guitar_swells", "guitar_chops", "beat_shifted_layers", "strings_violin_loops"],
+                    "instrument_actions": {"guitars": "sample_flip", "keys_pads": "sample_flip", "strings": "sample_flip"}})
+                return {s["role"]: (s["name"], s.get("level_words") or "") for s in res["stems"]}
+        keys = names(["Keys.wav"])
+        self.assertEqual({r: keys[r][0] for r in ("reverse_guitar", "guitar_chops", "beat_shifted", "strings_swells")},
+                         {"reverse_guitar": "Reverse Keys Swells", "guitar_chops": "Sample-Flip Keys", "beat_shifted": "Beat-Shifted Keys L/R",
+                          "strings_swells": "Long Keys Swells"})
+        said = " ".join(w for _, w in keys.values())
+        self.assertIn("The new reversed keys sit", said)
+        self.assertNotRegex(said.lower(), "guitar|string|violin")
+        band = names(["Guitar.wav", "Violin.wav", "Piano.wav"])
+        self.assertEqual((band["reverse_guitar"][0], band["guitar_chops"][0], band["strings_swells"][0]),
+                         ("Reverse Guitar Swells", "Sample-Flip Guitar", "Violin & Strings Swells"))
+
     def test_speed_modes_sample_pads_violin_swells_and_reference_track(self):
         import numpy as np
         import soundfile as sf

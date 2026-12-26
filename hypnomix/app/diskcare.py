@@ -345,6 +345,15 @@ REF_PAT = {".als": re.compile(rb'<(?:Path|RelativePath|Name) Value="([^"]+)"'),
            ".ardour": re.compile(rb'(?:origin|name)="([^"]+)"')}
 
 
+def listened_to():
+    """Names of the songs the person rated, approved or wrote about in the Listening Zone."""
+    from hypnomix.app import remix_desk
+    try:
+        return remix_desk.Desk().names_kept()
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return set()
+
+
 def project_refs(blocked):
     """Names of every audio file a Live (.als), REAPER (.rpp) or HypnoDAW (.ardour) project here points at.
     Each project's list is cached by its size and time, so only changed projects are read again."""
@@ -500,7 +509,7 @@ def plan(lvl=None):
     def used(p):
         nonlocal refs
         if refs is None:
-            refs = project_refs(blocked)
+            refs = project_refs(blocked) | listened_to()
         return p.name.lower() in refs
 
     # cache

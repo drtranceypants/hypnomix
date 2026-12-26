@@ -690,17 +690,22 @@
   function fixMode() { const m = modes(); if (m.indexOf(st.mode) < 0) st.mode = !isLyria() ? 'remix' : m[0]; }
   const nativeReady = () => { const m = nativeModel(); return !!(m && m.installed); };
   const gb = (mb) => (Number(mb) >= 1024 ? (Number(mb) / 1024).toFixed(1) + ' GB' : Math.round(Number(mb) || 0) + ' MB');
+  /* the chip comes and goes in a full bar: the buttons at its right end move into More when there is no room */
+  function refitBar() { if (HX.reflowToolbars) setTimeout(HX.reflowToolbars, 0); }
   function updateChip() {
     if (!chipEl) return;
     const m = activeModel();
-    const show = !!(st.allowed && m);
+    /* a model that is not in memory has nothing to say up there: the bar keeps its room */
+    const show = !!(st.allowed && m && m.state !== 'stopped' && m.state !== 'installed');
+    const width = chipEl.chip.hidden ? 0 : (chipEl.label.textContent || '').length;
     chipEl.chip.hidden = !show;
-    if (!show) return;
+    if (!show) { if (width) refitBar(); return; }
     const name = String(m.name || m.id || 'Model').replace(/\s*\(.*\)$/, '').replace(/\s*[\d.]+$/, '');
     const state = m.state === 'running' ? 'running · ' + gb(m.rss_mb) : (m.state === 'error' ? 'needs attention' : m.state);
     chipEl.label.textContent = name + ' · ' + state;
     chipEl.unload.hidden = !(m.state === 'running' || m.state === 'starting');
-    chipEl.chip.setAttribute('data-info', 'The AI model that makes the parts. It runs only while you use it and stops by itself after a few idle minutes.' +
+    if (chipEl.label.textContent.length !== width) refitBar();
+    chipEl.chip.setAttribute('data-info', chipEl.label.textContent + '. The AI model that makes the parts. It runs only while you use it and stops by itself after a few idle minutes.' +
       (st.models && st.models.free_ram_mb != null ? ' Free memory: ' + gb(st.models.free_ram_mb) + '.' : ''));
   }
   function chipDelay() {
@@ -734,6 +739,9 @@
       instrument: 'mostly another instrument', beat: 'off the beat', gap: 'silent for part of it' };
     const why = Object.keys(WHY).filter((k) => d.some((x) => x.reason === k)).map((k) => WHY[k]);
     const some = (Number(res.wanted) || 0) - (res.variants || []).length;
+    if (Number(res.wanted) && some <= 0) {
+      return d.length + (d.length === 1 ? ' try was ' : ' tries were ') + (why.join(', ') || 'not usable') + ' and ' + (d.length === 1 ? 'was' : 'were') + ' made again.';
+    }
     return (some > 0 ? 'Only ' + (res.variants || []).length + ' of ' + res.wanted + ' passed the check. ' : '') +
       d.length + (d.length === 1 ? ' variant was dropped: ' : ' variants were dropped: ') + 'it was ' + (why.join(', ') || 'not usable') + '.';
   }
@@ -782,7 +790,7 @@
       h('p', { text: 'ACE-Step 1.5 ' + (partsOn() ? 'makes parts and remixes' : 'plays your music again in another style,') + ' on this computer. It needs the internet for this download only; your music is not sent anywhere.' }),
       sizes.length > 1 ? h('div.aia-row', { role: 'group', 'aria-label': 'Download size' }, sizes.map((x) => h('button.aia-chip' + (x.id === pick.id ? '.on' : ''),
         { type: 'button', 'data-act': 'size-' + x.id, onclick: () => { st.size = x.id; render(); } }, x.label + ' · ' + gbytes(x.bytes)))) : null,
-      h('p.aia-dim', { 'data-role': 'size', text: gbytes(pick.bytes) + ' in 4 files from ' + (o.from || 'huggingface.co') + (free != null ? '. You have ' + free.toFixed(0) + ' GB free.' : '.') }),
+      h('p.aia-dim', { 'data-role': 'size', text: gbytes(pick.bytes) + ' in 3 files from ' + (o.from || 'huggingface.co') + (free != null ? '. You have ' + free.toFixed(0) + ' GB free.' : '.') }),
       licenceBlock(o),
       m.error ? h('p.aia-warn', { 'data-role': 'dl-error', text: m.error }) : null,
       h('div.aia-row', null,
@@ -974,15 +982,18 @@
         if (note) card.append(h('p.aia-dim', { 'data-role': 'dropped', text: note }));
         const rec = readLanded()[j.id];
         const vs = variantTracks(j.id);
+        /* the one you kept, as long as it is the only one left (Undo brings the others back) */
+        const isKept = (id) => j.kind !== 'redo_section' && vs.length === 1 && !!(rec && (rec.kept || []).map(String).includes(String(id)));
         if (!rec) card.append(h('p.aia-dim', { text: 'Adding the variants to your session…' }));
         vs.forEach((x) => {
           const soloOn = !!x.t.solo;
           card.append(h('div.aia-var', { 'data-track': x.t.id }, h('span.aia-var-n', { text: x.t.name }),
             h('button.btn.sm', { type: 'button', 'data-act': 'solo', onclick: () => playSolo(j, x.t.id) }, soloOn ? 'Stop solo' : 'Play solo'),
-            h('button.btn.sm.primary', { type: 'button', 'data-act': 'keep', onclick: () => keepVariant(j, x.t.id) }, 'Keep'),
+            isKept(x.t.id) ? h('span.aia-state', { 'data-role': 'kept', text: 'Kept ✓' })
+              : h('button.btn.sm.primary', { type: 'button', 'data-act': 'keep', onclick: () => keepVariant(j, x.t.id) }, 'Keep'),
             h('button.btn.sm', { type: 'button', 'data-act': 'delete', onclick: () => deleteVariant(j, x.t.id) }, 'Delete')));
         });
-        if (vs.length) card.append(h('button.btn.sm', { type: 'button', 'data-act': 'discard', onclick: () => discardAll(j) }, 'Discard all'));
+        if (vs.length && !isKept(vs[0].t.id)) card.append(h('button.btn.sm', { type: 'button', 'data-act': 'discard', onclick: () => discardAll(j) }, 'Discard all'));
         if (j.kind === 'redo_section' && vs.length) card.append(h('p.aia-dim', { text: 'Keep mutes the original part in that range. It is never deleted.' }));
       }
       el.append(card);
@@ -1007,7 +1018,7 @@
   function build() {
     if (root) return;
     ui = {
-      demo: h('p.aia-warn', { hidden: true, text: 'The AI Arranger needs the HypnoMix app and a connected engine. It is not available in the demo.' }),
+      demo: h('p.aia-warn', { hidden: true, text: 'The AI Arranger needs HypnoDAW and a connected engine. It is not available in the demo.' }),
       install: h('div.aia-install', { hidden: true }),
       form: h('div.aia-form'),
       jobs: h('div.aia-jobs'),
@@ -1021,6 +1032,11 @@
     document.body.append(root);
   }
 
+  function onEscape(e) {
+    if ((HX.modalOpen && HX.modalOpen()) || (HX.topMenuOpen && HX.topMenuOpen())) return;   // a dialog or a menu closes first
+    if (st.open && e && e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); close(); }
+  }
+  let opener = null;
   function open(mode) {
     if (mode === 'add' || mode === 'make' || mode === 'redo' || mode === 'remix') {
       st.mode = mode;
@@ -1028,14 +1044,22 @@
     }
     if (!st.allowed) { toast('The AI Arranger is not available in REAPER.', 3500); return false; }
     build();
+    if (HX.closeOtherStudioDrawers) HX.closeOtherStudioDrawers('aiArranger');
+    if (!st.open) {
+      opener = document.activeElement;
+      if (document.addEventListener) document.addEventListener('keydown', onEscape);   // listens only while the panel is open
+    }
     st.open = true; root.hidden = false;
     render();
     if (inApp()) refresh();
     return true;
   }
   function close() {
+    if (document.removeEventListener) document.removeEventListener('keydown', onEscape);
+    const hadFocus = !!(root && root.contains && root.contains(document.activeElement));
     st.open = false;
     if (root) root.hidden = true;
+    if (hadFocus && opener && opener.isConnected && opener.focus) opener.focus();
     schedule();
   }
   HX.openAiArranger = open;

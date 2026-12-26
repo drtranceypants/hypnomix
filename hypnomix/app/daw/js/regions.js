@@ -851,6 +851,7 @@
         P.drop(n.id); enqueueClip(n);
         return n;
       });
+      if (HX.liveEngine && HX.liveEngine.colourClips) HX.liveEngine.colourClips(t.clips);
       if (pendingRev && pendingRev.ts + 15000 >= Date.now()) revPendingByTrack.delete(id);
     }
     /* gains: an undo or redo may have changed them (and a split's halves carry the gain of the region they came from) */
@@ -2654,11 +2655,14 @@
   HX.reloadKeepingHistory = () => reloadKeepingHistory();   // js/arrange.js reads the tracks again after its own Add track
   async function reloadKeepingHistory() {
     const hist = S.history, fut = S.future, z = S.ui.zoom, sx = S.ui.scrollX, tid = S.ui.trackId;
+    const loopOn = !!(S.session && S.session.loop && S.session.loop.on);
     HX.preserveHistoryWindow(3500);
     keep = new Map(HX.allTracks().flatMap((t) => ((t && t.clips) || []).map((c) => [c.id, c])));   // the regions already read keep their peaks
     reloadKeepDepth++;
     try { await HX.loadFromEngine(); } finally { reloadKeepDepth--; keep = null; }
     S.history = hist; S.future = fut;
+    /* Loop switched on while stopped is only known here (js/transport.js toggleLoop): new tracks don't switch it off */
+    if (loopOn && S.session && S.session.loop && !S.session.loop.on && !(HX.T && HX.T.playing)) { S.session.loop.on = true; HX.emit('transport'); }
     S.ui.zoom = z; S.ui.scrollX = sx; if (HX.track(tid)) S.ui.trackId = tid;
     if (HX.arrange) HX.arrange.dirty = true;
     HX.emit('history'); HX.emit('select');
@@ -2669,7 +2673,7 @@
      (POST /api/daw/upload: a browser page never sees a dropped file's path), then imports the saved copy. */
   HX.uploadForImport = async function (file, onProgress) {
     const tok = window.HX_TOKEN && !/^__/.test(window.HX_TOKEN) ? window.HX_TOKEN : '';
-    if (!tok) throw new Error('open the DAW view from the HypnoMix app to import');
+    if (!tok) throw new Error('open this page from HypnoDAW to import');
     return new Promise((resolve, reject) => {
       const x = new XMLHttpRequest();
       x.open('POST', '/api/daw/upload?name=' + encodeURIComponent(file.name));
@@ -2926,6 +2930,29 @@
       return r;
     });
   }
+  /* A tempo or a time signature typed, tapped or turned by hand (js/transport.js). HX.tempoEdit() keeps how it was;
+     .sent(label, answer, step) puts the edit on the Undo list as soon as the engine has it, so that the list and the
+     engine's own steps stay in one order; .shown() keeps how it looks once the page has read it back. A knob or a tap
+     that sends many tempos in a row is one entry. */
+  HX.tempoEdit = function (was) {
+    const at = S.session, before = Object.assign(captureTempoSnapshot(), was);
+    let op = null;
+    return {
+      sent(label, r, step) {
+        if (S.session !== at || (r && r.undoable === false)) return;
+        const last = S.history[S.history.length - 1], now = Date.now();
+        if (last && last.tempoRun && last.label.split(':')[0] === label.split(':')[0] && now - last.t < 1200 && !S.future.length) {
+          op = last.ops[0]; op.engineSteps.push(step); last.t = now; last.label = label;
+        } else {
+          op = { trackId: '__tempo', param: 'tempoMapApply', key: 'tempo', before, engineSteps: [step] };
+          S.history.push({ label, source: 'you', t: now, tempoRun: true, ops: [op] }); S.future = [];
+        }
+        op.after = captureTempoSnapshot();
+        HX.emit('history'); HX.emit('edit', S.history[S.history.length - 1]);
+      },
+      shown() { if (op && S.session === at) op.after = captureTempoSnapshot(); },
+    };
+  };
   HX.applyTempoMapToSession = (pts, meters, bpm, opts) => commitTempoMap((opts && opts.label) || 'Apply tempo map', pts, meters, bpm, opts);
 
   async function reorderTracksBelow(freshIds, belowTrackId) {
@@ -2969,7 +2996,7 @@
       const p = c.sourcePath || c.path || c.source;
       if (p) {
         try {
-          const pr = await HX.api.post('/api/daw/tempo-map/probe', { path: p, session_dir: S.session && S.session.dir });
+          const pr = await HX.api.post('/api/daw/tempo-map/probe', { path: p, session_dir: (HX.songParts && HX.songParts.folder()) || null });
           if (pr && pr.bpm > 0) {
             clipBpm = Number(pr.bpm);
             c.detectedBpm = clipBpm;
@@ -3012,7 +3039,7 @@
 
   async function postImportTempoCheck(paths, opts, ctx) {
     if (!HX.api || typeof HX.api.post !== 'function' || !paths || !paths.length) return null;
-    const sessDir = S && S.session ? S.session.dir : null;
+    const sessDir = (HX.songParts && HX.songParts.folder()) || null;
     const sessSr = (S && S.session && S.session.sampleRate) || 48000;
     const metaByPath = new Map();
     if (Array.isArray(opts.fileMeta)) {

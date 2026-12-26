@@ -101,11 +101,6 @@ EXTRAS = {
                size="about 1 GB, plus a model of 70 to 910 MB the first time you use each kind of split", commands=["separate", "midi"],
                what="Splits a finished song into stems, drums into kick, snare, toms and cymbals, and a vocal into lead and backing or without its room. "
                     "Turns a recorded part into MIDI notes."),
-    "ace_flash": dict(title="ACE Music V1 Flash (Optional Generative AI)", modules=["huggingface_hub", "transformers", "torch"],
-                      license="Apache-2.0 (ACE-Music / ACE-Step); brings PyTorch (BSD) and Transformers (Apache-2.0)",
-                      size="about 2 GB runtime, plus ACE-Music-V1-Flash weights fetched on first run",
-                      commands=[],
-                      what="Optional local open-weight music generator (ACE-Music/ACE-Music-V1-Flash) for ultra-fast full-song & stem generation inside HypnoDAW — 100% local, zero cloud."),
     # Anthropic's library needs Python 3.10 or newer (pyproject.toml): on 3.9 the extra is the OpenAI-compatible providers
     "assistant": dict(title="The Assistant tab", modules=["anthropic", "openai"] if sys.version_info >= (3, 10) else ["openai"],
                       license="MIT", size="included",
@@ -123,8 +118,6 @@ SPLIT = {
     "ml": [["audio-separator>=0.30", "audioread", "onnxruntime", "librosa>=0.8.0", "mir-eval>=0.6", "pretty-midi>=0.2.9",
             "resampy>=0.2.2,<0.4.3", "setuptools<81", "scikit-learn", "scipy>=1.4.1", "typing-extensions"],
            ["--no-deps", "basic-pitch>=0.4"]],
-    "ace_flash": [["huggingface_hub>=0.25", "safetensors", "soundfile", "scipy>=1.4.1", "torch", "torchaudio",
-                   "transformers>=4.46", "accelerate"]],
 }
 
 _jobs = {}                      # extra -> dict(running, ok, log, started, ended)
@@ -220,7 +213,7 @@ def installed(name):
 def hint(name):
     """What to tell someone who runs a command that needs a missing extra."""
     if bundled():
-        return f"this needs the optional extra '{name}': in the HypnoMix app click Setup, then Extras, and install \"{EXTRAS[name]['title']}\""
+        return f"this needs the optional extra '{name}': open Setup in the app, then Extras, and install \"{EXTRAS[name]['title']}\""
     return f"this needs the optional extra '{name}': in the HypnoMix folder, run: uv pip install -e \".[{name}]\""
 
 

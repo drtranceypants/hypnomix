@@ -815,6 +815,86 @@ class MeterAndPrompt(FixtureCase):
         assert _lane_notes("syncopated funk", tmp_path) != _lane_notes("", tmp_path)
 
 
+def _bar(root: int, *tones: int, **more: object) -> dict:
+    return {"root_pc": root, "quality": "sus4" if (tones[0] - root) % 12 == 5 else "maj", "tones": [root, *tones], "label": f"c{root}", **more}
+
+
+# E minor, then F with G from beat 3, then C with a fourth, then a bar in which nothing sounds: no style has this progression
+_SONG_CHORDS = [_bar(4, 7, 11), _bar(5, 9, 0, second_half=_bar(7, 11, 2)), _bar(0, 5, 7),
+                {"root_pc": 0, "quality": "rest", "tones": [], "label": "-"}]
+
+
+class FollowsTheSong(FixtureCase):
+    def takes(self, role: str, **more: object) -> dict:
+        return DG.generate_selection_part({"start_bar": 5, "end_bar": 8, "role": role, "root": "A", "scale": "Minor", "bpm": 120,
+                                           "num_takes": 3, "seed": "song", **more}, base_dir=self.tmp_path)
+
+    @cases("role", ["bass", "guitar", "keys", "synth", "sample_loop", "one_shot"])
+    def test_takes_are_written_to_the_chords_of_the_selected_bars(self, role: str) -> None:
+        res = self.takes(role, bar_chords=_SONG_CHORDS, follow_human_groove=False)
+        assert res["followed"] == {"chords": True, "groove": False}
+        for lane in res["take_lanes"]:
+            assert lane["chords"] == ["c4", "c5", "c0", "c0"]
+            for n in lane["track"]["notes"]:
+                at = n["local_start"] + 0.05
+                here = {4, 7, 11} if at < 4 else {5, 9, 0} if at < 6 else {7, 11, 2} if at < 8 else {0, 5, 7}
+                assert n["pitch"] % 12 in here, (role, lane["label"], n)
+                if role != "one_shot" and at < 6:      # a held note does not run on into the next chord
+                    assert n["local_start"] + n["dur"] < (4.3 if at < 4 else 6.3), n
+            starts = [(round(n["local_start"], 1), n["pitch"]) for n in lane["track"]["notes"]]
+            assert len(starts) == len(set(starts)), "no note twice at one time"
+        # without anything heard the style's own progression stays
+        plain = self.takes(role, follow_human_groove=False)
+        assert plain["followed"]["chords"] is False and plain["take_lanes"][0]["chords"][0] == "Am"
+
+    def test_bad_or_empty_chords_change_nothing(self) -> None:
+        plain = self.takes("keys", follow_human_groove=False)["take_lanes"][0]["track"]["notes"]
+        for bad in (None, [], "x", [1, None], [{"quality": "rest", "tones": []}]):
+            got = self.takes("keys", follow_human_groove=False, bar_chords=bad, drum_groove=bad)
+            assert got["take_lanes"][0]["track"]["notes"] == plain, bad
+
+    def test_a_bass_line_is_played_where_a_bass_plays(self) -> None:
+        for style in DG.STYLES:
+            for root in ("C", "E", "A", "B"):
+                for lane in self.takes("bass", genre_preset=style, root=root)["take_lanes"]:
+                    pitches = [n["pitch"] for n in lane["track"]["notes"]]
+                    assert 28 <= min(pitches) <= 39 and max(pitches) <= 51, (style, root, pitches)
+                for lane in self.takes("guitar", genre_preset=style, root=root)["take_lanes"]:
+                    assert 52 <= min(n["pitch"] for n in lane["track"]["notes"]) and max(n["pitch"] for n in lane["track"]["notes"]) <= 76
+
+    def test_takes_sit_on_the_hits_of_the_songs_drummer(self) -> None:
+        # this drummer is a little late, later on beats 2 and 4, and swings the eighths
+        late = {0.0: 0.03, 1.0: 0.07, 2.0: 0.03, 3.0: 0.07}
+        row = {"kicks": [0.03, 2.03], "snares": [1.07, 3.07], "hats": [x + 0.05 for x in (0.5, 1.5, 2.5, 3.5)]}
+        groove = {"has_user_drums": True, "bars": [row] * 4}
+        self.takes("drums")    # makes the profile
+        HumanFeelProfile(artist_id="default", project_id="default", base_dir=self.tmp_path).update_preferences(human_feel_preserve=1.0)
+        res = self.takes("drums", drum_groove=groove)
+        assert res["followed"]["groove"] is True
+        off = []
+        for n in res["take_lanes"][0]["track"]["notes"]:
+            slot = round(n["local_start"] * 4) / 4
+            if slot * 2 == round(slot * 2):
+                off.append(abs(n["local_start"] - slot - late.get(slot % 4, 0.05)))
+            else:      # a sixteenth the drummer does not play lies between his hits
+                assert 0.0 < n["local_start"] - slot < 0.12, n
+        assert len(off) > 20 and max(off) < 0.025, "every hit lies where the drummer plays that beat"
+        grid = self.takes("drums", drum_groove=groove, follow_human_groove=False)
+        assert grid["followed"]["groove"] is False
+        assert all(abs(n["local_start"] * 4 - round(n["local_start"] * 4)) < 0.1 for n in grid["take_lanes"][0]["track"]["notes"])
+
+    def test_too_busy_always_leaves_fewer_notes(self) -> None:
+        for role in ("drums", "keys", "bass"):      # (each its own song: what one part taught counts for the whole song)
+            profile = HumanFeelProfile(artist_id="default", project_id=role, base_dir=self.tmp_path)
+            counts = [[len(t["track"]["notes"]) for t in self.takes(role, project_id=role)["take_lanes"]]]
+            for _ in range(3):
+                profile.record_feedback("selection_generate", "a", -1, ["too_busy", "more_space"], {"role": role})
+                counts.append([len(t["track"]["notes"]) for t in self.takes(role, project_id=role)["take_lanes"]])
+            for a, b in zip(counts, counts[1:]):
+                assert all(y <= x for x, y in zip(a, b)), (role, counts)
+            assert sum(counts[-1]) < sum(counts[0]), (role, counts)
+
+
 # ---------------------------------------------------------------------------
 # 7. Voice Conversion Regressions: Overwrites, Commands, Real Execution, Honesty
 # ---------------------------------------------------------------------------
@@ -1212,7 +1292,7 @@ const toasts = [];
 HX.toast = (m) => toasts.push(m);
 HX.S.session.meter = [3, 4]; HX.S.session.path = '/srv/song/song.ardour';
 HX.beatsToSamples = (b) => Math.round(b * 28800);
-HX.api = { inApp: true, post: async (u, b) => { eng.calls.push([u, b]); return { path: '/srv/kits/clean.sf2', instrument: 'urn:kit-player', name: 'Clean Kit' }; } };
+HX.api = { inApp: true, post: async (u, b) => { eng.calls.push([u, b]); if (eng.noKit === b.id) throw new Error('unknown kit'); return { path: '/srv/kits/' + b.id.split(':').pop() + '.sf2', instrument: 'urn:kit-player', name: 'Kit' }; } };
 HX.mcp = {
   connected: true,
   tools: ['track_add_midi', 'track_remove', 'plugin_list_available', 'sf2_load', 'track_set_color', 'track_set_fader_db',
@@ -1554,7 +1634,7 @@ console.log(JSON.stringify(out));
         assert out["sync"] is True and out["shownAtOnce"] == 1
         assert [a["instrument"] for a in out["add"]] == [instrument]
         if role == "drums":
-            assert out["kit"] == [{"track_id": "100", "processor_id": "100-p", "path": "/srv/kits/clean.sf2"}]
+            assert out["kit"] == [{"track_id": "100", "processor_id": "100-p", "path": "/srv/kits/played-tight.sf2"}]
         else:
             assert out["kit"] == []
         (midi,) = out["midi"]
@@ -1569,6 +1649,49 @@ console.log(JSON.stringify(out));
         assert "no sound" not in out["toast"]
         assert out["undone"] == [[], 0]
         assert out["redone"] == [["101"], [["101", lane["note_count"]]]]
+
+    @needs_node
+    def test_drums_for_a_selection_play_on_the_kit_of_their_style(self) -> None:
+        from hypnomix.app import daw_drum_kits as DK
+        self.assertEqual(set(DG._STYLE_BEAT), set(DG.STYLES))
+        lanes = {}
+        for genre in DG.STYLES:
+            for role in ("drums", "percussion"):
+                kit = DG.generate_selection_part({"role": role, "genre_preset": genre, "num_takes": 1}, base_dir=self.tmp_path)["take_lanes"][0]["track"]["drum_kit"]
+                self.assertTrue(DK.is_kit(kit), kit)
+                played = {n["pitch"] for take in DG.generate_selection_part({"role": role, "genre_preset": genre, "num_takes": 3}, base_dir=self.tmp_path)["take_lanes"]
+                          for n in take["track"]["notes"]}
+                self.assertEqual(sorted(p for p in played if p not in DK._VOICE_OF), [], f"{genre} {role}: the kit file has no sound for these")
+            lanes[genre] = kit
+        self.assertEqual((lanes["house"], lanes["trap"], lanes["lofi"], lanes["dubstep"]), ("house", "trap", "played-dusty", "halftime"))
+        self.assertNotIn("drum_kit", DG.generate_selection_part({"role": "bass", "num_takes": 1}, base_dir=self.tmp_path)["take_lanes"][0]["track"])
+        lane = DG.generate_selection_part({"role": "drums", "genre_preset": "house", "num_takes": 1}, base_dir=self.tmp_path)["take_lanes"][0]
+        out = _run_js(_JS_ENGINE + "const lane = " + json.dumps(lane) + r""";
+load('ask_ai_selection');
+HX.addAiTakeLane(lane); await queue;
+eng.noKit = 'gen:drums:house';
+HX.addAiTakeLane(lane); await queue;
+console.log(JSON.stringify(args('sf2_load').map((a) => a.path)));
+""")
+        self.assertEqual(out, ["/srv/kits/house.sf2", "/srv/kits/played-studio.sf2"])
+
+    @needs_node
+    def test_a_take_stands_on_the_bars_of_a_song_whose_meter_changes(self) -> None:
+        lane = DG.generate_selection_part({"start_bar": 2, "end_bar": 4, "role": "drums", "num_takes": 1}, base_dir=self.tmp_path)["take_lanes"][0]
+        lane["track"]["notes"] = [{"pitch": 36, "local_start": t, "dur": 0.2, "vel": 90} for t in (0, 3.5, 4, 7.5, 8, 9.5)]
+        out = _run_js("const lane = " + json.dumps(lane) + r""";
+/* bar 1 and 2 in 4/4, bar 3 in 3/4, 4/4 again from bar 4, and a tempo that is not one number */
+const long = [4, 4, 3, 4, 4], q = (bar) => long.slice(0, bar - 1).reduce((a, b) => a + b, 0);
+HX.grid = { map: {}, get: () => ({ barToBeat: q }), barLength: (b) => long[b - 1] };
+HX.barStart = (bar) => q(bar) * 1.1;
+load('ask_ai_selection');
+HX.addAiTakeLane(lane);
+const c = HX.S.session.tracks[0].clips[0];
+console.log(JSON.stringify({ start: c.start, len: c.len, t: c.notes.map((n) => n.t) }));
+""")
+        self.assertAlmostEqual(out["start"], 4.4)
+        self.assertAlmostEqual(out["len"], 11 * 1.1)
+        self.assertEqual(out["t"], [0, 3.5, 4, 7, 8.5])         # 7.5 would be beat 4.5 of a bar with three beats
 
     @needs_node
     def test_take_lane_never_leaves_half_a_track_in_the_engine(self) -> None:

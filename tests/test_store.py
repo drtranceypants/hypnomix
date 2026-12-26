@@ -858,12 +858,12 @@ class Safety(unittest.TestCase):
             self.assertTrue(I.supported())
             # the plug-in downloads are Mac builds: never copied into a Windows folder and called installed
             with mock.patch.object(I, "resolve", side_effect=AssertionError("nothing is looked up")):
-                with self.assertRaisesRegex(I.StoreError, "for Macs only, so nothing was installed"):
+                with self.assertRaisesRegex(I.StoreError, "is for the Mac, so nothing was installed"):
                     I.install(C.get("vorago"))
-            for iid, macs in (("vorago", True), ("openhorn", True), ("drskit", False), ("sitala", False)):
-                self.assertEqual(I.only_for_macs(C.get(iid)), macs, iid)
+            for iid, here in (("vorago", False), ("openhorn", False), ("drskit", True), ("sitala", True)):
+                self.assertEqual(I.item_supported(C.get(iid)), here, iid)
         with mock.patch.dict(os.environ, {"HYPNOMIX_STORE_ROOT": ""}), mock.patch.object(I.sys, "platform", "darwin"):
-            self.assertFalse(I.only_for_macs(C.get("vorago")))
+            self.assertTrue(I.item_supported(C.get("vorago")))
         with mock.patch.dict(os.environ, {"HYPNOMIX_STORE_ROOT": ""}), mock.patch.object(I.sys, "platform", "freebsd14"):
             self.assertFalse(I.supported())
             code, st = ST.handle_get("/api/store/state", {})
@@ -879,7 +879,35 @@ class Safety(unittest.TestCase):
                 cli.main()                                                              # prints, does not fail
             self.assertTrue(bool(out.getvalue().strip()))
         self.assertTrue(I.supported())                                                  # a test root makes it available anywhere
-        self.assertIn("the plug-in downloads are Mac builds", cli.__doc__)
+        self.assertIn("macOS only for now", cli.__doc__)
+
+    def test_a_mac_plugin_is_never_put_into_a_windows_or_linux_folder(self):
+        """The catalogue's plug-in downloads are the publishers' Mac files: elsewhere the Store names the page instead."""
+        from hypnomix.app import store as ST
+        items = C.load()["items"]
+        for system in ("win32", "linux"):
+            with self.subTest(system), mock.patch.dict(os.environ, {"HYPNOMIX_STORE_ROOT": ""}), \
+                    mock.patch.object(I.sys, "platform", system), mock.patch.object(I, "resolve") as asked, \
+                    mock.patch.object(I, "download") as fetched:
+                for item in (C.get("surge-xt"), C.get("cardinal")):            # an archive of bundles, and an installer
+                    with self.assertRaises(I.StoreError) as said:
+                        I.install(item)
+                    self.assertIn(item["homepage"], str(said.exception))
+                    self.assertIn("for the Mac", str(said.exception))
+                    code, answer = ST.handle_post("/api/store/install", {"id": item["id"]})
+                    self.assertEqual(code, 400)
+                    self.assertIn("for the Mac", answer["error"])
+                asked.assert_not_called()
+                fetched.assert_not_called()
+                st = ST.state()
+                self.assertTrue(st["supported"])
+                self.assertEqual(st["platform_note"], I.SOUNDS_ONLY_NOTE)
+                here = {it["id"] for it in st["items"] if it["here"]}
+                self.assertEqual(here, {it["id"] for it in items if it["method"] in ("content", "page")})
+        with mock.patch.dict(os.environ, {"HYPNOMIX_STORE_ROOT": ""}), mock.patch.object(I.sys, "platform", "darwin"):
+            st = ST.state()
+            self.assertTrue(all(it["here"] for it in st["items"]))
+            self.assertEqual(st["platform_note"], "")
 
 
 class Loopback(unittest.TestCase):
@@ -1811,10 +1839,7 @@ class TestPluginTypesAndRatings(unittest.TestCase):
             stripped = dict(it)
             stripped.pop("plugin_type", None)
             self.assertEqual(C.plugin_type_of(stripped), pt, it["id"])
-            self.assertGreaterEqual(C.community_rating(it), 3.5, it["id"])
-            self.assertLessEqual(C.community_rating(it), 5.0, it["id"])
-            self.assertTrue(1 <= C.popularity_of(it) <= 100, it["id"])
-            self.assertGreater(C.reviews_of(it), 0, it["id"])
+            self.assertTrue(1 <= C.order_of(it) <= 100, it["id"])
         groups = C.by_plugin_type(its)
         for pt in C.PLUGIN_TYPES:
             self.assertIn(pt, groups, pt)
@@ -1833,30 +1858,65 @@ class TestPluginTypesAndRatings(unittest.TestCase):
         self.assertIn("dragonfly-reverb", [i["id"] for i in reverbs])
         self.assertTrue(all(C.plugin_type_of(i) == "Reverb & Space" for i in reverbs))
 
-    def test_plugin_type_rating_and_popularity_validation(self):
+    def test_plugin_type_order_and_pick_validation(self):
         good = C.load()
         for mut, want in (
             (lambda d: d["items"][0].update(plugin_type="Made Up Type"), "plugin_type"),
-            (lambda d: d["items"][0].update(rating=0.5), "rating must be"),
-            (lambda d: d["items"][0].update(rating=5.5), "rating must be"),
-            (lambda d: d["items"][0].update(rating=True), "rating must be"),
-            (lambda d: d["items"][0].update(popularity=0), "popularity must be"),
-            (lambda d: d["items"][0].update(popularity=101), "popularity must be"),
-            (lambda d: d["items"][0].update(popularity=88.5), "popularity must be"),
-            (lambda d: d["items"][0].update(popularity=False), "popularity must be"),
-            (lambda d: d["items"][0].update(reviews=-1), "reviews must be"),
+            (lambda d: d["items"][0].update(order=0), "order must be"),
+            (lambda d: d["items"][0].update(order=101), "order must be"),
+            (lambda d: d["items"][0].update(order=88.5), "order must be"),
+            (lambda d: d["items"][0].update(order=True), "order must be"),
+            (lambda d: d["items"][0].update(pick="yes"), "pick must be"),
+            (lambda d: d["items"][0].update(rating=4.5), "'rating' is gone"),
+            (lambda d: d["items"][0].update(popularity=90), "'popularity' is gone"),
+            (lambda d: d["items"][0].update(reviews=10), "'reviews' is gone"),
         ):
             bad = json.loads(json.dumps(good))
             mut(bad)
             errs = C.validate(bad)
             self.assertTrue(any(want in e for e in errs), (want, errs))
-        # Meaningful Best -> Worst spread across catalogue
+        # Our own order: a pick is first-rate, a niche tool is lower.
         surge = C.get("surge-xt")
         qpitch = C.get("qpitch")
-        self.assertGreater(C.community_rating(surge), C.community_rating(qpitch))
-        self.assertGreater(C.popularity_of(surge), C.popularity_of(qpitch))
-        self.assertEqual(C.popularity_tier(C.popularity_of(surge)), "Top Pick")
-        self.assertEqual(C.popularity_tier(C.popularity_of(qpitch)), "Niche")
+        self.assertGreater(C.order_of(surge), C.order_of(qpitch))
+        self.assertTrue(C.is_pick(surge))
+        self.assertFalse(C.is_pick(qpitch))
+
+    def test_no_made_up_numbers_in_the_catalogue_or_in_any_store_answer(self):
+        """The Store shows the person's own stars and our picks only: no rating, popularity or review numbers anywhere."""
+        from hypnomix.app import store as ST
+        gone = {"rating", "community_rating", "popularity", "popularity_tier", "reviews"}
+        raw = json.loads((Path(C.__file__).resolve().parent / "catalogue.json").read_text(encoding="utf-8"))
+        self.assertTrue(raw["items"])
+        for it in raw["items"]:
+            self.assertFalse(gone & set(it), it["id"])
+            self.assertIn("order", it, it["id"])
+        self.assertTrue(any(it.get("pick") for it in raw["items"]))
+        st = ST.state()
+        for it in st["items"]:
+            self.assertFalse(gone & set(it), it["id"])
+            self.assertEqual(set(("order", "pick", "user_rating")) - set(it), set(), it["id"])
+            self.assertIsInstance(it["pick"], bool)
+        code, res = ST.handle_post("/api/store/rate", {"id": "qpitch", "stars": 4})
+        self.assertEqual(code, 200)
+        self.assertFalse(gone & set(res), res)
+        self.assertEqual(res["user_rating"], 4)
+        from hypnomix.store import ai_registry as AIR
+        rec = AIR.recommend_for_intent("warm analog synth bass", feature="custom_instrument")
+        for e in rec["recommended"] + rec["already_installed_matches"]:
+            self.assertFalse(gone & set(e), e["id"])
+        self.assertFalse(gone & set(rec["quality_gate"]), rec["quality_gate"])
+        summ = AIR.catalog_summary_for_ai()
+        self.assertGreater(summ["qualified_count"], 0)
+        for e in summ["tools"]:
+            self.assertFalse(gone & set(e), e["id"])
+        self.assertFalse(gone & set(summ["quality_gate"]))
+        # the page scripts and the catalogue's own words never call a number a rating, popularity or review count
+        repo = Path(C.__file__).resolve().parents[2]
+        for rel in ("hypnomix/app/store.js", "hypnomix/app/daw/js/app.js"):
+            src = (repo / rel).read_text(encoding="utf-8")
+            for word in ("popularity", "community_rating", "Most Popular", "Top Pick", "Your rating:", ".reviews"):
+                self.assertNotIn(word, src, (rel, word))
 
     def test_interactive_star_rating_endpoint_and_state_enrichment(self):
         from hypnomix.app import store as ST
@@ -1865,24 +1925,20 @@ class TestPluginTypesAndRatings(unittest.TestCase):
         self.assertEqual(st["plugin_types"], list(C.PLUGIN_TYPES))
         by_id = {it["id"]: it for it in st["items"]}
         self.assertIsNone(by_id["qpitch"]["user_rating"])
-        base_q = by_id["qpitch"]["community_rating"]
-        self.assertEqual(by_id["qpitch"]["rating"], base_q)
 
         # Rate 5 stars: writes under HYPNOMIX_STORE_ROOT, never real ~
         code, res = ST.handle_post("/api/store/rate", {"id": "qpitch", "stars": 5})
         self.assertEqual(code, 200)
         self.assertTrue(res["ok"])
         self.assertEqual(res["user_rating"], 5)
-        self.assertGreater(res["rating"], base_q)
         self.assertTrue(str(ST.ratings_path()).startswith(self.tmp))
         self.assertTrue(ST.ratings_path().is_file())
 
-        # Rate 1 star on a top-rated synth lowers its effective rating
+        # Rate 1 star on one of our picks: only the person's own number is saved
         code, res_low = ST.handle_post("/api/store/rate", {"id": "surge-xt", "stars": 1})
         self.assertEqual(code, 200)
         self.assertEqual(res_low["user_rating"], 1)
-        self.assertLess(res_low["rating"], res_low["community_rating"])
-        self.assertGreater(res["rating"], res_low["rating"])
+        self.assertTrue(res_low["pick"])
 
         # Persisted in subsequent state() calls
         st2 = ST.state()
@@ -1890,11 +1946,10 @@ class TestPluginTypesAndRatings(unittest.TestCase):
         self.assertEqual(by2["qpitch"]["user_rating"], 5)
         self.assertEqual(by2["surge-xt"]["user_rating"], 1)
 
-        # Clear rating with stars=0 restores community rating
+        # Clear rating with stars=0
         code, cleared = ST.handle_post("/api/store/rate", {"id": "qpitch", "stars": 0})
         self.assertEqual(code, 200)
         self.assertIsNone(cleared["user_rating"])
-        self.assertEqual(cleared["rating"], base_q)
 
         # Reject invalid inputs cleanly with HTTP 400
         for bad_body in (
@@ -1943,25 +1998,26 @@ class TestPluginTypesAndRatings(unittest.TestCase):
         self.assertIn("freeware", free_tag)
         self.assertIn("open source · MIT", oss_tag)
 
-    def test_both_store_uis_expose_plugin_type_filter_sorting_and_star_ratings(self):
+    def test_both_store_uis_expose_plugin_type_filter_sorting_and_your_stars(self):
         repo = Path(C.__file__).resolve().parents[2]
         standalone_js = (repo / "hypnomix/app/store.js").read_text(encoding="utf-8")
         daw_app_js = (repo / "hypnomix/app/daw/js/app.js").read_text(encoding="utf-8")
         for label, src in (("store.js", standalone_js), ("daw/js/app.js", daw_app_js)):
             self.assertIn("hxStoreEnhancements", src, label)
             self.assertIn("/api/store/rate", src, label)
-            self.assertIn("Your rating:", src, label)
+            self.assertIn("Your stars", src, label)
+            self.assertIn("Our pick", src, label)
+            self.assertIn("Recommended by the makers of HypnoMix", src, label)
             self.assertIn("All Types", src, label)
             for pt in C.PLUGIN_TYPES:
                 self.assertIn(pt, src, (label, pt))
             for sort_label in (
-                "Best & Most Popular",
-                "Most Popular",
-                "Worst / Least Popular",
-                "Plugin Type (A → Z)",
+                "Our picks first",
+                "Your stars",
+                "Type (A → Z)",
                 "Format (LV2 / VST3 / AU / CLAP)",
                 "Name (A → Z)",
-                "Installed First",
+                "Installed first",
             ):
                 self.assertIn(sort_label, src, (label, sort_label))
         if shutil.which("node"):
@@ -1974,15 +2030,23 @@ const code = fs.readFileSync({json.dumps(str(repo / 'hypnomix/app/store.js'))}, 
 const driver = `
 ST.data = JSON.parse(__raw);
 const best = stSortItems(ST.data.items, ST.data);
-ST.sort = 'worst';
-const worst = stSortItems(ST.data.items, ST.data);
+ST.sort = 'popular';   // an old saved choice falls back to the default
+const old = stSortItems(ST.data.items, ST.data);
+ST.data.items.find(x => x.id === 'qpitch').user_rating = 5;
+ST.sort = 'stars';
+const mine = stSortItems(ST.data.items, ST.data);
+const card = stStarsHtml(ST.data.items.find(x => x.id === 'qpitch'));
+const cardPick = stStarsHtml(ST.data.items.find(x => x.id === 'surge-xt'));
 ST.sort = 'type';
 const byTypeHtml = storeList();
 __result = JSON.stringify({{
   bestFirst: best[0].id,
-  bestScore: best[0].rating,
-  worstFirst: worst[0].id,
-  worstScore: worst[0].rating,
+  oldFirst: old[0].id,
+  mineFirst: mine[0].id,
+  filled: (card.match(/st-star on/g) || []).length,
+  hasNumber: /[0-9][.][0-9]/.test(card),
+  qpitchPick: card.includes('Our pick'),
+  surgePick: cardPick.includes('Our pick'),
   hasTypeHeader: byTypeHtml.includes('st-type-hdr'),
 }});
 `;
@@ -2013,8 +2077,12 @@ console.log(ctx.__result);
             )
             out = json.loads(r.stdout.strip())
             self.assertEqual(out["bestFirst"], "surge-xt")
-            self.assertGreater(out["bestScore"], out["worstScore"])
-            self.assertEqual(out["worstFirst"], "qpitch")
+            self.assertEqual(out["oldFirst"], out["bestFirst"])
+            self.assertEqual(out["mineFirst"], "qpitch")
+            self.assertEqual(out["filled"], 5)
+            self.assertFalse(out["hasNumber"])
+            self.assertFalse(out["qpitchPick"])
+            self.assertTrue(out["surgePick"])
             self.assertTrue(out["hasTypeHeader"])
 
 

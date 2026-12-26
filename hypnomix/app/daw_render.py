@@ -59,9 +59,9 @@ ROLE_LUFS_OFFSETS_DB: dict[str, float] = {
 }
 
 _STEM_FILENAMES: dict[str, str] = {
-    "drums": "01_dubstep_drums.wav",
+    "drums": "01_remix_drums.wav",
     "sub_bass": "02_mono_sub_bass.wav",
-    "wobble_bass": "03_melodic_wobble_bass.wav",
+    "wobble_bass": "03_melodic_bass.wav",
     "pad": "04_atmospheric_pad.wav",
     "fx": "05_risers_fx.wav",
 }

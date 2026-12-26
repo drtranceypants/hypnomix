@@ -829,7 +829,7 @@
       title: 'Import keymap JSON',
       onclick: async () => {
         if (typeof HX.promptDialog !== 'function') return;
-        const raw = await HX.promptDialog({ title: 'Import Keymap', label: 'Paste HypnoMix Keymap JSON:', multiline: true, okLabel: 'Import' });
+        const raw = await HX.promptDialog({ title: 'Import Keymap', label: 'Paste the keymap (JSON):', multiline: true, okLabel: 'Import' });
         if (!raw) return;
         if (HX.importKeymapJson(raw)) {
           keymapSel.value = activeKeymap;

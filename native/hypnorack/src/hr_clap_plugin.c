@@ -19,8 +19,10 @@ typedef struct {
    * or process(), or the DAW keeps those parameters latched in automation write/touch mode. */
   atomic_int close_gestures;
   const clap_host_tail_t *host_tail;
+  atomic_int offline;                /* the host renders to a file */
   int active;                        /* main thread only */
   float last_tail_s;                 /* audio thread only */
+  int just_loaded;                   /* a state was taken: see forget_momentary() */
   /* state_load -> audio thread handoff (seqlock: odd = writing) */
   float pending[HR_MAX_PARAMS];
   atomic_uint pending_seq, applied_seq;
@@ -44,6 +46,7 @@ static void take_pending_state(hr_plug *h) {
   memcpy(h->dsp->p, tmp, sizeof(float) * HR_NUM_PARAMS);
   h->dsp->coeffs_dirty = 1;
   h->dsp->ai_dirty = 1;
+  h->just_loaded = 1;
   atomic_store_explicit(&h->applied_seq, s1, memory_order_release);
 }
 
@@ -71,7 +74,7 @@ static const clap_plugin_descriptor_t hr_desc = {
   "HypnoMix",
   "https://hypnomix.org",
   "", "",
-  "1.0.0",
+  "1.1.0",
   HR_PLUG_DESC,
   hr_features
 };
@@ -85,6 +88,10 @@ static bool params_get_info(const clap_plugin_t *p, uint32_t i, clap_param_info_
   memset(info, 0, sizeof *info);
   info->id = (clap_id)HR_PARAM_TABLE[i].id;
   info->flags = CLAP_PARAM_IS_AUTOMATABLE | (HR_PARAM_TABLE[i].stepped ? CLAP_PARAM_IS_STEPPED : 0);
+#ifdef HR_RING_BASE
+  /* these two are buttons, not sound: nothing for an automation lane */
+  if (i == HR_RING_BASE + HR_RP_FIND || i == HR_RING_BASE + HR_RP_SOLO) info->flags &= ~(clap_param_info_flags)CLAP_PARAM_IS_AUTOMATABLE;
+#endif
   info->min_value = HR_PARAM_TABLE[i].min;
   info->max_value = HR_PARAM_TABLE[i].max;
   info->default_value = HR_PARAM_TABLE[i].def;
@@ -278,9 +285,9 @@ static float hr_tail_seconds(const float *p) {
     dly = fb > 0.001f ? d * (1.0f + 3.0f / -log10f(fb)) : d;
   }
   float t = rev > dly ? rev : dly;
-  return t + 0.25f; /* compressor/auto-level release */
+  return t + 0.25f + hr_rings_tail_s(p + HV_P_RINGS); /* compressor/auto-level release */
 #elif defined(HR_PLUGIN_CHANNEL)
-  return 0.05f + 5.0f * p[HC_P_CMP_REL] * 0.001f;
+  return 0.05f + 5.0f * p[HC_P_CMP_REL] * 0.001f + hr_rings_tail_s(p + HC_P_RINGS);
 #elif defined(HR_PLUGIN_MASTER)
   float a = p[HM_P_DYN_REL], b = p[HM_P_MAX_REL];
   return 0.05f + 5.0f * (a > b ? a : b) * 0.001f;
@@ -374,6 +381,17 @@ static bool state_load(const clap_plugin_t *p, const clap_istream_t *s) {
 }
 static const clap_plugin_state_t ext_state = {state_save, state_load};
 
+/* ---- Render mode: a file that is being written never gets one ring alone ---- */
+#ifdef HR_RING_BASE
+static bool render_has_hard_realtime(const clap_plugin_t *p) { (void)p; return false; }
+static bool render_set(const clap_plugin_t *p, clap_plugin_render_mode mode) {
+  hr_plug *h = (hr_plug *)p->plugin_data;
+  atomic_store_explicit(&h->offline, mode == CLAP_RENDER_OFFLINE ? 1 : 0, memory_order_relaxed);
+  return true;
+}
+static const clap_plugin_render_t ext_render = {render_has_hard_realtime, render_set};
+#endif
+
 /* ---- GUI Extension (macOS Cocoa WKWebView) ---- */
 #ifdef __APPLE__
 static bool gui_is_api_supported(const clap_plugin_t *p, const char *api, bool is_floating) {
@@ -449,6 +467,7 @@ static bool pl_init(const clap_plugin_t *p) {
   atomic_init(&h->pending_seq, 0u);
   atomic_init(&h->applied_seq, 0u);
   atomic_init(&h->close_gestures, 0);
+  atomic_init(&h->offline, 0);
   h->host_tail = (h->host && h->host->get_extension)
     ? (const clap_host_tail_t *)h->host->get_extension(h->host, CLAP_EXT_TAIL) : NULL;
   return true;
@@ -509,11 +528,27 @@ static void pl_reset(const clap_plugin_t *p) {
   if (h->dsp) HR_RESET_STATE(h->dsp);
 }
 
+/* "Find Rings" and "Listen to Ring" are things that happen now. A state holds them like every other value (hosts compare
+ * what they saved with what they load), but a project that opens neither starts a search nor plays one ring alone. */
+static void forget_momentary(hr_plug *h, const clap_output_events_t *out) {
+#ifdef HR_RING_BASE
+  const int ids[2] = {HR_RING_BASE + HR_RP_FIND, HR_RING_BASE + HR_RP_SOLO};
+  for (int i = 0; i < 2; i++) {
+    if (h->dsp->p[ids[i]] == 0.0f) continue;
+    h->dsp->p[ids[i]] = 0.0f;
+    emit_atomic_param(h, out, ids[i], 0.0f);
+  }
+#else
+  (void)h; (void)out;
+#endif
+}
+
 static clap_process_status pl_process(const clap_plugin_t *p, const clap_process_t *pr) {
   hr_plug *h = (hr_plug *)p->plugin_data;
   uint32_t n = pr->frames_count;
   hr_fpstate fp = hr_ftz_enter();
   take_pending_state(h);
+  if (h->just_loaded) { h->just_loaded = 0; forget_momentary(h, pr->out_events); }
   if (pr->in_events) {
     uint32_t nev = pr->in_events->size(pr->in_events);
     for (uint32_t i = 0; i < nev; i++) apply_event(h, pr->in_events->get(pr->in_events, i));
@@ -531,6 +566,11 @@ static clap_process_status pl_process(const clap_plugin_t *p, const clap_process
     int was_listening = h->dsp->an.ai_listening;
     float prev[HR_MAX_PARAMS];
     if (was_listening) memcpy(prev, h->dsp->p, sizeof(float) * HR_NUM_PARAMS);
+#ifdef HR_RING_BASE
+    float ring_prev[HR_RP_COUNT];
+    memcpy(ring_prev, h->dsp->p + HR_RING_BASE, sizeof ring_prev);
+    h->dsp->rings.offline = atomic_load_explicit(&h->offline, memory_order_relaxed);
+#endif
     if (stereo_out) {
       HR_PROCESS(h->dsp, in_l, in_r, out_l, pr->audio_outputs[0].data32[1], n);
     } else {
@@ -549,6 +589,15 @@ static clap_process_status pl_process(const clap_plugin_t *p, const clap_process
         if (h->dsp->p[i] != prev[i]) emit_atomic_param(h, pr->out_events, i, h->dsp->p[i]);
       }
     }
+#ifdef HR_RING_BASE
+    if (h->dsp->rings.changed) { /* the finder wrote what it heard: tell the host */
+      h->dsp->rings.changed = 0;
+      for (int i = 0; i < HR_RP_COUNT; i++) {
+        float v = h->dsp->p[HR_RING_BASE + i];
+        if (v != ring_prev[i]) emit_atomic_param(h, pr->out_events, HR_RING_BASE + i, v);
+      }
+    }
+#endif
   } else if (pr->audio_outputs_count > 0 && pr->audio_outputs) {
     /* No usable input (host gave none / NULL channel): output silence, never the stale buffer contents */
     for (uint32_t b = 0; b < pr->audio_outputs_count; b++) {
@@ -577,6 +626,9 @@ static const void *pl_get_extension(const clap_plugin_t *p, const char *id) {
   if (strcmp(id, CLAP_EXT_STATE) == 0) return &ext_state;
   if (strcmp(id, CLAP_EXT_LATENCY) == 0) return &ext_latency;
   if (strcmp(id, CLAP_EXT_TAIL) == 0) return &ext_tail;
+#ifdef HR_RING_BASE
+  if (strcmp(id, CLAP_EXT_RENDER) == 0) return &ext_render;
+#endif
 #ifdef __APPLE__
   if (strcmp(id, CLAP_EXT_GUI) == 0) return &ext_gui;
 #endif

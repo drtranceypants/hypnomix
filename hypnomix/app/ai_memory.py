@@ -713,7 +713,7 @@ def tab_post(act: str, body: dict, home: Path | None = None) -> dict | None:
     if act == "guide_finished":
         from hypnomix.app import guidance as GD
         n = GD.finished(str(body.get("kind") or "remix"), str(body.get("session") or ""),
-                        body.get("has") or (), home=home)
+                        body.get("has") or (), asked=str(body.get("asked") or ""), home=home)
         return {"ok": True, "sessions": n}
     if act == "guide_told":
         from hypnomix.app import guidance as GD

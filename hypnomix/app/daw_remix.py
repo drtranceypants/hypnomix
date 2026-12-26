@@ -3161,7 +3161,7 @@ def _extract_ardour_tiled_sources(session_dir: str | Path) -> tuple[list[dict[st
     for pl in root.findall(".//Playlist"):
         pl_name = str(pl.attrib.get("name") or "")
         low = pl_name.lower()
-        if any(v in low for v in ("vocal", "vox", "harm", "lead", "choir", "sing", "breath", "click", "01_dubstep", "02_mono", "03_melodic", "04_atmospheric", "05_risers")):
+        if any(v in low for v in ("vocal", "vox", "harm", "lead", "choir", "sing", "breath", "click", "01_dubstep", "01_remix", "02_mono", "03_melodic", "04_atmospheric", "05_risers")):
             continue
         is_drum = any(d in low for d in ("drum", "kick", "snare", "hat", "perc", "kit", "beat", "tom"))
         is_primary_harm = any(h in low for h in ("bass", "piano", "key", "rhodes", "wurli", "organ", "guitar", "gtr", "acoustic"))
@@ -7951,9 +7951,10 @@ def _level_beside(stems: list[dict[str, Any]], body: dict[str, Any], remix: dict
     taste = _taste_faders(remix.get("taste"))
     under = {r: base - taste.get(r, 0.0) for r in audio}
     sections = remix.get("sections") or (remix.get("blueprint") or {}).get("sections") or []
-    got = PL.place(loud, own, sections, under) if loud else {}
+    called = {str(st.get("role")): str(st["called"]) for st in stems if st.get("called")}
+    got = PL.place(loud, own, sections, under, called) if loud else {}
     for role, prof in quiet.items():                      # switched off for now: ready at the right level if it is switched on
-        got.update(PL.place({role: prof}, own, sections, under))
+        got.update(PL.place({role: prof}, own, sections, under, called))
     for st in stems:
         role = str(st.get("role") or "")
         if role not in got:

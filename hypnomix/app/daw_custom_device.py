@@ -6,8 +6,8 @@ Powers BOTH entry points with one quality-first, schema-grounded engine:
 
 Design principles:
   - **Quality-first generative patch building:** Starts from curated sound-design archetypes,
-    dynamically queries ``hypnomix.store.ai_registry`` offline for top-rated (``>= 4.6★``,
-    ``popularity >= 80``) free Store upgrades that genuinely improve sonic quality, lets the user
+    dynamically queries ``hypnomix.store.ai_registry`` offline for recommended ("our pick",
+    ``order >= 66``) free Store upgrades that genuinely improve sonic quality, lets the user
     decline for instant built-in speed (100% offline), builds only from plug-ins every HypnoDAW engine
     has, grounds every parameter write against live ``plugin_get_description`` ranges, wraps the
     chain into a rack with 8 engine macros (read back with ``macro_list``), and only then saves the
@@ -720,8 +720,7 @@ def plan_custom_device(
     bpm: float = 128.0,
     key: str = "C minor",
     platform: str | None = None,
-    min_store_rating: float = AIR.DEFAULT_MIN_RATING,
-    min_store_popularity: int = AIR.DEFAULT_MIN_POPULARITY,
+    min_store_order: int = AIR.DEFAULT_MIN_ORDER,
     catalogue_path: str | None = None,
 ) -> dict[str, Any]:
     """Create a complete, inspectable custom instrument/FX build plan with quality-gated Store offers."""
@@ -730,7 +729,7 @@ def plan_custom_device(
     custom_name = str(name or "").strip() or _derive_custom_name(prompt, arch)
     fast_mode = str(quality_priority).lower() == "fast"
 
-    # Dynamically query the local Store catalogue (offline) for top-rated free upgrades
+    # Dynamically query the local Store catalogue (offline) for recommended free upgrades
     want_mpe = any(
         bool(c.get("hasMpe")) or "push" in str(c.get("name", "")).lower()
         for c in (connected_controllers or ())
@@ -742,7 +741,7 @@ def plan_custom_device(
             "store_version": "",
             "store_install_supported": False,
             "platform_note": "",
-            "quality_gate": {"min_rating": float(min_store_rating), "min_popularity": int(min_store_popularity)},
+            "quality_gate": {"min_order": int(min_store_order)},
             "recommended": [],
             "already_installed_matches": [],
         }
@@ -753,14 +752,13 @@ def plan_custom_device(
             extra_tags=arch.get("store_tags"),
             installed_names=installed_plugins,
             platform=platform,
-            min_rating=min_store_rating,
-            min_popularity=min_store_popularity,
+            min_order=min_store_order,
             want_mpe=want_mpe,
             limit=3,
             catalogue_path=catalogue_path,
         )
 
-    # An installed high-rated synth (Surge XT, OB-Xd ...) is only OFFERED: its knobs are not HypnoMix Synth's, so
+    # An installed recommended synth (Surge XT, OB-Xd ...) is only OFFERED: its knobs are not HypnoMix Synth's, so
     # swapping it in silently would leave the macros pointing at nothing and load it at its own default patch.
     devices = copy.deepcopy(arch["devices"])
     upgraded_with_installed = None
@@ -768,7 +766,7 @@ def plan_custom_device(
     if arch["kind"] == "instrument_rack" and not fast_mode:
         installed_instrument_options = [
             str(m["name"]) for m in store_rec.get("already_installed_matches") or []
-            if m.get("kind") in ("synth", "instrument") and float(m.get("rating") or 0) >= 4.5 and m.get("name")
+            if m.get("kind") in ("synth", "instrument") and int(m.get("order") or 0) >= AIR.DEFAULT_MIN_ORDER and m.get("name")
         ]
 
     store_offers = [o for o in (store_rec.get("recommended") or []) if o.get("installable") and not o.get("paid")]
@@ -1244,8 +1242,7 @@ def handle(method: str, path: str, body: Any = None, *, engine: Any = None) -> t
                 str(b.get("prompt") or ""),
                 feature=str(b.get("feature") or "custom_instrument"),
                 installed_names=b.get("installed_plugins"),
-                min_rating=float(b.get("min_rating") or AIR.DEFAULT_MIN_RATING),
-                min_popularity=int(b.get("min_popularity") or AIR.DEFAULT_MIN_POPULARITY),
+                min_order=int(b.get("min_order") or AIR.DEFAULT_MIN_ORDER),
                 limit=int(b.get("limit") or 3),
             )
             return 200, res

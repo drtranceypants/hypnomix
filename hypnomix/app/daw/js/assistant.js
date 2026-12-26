@@ -313,9 +313,11 @@
       if (HX.showAssistantInClip) HX.showAssistantInClip();
       if (appEl && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
       setTab('chat');
+      let heard = false;                                    /* anything at all from the recognizer: it started, or said why not */
       const ok = window.HXVoice.start({
         forceDuck: !!(opts && opts.ptt),
         onStart: () => {
+          heard = true;
           setVoiceUi(true, 'Listening… speak now (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')');
           if (input) input.placeholder = 'Listening… speak now';
         },
@@ -347,16 +349,20 @@
           HX.assistantAsk(clean, { spoken: true });
         },
         onEnd: () => {
+          heard = true;
           setVoiceUi(false);
           if (input) input.placeholder = 'Ask, or type a command…';
         },
         onError: (msg) => {
+          heard = true;
           setVoiceUi(false);
           if (input) input.placeholder = 'Ask, or type a command…';
           HX.toast && HX.toast(msg, 5000);
         },
       });
-      if (!ok) setVoiceUi(false);
+      if (!ok) { setVoiceUi(false); return; }
+      /* a browser that asks for the microphone says nothing until you answered: the click must not look as if it did nothing */
+      setTimeout(() => { if (!heard && window.HXVoice.isListening()) setVoiceUi(true, 'Waiting for the microphone. If a question appears, choose Allow. Click the mic again to cancel.'); }, 700);
     }
     HX.toggleAssistantVoice = toggleVoice;
     HX.toggleAssistantSpeak = toggleSpeak;
@@ -394,6 +400,7 @@
     body = h('div.as-body');
     body.id = 'asBody';   /* what the drawer buttons' aria-controls names */
     if (body.addEventListener) body.addEventListener('scroll', noteScroll, { passive: true });
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => keepPlace()).observe(body);
     root.append(body);
     pal = h('div.palette', { hidden: true });
     input = h('input', {
@@ -450,7 +457,7 @@
       if (res && Array.isArray(res.errors) && res.errors.length) {
         HX.toast && HX.toast(res.errors[0], 5000);
       } else if (res && res.sets && res.sets.length && !res.attachments.length) {
-        HX.toast && HX.toast('Routed ' + res.sets[0].name + ' to Attach a set.', 3200);
+        HX.toast && HX.toast('“' + res.sets[0].name + '” is a whole project: open it with File → Open Set….', 6000);
       }
       if (R.on) realPoll(false);
     }
@@ -492,7 +499,7 @@
         asDragDepth = 0;
         asDropOverlay.hidden = true;
         HX.chatDrop.extractDropped(e.dataTransfer).then((payload) => {
-          if ((payload.files && payload.files.length) || (payload.paths && payload.paths.length)) {
+          if ((payload.files && payload.files.length) || (payload.paths && payload.paths.length) || (payload.errors && payload.errors.length)) {
             handleAssistantDrop(payload);
           }
         });
@@ -1380,13 +1387,50 @@
      offers the way back. Your own message, and a change of tab, always go to the newest line. */
   let stick = true, shownTab = null, toLatest = false;
   const NEAR_BOTTOM = 48;
+  /* Where the conversation ends. The suggestions stand below the last answer: in a low chat (the bar at the bottom) they
+     would push it out of sight, so there the end is the end of the answer, and they are one turn of the wheel below. */
+  function endPlace() {
+    const end = body.scrollHeight - body.clientHeight;
+    if (!body.querySelector || !body.getBoundingClientRect) return end;
+    /* the newest thing is a card that asks you something ("What should we do with this file?"): a low panel begins at its
+       question, not at its last button. Answered, its last line says what came of it: that one is in sight then */
+    const ask = newestCard();
+    if (ask && ask.getBoundingClientRect().height > 0) {
+      const top = ask.getBoundingClientRect().top - (body.getBoundingClientRect().top - body.scrollTop) - 4;
+      if (ask.matches('.hx-card-open') && ask.getBoundingClientRect().height + 8 > body.clientHeight) return Math.max(0, Math.min(end, top));
+      return Math.max(0, Math.min(end, top + ask.getBoundingClientRect().height + 8 - body.clientHeight));
+    }
+    const mine = body.querySelectorAll('.msg.me'), tip = body.querySelector('.as-quick-prompts, .as-next');
+    if (!mine.length || !tip || tip.closest('.msg')) return end;
+    const zero = body.getBoundingClientRect().top - body.scrollTop;
+    const turn = mine[mine.length - 1].getBoundingClientRect().top - zero, tips = tip.getBoundingClientRect().top - zero;
+    return tips <= turn || body.scrollHeight - turn <= body.clientHeight ? end : Math.max(0, Math.min(end, tips - body.clientHeight));
+  }
+  function newestCard() {
+    let el = body.lastElementChild;
+    while (el && el.matches && el.matches('.as-quick-prompts, .as-next, .chips, .as-jump-latest')) el = el.previousElementSibling;
+    return el && el.matches && el.matches('.hx-card-open, .hx-card-file, .hx-card-choices, [data-card-type="slices"]') ? el : null;
+  }
   function noteScroll() {
     if (!body || !(body.clientHeight > 0)) return;          /* hidden (minimized): its scroll place means nothing */
-    stick = body.scrollHeight - body.scrollTop - body.clientHeight < NEAR_BOTTOM;
+    stick = endPlace() - body.scrollTop < NEAR_BOTTOM;
+    placeTop = body.scrollTop;
     if (stick) { const j = body.querySelector && body.querySelector('.as-jump-latest'); if (j) j.remove(); }
   }
+  /* A view with a chat of its own (Review) hides this one, and a hidden list forgets its place: back in sight, it stands
+     where you left it. A chat that gets narrower or moves to another edge stays at its newest line, too. */
+  let placeTop = 0, placeH = 0;
+  function keepPlace(moved) {
+    if (!body || tab !== 'chat') return;
+    const h0 = body.clientHeight, back = (moved === true || !placeH) && h0 > 0;
+    placeH = h0;
+    if (!(h0 > 0)) return;
+    if (stick) body.scrollTop = endPlace();
+    else if (back) body.scrollTop = placeTop;
+  }
+  if (typeof HX.on === 'function') HX.on('chat-dock', () => keepPlace(true));      /* another edge: the list was moved in the page and begins at its top */
   function settleScroll(was, follow) {
-    if (follow) { stick = true; body.scrollTop = body.scrollHeight; return; }
+    if (follow) { stick = true; body.scrollTop = endPlace(); return; }
     body.append(h('button.btn.sm.as-jump-latest', { type: 'button', 'aria-label': 'Jump to the latest message',
       style: { position: 'sticky', bottom: '4px', display: 'block', margin: '6px auto 0', zIndex: '2' },
       onclick: () => { toLatest = true; renderBody(); } }, '↓ Latest'));
@@ -1399,6 +1443,12 @@
     const follow = toLatest || stick || shownTab !== tab;
     const sameTab = shownTab === tab;
     toLatest = false; shownTab = tab;
+    const appEl = document.getElementById && document.getElementById('app');
+    if (appEl && appEl.classList) {
+      const newest = R.items[R.items.length - 1];
+      appEl.classList.toggle('as-asking', !!(tab === 'chat' && R.on && R.pending));
+      appEl.classList.toggle('as-card-asks', tab !== 'chat' || !!(HX.chatCards && newest && newest.kind === 'card' && !newest.gone && newest.state === 'open' && ['file', 'choices', 'slices'].includes(newest.card)));
+    }
     body.innerHTML = '';
     if (!sameTab) body.scrollTop = 0;                       /* another tab begins at its top, not where the last one stood */
     if (tab === 'chat' && R.on) { renderReal(); settleScroll(was, follow); return; }
@@ -1465,7 +1515,7 @@
           });
         }
         if (taste.length) {
-          wrap.append(h('div.taste-head', null, 'Learned HypnoMix Taste & Profile'));
+          wrap.append(h('div.taste-head', null, 'What the app learned about your taste'));
           taste.forEach((line) => wrap.append(h('div.taste-row', null, h('span', null, line))));
         }
         if (HX.tasteRecord) wrap.append(...HX.tasteRecord(memState.data, memAct).filter(Boolean));
@@ -1624,6 +1674,10 @@
     if (steps.length) fillNextSteps(row, steps); else row.remove();
   }
   let nextTimer = 0;
+  /* the view's own suggestions. The ones the "Next step" row below them shows already are left out: never the same button twice */
+  function viewChips(view) {
+    return HX.chatSuggest ? HX.chatSuggest.get(view).filter((c) => !/^next_/.test(c.id)) : [];
+  }
   const nextSoon = () => { clearTimeout(nextTimer); nextTimer = setTimeout(refreshNextSteps, 120); };
   HX.assistantNextSteps = () => nextSteps().map((x) => ({ id: x.id, label: x.label, title: x.title }));
   if (HX.chatSuggest && typeof HX.chatSuggest.setNextSteps === 'function') HX.chatSuggest.setNextSteps(nextSteps);
@@ -2246,6 +2300,8 @@
         } else if (dlg === 'tour') {
           if (HX.tour && typeof HX.tour.open === 'function') { HX.tour.open(); ran = true; }
           else { const b = HX.$('#btnTour'); if (b && b.click) { b.click(); ran = true; } }
+        } else if (dlg === 'what_it_can_do') {
+          if (typeof window.openWhatItCanDo === 'function') { window.openWhatItCanDo(); ran = true; }
         } else if (dlg === 'setup') {
           if (typeof window.openSetup === 'function') { window.openSetup(); ran = true; }
           else if (typeof HX.openAppOverlay === 'function') { HX.openAppOverlay('setup'); ran = true; }
@@ -2340,7 +2396,7 @@
   /* ── Local / Offline Omniscient Studio Guide & Direct Action Router ── */
   const STUDIO_GUIDE_INDEX = [
     { id: 'simple_advanced', name: 'Simple & Advanced Mode', where: 'Top bar -> Simple / Advanced switcher', key: '', info: 'Simple Mode shows a clean, voice-first beginner layout; Advanced Mode reveals every pro view and rack.', kw: ['simple', 'advanced', 'beginner', 'pro mode', 'layout mode'], chip: 'Switch to Simple mode' },
-    { id: 'emulators', name: 'DAW Emulator Layouts', where: 'Top bar -> Emulator ▾ (or View -> DAW Emulator Mode…)', key: '⇧⌘E', info: 'Switch complete look, track header side, and shortcuts between HypnoMix Native, GB-style, Logic-style, PT-style, and Ableton Live.', kw: ['emulator', 'gb', 'gb-style', 'home studio', 'logic', 'logic-style', 'pt', 'pt-style', 'ableton', 'live 12', 'keymap'], chip: 'Switch to GB-style' },
+    { id: 'emulators', name: 'DAW Emulator Layouts', where: 'Top bar -> Emulator ▾ (or View -> DAW Emulator Mode…)', key: '⇧⌘E', info: 'Switch complete look, track header side, and shortcuts between HypnoDAW Native, GB-style, Logic-style, PT-style, and Ableton Live.', kw: ['emulator', 'gb', 'gb-style', 'home studio', 'logic', 'logic-style', 'pt', 'pt-style', 'ableton', 'live 12', 'keymap'], chip: 'Switch to GB-style' },
     { id: 'voice', name: 'Voice Mode & Read Replies Aloud', where: 'Assistant dock -> Talk to AI / mic button & speaker icon (Menu ▾ -> Read Replies Aloud)', key: '⌥⇧V', info: 'Talk to the AI hands-free and optionally hear replies read aloud. Approvals still require a click.', kw: ['voice', 'mic', 'talk', 'speak', 'read aloud', 'tts', 'dictate'], chip: 'Turn on read aloud' },
     { id: 'new_project', name: 'New Project & New Set', where: 'Top bar -> File -> New Set… (⌘N) or Start screen New Project', key: '⌘N', info: 'Start a fresh Untitled project immediately or pick a custom folder and name.', kw: ['new project', 'new set', 'new song', 'create project', 'blank'], chip: 'New project' },
     { id: 'open_session', name: 'Open Existing Session & Scan Local Projects', where: 'Top bar -> File -> Open Set… (⌘O) or Open Existing Session popup', key: '⌘O', info: 'Scan your computer for .ardour, .als, .logicx, .band, .rpp, .dawproject, and .mid projects, browse files, or drag and drop.', kw: ['open session', 'open set', 'existing session', 'scan local projects', 'scan projects', 'recent'], chip: 'Open existing session' },
@@ -2352,7 +2408,7 @@
     { id: 'review', name: 'Review & Mix Scan', where: 'Top bar -> Review tab (or Tools ▾ -> Scan Mix)', key: '⌘4', info: 'Scan vocal levels, harmony balance, comp edges, pitch, timing, masking, and loudness, then A/B and approve fixes.', kw: ['review', 'scan mix', 'findings', 'vocal level'], chip: 'Open Review' },
     { id: 'record', name: 'Record View', where: 'Top bar -> View -> Record View (global Record arm: F9)', key: '⌘5', info: 'Focused recording mode with inputs, big transport clock, meter bridge, soundcheck, count-in, and punch in/out.', kw: ['record', 'recording', 'soundcheck', 'meter bridge', 'punch', 'count-in'], chip: 'Open Record' },
     { id: 'dj', name: 'DJ Mode (Entrancer)', where: 'Top bar -> DJ tab (or View -> DJ View)', key: '⌘6', info: 'Live DJ performance rack with 3-band kill EQ, washout transitions, and momentary FX.', kw: ['dj', 'dj mode', 'entrancer', 'kill eq', 'washout'], chip: 'Open DJ Mode' },
-    { id: 'modular', name: 'Modular Rack', where: 'Top bar -> Modular tab (or View -> Modular Rack / Create -> Open Modular Rack…)', key: '⌘8', info: '10-module Eurorack synthesizer with braided patch cables, keyboard strip, Follow Song MIDI, and Record to Song Track.', kw: ['modular', 'modular rack', 'eurorack', 'patch cables', 'synth'], chip: 'Open Modular Rack' },
+    { id: 'modular', name: 'Modular Rack', where: 'Top bar -> Create -> Open Modular Rack… (also in Tools ▾)', key: '', info: '10-module Eurorack synthesizer with braided patch cables, keyboard strip, Follow Song MIDI, and Record to Song Track.', kw: ['modular', 'modular rack', 'eurorack', 'patch cables', 'synth'], chip: 'Open Modular Rack' },
     { id: 'looper', name: '32-Track Loop Station', where: 'Top bar -> Looper tab (or View -> Loop Station)', key: '⌘9', info: 'Expandable 32-track live looper with Grid/Freeform timing, 24-pad Drum Kit, 40-patch Synth, Smart FX, and Master DJ FX.', kw: ['looper', 'loop station', '32-track', 'live looper'], chip: 'Open Looper' },
     { id: 'controller', name: 'Control Surface Companion & Push 3', where: 'Top bar -> View -> Control Surface Companion (or View -> Toggle Push 3 Pedalboard LCD)', key: '⌥⇧P', info: 'Interactive Push 3 Pedalboard LCD & Control Surface Companion for pads, encoders, pedalboard FX, and looper.', kw: ['push', 'push 3', 'push3', 'control surface', 'companion', 'pedalboard', 'controller'], chip: 'Open Push 3' },
     { id: 'hypnojam', name: 'HypnoJam (MRT3 Live AI Bandmate)', where: 'Top bar -> Create -> AI Jam Track (HypnoJam)…', key: '', info: 'Embedded Magenta RealTime 3 live AI accompaniment that listens to your playing and follows your human tempo locally.', kw: ['hypnojam', 'mrt3', 'magenta', 'jam track', 'bandmate', 'accompaniment'], chip: 'Open HypnoJam' },
@@ -2432,19 +2488,19 @@
 
     /* DAW Emulator layouts */
     if (/\b(gb(?:-style)?|home\s*studio)\b/i.test(q) && /\b(switch|emulator|layout|style|mode|use|set|change)\b|^gb(?:-style)?$/i.test(q)) {
-      return runUi('set_emulator', { emulator: 'gb' }, 'Switched to GB-style layout', ['Switch to HypnoMix Native', 'Switch to Logic-style', 'Switch to Ableton']);
+      return runUi('set_emulator', { emulator: 'gb' }, 'Switched to GB-style layout', ['Switch to HypnoDAW Native', 'Switch to Logic-style', 'Switch to Ableton']);
     }
     if (/\b(logic(?:-style)?)\b/i.test(q) && /\b(switch|emulator|layout|style|mode|use|set|change)\b|^logic(?:-style)?$/i.test(q)) {
-      return runUi('set_emulator', { emulator: 'logic' }, 'Switched to Logic-style layout', ['Switch to HypnoMix Native', 'Switch to GB-style', 'Switch to PT-style']);
+      return runUi('set_emulator', { emulator: 'logic' }, 'Switched to Logic-style layout', ['Switch to HypnoDAW Native', 'Switch to GB-style', 'Switch to PT-style']);
     }
     if (/\b(pt(?:-style)?|pt\s+studio)\b/i.test(q) && /\b(switch|emulator|layout|style|mode|use|set|change)\b|^pt(?:-style)?$/i.test(q)) {
-      return runUi('set_emulator', { emulator: 'pt' }, 'Switched to PT-style layout', ['Switch to HypnoMix Native', 'Switch to Logic-style', 'Switch to Ableton']);
+      return runUi('set_emulator', { emulator: 'pt' }, 'Switched to PT-style layout', ['Switch to HypnoDAW Native', 'Switch to Logic-style', 'Switch to Ableton']);
     }
     if (/\b(ableton|live\s*12)\b/i.test(q) && /\b(switch|emulator|layout|style|mode|use|set|change)\b|^ableton$/i.test(q)) {
-      return runUi('set_emulator', { emulator: 'ableton' }, 'Switched to Ableton Live layout', ['Switch to HypnoMix Native', 'Switch to GB-style', 'Open Session']);
+      return runUi('set_emulator', { emulator: 'ableton' }, 'Switched to Ableton Live layout', ['Switch to HypnoDAW Native', 'Switch to GB-style', 'Open Session']);
     }
-    if (/\b(hypnomix\s+native|default\s+(emulator|layout|daw\s+layout)|native\s+layout)\b/i.test(q)) {
-      return runUi('set_emulator', { emulator: 'default' }, 'Switched to HypnoMix Native layout', ['Switch to GB-style', 'Switch to Logic-style', 'Switch to Ableton']);
+    if (/\b(hypno(?:daw|mix)\s+native|default\s+(emulator|layout|daw\s+layout)|native\s+layout)\b/i.test(q)) {
+      return runUi('set_emulator', { emulator: 'default' }, 'Switched to HypnoDAW Native layout', ['Switch to GB-style', 'Switch to Logic-style', 'Switch to Ableton']);
     }
 
     /* Human-first studio tools: each phrase opens the tool, nothing is changed by saying it */
@@ -2534,7 +2590,10 @@
     /* Views */
     const viewVerb = /\b(open|show|switch\s+to|go\s+to)\b/i.test(q);
     if ((viewVerb && /\b(modular(\s+rack)?|eurorack)\b/i.test(q)) || /^modular(\s+rack)?$/i.test(q)) {
-      return runUi('set_view', { view: 'modular' }, 'Switched to Modular Rack (⌘8)');
+      return runUi('set_view', { view: 'modular' }, 'Opened the Modular Rack');
+    }
+    if ((viewVerb && /\b(remix(\s+mode|\s+view)?|(song\s+)?remixer)\b/i.test(q)) || /^(remix\s+mode|(song\s+)?remixer)$/i.test(q)) {
+      return runUi('set_view', { view: 'remix' }, 'Switched to Remix Mode (⌘8)');
     }
     if ((viewVerb && /\b(looper|loop\s+station)\b/i.test(q)) || /^(looper|loop\s+station)$/i.test(q)) {
       return runUi('set_view', { view: 'looper' }, 'Switched to 32-Track Loop Station (⌘9)');
@@ -2708,7 +2767,7 @@
       if (/apply\s*(approved|findings|fixes)/.test(q)) {
         const n = rvApi.applyApproved();
         return {
-          say: n ? ('Applied <b>' + n + ' approved fix' + (n === 1 ? '' : 'es') + '</b> into a new HypnoMix snapshot in Review.') : 'No findings are approved yet. Approve one or more findings first:',
+          say: n ? ('Applied <b>' + n + ' approved fix' + (n === 1 ? '' : 'es') + '</b> into a new snapshot in Review.') : 'No findings are approved yet. Approve one or more findings first:',
           chips: n ? ['Summarize open findings'] : ['Approve all high-priority findings', 'Focus finding #1'],
         };
       }
@@ -2823,7 +2882,7 @@
     lastTurn: null, autonomy: 'ask_all', autonomyModes: [], userDeltasCount: 0, queue: [], queueHeld: false, jobs: [],
     es: null, esBroken: false,
   };
-  let editQueueId = '', editResendOpen = false;
+  let editQueueId = '', editQueueDraft = {}, editResendId = '', editResendDraft = {};
   function closeRealStream() {
     if (R.es) { try { R.es.close(); } catch (_) {} R.es = null; }
   }
@@ -2893,7 +2952,7 @@
         return false;
       }
     }
-    if (stick) body.scrollTop = body.scrollHeight;
+    if (stick) body.scrollTop = endPlace();
     return true;
   }
   function applyRealDelta(d) {
@@ -2907,14 +2966,20 @@
     const { addedIds, changedIds } = mergeRealItems(d, false);
     if (typeof d.total === 'number') R.total = d.total;
     if (typeof d.rev === 'number') R.rev = Math.max(R.rev, d.rev);
-    if (typeof d.busy === 'boolean') R.busy = d.busy || !!R.sending;
+    /* the stream says "finished" before the poll does. Only the poll knows what belongs to an end (Stop goes, the song is
+       read again, the next queued message, Undo of the changes), and it knows an end by R.busy: so it is asked now */
+    const ended = d.busy === false && R.busy && !R.sending;
+    const was = JSON.stringify([R.busy, R.pending || null, R.queue, R.queueHeld, R.jobs]);
+    if (d.busy) R.busy = true;
     if ('pending' in d) R.pending = d.pending;
     if (d.queue && Array.isArray(d.queue.items)) { R.queue = d.queue.items; R.queueHeld = !!d.queue.held; }
     if (Array.isArray(d.jobs)) R.jobs = d.jobs;
     if (HX.chat && typeof HX.chat.applyDelta === 'function') HX.chat.applyDelta(d, false);
-    if (addedIds.length || changedIds.length) {
-      if (!tryFastTokenPatch(addedIds, changedIds) && tab === 'chat') renderBody();
+    const moved = was !== JSON.stringify([R.busy, R.pending || null, R.queue, R.queueHeld, R.jobs]);
+    if (addedIds.length || changedIds.length || moved) {
+      if ((moved || !tryFastTokenPatch(addedIds, changedIds)) && tab === 'chat') renderBody();
     }
+    if (ended) realPoll(false);
   }
   let lastReportedHistEntry = null;
   if (typeof HX.on === 'function') {
@@ -2967,10 +3032,8 @@
   function appCard(it) {
     return HX.chatCards.render(it, {
       act: (action, value) => HX.api.post('/api/chat/card', { id: it.id, action, value, rev: it.rev }).then((res) => {
-        const imp = res && res.card && res.card.data && res.card.data.import_path;
-        if (action === 'import' && imp && typeof HX.importAudio === 'function') {
-          HX.importAudio([imp], { beat: HX.pos ? HX.pos() : 0 }).catch(() => {});
-        }
+        if (res && res.card && HX.chat && HX.chat.cardFollowUp) HX.chat.cardFollowUp(res.card);
+        if (HX.chat && HX.chat.cardRefused) HX.chat.cardRefused(res);
         realPoll(false);
         return res;                    /* the card goes on from its own answer (the slices card adds its track) */
       }),
@@ -3210,7 +3273,7 @@
     if (shouldShowQuickAiCard()) body.append(buildQuickAiCard());
     if (quickAi.connectedMsg) body.append(buildQuickAiSuccessBanner());
     body.append(buildAutonomyBar());
-    if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · <span class="as-promise">AI molds around your human feel — your takes are never overwritten.</span> Ask anything about HypnoDAW or tell me what to open or mix:', chips: starterChips(), intro: true, real: true }));
+    if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · <span class="as-promise">AI molds around your human feel — your takes are never overwritten.</span> Ask anything about HypnoDAW, or tell me what to do: make a part, fix a take, mix or master.', chips: starterChips(), intro: true, real: true }));
 
     const rows = (HX.chat && typeof HX.chat.buildDisplayRows === 'function')
       ? HX.chat.buildDisplayRows(R.items)
@@ -3244,19 +3307,18 @@
           uEl.append(h('div.hx-msg-actions', null,
             h('button.hx-mini-btn', {
               type: 'button', 'aria-label': 'Edit and resend your last message',
-              onclick: () => {
-                if (editResendOpen) return;
-                editResendOpen = true;
-                const ta = h('textarea', { 'aria-label': 'Edit your message' }, it.text || '');
-                ta.value = it.text || '';
-                const box = h('div.hx-resend-box', null, ta,
-                  h('div.hx-msg-actions', null,
-                    h('button.btn.sm.hx-card-btn.pri', { type: 'button', onclick: () => { const v = (ta.value || '').trim(); if (!v) return; editResendOpen = false; realQueueOp('resend', '', v); } }, 'Resend'),
-                    h('button.btn.sm.hx-card-btn.quiet', { type: 'button', onclick: () => { editResendOpen = false; box.remove(); } }, 'Cancel')));
-                uEl.append(box);
-                ta.focus();
-              },
+              hidden: editResendId === it.id,
+              onclick: () => { editResendId = it.id; editResendDraft = { text: it.text || '' }; stick = false; renderBody(); },
             }, 'Edit & resend')));
+          if (editResendId === it.id) {
+            const shut = () => { editResendId = ''; renderBody(); };
+            const go = () => { const v = String(editResendDraft.text || '').trim(); if (!v) return; editResendId = ''; stick = true; realQueueOp('resend', '', v); };
+            uEl.append(h('div.hx-resend-box', null,
+              HX.chat.editField(h('textarea', { 'aria-label': 'Edit your message' }), editResendDraft, go, shut),
+              h('div.hx-msg-actions', null,
+                h('button.btn.sm.hx-card-btn.pri', { type: 'button', onclick: go }, 'Resend'),
+                h('button.btn.sm.hx-card-btn.quiet', { type: 'button', onclick: shut }, 'Cancel'))));
+          }
         }
         body.append(uEl);
       } else if (it.kind === 'assistant') {
@@ -3313,15 +3375,14 @@
     if (R.queue.length) {
       if (R.queueHeld) {
         body.append(h('div.hx-queue-held', null,
-          h('span', null, 'Queued messages held after stop.'),
+          h('span', null, 'Stopped, so these wait: they go out after your next message.'),
           h('button.hx-mini-btn', { type: 'button', onclick: () => realQueueOp('clear') }, 'Clear queue')));
       }
       R.queue.forEach((qm, idx) => {
         if (qm.id && editQueueId === qm.id) {
           const inp = h('input.hx-choice-other-in', { type: 'text', value: qm.text, 'aria-label': 'Edit queued message' });
-          inp.value = qm.text;
           const save = h('button.hx-mini-btn', { type: 'button', onclick: () => { const v = (inp.value || '').trim(); editQueueId = ''; if (v) realQueueOp('edit', qm.id, v); else renderBody(); } }, 'Save');
-          inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } else if (e.key === 'Escape') { editQueueId = ''; renderBody(); } });
+          HX.chat.editField(inp, editQueueDraft, () => save.click(), () => { editQueueId = ''; renderBody(); });
           body.append(h('div.hx-queue-item', null, h('span.hx-queue-tag', null, 'Edit'), inp, save));
           return;
         }
@@ -3329,7 +3390,7 @@
           h('span.hx-queue-tag', null, 'Queued'),
           h('span.hx-queue-text', { title: qm.text }, qm.text),
           qm.id ? h('button.hx-mini-btn', { type: 'button', title: 'Stop current reply and send this now', onclick: () => realQueueOp('send_now', qm.id) }, 'Send now') : null,
-          qm.id ? h('button.hx-mini-btn', { type: 'button', onclick: () => { editQueueId = qm.id; renderBody(); } }, 'Edit') : null,
+          qm.id ? h('button.hx-mini-btn', { type: 'button', onclick: () => { editQueueId = qm.id; editQueueDraft = { text: qm.text }; renderBody(); } }, 'Edit') : null,
           h('button.hx-mini-btn', {
             type: 'button', 'aria-label': 'Remove queued message',
             onclick: () => {
@@ -3341,7 +3402,7 @@
     }
     if (R.items.length && !R.busy && !R.pending) {
       const viewNow = (S.ui && S.ui.view) || 'arrange';
-      const sug = HX.chatSuggest ? HX.chatSuggest.get(viewNow) : [];
+      const sug = viewChips(viewNow);
       if (sug.length) {
         body.append(h('div.chips.as-quick-prompts', { role: 'group', 'aria-label': 'Suggestions for ' + viewNow, style: { marginTop: '6px' } },
           sug.map((c) => h('button.chip-btn', {
@@ -3382,7 +3443,7 @@
     const el = h('div.card' + cls);
     it._seen = it._seen || Date.now();
     const title = daw ? (it.title || it.tool) : scan ? (it.title || 'Save the session and scan it') : budget ? (it.title || 'This message has used a lot: keep going?') : measure ? (it.title || 'Measure the mix') : hear ? 'Listen to the song' : 'Run a HypnoMix command';
-    el.append(h('div.card-h', null, h('b', null, title), h('small', null, daw ? 'engine call' : budget ? 'tokens' : scan ? 'scan' : measure ? 'measure' : 'HypnoMix')));
+    el.append(h('div.card-h', null, h('b', null, title), h('small', null, daw ? 'engine call' : budget ? 'tokens' : scan ? 'scan' : measure ? 'measure' : 'HypnoDAW')));
     if ((daw || scan || budget || measure) && it.summary) el.append(h('p', { style: { margin: '6px 8px', color: 'var(--tx2)', fontSize: '11px' } }, it.summary));
     /* what it changes, read from the engine just before the card was shown: before → after */
     if ((it.rows || []).length) el.append(h('table.rows', null, it.rows.map((r) => {
@@ -3393,7 +3454,7 @@
     else if (!budget && !measure) el.append(h('pre', null, it.text));
     const foot = h('div.card-f');
     if (live) {
-      const note = daw ? 'nothing changes until you approve · ' + (it.undo_text || 'check the card before you approve')
+      const note = daw ? 'Nothing changes until you approve. ' + (it.undo_text || 'check the card before you approve')
         : hear ? 'a reduced mono copy of this song only' : scan ? 'saves the session; the scan itself changes nothing' : measure ? 'the file is temporary; any tried setting is put back' : budget ? 'Keep going gives it another token allowance' : 'writes a new file, never over yours';
       foot.append(h('span.note', null, note));
       /* Approve is a plain button: Enter approves only while it has focus (and not as a held key, nor in the first moments
@@ -3424,19 +3485,34 @@
     R.pending = null; renderBody(); realPoll(false);
     HX.emit('assistant', { what: 'answered', how: ok ? 'approved' : 'cancelled' });
   }
+  /* The whole song read again. New tracks, and effects added at the end of a chain, change nothing the undo list points at,
+     so what was done before can still be undone. When a track or an effect is gone or has moved, the list starts again. */
+  async function readAll() {
+    let onlyNew = typeof HX.reloadKeepingHistory === 'function';
+    if (onlyNew) {
+      const there = new Set((((await HX.mcp.tracksList()) || {}).tracks || []).map((r) => String(r.id)));
+      for (const t of HX.allTracks().filter((x) => x.real)) {
+        if (!there.has(String(t.id))) { onlyNew = false; break; }
+        const was = t.devices.filter((d) => d.real).map((d) => d.index + d.name).join('|');
+        const is = (((await HX.mcp.trackInfo(t.id)) || {}).plugins || []).map((p) => p.index + (p.displayName || p.name)).join('|');
+        if (was && is !== was && !is.startsWith(was + '|')) { onlyNew = false; break; }
+      }
+    }
+    await (onlyNew ? HX.reloadKeepingHistory() : HX.loadFromEngine());
+  }
   /* after approved engine calls: read the mix again, so faders, mutes, sends and plug-ins show what the engine has */
   async function refreshFromEngine(full) {
     if (!HX.mcp.connected) return;
     try {
-      if (full === 'all') { await HX.loadFromEngine(); return; }
+      if (full === 'all') { await readAll(); return; }
       const tl = await HX.mcp.tracksList(), routes = (tl && tl.tracks) || [];
       const real = HX.allTracks().filter((t) => t.real);
-      if (routes.length !== real.length || routes.some((r) => !HX.track(r.id))) { await HX.loadFromEngine(); return; }
+      if (routes.length !== real.length || routes.some((r) => !HX.track(r.id))) { await readAll(); return; }
       for (const t of real) {
         const ti = await HX.mcp.trackInfo(t.id);
         /* a plug-in added, removed or moved: read the whole session again (the device chain is built there) */
         const was = t.devices.filter((d) => d.real).map((d) => d.index + d.name).join('|');
-        if ((ti.plugins || []).map((p) => p.index + (p.displayName || p.name)).join('|') !== was) { await HX.loadFromEngine(); return; }
+        if ((ti.plugins || []).map((p) => p.index + (p.displayName || p.name)).join('|') !== was) { await readAll(); return; }
         if (ti.fader) t.faderDb = ti.fader.db;
         if (ti.pan) t.pan = 1 - 2 * ti.pan.position;
         t.mute = !!ti.mute; t.solo = !!ti.solo; t.arm = !!ti.recEnabled;
@@ -3539,7 +3615,7 @@
       { k: 'Assistant', n: 'Connect Free Google AI', kb: '', run: () => openQuickAiCard() },
       { k: 'Layout', n: 'Switch to Simple Mode', kb: '', run: () => executeAssistantUiAction({ action: 'set_layout_mode', params: { mode: 'simple' }, summary: 'Switched to Simple Mode' }) },
       { k: 'Layout', n: 'Switch to Advanced Mode', kb: '', run: () => executeAssistantUiAction({ action: 'set_layout_mode', params: { mode: 'advanced' }, summary: 'Switched to Advanced Mode' }) },
-      { k: 'Layout', n: 'DAW Emulator: HypnoMix Native', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'default' }, summary: 'Switched to HypnoMix Native layout' }) },
+      { k: 'Layout', n: 'DAW Emulator: HypnoDAW Native', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'default' }, summary: 'Switched to HypnoDAW Native layout' }) },
       { k: 'Layout', n: 'DAW Emulator: GB-style', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'gb' }, summary: 'Switched to GB-style layout' }) },
       { k: 'Layout', n: 'DAW Emulator: Logic-style', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'logic' }, summary: 'Switched to Logic-style layout' }) },
       { k: 'Layout', n: 'DAW Emulator: PT-style', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'pt' }, summary: 'Switched to PT-style layout' }) },
@@ -3553,7 +3629,7 @@
       { k: 'View', n: 'Show Mixer', kb: '⌘3', run: () => HX.setView('mixer') },
       { k: 'View', n: 'Show Review', kb: '⌘4', run: () => HX.setView('review') },
       { k: 'View', n: 'Show DJ Mode', kb: '⌘6', run: () => HX.setView('dj') },
-      { k: 'View', n: 'Show Modular Rack', kb: '⌘8', run: () => HX.setView('modular') },
+      { k: 'View', n: 'Show Modular Rack', kb: '', run: () => HX.setView('modular') },
       { k: 'View', n: 'Show Loop Station', kb: '⌘9', run: () => executeAssistantUiAction({ action: 'set_view', params: { view: 'looper' }, summary: 'Switched to 32-Track Loop Station' }) },
       { k: 'View', n: 'Show Control Surface Companion (Push 3)', kb: '⌥⇧P', run: () => HX.setView('controller') },
       { k: 'View', n: 'Open Studio Settings', kb: '⌘,', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'settings' }, summary: 'Opened Studio Settings' }) },
@@ -3566,9 +3642,9 @@
       { k: 'View', n: 'Show keyboard shortcuts', kb: '?', run: HX.showHelp },
       { k: 'Edit', n: 'Undo', kb: '⌘Z', run: HX.undo },
       { k: 'Edit', n: 'Redo', kb: '⇧⌘Z', run: HX.redo },
-      { k: 'HypnoMix', n: 'Scan session', kb: '', run: () => HX.runScan() },
-      { k: 'HypnoMix', n: 'Arrange loops', kb: '', run: () => HX.arranger && HX.arranger.open() },
-      { k: 'HypnoMix', n: 'Open HypnoJam (MRT3)', kb: '', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'hypnojam' }, summary: 'Opened HypnoJam (MRT3)' }) },
+      { k: 'Review', n: 'Scan session', kb: '', run: () => HX.runScan() },
+      { k: 'Create', n: 'Arrange loops', kb: '', run: () => HX.arranger && HX.arranger.open() },
+      { k: 'Create', n: 'Open HypnoJam (MRT3)', kb: '', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'hypnojam' }, summary: 'Opened HypnoJam (MRT3)' }) },
       { k: 'Studio', n: 'Time Travel (Versions / Milestones)', kb: '', run: () => HX.studioTools && HX.studioTools.timeTravel() },
       { k: 'Studio', n: 'Save Time Travel Milestone', kb: '', run: () => HX.studioTools && HX.studioTools.saveMilestone() },
       { k: 'Studio', n: 'Amp & Tone Studio (Guitar / Bass Tone Match)', kb: '', run: () => HX.studioTools && HX.studioTools.ampStudio() },
@@ -3593,6 +3669,19 @@
     let out = HX.esc(name);
     q.toLowerCase().split(/\s+/).filter(Boolean).forEach((w) => { out = out.replace(new RegExp('(^|[\\s(/])(' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'i'), '$1<mark>$2</mark>'); });
     return out;
+  }
+  /* The list stands above the field, over the song. Inside a low chat (the bar at the bottom) its upper part was cut off,
+     and with it the line that Enter runs: so it is placed on the window, and the chosen line is always in sight. */
+  function placePal() {
+    if (pal.hidden || !input.closest || !pal.querySelector) return;
+    const field = input.closest('.as-input');
+    if (!field || !field.getBoundingClientRect) return;
+    const f = field.getBoundingClientRect();
+    if (!(f.width > 0)) return;
+    Object.assign(pal.style, { position: 'fixed', left: (f.left + 4) + 'px', right: 'auto', width: (f.width - 8) + 'px', top: 'auto',
+      bottom: (window.innerHeight - f.top + 4) + 'px', maxHeight: Math.max(60, Math.min(320, f.top - 12)) + 'px' });
+    const on = pal.querySelector('.pal-item.on');
+    if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
   }
   function renderPal() {
     const q = input.value.trim();
@@ -3619,6 +3708,7 @@
         pal.append(row);
       });
       pal.hidden = !palOpen || !palItems.length;
+      placePal();
       return;
     }
     const cmds = q ? commands().filter((c) => match(c.n, q)).slice(0, 8) : commands().slice(0, 7);
@@ -3636,6 +3726,7 @@
       pal.append(row);
     });
     pal.hidden = !palOpen || !palItems.length;
+    placePal();
   }
   function run() {
     const it = palItems[palIdx];
@@ -3648,10 +3739,16 @@
   }
   function bindInput() {
     let palMoved = false;
+    /* the newest queued message, back in the field: it is yours again, so the app must not send it, too */
+    function recallQueued() {
+      const q = R.queue.pop();
+      input.value = (q && q.text) || '';
+      if (q && q.id) realQueueOp('remove', q.id);
+      palOpen = false; palMoved = false; renderPal(); renderBody();
+    }
     input.addEventListener('focus', () => { if (input.value.trim()) { palOpen = true; palIdx = 0; palMoved = false; renderPal(); } });
     input.addEventListener('input', () => { palOpen = !!input.value.trim(); palIdx = 0; palMoved = false; renderPal(); });
     input.addEventListener('blur', () => { palOpen = false; pal.hidden = true; palMoved = false; });
-    input.addEventListener('input', () => { palOpen = true; palIdx = 0; palMoved = false; renderPal(); });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -3663,9 +3760,7 @@
       else if (e.key === 'ArrowUp') {
         if (!input.value.trim() && R.queue.length) {
           e.preventDefault();
-          const recalled = R.queue.pop();
-          input.value = (recalled && recalled.text) || '';
-          palOpen = false; palMoved = false; renderPal(); renderBody();
+          recallQueued();
           return;
         }
         e.preventDefault();
@@ -3679,9 +3774,7 @@
         e.preventDefault();
         if (input.value) { input.value = ''; palMoved = false; renderPal(); }
         else if (R.queue.length) {
-          const recalled = R.queue.pop();
-          input.value = (recalled && recalled.text) || '';
-          palOpen = false; palMoved = false; renderPal(); renderBody();
+          recallQueued();
         }
         else input.blur();
       }
@@ -3751,7 +3844,7 @@
     const row = body.querySelector && body.querySelector('.as-quick-prompts');
     if (!row) return;
     const viewNow = (S.ui && S.ui.view) || 'arrange';
-    const sug = HX.chatSuggest.get(viewNow);
+    const sug = viewChips(viewNow);
     row.setAttribute('aria-label', 'Suggestions for ' + viewNow);
     row.innerHTML = '';
     sug.forEach((c) => row.append(h('button.chip-btn', {

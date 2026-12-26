@@ -134,7 +134,7 @@ function quizHTML(s) {
 function moreHTML(more) {
   const names = {}; (T.st.chapters || []).forEach(c => c.steps.forEach(s => { names[s.id] = s.title; }));
   const links = more.map(m => m.startsWith('step:') ? `<a href="#" data-tjump="${esc(m.slice(5))}">${esc(names[m.slice(5)] || m.slice(5))}</a>`
-    : m.startsWith('hypnomix ') ? `<code>${esc(m)}</code>` : `<a data-wiki="${esc(m)}" href="#">${esc(m)}</a>`);
+    : m.startsWith('hypnomix ') ? `<code>${esc(m)}</code>` : `<a data-wiki="${esc(m)}" href="#">${esc((T.st.wiki || {})[m] || m)}</a>`);
   return `<div class="more"><b>Read next:</b> ${links.join(' ')}</div>`;
 }
 
@@ -300,7 +300,10 @@ document.addEventListener('input', e => {
 window.teachChanged = () => { T.st = null; T.daw = ''; T.level = ''; T.at = ''; if (S.view === 'teach') render(); };
 // teacher mode on: the app opens on this tab
 const linked = !!location.hash;      // an address that names a tab (the Songs link of the DAW page) wins over this
-get('/api/teach/state').then(st => { if (!linked && st.teach && st.daw && S.view === 'home') go('teach'); }).catch(() => {});
+const teachFirst = view => get('/api/teach/state').then(st => { if (!linked && st.teach && st.daw && S.view === view) go('teach'); }).catch(() => {});
+if (DAW_MODE) teachFirst('home');
+// Without HypnoDAW the first page is the workspace: its guided setup goes first, and a reload of the chat stays on the chat.
+else if (NAV_TYPE !== 'reload' && NAV_TYPE !== 'back_forward') document.addEventListener('ws:guide', () => { if (!WS.guiding()) teachFirst('chat'); }, {once: true});
 
 // "Take the tour inside HypnoDAW": the DAW view opens with its list of tours (hypnomix/app/daw/js/tour.js reads the #tour in the address)
 document.addEventListener('click', e => { if (e.target.closest('[data-tdawtour]')) location.href = '/daw/#tour'; });

@@ -378,7 +378,7 @@
       return 'The audio engine ran into a server error while exporting. Check the output folder and try again.';
     }
     if (/failed to fetch|networkerror|load failed|econnrefused/i.test(raw)) {
-      return 'Could not reach the HypnoMix engine. Make sure Studio is connected and try again.';
+      return 'Could not reach the audio engine. Make sure HypnoDAW is running and try again.';
     }
     return first.replace(/\bundefined\b|\bNaN\b/g, 'unknown');
   }

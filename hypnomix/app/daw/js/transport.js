@@ -372,6 +372,11 @@
   /* enable: also switch the loop on (shift-drag sets a new loop); moving the brace only moves the range, one call */
   HX.setLoopRange = function (start, end, enable) {
     if (busy()) return;
+    const L = S.session.loop || (S.session.loop = {});    // the brace and the Loop button show it at once, whoever asked
+    L.start = start; L.end = end;
+    if (enable) L.on = true;
+    HX.emit('transport');
+    if (HX.arrange) HX.arrange.dirty = true;
     if (HX.mcp.connected) {
       const sr = S.session.sampleRate;
       const p = HX.mcp.loopRange(HX.beatsToSec(start) * sr, HX.beatsToSec(end) * sr);
@@ -392,7 +397,7 @@
     if (HX.mcp.connected) {
       const sr = S.session.sampleRate;
       const p = HX.mcp.loopRange(HX.beatsToSec(start) * sr, HX.beatsToSec(end) * sr);
-      (wasOn ? p : p.then(() => HX.mcp.loopToggle(true))).catch((e) => HX.exportRefused(e));
+      (wasOn || !T.playing ? p : p.then(() => HX.mcp.loopToggle(true))).catch((e) => HX.exportRefused(e));
     } else {
       HX.log('mock', 'transport_loop_location_samples ' + JSON.stringify({ startBeat: start, endBeat: end }));
       if (!wasOn) HX.log('mock', 'transport_loop_toggle ' + JSON.stringify({ enabled: true }));
@@ -1071,6 +1076,8 @@
       if (busy()) { applyLocalBpm(before); return false; }
       /* chosen from the moment it is typed: an automatic tempo still on its way (js/regions.js) must not replace it */
       const chosen = S.session, wasChosen = !!chosen._userSetTempo;
+      const edit = !fromEmptyDrop && HX.tempoEdit ? HX.tempoEdit({ tempo: before, userSetTempo: wasChosen }) : null;
+      let sent = null;
       if (!fromEmptyDrop) chosen._userSetTempo = true;
       try {
         let pts = [];
@@ -1082,7 +1089,7 @@
         const curBB = recordAtPlayhead ? playheadWholeBarBeat(before) : null;
         if (recordAtPlayhead && curBB && (curBB.bar > 1 || curBB.beat > 1)) {
           /* Arrangement Record: write a tempo change at the playhead bar/beat without overwriting bar 1|1|0 */
-          await HX.mcp.call('tempo_set_points', {
+          sent = await HX.mcp.call('tempo_set_points', {
             points: [{ bar: curBB.bar, beat: curBB.beat, bpm }],
             mode: 'replace-range',
           });
@@ -1096,21 +1103,23 @@
           const b = at.bbt || { bar: 1, beat: 1 };
           const point = { bar: b.bar || 1, beat: b.beat || 1, bpm };
           if (at.ramped && typeof at.bpmEnd === 'number') point.bpm_end = at.bpmEnd;
-          await HX.mcp.call('tempo_set_points', { points: [point], mode: 'replace-range' });
+          sent = await HX.mcp.call('tempo_set_points', { points: [point], mode: 'replace-range' });
           applyLocalBpm(bpm);
           HX.toast('Tempo set to ' + bpm.toFixed(2) + ' BPM from bar ' + point.bar + ' (this song has more than one tempo: only the one at the playhead changed)', 4200);
         } else {
-          await HX.mcp.call('tempo_set_points', {
+          sent = await HX.mcp.call('tempo_set_points', {
             points: [{ bar: 1, beat: 1, bpm }],
             mode: 'replace-all',
           });
           applyLocalBpm(bpm);
         }
         if (!fromEmptyDrop && S.session) S.session._userSetTempo = true;
+        if (edit) edit.sent('Tempo: ' + Math.round(bpm * 100) / 100 + ' BPM', sent, 'set tempo map');
         if (HX.sync && HX.sync.state && HX.sync.state.linkEnabled && HX.sync.canLinkTempo()) {
           HX.sync.setLinkTempo(bpm).catch(() => {});
         }
         await HX.tempo.settle();
+        if (edit) edit.shown();
         if (HX.auto && HX.auto.tempo && HX.auto.tempo.shown) HX.auto.loadTempo().catch(() => {});
         return true;
       } catch (e) {
@@ -1147,11 +1156,33 @@
       const before = (S.session.meter || [4, 4]).slice();
       const chosen = S.session, wasChosen = !!chosen._userSetMeter;
       if (!fromEmptyDrop) chosen._userSetMeter = true;
+      /* The whole song's time signature: one Undo, and in a song whose tempo changes every beat stays on the music. */
+      const map = !fromEmptyDrop && bar === home && HX.grid && HX.grid.map;
+      if (map && Array.isArray(map.meters) && HX.grid.pointsIn && HX.applyTempoMapToSession) {
+        try {
+          const meters = map.meters.map((x) => ({ bar: (x.bbt && x.bbt.bar) || x.bar || 1, divisions_per_bar: x.divisionsPerBar, note_value: x.noteValue }));
+          const own = meters.find((x) => x.bar === bar);
+          if (own) Object.assign(own, { divisions_per_bar: num, note_value: den });
+          else meters.push({ bar, divisions_per_bar: num, note_value: den });
+          const pts = HX.grid.pointsIn(meters);
+          await HX.applyTempoMapToSession(pts, meters, S.session.tempo, { label: 'Time signature ' + num + '/' + den, chosen: { userSetTempo: !!chosen._userSetTempo, userSetMeter: true } });
+          if (map.tempos.length > 1) HX.toast('Time signature set to ' + num + ' / ' + den + '. The beats stay on the music. If the bars start in the wrong place now: in Tempo Map choose ' + num + '/' + den + ', click where a bar starts, press This is 1, then Apply to session.', 9000);
+          return true;
+        } catch (e) {
+          chosen._userSetMeter = wasChosen;
+          applyLocalMeter(before[0], before[1]);
+          HX.toast('Could not set time signature: ' + e.message, 4000);
+          return false;
+        }
+      }
+      const edit = !fromEmptyDrop && HX.tempoEdit ? HX.tempoEdit({ userSetMeter: wasChosen }) : null;
       try {
-        await HX.mcp.call('tempo_set_meter', { bar, divisions_per_bar: num, note_value: den });
+        const sent = await HX.mcp.call('tempo_set_meter', { bar, divisions_per_bar: num, note_value: den });
         if (bar === home) applyLocalMeter(num, den);
         if (!fromEmptyDrop && S.session) S.session._userSetMeter = true;
+        if (edit) edit.sent('Time signature: ' + num + '/' + den + (bar > home ? ' at bar ' + bar : ''), sent, 'set meter');
         await reloadTempoGrid();
+        if (edit) edit.shown();
         if (bar > home) HX.toast('Time signature set to ' + num + ' / ' + den + ' at bar ' + bar, 3000);
         return true;
       } catch (e) {

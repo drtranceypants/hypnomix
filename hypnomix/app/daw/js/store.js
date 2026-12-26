@@ -418,6 +418,7 @@
     }
     if (op.param === 'clipColor') {
       if (HX.mcp.connected && HX.mcp.tools && HX.mcp.tools.includes('region_set_color')) return HX.mcp.call('region_set_color', { id: op.key, color: value });
+      if (HX.mcp.connected) return;            // live.js remembers it: this engine keeps no colour for a clip
       return HX.log('mock', 'region_set_color ' + JSON.stringify({ id: op.key, color: value }));
     }
     if (!HX.mcp.connected) { HX.log('mock', d.tool + ' ' + JSON.stringify(d.args)); return; }
@@ -685,9 +686,21 @@
     const more = HX.groups && HX.groups.withMembers ? HX.groups.withMembers(op, after) : [];   // a group bus's solo / mute is its members' too
     return HX.commit(label || describe(op, after), [Object.assign({}, op, { before, after }), ...(Array.isArray(more) ? more : [])]);
   };
+  /* Settings, Record & Launch: with Exclusive Solo / Exclusive Arm on, one track at a time (Cmd/Ctrl-click adds one) */
+  const oneAtATime = (key, e) => !(e && (e.metaKey || e.ctrlKey)) && !!(HX.settings && HX.settings.get && HX.settings.get('record_warp_launch', key, false));
+  HX.armTrack = function (t, e) {
+    if (!t || t.isMaster || t.isReturn) return Promise.resolve();
+    const others = !t.arm && oneAtATime('exclusive_arm', e) ? HX.allTracks().filter((x) => x.id !== t.id && x.arm) : [];
+    if (!others.length) return HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name);
+    return HX.commit('Arm only ' + t.name, [
+      ...others.map((x) => ({ trackId: x.id, param: 'arm', before: true, after: false })),
+      { trackId: t.id, param: 'arm', before: false, after: true },
+    ]);
+  };
   /* solo: plain click toggles one track; Alt/Option-click solos only that track (and its group members if a group bus) */
-  HX.soloTrack = function (t, exclusive) {
+  HX.soloTrack = function (t, exclusive, e) {
     if (!t || t.isMaster) return Promise.resolve();
+    if (!exclusive && !t.solo && oneAtATime('exclusive_solo', e)) exclusive = true;
     if (!exclusive) return HX.edit({ trackId: t.id, param: 'solo' }, !t.solo, (t.solo ? 'Unsolo ' : 'Solo ') + t.name);
     const keepIds = new Set([t.id]);
     const members = HX.groups && typeof HX.groups.members === 'function' ? HX.groups.members(t) : [];
@@ -766,6 +779,23 @@
     HX.emit('history');
     if (!bad.length) HX.toast((dir === 'undo' ? 'Undo: ' : 'Redo: ') + h.label);
   }
+  /* the engine's own name of a step ("insert file", "split region") in the words the page uses */
+  const STEP_WORDS = { 'insert file': 'Import audio', 'import notes': 'Notes', 'write automation': 'Automation', 'add marker': 'Add marker', 'remove marker': 'Delete marker' };
+  function plainStep(name) {
+    const raw = String(name || '').trim();
+    if (STEP_WORDS[raw.toLowerCase()]) return STEP_WORDS[raw.toLowerCase()];
+    const said = raw.replace(/_/g, ' ').replace(/\bregions?\b/gi, (w) => (/s$/i.test(w) ? 'clips' : 'clip')).replace(/\bplaylist\b/gi, 'track');
+    return said ? said[0].toUpperCase() + said.slice(1) : 'last edit';
+  }
+  /* The redo just done was only the marker js/engine_job.js sets to count the engine's steps: it goes again. */
+  async function redidProbe(er) {
+    const name = HX.engineJob && HX.engineJob.PROBE;
+    if (!name || !/marker/i.test(String(er.nextUndo || 'marker'))) return false;
+    const r = await HX.mcp.call('markers_list', {}, { quiet: true });
+    if (!((r && r.markers) || []).some((m) => m && m.name === name)) return false;
+    await HX.mcp.call('session_undo', { count: 1 }, { quiet: true });
+    return true;
+  }
   async function runHistoryStep(dir, onDone) {
     const isUndo = dir === 'undo';
     for (let attempt = 0; attempt < 16; attempt++) {
@@ -799,8 +829,9 @@
               const moved = isUndo
                 ? (er && er.undoDepthAfter < er.undoDepthBefore)
                 : (er && er.redoDepthAfter < er.redoDepthBefore);
+              if (moved && !isUndo && await redidProbe(er)) return HX.toast('Nothing to redo');
               if (moved) {
-                const stepName = (isUndo ? er.nextRedo : er.nextUndo) || 'edit';
+                const stepName = plainStep(isUndo ? er.nextRedo : er.nextUndo);
                 if (typeof HX.refreshRegions === 'function') {
                   const allTids = HX.allTracks().filter((t) => !t.isMaster && !t.isReturn).map((t) => t.id);   // a bus has no clips
                   await HX.refreshRegions(allTids, { fromUndo: true });

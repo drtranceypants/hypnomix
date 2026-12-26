@@ -966,6 +966,18 @@ def _engine_read(tool, args, timeout=8):
     return sc if isinstance(sc, dict) else None
 
 
+def _tempo_changes(timeout=8):
+    """What to say about the tempo of a song whose tempo or meter changes, or "": session_get_info knows only the tempo at
+    the playhead."""
+    from hypnomix.app import daw_midi_clip_length as MCL
+    ruler = MCL.ruler(_engine_read("tempo_get_map", {}, timeout=timeout))
+    if ruler is None or (ruler.steady() and len(ruler.m) < 2):
+        return ""
+    low, high = ruler.bpm_range()
+    what = "one tempo, but the meter changes" if ruler.steady() else f"{low:.4g} to {high:.4g} BPM"
+    return f"{what} through the song (daw_tempo_get_map has every change; do not count bars at one tempo)"
+
+
 def session_overview():
     """The whole session in one text: one read per track, all in flight together (a few at a time, 20 s at most, 80
     tracks at most), never two reads one after the other for each track. A track not read in time, or past the cap, is
@@ -1012,6 +1024,9 @@ def session_overview():
                transport=s.get("transport"), pan_convention="0 = right, 0.5 = centre, 1 = left", tracks=tracks)
     if not small:
         out["regions"] = "not listed for a session this size: daw_track_get_regions {id} reads one track's"
+    changes = _tempo_changes()
+    if changes:
+        out["tempo_changes"] = changes
     size = lambda: len(json.dumps(out, default=str, separators=(",", ":")))
     if size() > OVERVIEW_CHARS:                # a big session: the regions go first (each track keeps a count)
         for row in tracks:
@@ -1605,7 +1620,7 @@ def _tool(name, inp):
                 undo_flag = any(DA.undo_info(st)[0] != "none" for st in step_tools)
             elif act in ("session_save", "session_snapshot", "remix_version_create", "remix_version_switch"):
                 ask_needed = should_ask_daw_approval(f"studio_control:{act}")
-                undo_kind, undo_text, undo_flag = "none", "Writes a session file or snapshot; not an engine undo step.", False
+                undo_kind, undo_text, undo_flag = "none", "Writes a session file or snapshot; Undo does not reach this.", False
             elif act in ("audio_auto_optimize", "audio_set_device"):
                 ask_needed = should_ask_daw_approval(f"studio_control:{act}")
                 undo_kind, undo_text, undo_flag = "back", "Changes audio hardware/buffer settings (not in session undo history).", True
@@ -1614,14 +1629,14 @@ def _tool(name, inp):
                 undo_kind, undo_text, undo_flag = "none", "Managed by Review Live ledger (use Review -> Undo Live).", False
             elif act == "plugin_add_hypno_chain":
                 ask_needed = should_ask_daw_approval(f"studio_control:{act}")
-                undo_kind, undo_text, undo_flag = "none", "Adds plug-ins on tracks (not an engine undo step).", False
+                undo_kind, undo_text, undo_flag = "none", "Adds plug-ins on tracks (Undo does not reach this).", False
             elif act == "custom_device_wtscript":
                 ask_needed = should_ask_daw_approval(f"studio_control:{act}")
                 undo_kind, undo_text, undo_flag = "none", ("Writes one new wavetable file into Surge XT's own folder, "
                                                            "never over another file. Your song is not touched."), False
             else:
                 ask_needed = should_ask_daw_approval(f"studio_control:{act}")
-                undo_kind, undo_text, undo_flag = "none", "Updates Studio state; not an engine undo step.", False
+                undo_kind, undo_text, undo_flag = "none", "Updates Studio state; Undo does not reach this.", False
 
             if ask_needed:
                 ok = ask_ok("studio_control", [act, json.dumps(parsed, ensure_ascii=False)],
@@ -2233,7 +2248,7 @@ def listen_tool(inp):
     c = load_conf()
     lp = (c.get("listen") or {}).get("provider") or ""
     if lp not in L.LISTENERS:
-        return ("Listening is off. Tell the person they can set up a Listener in the Assistant tab (Set up a listener: "
+        return ("Listening is off. Tell the person they can set up a Listener in the chat's settings (Set up a listener: "
                 "Google Gemini or OpenRouter, with that service's key); until then, work from HypnoMix's measurements.")
     f = Path(str(inp.get("audio") or "").strip().strip("\"'")).expanduser()
     if not f.is_file() and inp.get("dir"):
@@ -2392,7 +2407,10 @@ def _session_map_dynamic_note():
         if isinstance(tr, dict):      # the engine sends {rolling, speed, sample, state}: the playhead sample changes all the time
             tr = tr.get("state") or ("playing" if tr.get("rolling") else "stopped")
         hdr = [f"Session: {name}"]
-        if bpm is not None:
+        changes = _tempo_changes(MAP_READ_SECONDS)
+        if changes:                   # the tempo at the playhead would be another one in every message
+            hdr.append(f"Tempo: {changes}")
+        elif bpm is not None:
             hdr.append(f"BPM: {bpm}")
         if sr is not None:
             hdr.append(f"Rate: {sr} Hz")
@@ -2657,7 +2675,7 @@ def _daw_note():
             "or studio_control(action='engine_list_all_tools'). "
             "When the user asks to create a custom MIDI instrument, synth patch, dubstep bass, or custom FX device: "
             "call studio_control(action='custom_device_plan', params={prompt, kind}) FIRST. Prioritize sonic quality: "
-            "if store_upgrade.prompt_user is true (a top-rated >=4.6★ free Store plug-in fits and is installable on this "
+            "if store_upgrade.prompt_user is true (one of our picks, a free Store plug-in, fits and is installable on this "
             "system), briefly offer to install it from the Store for best sound quality while noting they can decline to "
             "build immediately with built-in tools. Once ready, call studio_control(action='custom_device_build', ...) "
             "(an effect needs params.track_id; an instrument always gets a new MIDI track). It answers built:true only "
@@ -3180,6 +3198,20 @@ def row_progress(text):
             touch(it)
 
 
+TOOL_SHOWN_IN, TOOL_SHOWN_OUT = 600, 1500           # characters of a call's arguments and answer kept on its row (Advanced view)
+
+
+def _row_text(value, limit):
+    """A call's arguments or its answer as its row shows them: no saved key in it, and never the whole of a long one."""
+    if not isinstance(value, str):
+        try:
+            value = json.dumps(value, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            value = str(value)
+    value = scrub(value)                                # before it is cut, or half a key at the cut would stay
+    return value if len(value) <= limit else value[:limit].rstrip() + f"\n… ({len(value) - limit:,} more characters)"
+
+
 def run_tool(name, inp):
     """tool(), as a row of the chat. After Stop nothing more is run: the model's other calls of the same step are answered
     as not run, so a change it still had in mind never reaches the session."""
@@ -3187,7 +3219,7 @@ def run_tool(name, inp):
     if CHAT["stop"]:
         return "not run: the person pressed Stop."
     it = add_item(dict(kind="tool", name=str(name), text=scrub(_label(name, inp)), label=scrub(LB.label(name, inp, CHAT.get("daw_tools"))),
-                       state="run", ms=0, detail="", progress="", t=time.time()))
+                       state="run", ms=0, detail="", progress="", t=time.time(), input=_row_text(inp or {}, TOOL_SHOWN_IN)))
     _ROW.item, _ROW.waited, t0 = it, 0.0, time.monotonic()
     out = ""
     try:
@@ -3197,7 +3229,8 @@ def run_tool(name, inp):
         _ROW.item = None
         state, detail = LB.outcome(name, out, bool(CHAT["stop"]))
         with LOCK:
-            it.update(state=state, detail=scrub(detail), progress="", ms=int(max(0.0, time.monotonic() - t0 - _ROW.waited) * 1000))
+            it.update(state=state, detail=scrub(detail), progress="", ms=int(max(0.0, time.monotonic() - t0 - _ROW.waited) * 1000),
+                      output=_row_text(out, TOOL_SHOWN_OUT))
             touch(it)
 
 
@@ -3804,6 +3837,28 @@ def turn_over(ok):
         Q.hand_over(nxt)
 
 
+class NoAI(ValueError):
+    """Nothing can answer yet: no program, key or model is chosen. The person sets one up and asks again."""
+
+
+def _heard_note(text):
+    """For the AI only: which file the page's "[Listening: ...]" line means, so it can measure what the person hears."""
+    if "[Listening: " not in str(text or ""):
+        return ""
+    from hypnomix.app import daw_assist as DA, listening_api as LA
+    try:
+        found, at = LA.heard(text)
+    except Exception:                          # a folder that cannot be read: the message goes out as it was typed
+        return ""
+    if not found:
+        return ""
+    many = "" if len(found) == 1 else " (several files have that name; ask which one if it matters)"
+    return ("\n\n[app note: the Listening line is written by the app: it says what the person has in the player and at which "
+            f"second ({at:g} s). The file{many}:\n" + data(DA.home_short("\n".join(map(str, found)))) +
+            "\nTo speak about its sound, measure around that second first (daw_render_and_measure with this wav_path, "
+            f"start_sec {max(0, at - 5):g}, end_sec {at + 10:g}). You cannot hear it: say what was measured.]")
+
+
 def send(text, view=None, taken=None):
     """Start one message. taken: it comes out of the queue (chat_queue.deliver). view: the DAW view the person is looking at ('arrange', 'session', 'mixer', 'review'): it
     decides which engine tools this request carries (see daw_assist.offered); None keeps the core."""
@@ -3811,13 +3866,14 @@ def send(text, view=None, taken=None):
     if p == "cli":
         from hypnomix.app import cli_provider as CP
         if model not in CP.CLIS:
-            raise ValueError("choose claude, codex, gemini, agy, or opencode in the settings")
+            raise NoAI("choose claude, codex, gemini, agy, or opencode in the settings")
     else:
         if not key:
-            raise ValueError(f"add a {d['label']} key in the settings first")
+            raise NoAI(f"No AI is connected yet. Add your key for {d['label']} in the settings, or choose another AI there.")
         if not model:
-            raise ValueError("choose a model in the settings (List models shows what your key can use)")
+            raise NoAI("choose a model in the settings (List models shows what your key can use)")
     session_map = _session_map_dynamic_note()             # read from the engine before the lock: it is I/O
+    heard = _heard_note(text)                             # and so is this: it looks into the song folders
     with LOCK:
         if CHAT["busy"] or CHAT.get("next") is not taken:
             raise RuntimeError("the assistant is still working on the last message")
@@ -3841,7 +3897,7 @@ def send(text, view=None, taken=None):
             model_text = ""
         if deltas:
             model_text += "[Manual session edits since last message:\n- " + "\n- ".join(deltas) + "]\n\n"
-        model_text += text
+        model_text += text + scrub(heard)
         model_text = with_session_map(model_text, session_map, model, p)
         CHAT["history"].append({"role": "user", "content": model_text})
         say("user", text, **({"deltas": deltas} if deltas else {}))      # kept, so the message can be sent again as it was

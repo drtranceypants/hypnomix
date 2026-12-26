@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Map the tempo of a song or take played without a click (mix, bounce, or multitrack Live / Studio / REAPER project).
+"""Map the tempo of a song or take played without a click (mix, bounce, or multitrack Live / HypnoDAW / REAPER project).
 
   hypnomix tempomap SONG.wav [--click CHECK.wav] [--unsure-click UNSURE.wav] [--json OUT.json]
   hypnomix tempomap SET.als [--track "Drums" | --guide "Drums"] --follow --apply "SET (tempo map).als"
@@ -156,6 +156,18 @@ def _load_audio_for_click(audio_or_tracks):
     return B.load(audio_or_tracks)
 
 
+def _guide_name(guide, audio, label):
+    """The guide as the project spells it. A name that is not there ends the command: the map would come from all the
+    tracks, and nobody would know."""
+    if guide is None or not isinstance(audio, (list, tuple)):
+        return guide
+    names = [t[0] for t in audio]
+    same = [n for n in names if n == guide] or [n for n in names if n.casefold() == guide.casefold()]
+    if not same:
+        sys.exit(f"no track named {guide!r} with audio in {label}. The tracks: {', '.join(dict.fromkeys(names))}")
+    return same[0]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="hypnomix tempomap", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("source", help="an audio file, or a Live set (.als), HypnoDAW session (.ardour) or REAPER project (.rpp)")
@@ -213,8 +225,13 @@ def main(argv=None):
 
     fixes = []
     if a.fixes:
-        raw_fx = json.loads(Path(a.fixes).read_text(encoding="utf-8"))
-        fixes = TS._norm_fixes(raw_fx)
+        try:
+            fixes = TS._norm_fixes(json.loads(Path(a.fixes).read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            sys.exit(f"There is no file {a.fixes}: --fixes wants the .json file with your corrections.")
+        except (OSError, ValueError, TypeError, KeyError, IndexError):
+            sys.exit(f"Can't read {a.fixes} as corrections: --fixes wants a .json file, for example "
+                     '{"meter": [3, 4], "bpm": 92}.')
 
     mult = 2.0 if a.double else 0.5 if a.half else 1.0
     suf = src.suffix.lower()
@@ -283,6 +300,7 @@ def main(argv=None):
             audio = tracks
             label = src.name
 
+    a.guide = _guide_name(a.guide, audio, label)
     try:
         m = B.track(audio, bpb=a.bpb, bpm=a.bpm, downbeat=a.downbeat, mult=mult,
                     meter=meter, fixes=fixes or None, guide=a.guide, separate=bool(a.separate))
@@ -335,7 +353,7 @@ def main(argv=None):
         return TR.apply_reaper(a, src, res, clip=clip)
     if not is_set:
         if a.conform or a.follow or a.apply:
-            sys.exit("--conform / --follow need a Live set (.als), Studio session (.ardour) or REAPER project (.rpp)")
+            sys.exit("--conform / --follow need a Live set (.als), HypnoDAW song (.ardour) or REAPER project (.rpp)")
         return 0
 
     # Live .als write

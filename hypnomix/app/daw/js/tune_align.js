@@ -1056,7 +1056,7 @@
 
   /* spec: { path, name, start, offs, id } (a clip, or just a file for the tests). Opens the panel and listens to the audio. */
   async function openFile(clip, opener) {
-    if (!(HX.api && HX.api.inApp)) { HX.toast && HX.toast('Tune & Align needs the HypnoMix app: open Studio from the app.', 4500); return; }
+    if (!(HX.api && HX.api.inApp)) { HX.toast && HX.toast('Tune & Align needs the app: open the song in HypnoDAW.', 4500); return; }
     let audioFile;
     try { audioFile = await clipAudio(clip); }
     catch (e) { HX.toast && HX.toast('Tune & Align could not open this clip: ' + (HX.cleanEngineError ? HX.cleanEngineError(e.message || e) : (e.message || String(e))), 5500); return; }

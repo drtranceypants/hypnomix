@@ -67,8 +67,9 @@
     if (HX.beatsToSec) return HX.beatsToSec(beats);
     return (beats * 60) / tempoBpm();
   }
-  function formatBbt(sec) {
+  function formatBbt(sec, c) {
     const beats = Math.max(0, secToBeats(sec));
+    if (HX.bbtInClip) return HX.bbtInClip(c && c.start, beats);
     const bar = Math.floor(beats / 4) + 1;
     const remBeats = beats - Math.floor(beats / 4) * 4;
     const beat = Math.floor(remBeats) + 1;
@@ -410,7 +411,7 @@
       const p = pts[activeIdx];
       const px = tToX(p.t, dur, w);
       const py = dbToY(p.db, hh);
-      const label = formatDb(p.db) + ' · ' + p.t.toFixed(2) + ' s · ' + formatBbt(p.t);
+      const label = formatDb(p.db) + ' · ' + p.t.toFixed(2) + ' s · ' + formatBbt(p.t, c);
       ctx.font = '10px ' + mono;
       const tw = ctx.measureText(label).width + 10;
       const bx = HX.clamp(px + 8, 4, Math.max(4, w - tw - 4));
@@ -557,7 +558,7 @@
       const pts = getPoints(c);
       if (selectedIdx >= 0 && selectedIdx < pts.length) {
         const p = pts[selectedIdx];
-        readout.textContent = formatDb(p.db) + ' · ' + formatBbt(p.t);
+        readout.textContent = formatDb(p.db) + ' · ' + formatBbt(p.t, c);
       } else {
         readout.textContent = pts.length + ' pts · ' + (isSCurve ? 'S-curve' : 'Linear');
       }

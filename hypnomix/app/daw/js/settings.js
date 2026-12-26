@@ -86,13 +86,13 @@
     { id: 'audio',      label: 'Audio',             fullTitle: 'Audio',                    icon: '🔊', desc: 'Audio driver, I/O devices, sample rate, buffer size, and latency' },
     { id: 'monitoring', label: 'Monitoring',        fullTitle: 'Monitoring & Low Latency', icon: '🎧', desc: 'Low-latency monitoring mode and headphone / cue routing' },
     { id: 'midi',       label: 'Link & MIDI',       fullTitle: 'Link, Tempo & MIDI',       icon: '🎹', desc: 'Ableton Link, MIDI clock, control surfaces, and MIDI ports' },
-    { id: 'plugins',    label: 'Plug-Ins',          fullTitle: 'Plug-Ins',                 icon: '🧩', desc: 'AU / VST3 / VST2 / LV2 formats, scan folders, PDC, and blocklist' },
-    { id: 'record',     label: 'Record & Launch',   fullTitle: 'Record, Warp & Launch',    icon: '⏺', desc: 'Recording format, count-in, clip warping, and launch quantization' },
+    { id: 'plugins',    label: 'Plug-Ins',          fullTitle: 'Plug-Ins',                 icon: '🧩', desc: 'AU / VST3 / VST2 / LV2 formats, PDC, and blocklist' },
+    { id: 'record',     label: 'Record & Launch',   fullTitle: 'Record & Launch',          icon: '⏺', desc: 'Recording format, count-in, fades, and launch quantization' },
     { id: 'look',       label: 'Look & Feel',       fullTitle: 'Look & Feel',              icon: '🎨', desc: 'Themes, accent schemes, UI zoom, keymaps, and layout' },
-    { id: 'library',    label: 'Library & Files',   fullTitle: 'Library & File / Folder',  icon: '📁', desc: 'Project file collection, auto-save, undo history, and templates' },
-    { id: 'engine',     label: 'CPU & Engine',      fullTitle: 'CPU & Engine',             icon: '⚡', desc: 'DSP threading, metering mode, warnings, and live diagnostics' },
+    { id: 'library',    label: 'Library & Files',   fullTitle: 'Library & Files',  icon: '📁', desc: 'Crash autosave, templates, and project actions' },
+    { id: 'engine',     label: 'CPU & Engine',      fullTitle: 'CPU & Engine',             icon: '⚡', desc: 'DSP threading, CPU warning, and live diagnostics' },
     { id: 'prefs',      label: 'Preferences',       fullTitle: 'HypnoDAW Preferences',     icon: '🎚', desc: 'Loudness targets, vocal/bass balance, protected tracks & AI mix habits' },
-    { id: 'generative', label: 'Generative Music',  fullTitle: 'Generative Music Mode',    icon: '✦',  desc: 'Discrete opt-in AI composition view (✦ Compose view & ✦ AI Part generator) and model engines' },
+    { id: 'generative', label: 'Generative Music',  fullTitle: 'Generative Music Mode',    icon: '✦',  desc: 'Start a song or add a part with ✦ Compose and ✦ AI Part. Off until you switch it on.' },
   ];
 
   /* the driver always needs a restart; devices, sample rate and buffer switch live when the engine can
@@ -626,6 +626,7 @@
       state.appliedAudio = clone(state.settings.audio);
       saveStoredSettings(state.settings);
       seedMidiClockFromSettings();
+      if (HX.sync && typeof HX.sync.applySavedLink === 'function') HX.sync.applySavedLink().catch(() => {});
     }
     if (data.latency && typeof data.latency === 'object') {
       state.serverLatency = clone(data.latency);
@@ -814,6 +815,7 @@
         });
       }
     }
+    if (HX.cpuMeter && HX.cpuMeter.setHigh) HX.cpuMeter.setHigh(state.settings.performance.high_cpu_warn_pct);
     if (HX.S && HX.S.ui) {
       HX.S.ui.countIn = String(r.count_in === 'none' ? '0' : r.count_in);
       HX.S.ui.followMode = state.followMode;
@@ -1127,7 +1129,6 @@
       { value: 'Default', label: 'System Default Input' },
     ];
     const outputOpts = [{ value: 'Default', label: 'System Default Output' }];
-    const headphoneOpts = [{ value: 'Default', label: 'Same as Main / Default' }];
 
     for (const d of state.devices) {
       if (!d || !d.name) continue;
@@ -1143,10 +1144,6 @@
           value: d.name,
           label: d.name + ' (' + d.outputs + ' out' + meta + ')' + (d.default_output ? ' ★' : ''),
         });
-        headphoneOpts.push({
-          value: d.name,
-          label: (d.is_headphone_candidate ? '🎧 ' : '') + d.name + ' (' + d.outputs + ' out' + meta + ')',
-        });
       }
     }
     if (a.input_device && !inputOpts.some((o) => o.value === a.input_device)) {
@@ -1155,10 +1152,6 @@
     if (a.output_device && !outputOpts.some((o) => o.value === a.output_device)) {
       outputOpts.push({ value: a.output_device, label: a.output_device });
     }
-    if (a.headphone_device && !headphoneOpts.some((o) => o.value === a.headphone_device)) {
-      headphoneOpts.push({ value: a.headphone_device, label: a.headphone_device });
-    }
-
     const setAudioDraft = (key, val, immediateSave) => {
       state.settings.audio[key] = val;
       saveStoredSettings(state.settings);
@@ -1211,11 +1204,10 @@
         }),
         makeRow({
           tabLabel: 'Audio', sectionTitle: 'Audio Device',
-          title: 'Headphone / Cue Output Device',
-          desc: 'Dedicated headphone device & channel pair for Cue / PFL monitoring',
+          title: 'Headphone / Cue Outputs',
+          desc: 'The output pair of the device above that Cue / PFL monitoring plays on',
           keywords: 'headphones cue pfl channel pair 3-4',
           control: [
-            makeSelect('stHeadphoneDev', headphoneOpts, a.headphone_device, 'Headphone Device', (v) => setAudioDraft('headphone_device', v, true)),
             makeSelect('stCuePairAudio', CUE_OUT_PAIRS, a.cue_out_pair, 'Cue Channel Pair', (v) => {
               setAudioDraft('cue_out_pair', v, true);
               pushCueMonUpdate({ cue_out_pair: v });
@@ -1668,28 +1660,8 @@
             pushCueMonUpdate({ mono: v });
           }),
         }),
-        makeRow({
-          tabLabel: 'Monitoring', sectionTitle: 'Headphone / Cue Monitoring',
-          title: 'Default Track Input Monitoring',
-          desc: 'Monitoring mode applied to newly created audio/MIDI tracks',
-          keywords: 'default track input monitoring auto in off',
-          control: makeSeg(
-            [
-              { value: 'auto', label: 'Auto' },
-              { value: 'in', label: 'In' },
-              { value: 'off', label: 'Off' },
-            ],
-            m.input_monitoring_default,
-            (v) => {
-              patchField('monitoring', 'input_monitoring_default', v);
-              pushCueMonUpdate({ input_monitoring_default: v });
-              renderBody();
-            },
-            'Default Track Input Monitoring'
-          ),
-        }),
       ],
-      'headphone cue monitoring solo sip pfl volume metronome dim mono input auto in off'
+      'headphone cue monitoring solo sip pfl volume metronome dim mono'
     );
 
     return [llCard, cueCard];
@@ -2013,24 +1985,8 @@
       ? state.pluginCount + ' discovered'
       : (HX.liveEngine && Array.isArray(HX.liveEngine.plugins) ? HX.liveEngine.plugins.length + ' discovered' : 'Engine scan');
 
-    const vst3Inp = h('input.st-input#stVst3Dir', {
-      type: 'text',
-      placeholder: '~/Library/Audio/Plug-Ins/VST3',
-      'aria-label': 'Custom VST3 folder path',
-      onchange: (e) => patchField('plugins', 'custom_vst3_dir', e.target.value.trim()),
-    });
-    vst3Inp.value = p.custom_vst3_dir || '';
-
-    const vst2Inp = h('input.st-input#stVst2Dir', {
-      type: 'text',
-      placeholder: '~/Library/Audio/Plug-Ins/VST',
-      'aria-label': 'Custom VST2 folder path',
-      onchange: (e) => patchField('plugins', 'custom_vst2_dir', e.target.value.trim()),
-    });
-    vst2Inp.value = p.custom_vst2_dir || '';
-
     const formatsCard = makeCard(
-      'Plug-In Sources & Folders',
+      'Plug-In Sources',
       h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: '8px' } },
         h('span.st-nav-badge#stPlugCount', null, countLabel),
         h('button.st-btn.sm.primary#stRescanPlugins', {
@@ -2041,46 +1997,32 @@
       ),
       [
         makeRow({
-          tabLabel: 'Plug-Ins', sectionTitle: 'Plug-In Sources & Folders',
+          tabLabel: 'Plug-Ins', sectionTitle: 'Plug-In Sources',
           title: 'Use Audio Units (AU)',
           desc: 'Scan macOS Audio Unit (.component) plug-ins',
           keywords: 'au audio units macos',
           control: makeSwitch('stUseAu', p.use_au, 'Use Audio Units (AU)', (v) => patchField('plugins', 'use_au', v)),
         }),
         makeRow({
-          tabLabel: 'Plug-Ins', sectionTitle: 'Plug-In Sources & Folders',
+          tabLabel: 'Plug-Ins', sectionTitle: 'Plug-In Sources',
           title: 'Use VST3 Plug-Ins',
-          desc: 'Scan standard and custom VST3 plug-in folders',
+          desc: 'Scan the VST3 plug-in folders',
           keywords: 'vst3 plugin format',
           control: makeSwitch('stUseVst3', p.use_vst3, 'Use VST3', (v) => patchField('plugins', 'use_vst3', v)),
         }),
         makeRow({
-          tabLabel: 'Plug-Ins', sectionTitle: 'Plug-In Sources & Folders',
+          tabLabel: 'Plug-Ins', sectionTitle: 'Plug-In Sources',
           title: 'Use VST2 Plug-Ins',
           desc: 'Scan legacy VST2 plug-in folders',
           keywords: 'vst2 plugin format',
           control: makeSwitch('stUseVst2', p.use_vst2, 'Use VST2', (v) => patchField('plugins', 'use_vst2', v)),
         }),
         makeRow({
-          tabLabel: 'Plug-Ins', sectionTitle: 'Plug-In Sources & Folders',
+          tabLabel: 'Plug-Ins', sectionTitle: 'Plug-In Sources',
           title: 'Use LV2 Plug-Ins',
           desc: 'Scan open-source LV2 audio plug-ins',
           keywords: 'lv2 plugin format',
           control: makeSwitch('stUseLv2', p.use_lv2, 'Use LV2', (v) => patchField('plugins', 'use_lv2', v)),
-        }),
-        makeRow({
-          tabLabel: 'Plug-Ins', sectionTitle: 'Plug-In Sources & Folders',
-          title: 'Custom VST3 Folder',
-          desc: 'Additional folder scanned for VST3 instruments and effects',
-          keywords: 'custom vst3 folder path',
-          control: vst3Inp,
-        }),
-        makeRow({
-          tabLabel: 'Plug-Ins', sectionTitle: 'Plug-In Sources & Folders',
-          title: 'Custom VST2 Folder',
-          desc: 'Additional folder scanned for VST2 plug-ins',
-          keywords: 'custom vst2 folder path',
-          control: vst2Inp,
         }),
       ],
       'plugins au vst3 vst2 lv2 rescan custom folder path'
@@ -2316,41 +2258,11 @@
     );
 
     const warpCard = makeCard(
-      'Warp / Fades',
+      'Fades',
       null,
       [
         makeRow({
-          tabLabel: 'Record & Launch', sectionTitle: 'Warp / Fades',
-          title: 'Auto-Warp Long Samples',
-          desc: 'Automatically detect BPM and time-stretch imported loops and stems',
-          keywords: 'auto warp long samples stretch tempo',
-          control: makeSwitch('stAutoWarp', r.auto_warp_long, 'Auto-Warp Long Samples', (v) => {
-            patchField('record_warp_launch', 'auto_warp_long', v);
-          }),
-        }),
-        makeRow({
-          tabLabel: 'Record & Launch', sectionTitle: 'Warp / Fades',
-          title: 'Default Warp Mode',
-          desc: 'Time-stretching algorithm applied to newly warped clips',
-          keywords: 'default warp mode beats tones texture repitch complex pro',
-          control: makeSelect(
-            'stWarpMode',
-            [
-              { value: 'beats', label: 'Beats' },
-              { value: 'tones', label: 'Tones' },
-              { value: 'texture', label: 'Texture' },
-              { value: 'repitch', label: 'Re-Pitch' },
-              { value: 'complex', label: 'Complex' },
-              { value: 'complex_pro', label: 'Complex Pro' },
-            ],
-            r.default_warp_mode,
-            'Default Warp Mode',
-            (v) => patchField('record_warp_launch', 'default_warp_mode', v),
-            'sm'
-          ),
-        }),
-        makeRow({
-          tabLabel: 'Record & Launch', sectionTitle: 'Warp / Fades',
+          tabLabel: 'Record & Launch', sectionTitle: 'Fades',
           title: 'Create Fades on Clip Edges',
           desc: recFormatApplied()
             ? 'Recorded clips get short de-click fades at their edges (off: the take keeps its edges as recorded)'
@@ -2361,30 +2273,13 @@
           }),
         }),
       ],
-      'warp fades auto warp beats tones texture repitch complex pro clip edges'
+      'fades clip edges declick'
     );
 
     const launchCard = makeCard(
       'Launch',
       null,
       [
-        makeRow({
-          tabLabel: 'Record & Launch', sectionTitle: 'Launch',
-          title: 'Default Launch Mode',
-          desc: 'Session View clip trigger behavior for newly created clips',
-          keywords: 'default launch mode trigger gate toggle repeat session',
-          control: makeSeg(
-            [
-              { value: 'trigger', label: 'Trigger' },
-              { value: 'gate', label: 'Gate' },
-              { value: 'toggle', label: 'Toggle' },
-              { value: 'repeat', label: 'Repeat' },
-            ],
-            r.default_launch_mode,
-            (v) => { patchField('record_warp_launch', 'default_launch_mode', v); renderBody(); },
-            'Default Launch Mode'
-          ),
-        }),
         makeRow({
           tabLabel: 'Record & Launch', sectionTitle: 'Launch',
           title: 'Default Launch Quantization',
@@ -2416,7 +2311,7 @@
           }),
         }),
       ],
-      'launch mode trigger gate toggle repeat quantization bar beat select on launch'
+      'launch quantization bar beat select on launch'
     );
 
     return [recordCard, warpCard, launchCard];
@@ -2654,40 +2549,11 @@
     const lib = state.settings.library;
 
     const filesCard = makeCard(
-      'Project Files & History',
+      'Project Files',
       null,
       [
         makeRow({
-          tabLabel: 'Library & Files', sectionTitle: 'Project Files & History',
-          title: 'Collect External Files on Export',
-          desc: 'Copy external samples into the project folder before exporting stems or backups',
-          keywords: 'collect external files export samples copy',
-          control: makeSwitch('stCollectExport', lib.collect_on_export, 'Collect External Files on Export', (v) => {
-            patchField('library', 'collect_on_export', v);
-          }),
-        }),
-        makeRow({
-          tabLabel: 'Library & Files', sectionTitle: 'Project Files & History',
-          title: 'Auto-Save Reminder',
-          desc: 'Remind or snapshot unsaved session changes at a regular interval',
-          keywords: 'autosave reminder interval minutes',
-          control: makeSelect(
-            'stAutosave',
-            [
-              { value: '0', label: 'Off' },
-              { value: '2', label: 'Every 2 min' },
-              { value: '5', label: 'Every 5 min' },
-              { value: '10', label: 'Every 10 min' },
-              { value: '15', label: 'Every 15 min' },
-            ],
-            String(lib.autosave_minutes ?? 5),
-            'Auto-Save Reminder',
-            (v) => patchField('library', 'autosave_minutes', Number(v)),
-            'sm'
-          ),
-        }),
-        makeRow({
-          tabLabel: 'Library & Files', sectionTitle: 'Project Files & History',
+          tabLabel: 'Library & Files', sectionTitle: 'Project Files',
           title: 'Crash Autosave Interval',
           desc: 'Write a background .autosave.ardour recovery snapshot when unsaved changes exist',
           keywords: 'crash autosave recovery interval seconds minutes',
@@ -2711,34 +2577,8 @@
             'md'
           ),
         }),
-        makeRow({
-          tabLabel: 'Library & Files', sectionTitle: 'Project Files & History',
-          title: 'Max Undo History Steps',
-          desc: 'Maximum number of undoable mix and edit operations kept in memory',
-          keywords: 'max undo history steps 50 100 200 500',
-          control: makeSeg(
-            [50, 100, 200, 500].map((n) => ({ value: n, label: String(n) })),
-            lib.max_undo_steps || 100,
-            (v) => { patchField('library', 'max_undo_steps', Number(v)); renderBody(); },
-            'Max Undo History Steps'
-          ),
-        }),
-        makeRow({
-          tabLabel: 'Library & Files', sectionTitle: 'Project Files & History',
-          title: 'Create Analysis Files',
-          desc: 'Cache Studio waveform peak and transient analysis sidecars in session cache',
-          keywords: 'create analysis files waveform cache asd',
-          control: [
-            makeSwitch('stAnalysisFiles', lib.create_analysis_files, 'Create Analysis Files', (v) => {
-              patchField('library', 'create_analysis_files', v);
-              if (HX.prefs && typeof HX.prefs.set === 'function') HX.prefs.set('createAnalysisFiles', !!v);
-              emit('analysis-cache-pref', { enabled: !!v });
-            }),
-            makeHonestBadge(true, 'Studio cache', 'Studio cache'),
-          ],
-        }),
       ],
-      'library file folder collect external export autosave undo history analysis files'
+      'library file crash autosave recovery'
     );
 
     const actionsCard = makeCard(
@@ -2807,11 +2647,11 @@
 
     const engCaps = getEngineCapabilities();
     const perfCard = makeCard(
-      'DSP & Metering',
+      'DSP',
       null,
       [
         makeRow({
-          tabLabel: 'CPU & Engine', sectionTitle: 'DSP & Metering',
+          tabLabel: 'CPU & Engine', sectionTitle: 'DSP',
           title: 'DSP Thread Count',
           desc: engCaps.dspThreads
             ? 'Worker threads allocated for real-time audio graph processing (live engine control)'
@@ -2841,31 +2681,9 @@
           ],
         }),
         makeRow({
-          tabLabel: 'CPU & Engine', sectionTitle: 'DSP & Metering',
-          title: 'Metering Mode',
-          desc: 'Ballistics and loudness scale used across mixer and master meters',
-          keywords: 'metering mode peak rms lufs broadcast k-14 k-20',
-          control: makeSelect(
-            'stMeterMode',
-            [
-              { value: 'peak_rms', label: 'Peak + RMS' },
-              { value: 'lufs', label: 'LUFS Broadcast' },
-              { value: 'k14', label: 'K-14' },
-              { value: 'k20', label: 'K-20' },
-            ],
-            perf.meter_mode || 'peak_rms',
-            'Metering Mode',
-            (v) => {
-              patchField('performance', 'meter_mode', v);
-              emit('meter-mode', v);
-            },
-            'sm'
-          ),
-        }),
-        makeRow({
-          tabLabel: 'CPU & Engine', sectionTitle: 'DSP & Metering',
+          tabLabel: 'CPU & Engine', sectionTitle: 'DSP',
           title: 'High CPU Warning Threshold',
-          desc: 'Highlight CPU meter in amber/red when DSP load exceeds this level',
+          desc: 'The CPU meter turns red from this load on, and amber 25 % below it',
           keywords: 'high cpu warning threshold 70 80 90 percent',
           control: makeSeg(
             [
@@ -2876,14 +2694,14 @@
             perf.high_cpu_warn_pct || 80,
             (v) => {
               patchField('performance', 'high_cpu_warn_pct', Number(v));
-              emit('cpu-warn-threshold', Number(v));
+              if (HX.cpuMeter && HX.cpuMeter.setHigh) HX.cpuMeter.setHigh(Number(v));
               renderBody();
             },
             'High CPU Warning Threshold'
           ),
         }),
       ],
-      'dsp thread count metering mode peak rms lufs k14 k20 high cpu warning threshold'
+      'dsp thread count high cpu warning threshold'
     );
 
     const diagGrid = h(
@@ -2948,6 +2766,26 @@
     return [perfCard, diagCard];
   }
 
+  /* A mixing preference in the words of a person: the question, why it is asked, and its answers.
+     The keys and the stored words ("tools.daw", "ardour") belong to the command line. */
+  const DAW_WORDS = { live: 'Ableton Live', reaper: 'REAPER', ardour: 'HypnoDAW', other: 'Another DAW' };
+  const prefWords = (item) => {
+    const plain = (s) => String(s || '')
+      .replace(' (live = Ableton Live, reaper = REAPER, ardour = HypnoDAW, other)', '')
+      .replace(' (they see it in `hypnomix prefs`)', ' (they can read your answers)')
+      .replace(" (the review page's own explanations are switched with review.teach)", ' (the review page has its own on / off for its explanations)')
+      .replace('`fix` refuses them by default', 'fixing refuses them by default')
+      .replace('; `hypnomix plugins --save` fills it in', '');
+    const word = (o) => (item.key === 'tools.daw' && DAW_WORDS[o]) || String(o);
+    const val = item.value != null && item.value !== '' ? item.value : item.default;
+    const now = Array.isArray(val) ? val.join(', ') : String(val != null ? val : '');
+    const options = (Array.isArray(item.options) ? item.options : []).map((o) => ({ value: String(o), label: word(o) }));
+    /* an answer that is not one of the usual ones (-12, say, from the command line) shows as the answer too */
+    if (options.length && now !== '' && !options.some((o) => o.value === now)) options.push({ value: now, label: word(now) });
+    const why = plain(item.why);
+    return { title: plain(item.ask) || item.key, why: why.charAt(0).toUpperCase() + why.slice(1), now, options };
+  };
+
   let mixPrefsCache = null;
   let mixPrefsLoading = false;
   function loadMixPrefs(force) {
@@ -2981,9 +2819,9 @@
           }).then((r) => (r.ok ? r.json() : r.json().catch(() => ({})).then((d) => { throw new Error((d && d.error) || ('HTTP ' + r.status)); })))
         : Promise.resolve());
     Promise.resolve(req).then(() => {
-      toast('Saved preference: ' + item.key, 1500);
+      toast('Saved. ' + prefWords(item).title.split(' (')[0], 1800);
     }).catch((err) => {
-      toast('Could not save ' + item.key + ': ' + ((err && err.message) || err), 2400);
+      toast('Could not save that: ' + ((err && err.message) || err), 2400);
     });
   }
 
@@ -2992,25 +2830,20 @@
     const items = Array.isArray(mixPrefsCache) ? mixPrefsCache : [];
     const rows = items.length
       ? items.map((item) => {
-          const curVal = item.value != null ? String(item.value) : String(item.default != null ? item.default : '');
-          const ctrl = Array.isArray(item.options) && item.options.length
-            ? makeSelect(
-                'stPref_' + String(item.key).replace(/[^a-z0-9_]/gi, '_'),
-                item.options.map((o) => ({ value: String(o), label: String(o) })),
-                curVal,
-                item.key,
-                (nv) => saveMixPref(item, nv)
-              )
+          const words = prefWords(item);
+          const ctrl = words.options.length
+            ? makeSelect('stPref_' + String(item.key).replace(/[^a-z0-9_]/gi, '_'), words.options, words.now, words.title, (nv) => saveMixPref(item, nv))
             : h('input.st-input', {
                 type: 'text',
-                value: curVal,
-                'aria-label': item.key,
+                value: words.now,
+                placeholder: item.hint || '',
+                'aria-label': words.title,
                 onchange: (e) => saveMixPref(item, e.target.value),
               });
           return makeRow({
             tabLabel: 'Preferences', sectionTitle: 'HypnoMix Mixing Preferences',
-            title: item.key,
-            desc: (item.ask || '') + (item.why ? ' — ' + item.why : ''),
+            title: words.title,
+            desc: words.why,
             keywords: item.key + ' ' + (item.ask || '') + ' ' + (item.why || ''),
             control: ctrl,
           });
@@ -3037,30 +2870,22 @@
       rows,
       'hypnomix mixing preferences loudness vocal bass protected tracks default daw workflow habits'
     );
-    return [prefsCard];
-  }
-
-  let genStatusCache = null;
-  let genStatusLoading = false;
-  function loadGenStatus(force) {
-    if (genStatusLoading || (genStatusCache && !force)) return;
-    if (typeof fetch !== 'function' && !(HX.api && HX.api.get)) return;
-    genStatusLoading = true;
-    const req = (HX.api && typeof HX.api.get === 'function')
-      ? HX.api.get('/api/daw/generate/status')
-      : fetch('/api/daw/generate/status', { headers: window.HX_TOKEN ? { 'X-Hypnomix': window.HX_TOKEN } : {} }).then((r) => (r.ok ? r.json() : null));
-    Promise.resolve(req).then((d) => {
-      genStatusCache = d || { engines: [] };
-      genStatusLoading = false;
-      if (state.open && state.activeTab === 'generative') renderBody();
-    }).catch(() => {
-      genStatusLoading = false;
-      if (!genStatusCache) genStatusCache = { engines: [] };
-    });
+    const phoneCard = makeCard(
+      'Phone and tablet',
+      null,
+      [makeRow({
+        tabLabel: 'Preferences', sectionTitle: 'Phone and tablet',
+        title: 'Studio Link',
+        desc: 'Lets the HypnoMix app on a phone or tablet you pair play, stop and mix the open session and, if you allow it, send notes and orders for your remixes. Off unless you turn it on.',
+        keywords: 'studio link phone tablet remote pair pairing code remix desk',
+        control: h('a.st-btn.sm#stStudioLink', { href: '/studio-link', target: '_blank', rel: 'noopener' }, 'Open Studio Link ↗'),
+      })],
+      'phone tablet studio link remote pairing code remix desk'
+    );
+    return [prefsCard, phoneCard];
   }
 
   function buildGenerativeTab() {
-    if (!genStatusCache) loadGenStatus(false);
     const enabled = typeof HX.getGenerativeMode === 'function' ? HX.getGenerativeMode() : false;
     const modeCard = makeCard(
       'Generative Music Mode',
@@ -3074,7 +2899,7 @@
         makeRow({
           tabLabel: 'Generative Music', sectionTitle: 'Generative Music Mode',
           title: 'Enable Generative Music Mode',
-          desc: 'Shows the ✦ Compose view tab (⌘7) and the ✦ AI Part button in Arrange so you can compose multi-stem songs from scratch or add key- and tempo-locked instruments. Off by default.',
+          desc: 'Shows the ✦ Compose tab (⌘7) and the ✦ AI Part button in Arrange, to start a song from scratch or add an instrument that fits your key and tempo. Off by default.',
           keywords: 'generative music mode create compose ai part stems midi enable toggle',
           control: makeSwitch(
             'stGenerativeMusic',
@@ -3091,31 +2916,30 @@
       'generative music mode create compose ai part stems midi'
     );
 
-    const engines = (genStatusCache && Array.isArray(genStatusCache.engines) && genStatusCache.engines.length)
-      ? genStatusCache.engines
-      : [
-          { id: 'midi', name: 'MIDI + Studio Synth', ready: true, tag: 'instant · editable', desc: 'Editable multi-stem or single-part MIDI locked to BPM, key, and scale.' },
-          { id: 'ace-step', name: 'ACE-Step (Local Audio)', ready: false, tag: 'optional local weights', desc: 'Open-weight local full-song & stem generator (~/.hypnomix/models/ace-step).' },
-          { id: 'musicgen', name: 'MusicGen-Melody (Local Audio)', ready: false, tag: 'optional local weights', desc: 'Rhythm- and melody-conditioned local audio loops (~/.hypnomix/models/musicgen).' },
-          { id: 'stable-audio', name: 'Stable Audio Open (Local)', ready: false, tag: 'optional local weights', desc: 'Local soundscapes & rhythmic loops (~/.hypnomix/models/stable-audio).' },
-        ];
-
-    const engineRows = engines.map((eng) => makeRow({
-      tabLabel: 'Generative Music', sectionTitle: 'Available Engines',
-      title: eng.name,
-      desc: eng.desc || '',
-      keywords: 'generative engine ' + eng.id + ' ' + eng.name + ' ' + (eng.tag || ''),
-      control: h('span.st-badge' + (eng.ready ? '.ok' : ''), null, eng.ready ? ('✓ ' + (eng.tag || 'Ready')) : (eng.tag || 'Not installed')),
-    }));
-
+    /* what makes music in this build, and nothing else: notes for the built-in instruments, and the AI Arranger's own model */
     const enginesCard = makeCard(
-      'Composition & Audio Engines',
-      h('button.st-btn.sm#stGenSetupKeys', {
-        type: 'button',
-        onclick: () => { close(); if (HX.openAppOverlay) HX.openAppOverlay('setup'); },
-      }, 'Configure API Keys…'),
-      engineRows,
-      'composition audio engines midi studio synth ace-step musicgen stable audio'
+      'What Makes the Music',
+      null,
+      [
+        makeRow({
+          tabLabel: 'Generative Music', sectionTitle: 'What Makes the Music',
+          title: 'Notes and built-in instruments',
+          desc: 'Compose and AI Part write notes in your key and tempo and play them on the built-in instruments and drum kits. You can edit every note. Nothing to install.',
+          keywords: 'generative engine midi studio synth notes',
+          control: h('span.st-badge.ok', null, '✓ Ready'),
+        }),
+        makeRow({
+          tabLabel: 'Generative Music', sectionTitle: 'What Makes the Music',
+          title: 'AI Arranger',
+          desc: 'Plays your own recording again in another style. It uses a free AI music model that runs on this computer; its window shows the download and what it needs.',
+          keywords: 'generative engine ai arranger music model audio ace-step',
+          control: h('button.st-btn.sm#stGenAiArranger', {
+            type: 'button',
+            onclick: () => { close(); if (HX.aiArranger && HX.aiArranger.open) HX.aiArranger.open(); },
+          }, 'Open AI Arranger…'),
+        }),
+      ],
+      'what makes the music composition engines midi studio synth ai arranger'
     );
 
     return [modeCard, enginesCard];
@@ -3447,6 +3271,7 @@
 
   /* ── Public API ── */
   HX.settings = {
+    prefWords,
     TABS,
     open,
     close,

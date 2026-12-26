@@ -25,7 +25,7 @@
   const MIN_LEN = 0.25;
   const MAX_LEN = 256;
   const SILENCE_DB = -47.9;
-  const PREVIEW_ONLY_LABEL = 'Preview only (Gain writes to engine)';
+  const PREVIEW_ONLY_LABEL = 'Preview only: you will not hear this one';
 
   function hasTool(name) {
     if (!HX.mcp || !HX.mcp.connected) return false;
@@ -171,7 +171,10 @@
     const base = BUILTIN_TARGETS.map((t) => Object.assign({}, t));
     const extra = EXTRA_TARGETS.map((t) => Object.assign({}, t));
     const devs = targetsFor(track, clip).slice(BUILTIN_TARGETS.length);
-    return base.concat(extra, devs);
+    const all = base.concat(extra, devs);
+    /* a clip of the open song: only what this engine really plays, and an envelope drawn earlier, so it can be seen and cleared */
+    if (!(HX.mcp && HX.mcp.connected && clip && clip.real)) return all;
+    return all.filter((x) => { const e = get(clip, x.id); return isEngineBacked(x.id) || !!(e && e.points && e.points.length); });
   }
 
   function targetSpec(track, clip, targetId) {
@@ -479,8 +482,9 @@
     return spec.unit ? (signed + ' ' + spec.unit) : signed;
   }
 
-  function fmtBeatBbt(b) {
+  function fmtBeatBbt(b, c) {
     const beats = Math.max(0, Number(b) || 0);
+    if (HX.bbtInClip) return HX.bbtInClip(c && c.start, beats);
     const bar = Math.floor(beats / 4) + 1;
     const rem = beats - Math.floor(beats / 4) * 4;
     const beat = Math.floor(rem) + 1;
@@ -592,7 +596,7 @@
           role: 'tab',
           'data-env-target': id,
           'data-engine-backed': backed ? 'true' : 'false',
-          title: backed ? 'Clip Gain · writes to engine' : PREVIEW_ONLY_LABEL,
+          title: backed ? tg.label : PREVIEW_ONLY_LABEL,
           'aria-selected': String(activeTarget === id),
           onclick: () => {
             activeTarget = id;
@@ -614,7 +618,7 @@
 
     const sel = h('select.clip-env-target', {
       'aria-label': 'Clip envelope target',
-      'data-info': 'Choose which parameter this clip envelope modulates (Gain writes to engine; Pan, Transpose, Filter, Modulation, and device parameters are preview only)',
+      'data-info': 'Choose what the line you draw changes while this clip plays: its volume, its pan, its pitch or a control of an effect on the track',
       onchange: (e) => {
         activeTarget = e.target.value;
         selectedTargetByClip[clip.id] = activeTarget;
@@ -871,7 +875,7 @@
       lenWrap.style.opacity = env.linked !== false ? '0.55' : '1';
       clearBtn.disabled = !pts.length;
       if (activePt) {
-        readout.textContent = fmtVal(activePt.value, spec) + ' · ' + fmtBeatBbt(activePt.beat);
+        readout.textContent = fmtVal(activePt.value, spec) + ' · ' + fmtBeatBbt(activePt.beat, clip);
       } else {
         readout.textContent = pts.length
           ? (pts.length + ' pt' + (pts.length === 1 ? '' : 's') + ' · ' + (isSCurve ? 'S-curve' : 'Linear') + ' · ' + (env.linked !== false ? 'Linked' : ('Loop ' + len + ' bt')))
@@ -913,7 +917,7 @@
           'data-idx': idx,
         });
         const title = elSvg('title');
-        title.textContent = fmtBeatBbt(p.beat) + ' · ' + fmtVal(p.value, spec);
+        title.textContent = fmtBeatBbt(p.beat, clip) + ' · ' + fmtVal(p.value, spec);
         dot.appendChild(title);
 
         dot.addEventListener('pointerdown', (e) => {

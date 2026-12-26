@@ -9,7 +9,7 @@
   const API = '/api/daw/collab';
   const REFRESH_MS = 6000;
   const AUDIO_MS = 500;   // how often to ask how far the parts are
-  const QR_PX = 132;   // room for the code inside its white box
+  const QR_PX = 140;   // the whole white box: the code brings its own white edge
 
   /* What each kind of link can really do. Phones only allow the microphone on a secure (HTTPS) page. */
   const MODES = {

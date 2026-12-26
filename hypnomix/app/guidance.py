@@ -338,11 +338,16 @@ def _open(t: dict, kind: str, session: str) -> dict:
     return cur
 
 
-def finished(kind: str, session: str = "", has: list | tuple = (), home: Path | None = None) -> int:
-    """The person got a result. Counted once per session name; without a name it is one of its own. Returns the new count."""
+def finished(kind: str, session: str = "", has: list | tuple = (), home: Path | None = None, asked: str = "") -> int:
+    """The person got a result. Counted once per session name; without a name it is one of its own. Returns the new count.
+    asked: the question that was in view all the while without an answer (a page shows it with mark=False), so the next
+    session begins with another one."""
     _kind(kind)
     _state(home)
     session = str(session or "")[:120]
+    q = BY_ID.get(asked)
+    if q is not None and q["kind"] == kind:
+        _mark(q, session, home)
 
     def count(t):
         done = [str(x) for x in t.get("done") or []] if isinstance(t.get("done"), list) else []
@@ -804,7 +809,7 @@ def _parser():
     nx.add_argument("--peek", action="store_true", help="look without counting the question as asked")
     an = sub.add_parser("answer", parents=[common], help="record the person's answer (or 'decide' / 'stop')")
     an.add_argument("id", help="question id from `guide next`")
-    an.add_argument("choice", help="option id, 'decide' (you decide), or 'stop' (stop asking me)")
+    an.add_argument("choice", help="the word in brackets beside an option, 'decide' (you decide), or 'stop' (no more questions this time)")
     an.add_argument("--session", default="", help="session id")
     an.add_argument("--project", default="", help="song or project name")
     fn = sub.add_parser("finished", parents=[common], help="count a finished session of this kind")
@@ -845,6 +850,7 @@ def main(argv=None) -> int:
                     lines.append(f"  {i}. [{o['id']}] {o['label']}{rec} — {o['does']}")
                 lines.append(f"  [{DECIDE}] {q['decide']}  |  [{STOP}] {q['stop']}")
                 lines.append(q["meanwhile"])
+                lines.append(f"To answer: hypnomix guide answer {q['id']} {q['options'][0]['id']}   (or another word in brackets)")
                 print("\n".join(lines))
             return 0
         if a.act == "answer":

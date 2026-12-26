@@ -5,9 +5,9 @@ runs one install or uninstall at a time in the background, reports its progress 
 is installed asks the HypnoDAW engine (if one is connected) to rescan its plug-ins; without one the page says when the
 new plug-in shows up.
 
-On Windows and Linux only the sound sets install: the plug-in downloads are the makers' Mac builds, so those cards
-link to the maker (only_for_macs). On any other system the page says so (supported, platform_note) and installs
-nothing. A download with no sha256 to check it against is not installed until the page sends "unverified": true,
+Sounds install on macOS, Windows and Linux. The plug-in downloads in the catalogue are Mac files: on another system the page
+says so (state() carries platform_note, and each item says in "here" whether it can be installed on this computer) and
+offers the publisher's page instead. A download with no sha256 to check it against is not installed until the page sends "unverified": true,
 which it does only after the person confirms, in plain words, that it is not verified. A running job can be cancelled.
 """
 import json
@@ -114,7 +114,7 @@ def _job(item_id, action, fn):
 
 def start_install(item_id, replace=False, unverified=False):
     it = C.get(item_id)
-    I.check_platform()
+    I.check_item(it)
 
     def go(prog, cancel):
         e = I.install(it, confirm_overwrite=replace, progress=prog, confirm_unverified=unverified, cancel=cancel)
@@ -163,31 +163,18 @@ def load_ratings():
     return out
 
 
-def effective_rating(comm, user_stars):
-    """Blended effective rating (1.0 .. 5.0): combines personal 1..5 rating with baseline community rating."""
-    if not user_stars:
-        return round(float(comm), 1)
-    return round(min(5.0, max(1.0, 0.7 * float(user_stars) + 0.3 * float(comm))), 1)
-
-
 def enrich_item(it, ratings=None):
+    """The catalogue item plus what the page shows: the person's own stars (1..5 or None), our pick, our order."""
     ratings = ratings if ratings is not None else load_ratings()
-    comm = C.community_rating(it)
-    pop = C.popularity_of(it)
-    revs = C.reviews_of(it)
-    user_r = ratings.get(it["id"])
-    eff = effective_rating(comm, user_r)
+    out = {k: v for k, v in it.items() if k not in C.OLD_SCORE_FIELDS}
     return dict(
-        it,
+        out,
         verification=C.verification(it),
-        only_for_macs=I.only_for_macs(it),                   # the page links to the maker instead of offering Install
         plugin_type=C.plugin_type_of(it),
-        community_rating=comm,
-        popularity=pop,
-        popularity_tier=C.popularity_tier(pop),
-        reviews=revs,
-        user_rating=user_r,
-        rating=eff,
+        order=C.order_of(it),
+        pick=C.is_pick(it),
+        user_rating=ratings.get(it["id"]),
+        here=I.item_supported(it),
     )
 
 
@@ -216,13 +203,17 @@ def rate_item(item_id, stars):
         ok=True,
         id=it["id"],
         plugin_type=enriched["plugin_type"],
-        community_rating=enriched["community_rating"],
-        popularity=enriched["popularity"],
-        popularity_tier=enriched["popularity_tier"],
-        reviews=enriched["reviews"],
+        order=enriched["order"],
+        pick=enriched["pick"],
         user_rating=enriched["user_rating"],
-        rating=enriched["rating"],
     )
+
+
+def platform_note(items):
+    """What the page says at the top about this computer: nothing on a Mac, where everything can be installed."""
+    if not I.supported():
+        return I.PLATFORM_NOTE
+    return "" if all(it["here"] for it in items) else I.SOUNDS_ONLY_NOTE
 
 
 def state():
@@ -232,7 +223,7 @@ def state():
     items = [enrich_item(it, ratings) for it in data["items"]]
     return dict(version=data["version"], left_out=data.get("left_out", []), items=items, status=st,
                 first_party=list(data.get("first_party", [])),
-                supported=I.supported(), platform_note="" if I.supported() else I.PLATFORM_NOTE,
+                supported=I.supported(), platform_note=platform_note(items),
                 kinds=list(C.KINDS), plugin_types=list(C.PLUGIN_TYPES), ratings=ratings,
                 formats=sorted({f for it in data["items"] for f in it["formats"]}),
                 licences=sorted({it["licence"] for it in data["items"] if it["licence"].lower() != "freeware"}), jobs=JOBS,

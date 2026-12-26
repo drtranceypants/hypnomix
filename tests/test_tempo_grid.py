@@ -55,6 +55,13 @@ class Lands(unittest.TestCase):
         self.assertEqual(pts, sorted(pts, key=lambda p: (p["bar"], p["beat"])))
         for m in meters:
             self.assertIn(m["note_value"], (1, 2, 4, 8, 16))
+        # The engine (0.6.2) puts every tempo point half a beat late once a meter began between two of its own notes, such as
+        # 4/4 after one bar of 5/8. No map may ask it for that.
+        for m in meters:
+            q = sum(x["divisions_per_bar"] * 4.0 / x["note_value"] for n in range(1, m["bar"])
+                    for x in [[y for y in meters if y["bar"] <= n][-1]])
+            if any((p["bar"], p["beat"]) > (m["bar"], 1) for p in pts):
+                self.assertAlmostEqual(q * m["note_value"] / 4.0 % 1.0, 0.0, msg=f"{m} begins {q} quarter notes in, with tempo points after it")
         at = engine(pts, meters)
         for p in pts:
             self.assertAlmostEqual(at(p["bar"], p["beat"]), p["time"], delta=0.0002)
@@ -90,7 +97,7 @@ class Lands(unittest.TestCase):
                 starts = [lead + i * bar + 0.02 * math.sin(i) for i in range(6)]
                 starts[0] = lead
                 with self.subTest(meter=meter, lead=round(lead, 3)):
-                    late = lead * 104 / 60 < TG.LEAST
+                    late = lead * 104 / 60 < (TG.LEAST_PLAYED if meter[1] <= 4 else TG.LEAST)
                     out = self.check(played(starts, meter), skip=1 if late else 0)
                     first = out["points"][0]["bpm"]
                     self.assertAlmostEqual(first, played(starts, meter)["bpm"], delta=0.35 * 104)
@@ -171,6 +178,21 @@ class Lands(unittest.TestCase):
         for i, x in enumerate(b["bars"]):
             x["index"] = 3 + i
         self.check(dict(a, bars=a["bars"] + b["bars"]))
+
+    def test_silence_before_the_first_bar_is_counted_in_whole_beats(self):
+        """1.3 seconds at 108 BPM is 2.3 beats: a bar of 2/4 a little slower, not a bar of 5/8 that throws the engine off."""
+        res = played([1.3 + 2.5 * i for i in range(8)] + [21.3 + 2.0 * i for i in range(9)])
+        res["bpm"] = 107.78
+        out = self.check(res)
+        self.assertEqual([(m["bar"], m["divisions_per_bar"], m["note_value"]) for m in out["meters"]], [(1, 2, 4), (2, 4, 4)])
+
+    def test_four_four_after_a_bar_of_seven_eight(self):
+        """The bar lines stay on the playing; the bars after the odd one are counted in eighths, which the engine gets right."""
+        a, b, c = played([0.0, 2.0, 4.1]), played([4.1, 5.9], (7, 8)), played([5.9, 7.9, 10.0, 12.0, 14.1])
+        for i, x in enumerate(b["bars"] + c["bars"]):
+            x["index"] = 3 + i
+        out = self.check(dict(a, bars=a["bars"] + b["bars"] + c["bars"]))
+        self.assertEqual([(m["bar"], m["divisions_per_bar"], m["note_value"]) for m in out["meters"]], [(1, 4, 4), (3, 7, 8), (4, 8, 8)])
 
     def test_beats_inside_a_bar(self):
         res = played([0.0, 2.0, 4.4, 7.4])

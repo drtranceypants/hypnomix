@@ -251,6 +251,19 @@ class Attach(unittest.TestCase):
         eng, st, url = self.run_attach(DW.SERVER_NAME, DW.CORE_TOOLS)
         self.assertEqual((st["mode"], st["state"], st["url"]), ("attached", "attached", url))
 
+    def test_a_window_that_answers_late_gets_a_second_look(self):
+        """A busy computer: the first look runs out of time, and the window is there all the same."""
+        from hypnomix.app import daw as DW
+        looks = []
+
+        def slow(url, timeout=1.5):
+            looks.append(timeout)
+            return timeout > 1.5
+
+        with mock.patch.object(DW, "is_engine", slow), mock.patch.object(DW, "_listens", lambda url: True):
+            st = DW.Engine(attach_url="http://127.0.0.1:9/mcp").attach()
+        self.assertEqual((st["mode"], looks), ("attached", [1.5, 5]))
+
     def test_a_stranger_on_the_engines_port_is_left_alone(self):
         from hypnomix.app import daw as DW
         eng, st, url = self.run_attach("some-other-server", DW.CORE_TOOLS)

@@ -7,14 +7,14 @@ teaser: The installers, the guided setup, and the four ways to work (just the ap
 
 # Setting up
 
-There are **two separate installers** for every platform: **HypnoDAW** (the full desktop DAW installer, which bundles the verified
-**HypnoDAW** engine inside the app so the DAW opens straight away with no extra engine download) and
+There are **two separate installers** for every platform: **HypnoDAW** (a whole studio to record, write, remix, mix and master in, with its
+engine inside, so it is ready as soon as it opens) and
 **HypnoMix** (Plugin Suite and DAW companion — pure MIT, smaller download without the engine, for Ableton Live, REAPER, or any other DAW).
 In HypnoMix, **HypnoDAW** remains available as an optional **add-on**: choose it in Setup (Your DAW)
-and press **Add HypnoDAW**, and only then is anything fetched (a download of about 27 MB, about 105 MB once
-unpacked, on an Apple-silicon Mac, or about 95 MB on Windows (beta), once, from the project's release page, checked
+and press **Add HypnoDAW**, and only then is anything fetched (a download of about 29 MB, about 105 MB once
+unpacked, on an Apple-silicon Mac, or about 97 MB on Windows (beta), once, from the project's release page, checked
 against a SHA-256 fingerprint before it is unpacked; it runs only while the DAW view is open, and **Setup → Extras**
-removes it). Its engine is **0.5.2** for **Apple-silicon Macs** (macOS 13 or later), and **0.5.1 beta** for Windows
+removes it). Its engine is **0.6.2** for **Apple-silicon Macs** (macOS 13 or later), and a **beta** of it for Windows
 10/11 (64-bit) and Intel Macs (macOS 12 Monterey or later, including Apple-silicon Macs running macOS 12 via Rosetta;
 Setup marks beta platforms as not tested on many computers yet). Where no archive is published (such as Linux), Setup
 says HypnoDAW is coming later and that HypnoMix (Plugin Suite and DAW companion) works with Live, REAPER or another DAW, remembers
@@ -44,8 +44,9 @@ program and keeps its licence text and source details in the app's `licenses/rub
    - **macOS 15 and later**: click **Done**, then **System Settings → Privacy & Security → Open Anyway**.
    - **macOS 12–14**: right-click the app, choose **Open**, then **Open**.
    - **Windows**: on "Windows protected your PC", click **More info → Run anyway**.
-4. The guided setup opens. It takes about two minutes, and you can run it again any time with the **Setup**
-   button at the top of the app. In HypnoDAW it starts as a small **Welcome to HypnoMix** card in the bottom-right
+4. The guided setup starts. It takes about two minutes. In HypnoMix it is a short conversation in the chat: your AI,
+   your music program, your first song. Every step can be skipped, and `/setup` in the chat starts it again. All its
+   settings are also in the **Setup** window (at the top of the app, or under **More**). In HypnoDAW it starts as a small **Welcome to HypnoMix** card in the bottom-right
    corner (**Start setup** or **Skip setup**). When the Assistant is open along the bottom, the card sits just above
    it, so the Assistant's buttons and the box you type in stay free.
 
@@ -134,7 +135,7 @@ A short question costs a fraction of this. A long session with many re-scans cos
 Claude Haiku 5.5 costs $0.50 / $2.50 instead for any request whose prompt is longer than 100,000 tokens, which a long
 session reaches, so a very long song on Haiku costs about $0.22 rather than $0.04.
 
-The Assistant tab counts the tokens of every conversation and shows the cost as you go: exactly for Claude, as an
+The chat counts the tokens of every conversation and shows the cost as you go: exactly for Claude, as an
 estimate for Gemini (at the paid-tier price above; the free tier costs nothing), and for other companies as tokens only
 (their own page has the price). Every company lets you set a monthly spending limit. Set one.
 
@@ -155,7 +156,7 @@ with a video for each step.
 
 ## An AI key in the Assistant
 
-The **Assistant** tab is a chat inside the app. You bring a key from an AI company; the key is saved on your
+The app has a chat: in the **Workspace**, or with HypnoDAW in the **Assistant**. You bring a key from an AI company; the key is saved on your
 computer only (`~/.hypnomix/ai.json`) and is sent only to that company. On a Mac only your account can read that file.
 On Windows the file sits in your own user folder, which Windows keeps to your account and the computer's administrators; HypnoMix adds no lock of its own there.
 
@@ -201,7 +202,7 @@ instead (below).
 **OpenRouter** (openrouter.ai): one key reaches models from many companies. Add credit, create a key under
 **Keys** (it starts with `sk-or-`), paste it. It can also do Listening. **OpenAI** (platform.openai.com): add
 credit under Billing, create a key under API keys. Groq, Mistral and any other OpenAI-compatible service are in
-the Assistant tab's settings.
+the chat's settings (the button with your AI's name).
 
 ## A model on your own computer
 
@@ -350,7 +351,7 @@ REAPER needs nothing installed: see the guide "HypnoMix in REAPER". HypnoDAW ses
 |---|---|
 | "refused the key" | the key was copied wrong or deleted: make a new one and paste it again |
 | "too many requests (or no credit left)" | on a free tier, wait or add billing; on a paid account, add credit |
-| "doesn't know that model name" | in the Assistant tab's settings, click **List models** and pick one |
+| "doesn't know that model name" | in the chat's settings (the button with your AI's name), click **List models** and pick one |
 | "Can't reach Ollama" | open the Ollama app (or `ollama serve`) and try again |
 | `hypnomix: command not found` (Mac) | run the PATH line from the setup, then open a new Terminal window |
 | the app doesn't open (Mac) | System Settings → Privacy & Security → Open Anyway (see Install the app) |
@@ -363,7 +364,7 @@ REAPER needs nothing installed: see the guide "HypnoMix in REAPER". HypnoDAW ses
 - With an AI key or a desktop AI app, the text reports and your messages go to that AI company, under its terms. So do your
   notes and lessons, unless you switch that off (see Taste Memory below).
 - With a local model, nothing leaves your computer.
-- Your keys are stored in `~/.hypnomix/ai.json`, readable only by you. Delete a key from the Assistant tab's
+- Your keys are stored in `~/.hypnomix/ai.json`, readable only by you. Delete a key in the chat's
   settings, or delete that file.
 - HypnoMix has no server of its own: no usage data, no analytics, no automatic crash reports. When it hits a bug it
   saves a crash record in `~/.hypnomix/crashes` (the newest 20; nothing in it is sent), and **Report a problem** in

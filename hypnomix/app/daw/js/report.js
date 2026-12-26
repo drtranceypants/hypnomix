@@ -24,7 +24,7 @@
                               stack: String(stack || '').slice(0, 2000), page: 'daw'})
       }).then(function (r) {
         if (r.ok) {
-          var fullMsg = 'HypnoMix hit a bug: report it (a report was saved here; nothing was sent)';
+          var fullMsg = 'HypnoDAW hit a bug: report it (a report was saved here; nothing was sent)';
           link.textContent = 'Report bug (saved)';
           link.title = fullMsg;
           if (link.dataset) link.dataset.info = fullMsg;

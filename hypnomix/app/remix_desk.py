@@ -16,6 +16,10 @@ The songs are the folders in the renders folder (~/Desktop/HypnoMix, or HYPNOMIX
 song's folder is its list. Without one, each sound file directly in the folder is a remix, and the letters they get are written
 down in HypnoMix's own folder, so a letter never moves to another file. Names that start with . _ ~ or $ are left out.
 
+The Listening Zone in HypnoMix itself (listening_api.py) uses this same desk: the same notes, stars and orders. It shows more
+than a phone gets: the folder the person chose there instead of the renders folder, and the songs HypnoMix made
+(listening_places.py). A phone sees the renders folder and nothing else.
+
 What a phone can and cannot do:
 
   names     it names a song, a letter, a version and a kind of order, each looked up in the list made here. A file is only
@@ -53,6 +57,7 @@ from hypnomix.core.tools import no_window_kwargs, stop_process
 
 SOUNDS = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff", ".flac": "audio/flac"}
 RECORDINGS = {"audio/mp4": ".m4a", "audio/webm": ".webm", "audio/mpeg": ".mp3", "audio/ogg": ".ogg", "audio/wav": ".wav"}
+NUMBERED = re.compile(r"(.*\S)[\s_-]+[(\[]?v(?:er(?:sion)?)?[\s._]?(\d{1,3})[)\]]?", re.I | re.S)      # "Song v2", "Song (v2)", "Song_version 2"
 SLUG, LETTER, VERSION = r"[a-z0-9][a-z0-9-]{0,80}", r"[A-Z]{1,2}", r"[0-9A-Za-z][0-9A-Za-z._-]{0,29}"
 COLOR = "#E8A33D"
 KINDS = ["fix", "next"]
@@ -143,8 +148,20 @@ def _names(folder):
         return []
 
 
+def _numbered(name):
+    """("Song", "2") of "Song v2", or None."""
+    m = NUMBERED.fullmatch(name)
+    title = m[1].rstrip(" _-") if m else ""
+    return (title, str(int(m[2]))) if title and int(m[2]) else None
+
+
 def _hidden(name):
     return name[:1] in "._~$"
+
+
+def _in_one_of(roots, name):
+    """_inside() for a sound that may lie in several folders: a song HypnoMix made has its mix in one and its master in another."""
+    return next((p for root in roots for p in [_inside(root, name)] if p), None)
 
 
 def _inside(folder, name):
@@ -182,7 +199,9 @@ class Desk:
 
     def __init__(self):
         self.home = AC._home_dir() / "remix-desk"
-        self._files, self._scanned = {}, -math.inf
+        self._files, self._scanned = {}, {}                         # by who asks: a phone, or this computer
+        self._asker = threading.local()
+        self._users = set()
         self._wake, self._stop, self._thread = threading.Event(), None, None
         self._guard = threading.Lock()
 
@@ -214,10 +233,11 @@ class Desk:
     def on(self):
         return self.switches()["on"]
 
-    def runner(self):
-        """(the program, its folder) when an order can be started here, else None."""
+    def runner(self, here=False):
+        """(the program, its folder) when an order can be started here, else None. An order from a phone needs the switch for phones
+        as well; one given `here`, on this computer, does not."""
         s = self.switches()
-        program = find_program(s["program"]) if s["on"] and s["agent"] else None
+        program = find_program(s["program"]) if (s["on"] or here) and s["agent"] else None
         return (program, s["folder"]) if program and s["folder"] and os.path.isdir(s["folder"]) else None
 
     def status(self):
@@ -228,9 +248,134 @@ class Desk:
         return dict(self.switches(), programs=found, open=sum(j["status"] in ("pending", "claimed") for j in orders),
                     trouble=waiting.get("detail", ""))
 
+    # ------------------------------------------------ the folder that is shown on this computer
+    def shown(self):
+        """The folder the person chose for the Listening Zone, or the renders folder. It may be gone: a disk that is not plugged in."""
+        from hypnomix.workflow.library import renders_root
+        wanted = self._load("places", {}).get("shown")
+        try:
+            return Path(wanted if isinstance(wanted, str) and os.path.isabs(wanted) else renders_root()).resolve()
+        except (OSError, RuntimeError):
+            return Path(renders_root()).absolute()
+
+    def show(self, folder=None):
+        """Show this folder from now on; None: the renders folder again."""
+        with self._lock():
+            self._save("places", {"shown": str(folder)} if folder else {})
+
+    @property
+    def _phone(self):
+        return getattr(self._asker, "phone", False)
+
     # ------------------------------------------------ the songs
     def library(self):
-        """The songs with their remixes, from the folders as they are now. No sound is read."""
+        """The songs with their remixes, from the folders as they are now. No sound is read. A phone gets those of the renders folder;
+        this computer those of the chosen folder and those HypnoMix made as well."""
+        with self._lock():
+            songs = self._renders()
+            if not self._phone:
+                songs += self._others()
+            self._files[self._phone] = {(s["slug"], v["file"]): (s["roots"], v["path"]) for s in songs for r in s["remixes"]
+                                        for v in r["versions"] if v["path"]}
+            self._scanned[self._phone] = time.monotonic()
+            return songs
+
+    def _others(self):
+        """The songs only this computer shows."""
+        from hypnomix.app import listening_places as LP
+        from hypnomix.workflow.library import renders_root
+        lists = self._load("lists", {})
+        before = json.dumps(lists)
+        busy = {j["slug"] for j in self._load("jobs", []) if j["status"] == "claimed"}
+        shown, songs = self.shown(), []
+
+        def one(key, title, roots, home, fill, tag):
+            listed = lists.get(key) or {"song": _text(title, 120, line=True) or "Song", "slug": self._own_slug(title, key), "remixes": []}
+            if listed["slug"] not in busy:
+                fill(listed)
+            if listed["remixes"]:
+                lists[key] = listed
+                songs.append(self._song(home, listed, True, key=key, roots=roots, place=tag))
+
+        if shown != Path(renders_root()).resolve():
+            for folder in self._song_folders(shown):
+                if any(folder == x or x in folder.parents for x in LP.roots().values()):         # shown already, sorted by song
+                    continue
+                key, listed = str(folder), self._read_list(folder) if (folder / "remixes.json").is_file() else None
+                if listed:
+                    songs.append(self._song(folder, dict(listed, slug=self._own_slug(listed["slug"], key)), False, place="chosen"))
+                elif not (folder / "remixes.json").is_file():
+                    one(key, folder.name, [folder], folder, lambda x, f=folder: self._list_new(f, x), "chosen")
+        roots = LP.roots()
+        new = roots["new"]
+        kinds = [("made", [f for f in LP.made(SOUNDS) if f["path"].parent != shown], list(roots.values())),
+                 (f"in:{shown}", LP.loose(shown, SOUNDS), [shown])]
+        for kind, found, where in kinds:
+            start = f"{kind}:/"
+            known = {v["file"] for k, x in lists.items() if k.startswith(start) for r in x["remixes"] for v in r["versions"]}
+            groups = LP.group([f for f in found if str(f["path"]) not in known])
+            for key in [start + g for g in groups] + [k for k in lists if k.startswith(start) and k[len(start):] not in groups]:
+                files = groups.get(key[len(start):], [])
+                title = files[0]["title"] if files else ""
+                home = shown if kind != "made" else new / (re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", (lists.get(key) or {}).get("song") or title).strip(" .")[:80] or "Song")
+                one(key, title, where, home, lambda x, files=files: self._list_takes(files, x), "made" if kind == "made" else "chosen")
+        if json.dumps(lists) != before:
+            self._save("lists", lists)
+        return sorted((s for s in songs if s["remixes"]), key=lambda s: (s["track"], _natural(s["title"])))
+
+    @staticmethod
+    def _own_slug(title, key):
+        """A short name that no folder a phone sees can ever get: those have no such ending of their own."""
+        return f"{_slug(title)}-{hashlib.sha256(key.encode('utf-8', 'replace')).hexdigest()[:8]}"
+
+    @staticmethod
+    def _song_folders(shown):
+        """The song folders of the chosen folder: those with sound in them, one level down, or two (an album with a folder a song)."""
+        def below(folder):
+            try:
+                return sorted((Path(e.path) for e in os.scandir(folder) if not _hidden(e.name) and e.is_dir(follow_symlinks=False)), key=lambda p: _natural(p.name))
+            except OSError:
+                return []
+
+        def sounds(folder):
+            return any(os.path.splitext(n)[1].lower() in SOUNDS and not _hidden(n) for n in _names(folder)) or (folder / "remixes.json").is_file()
+        out = []
+        for folder in below(shown)[:500]:
+            out += [folder] if sounds(folder) else [d for d in below(folder)[:200] if sounds(d)]
+        return out[:1000]
+
+    @staticmethod
+    def _list_takes(files, listed):
+        """Put the new files of one song into its list: one letter a take, one version a file."""
+        for f in files:
+            if 0 <= time.time() - f["changed"] < SETTLED_SECONDS:
+                continue
+            r = next((r for r in listed["remixes"] if r.get("take") == f["take"]), None)
+            if r is None:
+                letter = _letter(1 + max((_number_of(r["letter"]) for r in listed["remixes"]), default=0))
+                if letter is None:
+                    return
+                r = {"letter": letter, "name": f["take"], "take": f["take"], "color": COLOR, "blurb": "", "versions": []}
+                listed["remixes"].append(r)
+            last = max((int(v["version"]) for v in r["versions"] if v["version"].isdigit()), default=0)
+            r["versions"].append({"version": str(max(last + 1, f["number"])), "file": str(f["path"]), "created": stamp(time.time() - f["changed"]), "note": f["note"]})
+
+    def names_kept(self):
+        """The file names, in lower case, of songs HypnoMix made that the person has rated, approved or written about: Disk care
+        leaves these alone."""
+        states, notes, jobs = self._load("state", {}), self._load("comments", {}), self._load("jobs", [])
+        out = set()
+        for listed in self._load("lists", {}).values():
+            for r in listed["remixes"]:
+                st = states.get(f"{listed['slug']}/{r['letter']}", {})
+                said = {*st.get("ratings", {}), *st.get("approved", []), st.get("default")}
+                said |= {j["version"] for j in jobs if (j["slug"], j["letter"]) == (listed["slug"], r["letter"]) and j["status"] in ("pending", "claimed")}
+                out |= {Path(v["file"]).name.lower() for v in r["versions"]
+                        if v["version"] in said or notes.get(f"{listed['slug']}/{r['letter']}/{v['version']}")}
+        return out
+
+    def _renders(self):
+        """The songs of the renders folder."""
         from hypnomix.workflow.library import renders_root
         with self._lock():
             lists = self._load("lists", {})
@@ -267,14 +412,12 @@ class Desk:
                     songs.append(self._song(folder, listed, True))
             if json.dumps(lists) != before:
                 self._save("lists", lists)
-            songs = sorted((s for s in songs if s["remixes"]), key=lambda s: (s["track"], _natural(s["title"])))
-            self._files = {(s["slug"], v["file"]): (s["folder"], v["path"]) for s in songs for r in s["remixes"] for v in r["versions"] if v["path"]}
-            self._scanned = time.monotonic()
-            return songs
+            return sorted((s for s in songs if s["remixes"]), key=lambda s: (s["track"], _natural(s["title"])))
 
     @staticmethod
     def _list_new(folder, listed):
-        """Give each sound file that has no letter the next one."""
+        """Give each sound file that has no letter the next one. "Song v2" is version 2 of "Song", not a remix of its own; what is
+        in the list already stays as it is."""
         known = {v["file"] for r in listed["remixes"] for v in r["versions"]}
         new = []
         for name in _names(folder):
@@ -285,12 +428,25 @@ class Desk:
             except OSError:                                         # gone again
                 continue
             if st.st_size and not 0 <= time.time() - st.st_mtime < SETTLED_SECONDS:
-                new.append((_natural(name), name, st.st_mtime))
+                new.append((_natural(Path(name).stem), name, st.st_mtime))      # "Song" before "Song v2"
         last = max((_number_of(r["letter"]) for r in listed["remixes"]), default=0)
-        for n, (_, name, changed) in enumerate(sorted(new), last + 1):
-            if _letter(n):
-                listed["remixes"].append({"letter": _letter(n), "name": _text(Path(name).stem, 120, line=True) or _letter(n), "color": COLOR, "blurb": "",
-                                          "versions": [{"version": "1", "file": name, "created": stamp(time.time() - changed), "note": ""}]})
+        older = {m[0].casefold() for m in (_numbered(str(r["name"])) for r in listed["remixes"]) if m} \
+            - {str(r["name"]).casefold() for r in listed["remixes"]}                                         # each version has a letter there
+        for _, name, changed in sorted(new):
+            stem = Path(name).stem
+            numbered = _numbered(stem)
+            title, number = numbered or (stem, "1")
+            alone = title.casefold() in older
+            r = next((r for r in listed["remixes"] if not alone and str(r["name"]).casefold() == title.casefold()), None)
+            if r and number not in {v["version"] for v in r["versions"]}:      # "Song" without a number is version 1, also when it comes later
+                r["versions"].append({"version": number, "file": name, "created": stamp(time.time() - changed), "note": ""})
+                continue
+            if r or alone:                                          # "Song v2.mp3" beside "Song v2.wav"
+                title, number = stem, "1"
+            last += 1
+            if _letter(last):
+                listed["remixes"].append({"letter": _letter(last), "name": _text(title, 120, line=True) or _letter(last), "color": COLOR, "blurb": "",
+                                          "versions": [{"version": number, "file": name, "created": stamp(time.time() - changed), "note": ""}]})
 
     @staticmethod
     def _read_list(folder):
@@ -313,12 +469,13 @@ class Desk:
             return None
 
     @staticmethod
-    def _song(folder, listed, own):
-        remixes = []
+    def _song(folder, listed, own, key=None, roots=None, place="renders"):
+        """`folder` is where a new version goes, `roots` where the sounds may lie, `key` where an own list is kept."""
+        remixes, roots = [], roots or [folder]
         for r in sorted(listed["remixes"], key=lambda r: _number_of(r["letter"])):
             versions = []
             for v in r["versions"]:
-                path = _inside(folder, v["file"])
+                path = _in_one_of(roots, v["file"])
                 ending = os.path.splitext(v["file"])[1].lower()
                 versions.append({"version": v["version"], "file": f"{r['letter']}-v{v['version']}{ending if ending in SOUNDS else ''}", "path": path,
                                  "created": _text(v.get("created"), 40, line=True) or None, "note": _text(v.get("note"), 500), "review": v.get("review")})
@@ -329,7 +486,7 @@ class Desk:
                                 "versions": sorted(versions, key=lambda v: _order_of(v["version"]), reverse=True)})
         track = listed.get("track")
         return {"slug": listed["slug"], "title": _text(listed["song"], 120, line=True) or listed["slug"], "folder": folder, "own": own, "remixes": remixes,
-                "track": track if isinstance(track, int) and track > 0 else 10 ** 6}
+                "key": key or folder.name, "roots": roots, "place": place, "track": track if isinstance(track, int) and track > 0 else 10 ** 6}
 
     def _find(self, slug, letter, version=None):
         """(song, remix, version) from the list. The version has to be there still."""
@@ -343,10 +500,11 @@ class Desk:
         raise Refused(404, "That remix is not in the list on the computer." if version is None else "That version is not in the list on the computer.")
 
     def sound(self, slug, file):
-        if time.monotonic() - self._scanned > SCAN_SECONDS or (slug, file) not in self._files:
+        me = self._phone
+        if time.monotonic() - self._scanned.get(me, -math.inf) > SCAN_SECONDS or (slug, file) not in self._files[me]:
             self.library()
-        folder, path = self._files.get((slug, file), (None, None))
-        if path is None or _inside(folder, path) != path:
+        roots, path = self._files[me].get((slug, file), (None, None))
+        if path is None or _in_one_of(roots, path) != path:
             raise Refused(404, "That file is not in the list on the computer.")
         return Sound(path, SOUNDS[path.suffix.lower()])
 
@@ -368,8 +526,14 @@ class Desk:
         return {"title": name, "artist": "", "songs": songs}
 
     def overview(self):
+        """The songs with their versions, notes and stars. This computer also hears where a song is from."""
         states, notes, songs = self._load("state", {}), self._load("comments", {}), []
-        for s in self.library():
+        found = self.library()
+        if not self._phone:
+            from hypnomix.workflow.library import renders_root
+            hide = "renders" if self.shown() != Path(renders_root()).resolve() else None
+            found = [s for s in found if s["place"] != hide]
+        for s in found:
             remixes = []
             for r in s["remixes"]:
                 place = f"{s['slug']}/{r['letter']}"
@@ -381,14 +545,22 @@ class Desk:
                     "versions": [{"version": v["version"], "id": f"v{v['version']}", "file": v["file"], "created": v["created"], "note": v["note"],
                                   "removed": v["path"] is None, "pending": bool(v["path"]) and pending(v, st),
                                   "approved": v["review"] == "pending" and not pending(v, st), "isDefault": v["version"] == first,
-                                  "rating": st.get("ratings", {}).get(v["version"]), "commentCount": len(notes.get(f"{place}/{v['version']}", []))}
+                                  "rating": st.get("ratings", {}).get(v["version"]), "commentCount": len(notes.get(f"{place}/{v['version']}", [])),
+                                  **({"name": v["path"].name} if v["path"] and not self._phone else {})}
                                  for v in r["versions"]]})
-            songs.append({"slug": s["slug"], "title": s["title"], "remixes": remixes})
+            songs.append({"slug": s["slug"], "title": s["title"], "remixes": remixes, **({} if self._phone else {"made": s["place"] == "made"})})
         return {"songs": songs}
 
-    # ------------------------------------------------ the phone's requests
-    def answer(self, method, route, query, body, kind="", key="", name=""):
+    # ------------------------------------------------ the requests of a phone, and of the page on this computer
+    def answer(self, method, route, query, body, kind="", key="", name="", phone=True):
         """(status, answer) or a Sound for one request below remix/. `body` is an object, or the bytes of a recording of type `kind`."""
+        self._asker.phone = phone
+        try:
+            return self._answer(method, route, query, body, kind, key, name)
+        finally:
+            self._asker.phone = False
+
+    def _answer(self, method, route, query, body, kind, key, name):
         parts = [unquote(p) for p in route.split("/")]
         if method in ("GET", "HEAD"):
             return self._read(parts, name)
@@ -426,7 +598,8 @@ class Desk:
         if owner and what == ["overview"]:
             return 200, self.overview()
         if owner and what == ["jobs"]:
-            return 200, {"jobs": [self._shown(j) for j in reversed(self._load("jobs", []))][:100], "kinds": KINDS, "runner": {"name": name, "seenAt": stamp()} if self.runner() else None}
+            return 200, {"jobs": [self._shown(j) for j in reversed(self._load("jobs", [])) if not (self._phone and j.get("place", "renders") != "renders")][:100],
+                         "kinds": KINDS, "runner": {"name": name, "seenAt": stamp()} if self.runner(here=not self._phone) else None}
         if owner and len(what) == 2 and what[0] == "voice":
             path = self._recording(what[1])
             if path is None:
@@ -613,6 +786,8 @@ class Desk:
         order = {"id": f"{datetime.datetime.now(datetime.timezone.utc):%Y%m%d%H%M%S}-{secrets.token_hex(4)}", "kind": kind, "status": "pending",
                  "slug": song["slug"], "song": song["title"], "letter": remix["letter"], "remixName": remix["name"], "version": version["version"],
                  "note": note, "comments": notes, "createdAt": stamp()}
+        if not self._phone:
+            order.update(here=True, place=song["place"])
         self._save("jobs", [j for n, j in enumerate(orders, -len(orders)) if n >= -MAX_KEPT or j["status"] in ("pending", "claimed")] + [order])
         self._wake.set()
         return 201, {"job": self._shown(order)}
@@ -632,16 +807,22 @@ class Desk:
         return 200, {"cancelled": wanted}
 
     # ------------------------------------------------ starting the agent
-    def start(self):
-        """Watch for orders. Whether one is started is asked anew each time."""
+    def start(self, user="phones"):
+        """Watch for orders, for a `user` of the desk: Studio Link, or the page on this computer. Whether an order is started is
+        asked anew each time."""
         with self._guard:
+            self._users.add(user)
             if self._thread is None:
                 self._stop = threading.Event()
                 self._thread = threading.Thread(target=self._work, args=(self._stop,), name="remix-desk", daemon=True)
                 self._thread.start()
 
-    def stop(self):
+    def stop(self, user="phones"):
+        """The user needs it no more. It goes on while another one does."""
         with self._guard:
+            self._users.discard(user)
+            if self._users:
+                return
             thread, self._thread = self._thread, None
             if thread:
                 self._stop.set()
@@ -688,11 +869,11 @@ class Desk:
         """Start the oldest order that waits, if nothing else runs."""
         if not any(j["status"] in ("pending", "claimed") for j in self._load("jobs", [])):
             return
-        runner = self.runner()
+        runner, phones = self.runner(here=True), self.on
         with self._lock():
             orders = self._load("jobs", [])
             changed = self._give_up_on_the_lost(orders)
-            order = next((j for j in orders if j["status"] == "pending"), None)
+            order = next((j for j in orders if j["status"] == "pending" and (phones or j.get("here"))), None)
             if (runner is None or order is None or order.get("retryAt", "") > stamp() or self._started(orders) >= MAX_STARTED
                     or any(j["status"] == "claimed" for j in orders)):
                 order = None
@@ -767,7 +948,7 @@ class Desk:
     def _reporter(self):
         """The command an agent reports with: this very program, however it was installed and wherever the agent works."""
         script = self.home / "report.py"
-        settings = {k: os.environ[k] for k in ("HYPNOMIX_HOME", "HYPNOMIX_RENDERS") if os.environ.get(k)}
+        settings = {k: os.environ[k] for k in ("HYPNOMIX_HOME", "HYPNOMIX_RENDERS", "HYPNOMIX_APP_HOME", "HYPNOMIX_USER_HOME") if os.environ.get(k)}
         settings = {k: str(Path(v).expanduser().absolute()) for k, v in settings.items()}
         AT.write_text(script, "# Written by HypnoMix: `hypnomix remix-desk`, run by the program that started the agent.\n"
                               "import os\nimport sys\n\n"
@@ -796,7 +977,7 @@ class Desk:
         fix = order["kind"] == "fix"
         naming = "" if fix else ' --name "<a name for the remix>"'
         lines = [
-            "An order from the owner of this computer, sent with the HypnoMix app on their phone.",
+            "An order from the owner of this computer, sent " + ("from HypnoMix on this computer." if order.get("here") else "with the HypnoMix app on their phone."),
             "Follow this project's own rules first (AGENTS.md, CLAUDE.md, README). Where they disagree with this message, they win.",
             "", f"Order {job}",
             f"- Song: {song['title']}",
@@ -818,7 +999,7 @@ class Desk:
             "- Never overwrite, rename or delete a file that is there. The result is a new file.",
             "- Keep working files in a folder of their own, not directly in the song's folder.",
             "- Listen to it or measure it before you hand it in. If it cannot be done well, say so with `fail`.",
-            "", "Report with these commands. The owner sees it on the phone:",
+            "", "Report with these commands. The owner sees it " + ("in HypnoMix:" if order.get("here") else "on the phone:"),
             f"  {report} progress {job} \"Rendering\"",
             "      a few words at each new step, and at least once an hour",
             f"  {report} add {job} \"<the finished file>\"{naming} --note \"<what is new>\"",
@@ -895,6 +1076,8 @@ class Desk:
             self._report(job, lambda order: None)                   # says what is wrong before anything is copied
             song = self._find(order["slug"], order["letter"])[0]
             folder, part = song["folder"], None
+            if song["place"] == "made":                             # its own folder is made with the first new version
+                folder.mkdir(parents=True, exist_ok=True)
             here = folder in source.parents and not any(_hidden(p) for p in source.relative_to(folder).parts)
             try:
                 if not here:
@@ -914,7 +1097,7 @@ class Desk:
     def _enter(self, order, source, part, digest, name, note):
         song = self._find(order["slug"], order["letter"])[0]
         folder, lists = song["folder"], self._load("lists", {})
-        listed = lists[folder.name] if song["own"] else self._read_list(folder)
+        listed = lists[song["key"]] if song["own"] else self._read_list(folder)
         letter = order["letter"] if order["kind"] == "fix" else order.get("resultLetter")      # added twice: a further version
         if letter is None:
             letter = _letter(1 + max(_number_of(r["letter"]) for r in listed["remixes"]))
@@ -928,9 +1111,12 @@ class Desk:
             AT.replace(part, folder / file)
         else:
             file = source.relative_to(folder).as_posix()
+        if song["roots"] != [folder] or song["key"].startswith("in:"):      # a list that is not of one folder holds whole paths
+            file = str(folder / file)
+        if not part:
             for r in listed["remixes"]:
                 for v in r["versions"]:
-                    if _inside(folder, v["file"]) == source:
+                    if _in_one_of(song["roots"], v["file"]) == source:
                         raise Refused(409, f"That file is in the list already, as {r['letter']} version {v['version']}.")
         versions.append({"version": version, "file": file, "md5": digest, "created": stamp(), "note": _text(note, 500), "review": "pending"})
         if song["own"]:

@@ -577,11 +577,11 @@ class SliceSamplerChromeBrowserTests(unittest.TestCase):
               });
               return HX.chat.sync(true);
             }""", preview["card_id"])
-            page.wait_for_selector(".hx-card-slices", timeout=10000)
+            page.wait_for_selector("#hxSliceTestHost .hx-card-slices", timeout=10000)
 
             # Check bank switching (1-16 -> 49-64) and audition click on slice 64
             aud = page.evaluate("""() => {
-              const cardEl = document.querySelector('.hx-card-slices');
+              const cardEl = document.querySelector('#hxSliceTestHost .hx-card-slices');
               const banks = Array.from(cardEl.querySelectorAll('[data-slice-bank]'));
               const pillsBefore = Array.from(cardEl.querySelectorAll('.hx-slice-pill')).map(b => b.textContent);
               banks[3].click();
@@ -617,7 +617,7 @@ class SliceSamplerChromeBrowserTests(unittest.TestCase):
                 page.evaluate("(fp) => { document.documentElement.style.fontSize = fp; }", font_pct)
                 page.wait_for_timeout(120)
                 geom = page.evaluate("""() => {
-                  const card = document.querySelector('.hx-card-slices');
+                  const card = document.querySelector('#hxSliceTestHost .hx-card-slices');
                   const cr = card.getBoundingClientRect();
                   const children = Array.from(card.querySelectorAll('button, canvas, .hx-slice-strip, .hx-card-actions'));
                   let maxRightOverflow = 0;
@@ -645,13 +645,13 @@ class SliceSamplerChromeBrowserTests(unittest.TestCase):
             page.evaluate("() => { document.documentElement.style.fontSize = ''; }")
 
             # 5. Click Confirm/Build button on the card -> builds 64-zone HypnoSampler cleanly
-            page.locator('.hx-card-slices button[data-card-action="build"]').click()
+            page.locator('#hxSliceTestHost .hx-card-slices button[data-card-action="build"]').click()
             page.wait_for_function(
-                "() => { const c = document.querySelector('.hx-card-slices'); return c && c.dataset.cardState === 'done'; }",
+                "() => { const c = document.querySelector('#hxSliceTestHost .hx-card-slices'); return c && c.dataset.cardState === 'done'; }",
                 timeout=15000,
             )
-            result_text = page.locator(".hx-card-slices .hx-card-result").text_content()
-            self.assertIn("64 zones", result_text)
+            result_text = page.locator("#hxSliceTestHost .hx-card-slices .hx-card-result").text_content()
+            self.assertIn("64 slices on the notes C1–D#6", result_text)
             self.assertEqual(console_errors, [], f"Uncaught page errors: {console_errors}")
         finally:
             ctx.close()

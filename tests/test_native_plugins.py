@@ -318,6 +318,22 @@ class InstallTests(Base):
         self.assertIsNone(NP.handle_post("/api/setup/other", {}))
 
 
+class SourceVersionTests(unittest.TestCase):
+    """The app offers a plug-in update only when its version number is higher, so a plug-in that got something new needs
+    a new number, and the number must be the same everywhere the plug-in says it."""
+    ROOT = Path(__file__).resolve().parents[1] / "native"
+
+    def test_the_plugins_that_changed_in_2_3_0_have_a_new_number_everywhere(self):
+        for folder, source, released in (("hypnorack", "hr_clap_plugin.c", "1.0.0"), ("hypnobass", "hb_clap.c", "2.0.0")):
+            cmake = (self.ROOT / folder / "CMakeLists.txt").read_text(encoding="utf-8")
+            version = re.search(r"project\(\w+ VERSION ([\d.]+)", cmake).group(1)
+            self.assertEqual(NP.status_of(version, released), "outdated", folder)       # released = what 2.2.0 installed
+            for said in re.findall(r'(?:BUNDLE_VERSION|SHORT_VERSION_STRING) "([\d.]+)"', cmake):
+                self.assertEqual(said, version, folder)
+            c = (self.ROOT / folder / "src" / source).read_text(encoding="utf-8")
+            self.assertIn(f'"{version}",', c, source)
+
+
 class PlatformGateTests(Base):
     def setUp(self):
         super().setUp()

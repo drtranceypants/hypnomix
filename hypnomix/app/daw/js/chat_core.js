@@ -67,6 +67,33 @@
     return (n / 1000).toFixed(n < 10000 ? 1 : 0) + ' s';
   }
 
+  /* A field in which a message is edited. The list around it is drawn again whenever something new arrives, so what was
+     typed, and the cursor, live in `draft`. Enter sends as in the message field, Shift+Enter begins a new line, Esc gives up. */
+  function editField(el, draft, save, cancel) {
+    el.value = draft.text || '';
+    const mark = () => { draft.text = el.value; draft.at = el.selectionStart; };
+    ['input', 'keyup', 'click'].forEach((ev) => el.addEventListener(ev, mark));
+    el.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
+    });
+    el.addEventListener('focus', () => { draft.away = false; });
+    /* left for another field, or only drawn again? Drawn again, it takes the cursor back at once: no key gets lost */
+    el.addEventListener('blur', () => { setTimeout(() => { if (el.isConnected && document.activeElement !== el) draft.away = true; }, 0); });
+    Promise.resolve().then(() => {
+      if (draft.away || !el.isConnected) return;
+      const at = draft.at == null ? el.value.length : draft.at;
+      el.focus({ preventScroll: true });
+      if (el.setSelectionRange) el.setSelectionRange(at, at);
+      if (draft.shown) return;
+      draft.shown = true;
+      const box = (el.closest && el.closest('.hx-resend-box')) || el;
+      if (box.scrollIntoView) box.scrollIntoView({ block: 'nearest' });
+    });
+    return el;
+  }
+
   function getShowThinking() {
     try { return localStorage.getItem(THINK_PREF_KEY) === '1'; } catch (_) { return false; }
   }
@@ -344,7 +371,8 @@
   async function extractDropped(dt) {
     const files = [];
     const paths = [];
-    if (!dt) return { files, paths };
+    const errors = [];
+    if (!dt) return { files, paths, errors };
 
     /* 1. Internal HypnoDAW / Browser / Chat card drags carrying a file path */
     try {
@@ -372,7 +400,14 @@
     }
     if (entries.length) {
       const nested = await Promise.all(entries.map(readDirectoryEntry));
-      nested.flat().forEach((f) => { if (f) files.push(f); });
+      nested.forEach((list, i) => {
+        /* in a folder, notes, pictures and hidden files lie beside the audio: they are passed over, and only a folder
+           without anything to use is worth a word */
+        const dir = entries[i] && entries[i].isDirectory;
+        const got = list.filter((f) => f && (!dir || (f.name[0] !== '.' && classifyFileName(f.name) !== 'unsupported')));
+        if (dir && !got.length) errors.push("There is no audio in the folder '" + entries[i].name + "'. Audio files are .wav, .aiff, .flac, .mp3, .m4a and .ogg.");
+        files.push(...got);
+      });
     } else if (dt.files && dt.files.length) {
       Array.from(dt.files).forEach((f) => { if (f) files.push(f); });
     }
@@ -388,7 +423,7 @@
       } catch (_) {}
     }
 
-    return { files, paths };
+    return { files, paths, errors };
   }
 
   function samplerToolRegistered() {
@@ -424,7 +459,7 @@
     const note = String(o.note || '').trim();
     const song = String(o.song || (HX.S && HX.S.session && HX.S.session.name) || '');
     const samplerAvailable = o.samplerAvailable != null ? !!o.samplerAvailable : samplerToolRegistered();
-    const errors = [];
+    const errors = (payload && Array.isArray(payload.errors)) ? payload.errors.slice() : [];
     const uploaded = [];
     const sets = [];
     const videos = [];
@@ -546,15 +581,41 @@
     return r;
   }
 
+  /* What a file's button promised and only the page can do: new tracks, the slices, the reference deck, the Remix view.
+     Called once, with the answer to the click itself (a card that is drawn again does nothing). */
+  async function cardFollowUp(card) {
+    const d = (card && card.state === 'done' && card.data) || {};
+    const act = d.action_taken;
+    const files = Array.isArray(d.files) ? d.files
+      : (d.name ? [{ name: d.name, path: d.import_path || d.sampler_path || '', url: d.url || '' }] : []);
+    const paths = files.map((f) => f.path).filter(Boolean);
+    try {
+      if ((act === 'import' || act === 'remix') && paths.length && typeof HX.importAudio === 'function') {
+        await HX.importAudio(paths, { beat: HX.pos ? HX.pos() : 0 });
+        if (act === 'remix' && typeof HX.setView === 'function') HX.setView('remix');
+      } else if (act === 'sampler' && HX.sliceSampler) {
+        for (const f of files) if (f.path) await HX.sliceSampler.run({ path: f.path, name: f.name });
+      } else if (act === 'reference' && HX.refDeck && typeof HX.refDeck.loadUrls === 'function') {
+        await HX.refDeck.loadUrls(files);
+      }
+    } catch (e) {
+      if (HX.toast) HX.toast('That did not work: ' + ((e && e.message) || e), 5000);
+    }
+  }
+
+  /* a press that was refused while the question stays open (no AI to read typed words, or the card changed): the reason is
+     said, or the press looks dead. A card that failed says it itself. */
+  function cardRefused(r) {
+    if (r && r.ok === false && r.why && (!r.card || r.card.state === 'open') && HX.toast) HX.toast(r.why, 6000);
+  }
+
   async function cardAct(id, action, value, rev) {
     const r = await apiPost('/api/chat/card', { id, action, value, rev });
     if (r && r.card && r.card.id) {
       applyDelta({ changed: [r.card], items: [], total: store.total, rev: Math.max(store.rev, r.card.rev || 0) }, false);
-      const imp = r.card.data && r.card.data.import_path;
-      if (action === 'import' && imp && typeof HX.importAudio === 'function') {
-        HX.importAudio([imp], { beat: HX.pos ? HX.pos() : 0 }).catch(() => {});
-      }
+      cardFollowUp(r.card);
     }
+    cardRefused(r);
     await sync(false);
     return r;
   }
@@ -639,8 +700,8 @@
     let slashIdx = 0;
     let slashOpen = false;
     let slashList = [];
-    let editingQueueId = '';
-    let editingResend = false;
+    let editingQueueId = '', queueDraft = {}, resendDraft = {};
+    let editingResend = '';
     let lastRows = [];
     let winStart = 0;
     let winEnd = 0;
@@ -832,9 +893,10 @@
             h('button.hx-mini-btn', {
               type: 'button',
               'aria-label': 'Edit and resend your last message',
-              onclick: () => openResendInline(box, it),
+              onclick: () => { if (editingResend === it.id) return; editingResend = it.id; resendDraft = { text: it.text || '' }; openResendInline(box); },
             }, 'Edit & resend'));
           box.append(actRow);
+          if (editingResend === it.id) openResendInline(box);
         }
         wrap.append(box);
         return wrap;
@@ -953,28 +1015,25 @@
         detEl);
     }
 
-    function openResendInline(box, it) {
-      if (editingResend) return;
-      editingResend = true;
-      const ta = h('textarea', { 'aria-label': 'Edit your message' }, it.text || '');
-      ta.value = it.text || '';
+    function openResendInline(box) {
+      const ta = h('textarea', { 'aria-label': 'Edit your message' });
       const sendEdited = h('button.btn.sm.hx-card-btn.pri', {
         type: 'button',
         onclick: () => {
           const val = (ta.value || '').trim();
           if (!val) { ta.focus(); return; }
-          editingResend = false;
+          editingResend = '';
           if (typeof o.onQueueOp === 'function') o.onQueueOp('resend', '', val, view);
           else queueOp('resend', '', val, view);
         },
       }, 'Resend');
       const cancelBtn = h('button.btn.sm.hx-card-btn.quiet', {
         type: 'button',
-        onclick: () => { editingResend = false; editBox.remove(); },
+        onclick: () => { editingResend = ''; editBox.remove(); },
       }, 'Cancel');
       const editBox = h('div.hx-resend-box', null, ta, h('div.hx-msg-actions', null, sendEdited, cancelBtn));
       box.append(editBox);
-      ta.focus();
+      editField(ta, resendDraft, () => sendEdited.click(), () => cancelBtn.click());
     }
 
     /* Fast in-place O(1) update for a single streaming item (assistant text / thinking / card / tool) */
@@ -1159,7 +1218,7 @@
         const qBox = h('div.hx-queue-list', { role: 'region', 'aria-label': 'Queued messages' });
         if (st.queue.held) {
           qBox.append(h('div.hx-queue-held', null,
-            h('span', null, 'Queued messages held after stop.'),
+            h('span', null, 'Stopped, so these wait: they go out after your next message.'),
             h('button.hx-mini-btn', {
               type: 'button',
               onclick: () => (o.onQueueOp ? o.onQueueOp('clear') : queueOp('clear')),
@@ -1168,7 +1227,6 @@
         qItems.forEach((qm) => {
           if (editingQueueId === qm.id) {
             const editIn = h('input.hx-choice-other-in', { type: 'text', value: qm.text, 'aria-label': 'Edit queued message' });
-            editIn.value = qm.text;
             const saveBtn = h('button.hx-mini-btn', {
               type: 'button',
               onclick: () => {
@@ -1178,10 +1236,7 @@
                 else renderTray(currentState());
               },
             }, 'Save');
-            editIn.addEventListener('keydown', (e) => {
-              if (e.key === 'Enter') { e.preventDefault(); saveBtn.click(); }
-              else if (e.key === 'Escape') { editingQueueId = ''; renderTray(currentState()); }
-            });
+            editField(editIn, queueDraft, () => saveBtn.click(), () => { editingQueueId = ''; renderTray(currentState()); });
             qBox.append(h('div.hx-queue-item', null, h('span.hx-queue-tag', null, 'Edit'), editIn, saveBtn));
           } else {
             qBox.append(h('div.hx-queue-item', { 'data-queue-id': qm.id },
@@ -1196,7 +1251,7 @@
               h('button.hx-mini-btn', {
                 type: 'button',
                 'data-queue-action': 'edit',
-                onclick: () => { editingQueueId = qm.id; renderTray(currentState()); },
+                onclick: () => { editingQueueId = qm.id; queueDraft = { text: qm.text }; renderTray(currentState()); },
               }, 'Edit'),
               h('button.hx-mini-btn', {
                 type: 'button',
@@ -1511,7 +1566,7 @@
     function triggerVoiceToggle(opts) {
       const V = window.HXVoice;
       if (!V) {
-        setVoiceBar('Voice input is not supported in this host. Open the HypnoMix app, Chrome, Edge, or Safari.', 'err');
+        setVoiceBar('Voice input is not supported in this host. Open HypnoDAW, Chrome, Edge, or Safari.', 'err');
         return false;
       }
       if (V.isListening()) {
@@ -1572,7 +1627,7 @@
       if (res && Array.isArray(res.errors) && res.errors.length) {
         setVoiceBar(res.errors.join(' '), 'err');
       } else if (res && res.sets && res.sets.length && !res.attachments.length) {
-        setVoiceBar('Routed ' + res.sets[0].name + ' to Attach a set.', 'info');
+        setVoiceBar('“' + res.sets[0].name + '” is a whole project: open it with File → Open Set….', 'info');
       } else {
         setVoiceBar('', '');
       }
@@ -1609,7 +1664,7 @@
       dropOverlay.hidden = true;
       root.classList.remove('hx-drag-over');
       extractDropped(e.dataTransfer).then((payload) => {
-        if ((payload.files && payload.files.length) || (payload.paths && payload.paths.length)) {
+        if ((payload.files && payload.files.length) || (payload.paths && payload.paths.length) || (payload.errors && payload.errors.length)) {
           handleDropFiles(payload);
         }
       });
@@ -1809,6 +1864,8 @@
     stop,
     queueOp,
     cardAct,
+    cardFollowUp,
+    cardRefused,
     jobAct,
     newChat,
     highlightApproveIn,
@@ -1819,5 +1876,6 @@
     buildDisplayRows,
     md,
     fmtMs,
+    editField,
   };
 })();

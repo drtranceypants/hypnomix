@@ -1,4 +1,4 @@
-"""Dynamic, rating-gated Store AI Tool Registry for HypnoDAW AI features.
+"""Dynamic, pick-gated Store AI Tool Registry for HypnoDAW AI features.
 
 Reads ``hypnomix/store/catalogue.json`` live (via ``hypnomix.store.catalogue``) on every query so
 any new free synth, instrument, sampler, or effect added to the HypnoMix Store is immediately
@@ -11,9 +11,9 @@ discoverable offline with zero network calls at app start:
 
 Strict quality & honesty gate (never pushes paid, mediocre, or silently unavailable tools):
   1. Free only by default (never suggests a paid plug-in without explicitly marking ``paid=True``)
-  2. ``rating >= min_rating`` (default 4.6 / 5.0) and ``popularity >= min_popularity`` (default 80 / 100)
+  2. ``order >= min_order`` (default 66 / 100): the makers' own list order ("our pick" items come first); no votes or ratings
   3. Platform-compatible (on Apple-silicon Macs requires ``macos_arm64 is True``; on Windows/Linux
-     flags that one-click Store installs are Mac-only so nothing unavailable is offered silently)
+     says that the Store's plug-in downloads are Mac-only, so nothing unavailable is offered silently)
   4. Direct-installable method (``bundles``, ``pkg``, ``content``) unless ``allow_page=True``
   5. Not already installed locally (deduplicated against engine scanned plug-ins + store manifest)
 """
@@ -27,8 +27,7 @@ from typing import Any
 
 from hypnomix.store import catalogue as C
 
-DEFAULT_MIN_RATING = 4.6
-DEFAULT_MIN_POPULARITY = 80
+DEFAULT_MIN_ORDER = 66
 
 # Feature -> preferred Store kinds & bonus tags
 FEATURE_PROFILES: dict[str, dict[str, Any]] = {
@@ -131,7 +130,7 @@ def _detect_platform(override: str | None = None) -> str:
 
 
 def _store_install_supported(plat: str) -> bool:
-    """One-click Store installs (hypnomix.store.install) are macOS-only for now."""
+    """Whether the Store can install plug-ins here: the catalogue's plug-in downloads are Mac files (its sounds install anywhere)."""
     return plat in ("macos_arm64", "macos_x64")
 
 
@@ -173,7 +172,7 @@ def _availability_info(item: dict[str, Any], plat: str) -> tuple[bool, str]:
     if _is_paid_item(item):
         return False, "Paid third-party plug-in (not included; build with built-in tools instead)."
     if not _store_install_supported(plat):
-        return False, "Store one-click install is Mac-only for now; use built-in tools or install manually."
+        return False, "The Store's plug-in downloads are Mac-only for now; use built-in tools, or get it from its publisher's page."
     if method == "page":
         return False, "Publisher website download only (no one-click Store install)."
     if method == "pkg":
@@ -286,10 +285,8 @@ def _score_item(
         reasons.append("supports MPE expression")
 
     # Quality tiebreaker (only applied when there is already real topical relevance)
-    rating = float(item.get("rating") or 0.0)
-    pop = float(item.get("popularity") or 0.0)
     if score > 0:
-        score += (rating - 4.0) * 8.0 + (pop / 100.0) * 6.0
+        score += (C.order_of(item) - 66) / 34.0 * 8.0 + (6.0 if C.is_pick(item) else 0.0)
         if item.get("open_source"):
             score += 2.0
 
@@ -303,15 +300,14 @@ def recommend_for_intent(
     extra_tags: list[str] | tuple[str, ...] | None = None,
     installed_names: list[str] | tuple[str, ...] | set[str] | None = None,
     platform: str | None = None,
-    min_rating: float = DEFAULT_MIN_RATING,
-    min_popularity: int = DEFAULT_MIN_POPULARITY,
+    min_order: int = DEFAULT_MIN_ORDER,
     allow_page: bool = False,
     allow_paid: bool = False,
     want_mpe: bool = False,
     limit: int = 3,
     catalogue_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Dynamically query ``catalogue.json`` offline and return high-rated, strong-fit Store upgrades.
+    """Dynamically query ``catalogue.json`` offline and return recommended, strong-fit Store upgrades.
 
     Never suggests a paid or unavailable plug-in without explicitly marking it; by default excludes
     paid items, page-only items, and incompatible platforms so every offer is honestly installable.
@@ -336,8 +332,8 @@ def recommend_for_intent(
     for it in all_items:
         if not isinstance(it, dict):
             continue
-        rating = float(it.get("rating") or 0.0)
-        pop = int(it.get("popularity") or 0)
+        order = C.order_of(it)
+        pick = C.is_pick(it)
         method = str(it.get("method") or "").strip().lower()
         paid = _is_paid_item(it)
         if paid and not allow_paid:
@@ -368,8 +364,8 @@ def recommend_for_intent(
             "kind": str(it.get("kind") or ""),
             "plugin_type": str(it.get("plugin_type") or ""),
             "vendor": str(it.get("vendor") or ""),
-            "rating": rating,
-            "popularity": pop,
+            "pick": pick,
+            "order": order,
             "licence": str(it.get("licence") or ""),
             "open_source": bool(it.get("open_source")),
             "free": not paid,
@@ -384,21 +380,22 @@ def recommend_for_intent(
             "about": str(it.get("about") or ""),
             "homepage": str(it.get("homepage") or ""),
             "fit_score": score,
-            "fit_reason": "; ".join(reasons) if reasons else f"top-rated {it.get('kind', 'tool')} for this sound",
+            "fit_reason": "; ".join(reasons) if reasons else f"our pick for this sound ({it.get('kind', 'tool')})" if pick else f"a good {it.get('kind', 'tool')} for this sound",
             "installed": is_inst,
         }
         if is_inst:
             already_installed.append(entry)
-        elif rating >= float(min_rating) and pop >= int(min_popularity):
+        elif order >= int(min_order):
             if not store_ok and not allow_page:
                 continue
             recommended.append(entry)
 
-    recommended.sort(key=lambda x: (x["fit_score"], x["rating"], x["popularity"]), reverse=True)
-    already_installed.sort(key=lambda x: (x["fit_score"], x["rating"], x["popularity"]), reverse=True)
+    recommended.sort(key=lambda x: (x["fit_score"], x["pick"], x["order"]), reverse=True)
+    already_installed.sort(key=lambda x: (x["fit_score"], x["pick"], x["order"]), reverse=True)
 
     cap = max(1, min(10, int(limit or 3)))
-    platform_note = "" if store_ok else "HypnoMix Store one-click installs are Mac-only for now; built-in tools work offline on every system."
+    platform_note = "" if store_ok else ("The Store's plug-in downloads are Mac-only for now (its sounds install on every system); "
+                                          "built-in tools work offline on every system.")
     return {
         "ok": True,
         "feature": feat_key,
@@ -408,8 +405,7 @@ def recommend_for_intent(
         "store_install_supported": store_ok,
         "platform_note": platform_note,
         "quality_gate": {
-            "min_rating": float(min_rating),
-            "min_popularity": int(min_popularity),
+            "min_order": int(min_order),
             "platform": plat,
             "free_only": not allow_paid,
         },
@@ -422,12 +418,11 @@ def catalog_summary_for_ai(
     *,
     feature: str | None = None,
     installed_names: list[str] | tuple[str, ...] | set[str] | None = None,
-    min_rating: float = DEFAULT_MIN_RATING,
-    min_popularity: int = DEFAULT_MIN_POPULARITY,
+    min_order: int = DEFAULT_MIN_ORDER,
     platform: str | None = None,
     catalogue_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Compact live inventory of high-rated free Store tools so HypnoDAW AI stays synced with the Store."""
+    """Compact live inventory of recommended free Store tools so HypnoDAW AI stays synced with the Store."""
     data = C.load(path=catalogue_path, check=False)
     all_items = list(data.get("items") or [])
     plat = _detect_platform(platform)
@@ -448,17 +443,16 @@ def catalog_summary_for_ai(
             continue
         if not _platform_supported(it, plat):
             continue
-        rating = float(it.get("rating") or 0.0)
-        pop = int(it.get("popularity") or 0)
-        if rating < float(min_rating) or pop < int(min_popularity):
+        order = C.order_of(it)
+        if order < int(min_order):
             continue
         installable, avail_note = _availability_info(it, plat)
         top_tools.append({
             "id": it.get("id"),
             "name": it.get("name"),
             "kind": it.get("kind"),
-            "rating": rating,
-            "popularity": pop,
+            "pick": C.is_pick(it),
+            "order": order,
             "licence": str(it.get("licence") or ""),
             "open_source": bool(it.get("open_source")),
             "free": True,
@@ -469,13 +463,13 @@ def catalog_summary_for_ai(
             "size": it.get("size") or "",
             "installed": _is_installed(it, installed_ids, installed_norm),
         })
-    top_tools.sort(key=lambda x: (x["rating"], x["popularity"]), reverse=True)
+    top_tools.sort(key=lambda x: (x["pick"], x["order"]), reverse=True)
     return {
         "ok": True,
         "store_version": str(data.get("version") or ""),
         "total_catalogue_items": len(all_items),
         "store_install_supported": store_ok,
         "qualified_count": len(top_tools),
-        "quality_gate": {"min_rating": float(min_rating), "min_popularity": int(min_popularity), "platform": plat},
+        "quality_gate": {"min_order": int(min_order), "platform": plat},
         "tools": top_tools[:40],
     }

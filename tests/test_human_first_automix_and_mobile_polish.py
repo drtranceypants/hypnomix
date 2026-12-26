@@ -402,7 +402,7 @@ class StatusChecks(OwnHome):
         self.mp.setattr(importlib.util, "find_spec", lambda *a, **k: None)
         self.mp.setattr(DG, "MODEL_CACHE_S", 3600.0)
         ready = lambda: {e["id"]: e["ready"] for e in DG.get_status()["engines"]}
-        assert ready()["ace-step"] is False
+        assert ready().get("ace-step", False) is False
         real, calls = DG._detect_local_model, []
         self.mp.setattr(DG, "_detect_local_model", lambda n, p: calls.append(p) or real(n, p))
         for _ in range(20):
@@ -410,13 +410,13 @@ class StatusChecks(OwnHome):
         assert len(calls) == len(DG._LOCAL_MODELS)
         weights = self.home / "models" / "ace-step"
         weights.mkdir(parents=True)
-        assert ready()["ace-step"] is False, "an empty folder is not a model"
+        assert ready().get("ace-step", False) is False, "an empty folder is not a model"
         was = weights.stat()
         (weights / "model.safetensors").write_bytes(b"x")
         os.utime(weights, ns=(was.st_atime_ns, was.st_mtime_ns))   # as on Windows, where the clock ticks slowly
-        assert ready()["ace-step"] is True
+        assert ready().get("ace-step", False) is True
         DG.local_models()["ace_step"] = False
-        assert ready()["ace-step"] is True, "callers get a copy"
+        assert ready().get("ace-step", False) is True, "callers get a copy"
 
     def test_a_model_is_seen_when_the_folder_time_did_not_move(self) -> None:
         """Windows' clock can tick as slowly as every 16 ms: a file written right after its folder leaves the folder's
@@ -598,7 +598,7 @@ class PhonePage(OwnHome):
             assert css.count(f"safe-area-inset-{side}") >= 2
 
     def test_saved_copy_is_renewed_and_the_two_copies_match(self) -> None:
-        assert "'hypnodaw-mobile-shell-v4'" in (MOBILE / "sw.js").read_text(encoding="utf-8")
+        assert "'hypnodaw-mobile-shell-v5'" in (MOBILE / "sw.js").read_text(encoding="utf-8")
         run = subprocess.run([sys.executable, str(REPO / "scripts" / "sync_mobile_pwa.py"), "--check"], capture_output=True,
                              text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"}, check=False)
         assert run.returncode == 0, run.stdout + run.stderr

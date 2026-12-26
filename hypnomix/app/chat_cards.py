@@ -295,12 +295,16 @@ def act(cid, action, value=None, rev=None):
         it["asked"] = busy_at = it["rev"]
         now = copy.deepcopy(it)
     done = threading.Event()
+    waits = []
 
     def go():
         try:
             out = handler(now, action, value)
             if isinstance(out, dict):
                 update(cid, **{k: v for k, v in out.items() if k in ("state", "title", "data", "actions", "result", "quiet")})
+        except CH.NoAI as e:                        # typed words need an AI, the card's own buttons do not: it stays open
+            waits.append(str(e))
+            update(cid, state="open")
         except Exception as e:                      # said on the card: a press never ends in silence
             update(cid, state="failed", result=str(e) or "That did not work.")
         finally:
@@ -308,6 +312,8 @@ def act(cid, action, value=None, rev=None):
     threading.Thread(target=go, daemon=True, name="hypnomix-card").start()
     done.wait(QUICK)
     card = get(cid)
+    if waits:
+        return dict(ok=False, card=card, why=waits[0])
     ok = not (card and card["state"] == "failed" and card.get("asked", 0) > busy_at)
     return dict(ok=ok, card=card, why="" if ok else card["result"])
 

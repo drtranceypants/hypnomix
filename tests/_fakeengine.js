@@ -93,6 +93,7 @@ function create(fixturePath) {
     track_add_midi: (a) => {
       const t = { id: newId(), name: a.name || 'MIDI', type: 'midi', plugins: [], faderDb: 0, instrument: a.instrument };
       const processorId = newId();
+      if (a.instrument !== undefined && typeof a.instrument !== 'string') refuse('track_add_midi: instrument is text');
       t.plugins.push({ name: String(a.instrument || ''), processorId });
       E.tracks.push(t);
       return { trackId: t.id, instrument: { processorId, pluginIndex: 0 } };
@@ -144,6 +145,20 @@ function create(fixturePath) {
       E.markers[id] = m;
       step('add marker', () => { delete E.markers[id]; }, () => { E.markers[id] = m; });
       return { locationId: id };
+    },
+    markers_list: () => ({ markers: Object.values(E.markers) }),
+    /* the real engine takes an instrument as text; anything else makes a track without one */
+    instrument_set: (a) => {
+      const t = track(a.track_id), processorId = newId();
+      if (typeof a.instrument !== 'string') refuse('instrument_set: instrument is text');
+      t.plugins.unshift({ name: a.instrument, processorId });
+      return { trackId: t.id, instrument: { processorId, pluginIndex: 0 } };
+    },
+    sf2_load: (a) => {
+      const t = track(a.track_id);
+      if (!t.plugins.some((p) => p.processorId === a.processor_id)) refuse('Processor not found on track');
+      t.kit = a.path;
+      return { loaded: true };
     },
     markers_delete_by_location_id: (a) => {
       const m = E.markers[a.locationId];

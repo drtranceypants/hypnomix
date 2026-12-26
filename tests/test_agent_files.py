@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -52,6 +53,17 @@ class AtStart(Folder):
             self.assertIn("Read AGENTS.md first", text)
             self.assertLess(len(text), 2500)
         self.assertEqual(AF.at_start(), {"written": 0, "kept": []})
+
+    def test_no_text_in_the_folder_sends_the_agent_to_a_document_that_is_not_there(self):
+        AF.at_start()
+        missing = []
+        for f in self.d.rglob("*.md"):
+            text = f.read_text(encoding="utf-8")
+            for named in set(re.findall(r"(?<![\w/])(docs/(?:guides/)?[A-Z0-9][\w-]*\.md)", text)) - {"docs/guides/NN-id.md"}:
+                if not (self.d / named).is_file():
+                    missing.append((f.relative_to(self.d).as_posix(), named))
+        self.assertEqual(missing, [])
+        self.assertTrue((self.d / "docs/guides/10-making-new-parts.md").is_file())
 
     def test_the_registration_starts_this_apps_server(self):
         AF.at_start()

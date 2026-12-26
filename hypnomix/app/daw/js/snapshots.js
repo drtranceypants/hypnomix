@@ -40,7 +40,7 @@
     const r = await HX.mcp.listSnapshots();
     /* another session opened (or this one closed) while the engine answered: its list is not this session's */
     if (S.session !== sess || !S.session) return (S.session && S.session.snapshots) || [];
-    const folder = (r && typeof r.folder === 'string') ? r.folder : (typeof sess.folder === 'string' ? sess.folder : '');
+    const folder = (r && typeof r.folder === 'string') ? r.folder : HX.songParts.folder();
     sess.folder = folder;
     const list = (r && Array.isArray(r.snapshots)) ? r.snapshots.map((s) => normSnap(s, folder)).filter(Boolean) : [];
     if (list.length && !list.some((s) => s.current) && S.session.name) {
@@ -99,7 +99,7 @@
   };
   async function switchTo(snap) {
     if (HX.mcp.connected && HX.api && HX.api.inApp) {
-      const path = snap.file || joinSnapPath(S.session.folder, snap.name);
+      const path = snap.file || joinSnapPath(HX.songParts.folder(), snap.name);
       if (!path) {
         HX.toast('Cannot open snapshot: path is unknown', 5000);
         return false;
