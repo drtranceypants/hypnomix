@@ -334,6 +334,16 @@ class AppleDoubleNeverSealed(unittest.TestCase):
         self.assertLess(strip, ps1.index('Write-Host "-- installer (Inno Setup)"'))
         self.assertIn('throw "Mac leftovers still in the install folder', ps1)
 
+    def test_windows_installer_cleans_stale_uv_minor_python_link_from_cache(self):
+        """actions/cache on Windows can restore uv's minor-version junction as a broken link/file (os error 267)."""
+        ps1 = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
+        self.assertIn("Remove-StalePythonLink", ps1)
+        self.assertIn("[IO.FileAttributes]::ReparsePoint", ps1)
+        self.assertIn("[System.IO.Directory]::Delete($Path, $false)", ps1)
+        self.assertIn("[System.IO.File]::Delete($Path)", ps1)
+        self.assertLess(ps1.index("Remove-StalePythonLink $MinorLink"), ps1.index('uv python install --no-bin'))
+        self.assertIn('cpython-$Ver.*-windows-x86_64-none', ps1)
+
 
 class DownloadWording(unittest.TestCase):
     """Two separate installers per platform: HypnoMix (DAW, bundled verified GPLv2 engine) and HypnoMix Standalone (pure MIT, optional Studio add-on in Setup)."""

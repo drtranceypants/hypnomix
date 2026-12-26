@@ -328,6 +328,16 @@ def run_scan(source, groups, out, job, *, mix=None, ref=None, backing=None, key=
     except BaseException:
         S.kill_tree(p)
         _suspend(p, False)                                   # a held program only ends once it may go on
+        try:
+            p.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            try:
+                p.kill()
+                p.wait(timeout=2.0)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        except OSError:
+            pass
         _RUNNING.discard(p)
         raise
     doc = atomic.load_json(Path(out) / "findings.json", None, warn=False)
@@ -345,6 +355,23 @@ def _end_scans():
     for p in list(_RUNNING):
         S.kill_tree(p)
         _suspend(p, False)
+
+
+def _rmtree_retry(path, attempts=30, delay=0.05):
+    """Remove a scratch folder, retrying briefly while a terminated subprocess tree releases file handles on Windows."""
+    p = Path(path)
+    for i in range(max(1, int(attempts))):
+        if not p.exists():
+            return
+        try:
+            shutil.rmtree(p)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if i + 1 < attempts:
+                time.sleep(delay)
+    shutil.rmtree(p, ignore_errors=True)
 
 
 def _failed(doc, groups):
@@ -382,7 +409,7 @@ def deep_scan(scan_dir, snapshot, job, mode="deep", hold=None):
                        ref=src["ref"] if project else None, backing=src["backing"] if project else None,
                        key=src["key"] if project else "", deep=project and "stems" in groups, hold=hold)
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        _rmtree_retry(work)
     out.extend(f for f in doc.get("findings") or [] if isinstance(f, dict))
     out.groups, out.failed, out.changed = tuple(groups), _failed(doc, groups), src["changed"]
     return out

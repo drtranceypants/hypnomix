@@ -564,11 +564,18 @@
   let lastSpokenAssistantId = '';
 
   /* ── Actions against the backend ── */
+  let queueChain = Promise.resolve();
+  function enqueueQueueCall(fn) {
+    const next = queueChain.then(fn, fn);
+    queueChain = next.catch(() => {});
+    return next;
+  }
+
   async function sendText(text, view, extra) {
     const clean = String(text || '').trim();
     if (!clean) return { ok: false };
     const payload = Object.assign({ op: 'add', text: clean, view: view || null }, extra || {});
-    const r = await apiPost('/api/chat/queue', payload);
+    const r = await enqueueQueueCall(() => apiPost('/api/chat/queue', payload));
     store.esBroken = false;
     await sync(false);
     ensureStream();
@@ -582,7 +589,7 @@
   }
 
   async function queueOp(op, id, text, view) {
-    const r = await apiPost('/api/chat/queue', { op, id, text, view });
+    const r = await enqueueQueueCall(() => apiPost('/api/chat/queue', { op, id, text, view }));
     if (op === 'send_now' || op === 'resend') {
       store.esBroken = false;
       ensureStream();

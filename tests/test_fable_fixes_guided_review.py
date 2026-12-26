@@ -689,6 +689,51 @@ class WorkerAndInputValidationTests(GuidedReviewBase):
             self.assertNotEqual(r.returncode, 0, f"{label}: expected failure, got {r.stdout} {r.stderr}")
         self.assertEqual(list(outside.iterdir()), [], "worker must not write inside a non-scan directory")
 
+    def test_rmtree_retry_handles_transient_windows_file_locks(self):
+        scratch = self.work_dir / "guided_deep_retry"
+        scratch.mkdir()
+        (scratch / "locked.tmp").write_text("busy", encoding="utf-8")
+        real_rmtree = shutil.rmtree
+        calls = {"n": 0}
+
+        def flaky(path, *a, **kw):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise PermissionError(13, "file still held by exiting child")
+            return real_rmtree(path, *a, **kw)
+
+        with mock.patch.object(GH.shutil, "rmtree", side_effect=flaky):
+            GH._rmtree_retry(scratch, attempts=5, delay=0.005)
+        self.assertEqual(calls["n"], 3)
+        self.assertFalse(scratch.exists())
+
+    def test_run_scan_cancel_waits_for_killed_child_before_cleanup(self):
+        events = []
+
+        class FakeProc:
+            pid = 999999
+            stdout = io.StringIO("")
+
+            def wait(self, timeout=None):
+                events.append(("wait", timeout))
+                return -15
+
+        class CancelledJob:
+            cancelled = True
+            _go = None
+
+            def progress(self, *a, **kw):
+                pass
+
+            def check(self):
+                raise J.Cancelled("stopped")
+
+        with mock.patch.object(S, "popen_job", return_value=FakeProc()), \
+                mock.patch.object(S, "kill_tree", side_effect=lambda p: events.append(("kill_tree", p.pid))):
+            with self.assertRaises(J.Cancelled):
+                GH.run_scan(self.work_dir, ["recordings"], self.work_dir / "tmp_out", CancelledJob())
+        self.assertEqual([e[0] for e in events], ["kill_tree", "wait"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -128,6 +128,39 @@ class Readers(Base):
         w = self.wav(self.d / "x.wav")
         self.assertEqual(als2ardour.clip_source(clip(NAMES[0]), self.d), w)
 
+    def test_nt_object_manager_path_never_gets_drive_prepended_on_windows_join(self):
+        """On Windows, WindowsPath('C:/dir') / '/??/UNC/evilhost/share/x.wav' becomes 'C:\\??\\UNC\\evilhost\\...',
+        which would bypass a late netpath.elsewhere() check if joined before sanitising."""
+        from pathlib import PureWindowsPath
+        from hypnomix.project import drum_kit, live_mpe
+
+        seen_win = []
+
+        class FakeWinPath(PureWindowsPath):
+            def is_dir(self):
+                return False
+
+            def is_file(self):
+                seen_win.append(str(self))
+                return False
+
+        win_dir = FakeWinPath(r"C:\Users\tester\songs\proj")
+        nt_path = f"\\??\\UNC\\{EVIL}\\share\\x.wav"
+        cands = drum_kit._local_pad_candidates(self.d, nt_path.replace("\\", "/"), nt_path.replace("\\", "/"))
+        for c in cands:
+            self.assertNotIn(EVIL, str(c).lower())
+        with mock.patch.object(drum_kit, "Path", FakeWinPath), \
+                mock.patch.object(drum_kit, "_library_roots", return_value=(FakeWinPath(r"C:\Users\tester\Music\Ableton\User Library"),)):
+            for c in drum_kit._local_pad_candidates(win_dir, nt_path.replace("\\", "/"), nt_path.replace("\\", "/")):
+                self.assertNotIn(EVIL, str(c).lower())
+            drum_kit._resolve_pad_path(nt_path, nt_path, win_dir)
+        self.assertEqual([p for p in seen_win if EVIL in p.lower()], [])
+        # Both Live sample readers must also find a local copy beside the set without touching evilhost
+        w = self.wav(self.d / "x.wav")
+        with watched(self):
+            self.assertEqual(drum_kit._resolve_pad_path(nt_path, nt_path, self.d), w)
+            self.assertEqual(live_mpe.resolve_sample_path(nt_path, nt_path, self.d)[0], w)
+
     def test_reaper_and_hypnodaw_songs(self):
         from hypnomix.project import ardour, reaper
         self.each(lambda n: reaper.resolve(n, self.d))

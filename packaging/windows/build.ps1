@@ -48,13 +48,50 @@ New-Item -ItemType Directory -Force -Path $App, $Dist, "$App\bin" | Out-Null
 Write-Host "-- Python $PyVer (python-build-standalone, through uv)"
 $PyCache = "$Repo\packaging\build\.pythons"
 New-Item -ItemType Directory -Force -Path $PyCache | Out-Null
-$env:UV_PYTHON_INSTALL_DIR = $PyCache
-uv python install --no-bin "cpython-$PyVer-windows-x86_64-none" | Out-Null
-if ($LASTEXITCODE) { throw "uv python install failed" }
-$Src = Get-ChildItem $PyCache -Directory | Where-Object Name -like "cpython-$PyVer*-windows-x86_64-none" | Select-Object -First 1
+function Remove-StalePythonLink([string]$Path) {
+  $Item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+  if (-not $Item) { return }
+  if ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    try { [System.IO.Directory]::Delete($Path, $false) } catch { [System.IO.File]::Delete($Path) }
+  } elseif (-not $Item.PSIsContainer) {
+    Remove-Item -LiteralPath $Path -Force
+  } elseif (-not (Test-Path (Join-Path $Path "python.exe") -PathType Leaf)) {
+    Remove-Item -LiteralPath $Path -Recurse -Force
+  }
+}
+function Find-CachedPython([string]$CacheDir, [string]$Ver) {
+  Get-ChildItem $CacheDir -Directory -ErrorAction SilentlyContinue |
+    Where-Object {
+      -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+      ($_.Name -like "cpython-$Ver.*-windows-x86_64-none" -or $_.Name -eq "cpython-$Ver-windows-x86_64-none") -and
+      (Test-Path (Join-Path $_.FullName "python.exe") -PathType Leaf)
+    } | Sort-Object Name -Descending | Select-Object -First 1
+}
+$MinorLink = Join-Path $PyCache "cpython-$PyVer-windows-x86_64-none"
+# actions/cache on Windows can restore uv's minor-version junction as a broken link/file, making uv fail with os error 267.
+Remove-StalePythonLink $MinorLink
+$Src = Find-CachedPython $PyCache $PyVer
+if ($Src) {
+  & (Join-Path $Src.FullName "python.exe") -c "import sys; want = tuple(int(x) for x in '$PyVer'.split('.')[:2]); sys.exit(0 if sys.version_info[:2] == want else 1)" 2>$null
+  if ($LASTEXITCODE -ne 0) {
+    Remove-Item -LiteralPath $Src.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    $Src = $null
+  }
+}
+if (-not $Src) {
+  Remove-StalePythonLink $MinorLink
+  $env:UV_PYTHON_INSTALL_DIR = $PyCache
+  try {
+    uv python install --no-bin "cpython-$PyVer-windows-x86_64-none" | Out-Null
+    if ($LASTEXITCODE) { throw "uv python install failed" }
+  } finally {
+    Remove-Item Env:UV_PYTHON_INSTALL_DIR -ErrorAction SilentlyContinue
+  }
+  Remove-StalePythonLink $MinorLink
+  $Src = Find-CachedPython $PyCache $PyVer
+}
 if (-not $Src) { throw "uv did not install Python $PyVer" }
 Copy-Item -Recurse $Src.FullName "$App\python"
-Remove-Item Env:UV_PYTHON_INSTALL_DIR
 $Py = "$App\python\python.exe"
 Remove-Item -Force -ErrorAction SilentlyContinue "$App\python\Lib\EXTERNALLY-MANAGED"
 # tkinter and tcl are left out on purpose (about 15 MB, and the app is a local web page): the installed Windows app's Choose

@@ -336,6 +336,12 @@ def resolve_sample_path(abs_p, rel_p, als_dir=None):
     from pathlib import Path
     from hypnomix.project import drum_kit as DK
 
+    abs_far = netpath.elsewhere(abs_p, als_dir)
+    rel_far = netpath.elsewhere(rel_p, als_dir)
+    if abs_far:
+        abs_p = str(netpath.local(abs_p, als_dir)) if als_dir is not None else ""
+    if rel_far:
+        rel_p = netpath.local(rel_p, als_dir).name if als_dir is not None else ""
     cands = []
     norm_abs = (abs_p or "").replace("\\", "/").strip()
     norm_rel = (rel_p or "").replace("\\", "/").strip()
@@ -352,7 +358,7 @@ def resolve_sample_path(abs_p, rel_p, als_dir=None):
                     cands.append(Path(up) / "Documents" / "Ableton" / tail)
     fname = Path(norm_rel or norm_abs).name
     for root in DK._library_roots(str(Path.home()), os.environ.get("USERPROFILE", "")):
-        if norm_rel:
+        if norm_rel and not rel_far and not norm_rel.startswith("/"):
             cands.append(root / norm_rel)
             if norm_rel.startswith("Samples/"):
                 cands.append(root / "Samples" / norm_rel[len("Samples/"):])
