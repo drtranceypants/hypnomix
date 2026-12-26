@@ -997,6 +997,82 @@ console.log(JSON.stringify({ one, names, warp, after: calls.map((c) => c[0]), to
         self.assertNotIn("region_set_warp", res["after"])
         self.assertTrue(any("cannot be longer than its audio file" in t for t in res["toasts"]), res["toasts"])
 
+    # a song with a tempo change at bar 4 (12 quarters, 6 s) and 7/8 from bar 5; the engine keeps the map in bars and beats
+    _TEMPO = r"""
+let tp = [{ bar: 1, beat: 1, bpm: 120 }, { bar: 4, beat: 1, bpm: 90 }], mt = [{ bar: 1, num: 4, den: 4 }, { bar: 5, num: 7, den: 8 }];
+const quarter = (bar, beat) => { let q = 0; for (let b = 1; b < bar; b++) { const m = mt.filter((x) => x.bar <= b).pop(); q += m.num * 4 / m.den; } return q + (beat - 1) * 4 / mt.filter((x) => x.bar <= bar).pop().den; };
+const mapNow = () => {
+  const T = []; let t = 0, q = 0, b = 0;
+  for (const p of tp) { const x = quarter(p.bar, p.beat); if (T.length) t += (x - q) * 60 / b; q = x; b = p.bpm; T.push({ time: t, sample: Math.round(t * SR), quarters: x, bpm: p.bpm, bpmEnd: p.bpm_end || p.bpm, ramped: !!p.bpm_end, noteType: 4, bbt: { bar: p.bar, beat: p.beat } }); }
+  const sec = (x) => { const p = T.filter((y) => y.quarters <= x + 1e-9).pop(); return p.time + (x - p.quarters) * 60 / p.bpm; };
+  return { tempos: T, meters: mt.map((m) => ({ time: sec(quarter(m.bar, 1)), bbt: { bar: m.bar }, divisionsPerBar: m.num, noteValue: m.den })), bbtMarkers: [] };
+};
+tools.tempo_get_map = mapNow;
+tools.tempo_set_points = (a) => { tp = a.points.map((p) => Object.assign({}, p)); };
+tools.tempo_set_meter = (a) => { mt = mt.filter((m) => m.bar !== a.bar); if (!a.remove) mt.push({ bar: a.bar, num: a.divisions_per_bar, den: a.note_value }); mt.sort((x, y) => x.bar - y.bar); };
+HX.mcp.tools = Object.keys(tools);
+const song = () => ({ tp: tp.map((p) => [p.bar, p.beat, p.bpm]), mt: mt.map((m) => [m.bar, m.num, m.den]) });
+const engineOnly = () => calls.filter((c) => /_time$/.test(c[0])).map((c) => c[1].move_tempo);
+"""
+
+    def test_tempo_and_time_signature_changes_go_with_their_bars(self):
+        """The engine's own move puts them on the wrong bar, so the page writes the map that belongs to the new bars."""
+        for what, js, want in (
+            ("insert", "HX.timeOps.insertSilence({ start: 4, end: 8 })", ([[1, 1, 120], [5, 1, 90]], [[1, 4, 4], [6, 7, 8]])),
+            ("delete before", "HX.timeOps.deleteTime({ start: 4, end: 8 })", ([[1, 1, 120], [3, 1, 90]], [[1, 4, 4], [4, 7, 8]])),
+            # bar 3 and the bar at 90: what comes after keeps its 90
+            ("delete over it", "HX.timeOps.deleteTime({ start: 8, end: 8 + 4 + 16 / 3 })", ([[1, 1, 120], [3, 1, 90]], [[1, 4, 4], [3, 7, 8]])),
+            ("duplicate over it", "HX.timeOps.duplicateTime({ start: 8, end: 8 + 4 + 16 / 3 })",
+             ([[1, 1, 120], [4, 1, 90], [5, 1, 120], [6, 1, 90]], [[1, 4, 4], [7, 7, 8]])),
+        ):
+            with self.subTest(what):
+                res = _exec_live(self._ENGINE + self._TEMPO + js + r"""; await wait();
+console.log(JSON.stringify({ song: song(), moved: engineOnly(), steps: HX.S.history[0].ops[0].engineSteps, n: calls.filter((c) => !/again/.test(c[0])).length, toasts }));
+""")
+                self.assertEqual((res["song"]["tp"], res["song"]["mt"]), want)
+                self.assertEqual(res["moved"], [False])
+                self.assertEqual(len(res["steps"]), res["n"])
+                self.assertIn("set tempo map", res["steps"])
+                self.assertEqual(res["toasts"], [])
+
+    def test_while_time_goes_in_or_out_the_song_has_one_tempo_from_there_on(self):
+        """MIDI clips and markers are kept by their beat: so all of them move by the beats that come or go."""
+        res = _exec_live(self._ENGINE + self._TEMPO + r"""
+HX.timeOps.deleteTime({ start: 8, end: 8 + 4 + 16 / 3 }); await wait();
+const i = calls.findIndex((c) => c[0] === 'session_delete_time');
+console.log(JSON.stringify(calls[i - 1]));
+""")
+        self.assertEqual(res[0], "tempo_set_points")
+        pts = res[1]["points"]
+        self.assertEqual([(p["bar"], p["beat"]) for p in pts], [(1, 1), (3, 1)])
+        self.assertAlmostEqual(pts[1]["bpm"], 8 * 60 / (2 + 8 / 3), places=2)     # 8 beats in the 4.67 s that go
+
+    def test_pasted_bars_bring_their_tempo_and_a_song_in_one_tempo_is_left_alone(self):
+        res = _exec_live(self._ENGINE + self._TEMPO + r"""
+HX.timeOps.cutTime({ start: 12, end: 12 + 16 / 3 }); await wait();
+const afterCut = song();
+HX.timeOps.pasteTime(4); await wait();
+const pasted = song();
+tp = [{ bar: 1, beat: 1, bpm: 120 }]; mt = [{ bar: 1, num: 4, den: 4 }]; calls.length = 0;
+HX.timeOps.insertSilence({ start: 4, end: 8 }); await wait();
+console.log(JSON.stringify({ cut: afterCut, pasted, plain: calls.map((c) => c[0]).filter((c) => /tempo/.test(c)), moved: engineOnly() }));
+""")
+        self.assertEqual(res["cut"], {"tp": [[1, 1, 120], [4, 1, 90]], "mt": [[1, 4, 4], [4, 7, 8]]})
+        self.assertEqual(res["pasted"], {"tp": [[1, 1, 120], [2, 1, 90], [3, 1, 120], [5, 1, 90]], "mt": [[1, 4, 4], [5, 7, 8]]})
+        self.assertEqual((res["plain"], res["moved"]), ([], [None]))
+
+    def test_the_engine_is_asked_for_the_transport_after_a_tempo_change(self):
+        """Until then it works out where MIDI clips are with the tempos from before."""
+        res = _exec_live(r"""
+const said = [];
+const answers = { session_undo: { nextRedo: 'set tempo map' }, session_redo: { nextUndo: 'move region' } };
+HX.mcp.rpc = async (m, p) => { said.push(p.name); return { structuredContent: answers[p.name] || {} }; };
+for (const [t, a] of [['tempo_set_points', { points: [] }], ['region_move_to_sample', {}], ['tempo_set_meter', { bar: 2 }], ['session_undo', { count: 1 }], ['session_redo', { count: 1 }], ['session_redo', { count: 3 }]]) await HX.mcp.call(t, a, { quiet: true });
+console.log(JSON.stringify(said));
+""")
+        self.assertEqual(res, ["tempo_set_points", "transport_get_state", "region_move_to_sample", "tempo_set_meter", "transport_get_state",
+                               "session_undo", "transport_get_state", "session_redo", "session_redo", "transport_get_state"])
+
     _MOVE = r"""
 const locked = { on: false };
 HX.auto.isLocked = () => locked.on;
