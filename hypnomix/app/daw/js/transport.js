@@ -986,6 +986,23 @@
     const el = HX.$ && HX.$('#tempo');
     if (el) el.textContent = bpm.toFixed(2);
   }
+  /* A song with more than one tempo: the readout is the tempo where the playhead is, the one a typed or dragged number
+     changes. S.session.tempo stays the song's first tempo, which the view's time axis is measured in. */
+  let previewHere = null;
+  const manyTempos = () => !!(HX.grid && HX.grid.map && HX.grid.map.tempos.length > 1);
+  function tempoHere() {
+    if (previewHere !== null) return previewHere;
+    if (!manyTempos()) return S.session.tempo;
+    const v = HX.grid.get().bpmAt(HX.grid.music(HX.pos()) + 2e-4);
+    return v > 0 && isFinite(v) ? Math.round(v * 100) / 100 : S.session.tempo;
+  }
+  function showTempoHere() {
+    const el = HX.$ && HX.$('#tempo');
+    if (!el || !S.session) return;
+    const text = tempoHere().toFixed(2);
+    if (el.textContent !== text) el.textContent = text;
+  }
+  HX.on('tempo-change', () => { if (manyTempos()) showTempoHere(); });
   async function reloadTempoGrid() {
     if (HX.grid) {
       if (HX.mcp && HX.mcp.connected && typeof HX.grid.load === 'function') {
@@ -1008,6 +1025,7 @@
   /* a live preview (drag or tap) remembers the tempo it started from, so a refused edit goes back to it */
   let previewBase = null;
   function previewBpm(bpm) {
+    if (manyTempos()) { previewHere = bpm; showTempoHere(); return; }   // the bars move once the engine has it
     if (previewBase === null) previewBase = S.session.tempo;
     applyLocalBpm(bpm);
   }
@@ -1046,7 +1064,9 @@
       await HX.tempo.settle();
     },
     previewBpm,
-    endPreview: () => { previewBase = null; },
+    here: tempoHere,
+    showHere: showTempoHere,
+    endPreview: () => { previewBase = null; if (previewHere !== null) { previewHere = null; showTempoHere(); } },
 
     async setBpm(raw, opts) {
       const bpm = parseBpm(raw);
@@ -1056,7 +1076,7 @@
       }
       /* the tempo before any live preview: a refused or skipped edit goes back to it */
       const before = previewBase !== null ? previewBase : S.session.tempo;
-      previewBase = null;
+      HX.tempo.endPreview();
       const fromEmptyDrop = !!(opts && opts.fromEmptyDrop);
       if (!HX.mcp.connected) {
         applyLocalBpm(bpm);
@@ -1093,7 +1113,7 @@
             points: [{ bar: curBB.bar, beat: curBB.beat, bpm }],
             mode: 'replace-range',
           });
-          applyLocalBpm(bpm);
+          if (S.session.tempo !== before) applyLocalBpm(before);   // the song still begins with the tempo it had
         } else if (pts.length > 1) {
           /* the tempo point in effect at the playhead (the playhead's seconds at the tempo before the preview), changed
              where it is: a replace-range with no range touches only that beat, so every other point stays */
@@ -1104,7 +1124,7 @@
           const point = { bar: b.bar || 1, beat: b.beat || 1, bpm };
           if (at.ramped && typeof at.bpmEnd === 'number') point.bpm_end = at.bpmEnd;
           sent = await HX.mcp.call('tempo_set_points', { points: [point], mode: 'replace-range' });
-          applyLocalBpm(bpm);
+          if (at === pts[0]) applyLocalBpm(bpm);
           HX.toast('Tempo set to ' + bpm.toFixed(2) + ' BPM from bar ' + point.bar + ' (this song has more than one tempo: only the one at the playhead changed)', 4200);
         } else {
           sent = await HX.mcp.call('tempo_set_points', {
@@ -1232,7 +1252,8 @@
       tapPendingBpm = null;
       /* fewer than 4 taps (a stray press of T, say) changes nothing: the preview goes back */
       if (tapTimes.length < TAP_MIN) {
-        if (previewBase !== null) { applyLocalBpm(previewBase); previewBase = null; }
+        if (previewBase !== null) applyLocalBpm(previewBase);
+        HX.tempo.endPreview();
         HX.toast('Tap at least ' + TAP_MIN + ' times to set the tempo', 2600);
         return Promise.resolve(false);
       }

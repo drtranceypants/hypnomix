@@ -50,6 +50,30 @@ run(async () => {
         self.assertEqual(r["one"], ["1.1", "3.2"])
         self.assertEqual(r["map"], ["1.1", "2.4", "3.1", "3.2", "4.1", "5.2"])
 
+    def test_the_tempo_readout_is_the_tempo_at_the_playhead_and_an_edit_there_leaves_the_first_one(self):
+        r = _pagejs.run(self, SETUP + r"""
+P.load(['transport.js']);
+run(async () => {
+  const text = { textContent: '' }, sent = [];
+  HX.$ = (q) => (q === '#tempo' ? text : null);
+  HX.S.session.tracks = []; HX.allTracks = () => []; HX.toast = () => {}; HX.log = () => {};
+  const engine = JSON.parse(JSON.stringify(MAP)); engine.tempos[0].time = 0; engine.tempos[1].time = 4;
+  HX.mcp = { connected: true, tools: ['tempo_get_map', 'tempo_set_points'], has: (n) => HX.mcp.tools.includes(n),
+    call: async (n, a) => { if (n === 'tempo_get_map') return JSON.parse(JSON.stringify(engine)); sent.push(a.points[0]); engine.tempos[1].bpm = a.points[0].bpm; return {}; } };
+  HX.grid.set(JSON.parse(JSON.stringify(MAP)));
+  const at = (b) => { HX.T.stopBeat = b; HX.T.playing = false; return HX.tempo.here(); };
+  const here = [at(0), at(7.9), at(8), at(20)];
+  HX.tempo.previewBpm(70);
+  const dragged = [text.textContent, HX.S.session.tempo];
+  await HX.tempo.setBpm(72);
+  out({ here, dragged, sent, first: HX.S.session.tempo, after: HX.tempo.here() });
+});
+""")
+        self.assertEqual(r["here"], [120, 120, 60, 60])
+        self.assertEqual(r["dragged"], ["70.00", 120])
+        self.assertEqual(r["sent"], [{"bar": 3, "beat": 1, "bpm": 72}])
+        self.assertEqual((r["first"], r["after"]), (120, 72))
+
     def test_every_lyric_line_without_a_time_gets_one_bar_of_the_song(self):
         r = _pagejs.run(self, SETUP + r"""
 P.load(['lyrics.js']);
