@@ -51,7 +51,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-from hypnomix.core import tools
+from hypnomix.core import atomic, tools
 from hypnomix.store import catalogue as C
 
 try:                                    # a Python built without liblzma still imports the store
@@ -1078,6 +1078,8 @@ def _place(pairs, item_id, confirm_overwrite):
         n += 1                                                   # (a move onto an existing folder lands INSIDE it)
         trash = state_dir() / "trash" / f"{stamp}-{n}"
     done, moved, tmp = [], [], None
+    for folder in {t.parent for _, t in pairs}:
+        _sweep(folder)
     try:
         for src, tgt in pairs:
             tgt.parent.mkdir(parents=True, exist_ok=True)
@@ -1120,6 +1122,17 @@ def _place(pairs, item_id, confirm_overwrite):
     for p in old_paths - {str(t) for t in done}:                 # an update dropped a bundle: remove the old one
         _remove(Path(p))
     return [str(t) for t in done], kept
+
+
+def _sweep(folder):
+    """A copy a killed install left half made in a plug-in folder: only the store's own name for it, and only when it has
+    lain there for more than a day (another install may be running now)."""
+    try:
+        old = [p for p in Path(folder).glob(".hypnomix-new-*") if atomic.settled(p)]
+    except OSError:
+        return
+    for p in old:
+        _discard(p)
 
 
 def _writable_then(func, path, _exc):

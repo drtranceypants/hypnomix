@@ -162,6 +162,7 @@ def save(d):
     from hypnomix.core import atomic
     with STATE_LOCK:
         paths.private_dir(STATE.parent)
+        atomic.keep_damaged(STATE)
         atomic.write_text(STATE, json.dumps(d, indent=1), backup=False)
         try:
             os.chmod(STATE, 0o600)
