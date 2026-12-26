@@ -52,7 +52,7 @@ from pathlib import Path
 
 import soundfile as sf
 
-from hypnomix.core import atomic
+from hypnomix.core import atomic, netpath
 from hypnomix.project import als2ardour as A
 
 SCPS, TICKS = A.SCPS, A.TICKS
@@ -531,6 +531,12 @@ class Writer(A.Writer):
             self.at = f"track {tr['name']!r}, region {r.get('name', '')!r}"
             paths = [Path(x) if x else None for x in (r.get("files") or [r.get("file")])]
             where = f"{tr['name']} / {r.get('name') or 'region'}"
+            home = Path(self.project["source"]).parent if self.project.get("source") else None
+            far = [x for x in paths if netpath.elsewhere(x, home)]             # on another computer: never asked for it
+            if far:
+                self.made["missing"].append(f"{where}: " + ", ".join(clean(netpath.local(x, "").name) for x in far)
+                                            + " (not found on this computer)")
+                continue
             out = [x for x in paths if x is not None and self._outside(x)]     # before any file is touched
             if out:
                 self.made["outside"].append(f"{where}: " + ", ".join(clean(x.name) for x in out))
@@ -855,7 +861,7 @@ def session_rate(project, override=None):
                                                                  for r in roots)
     for t in project.get("tracks", []):
         for r in t.get("regions", []):
-            if not r.get("file") or not inside(r["file"]):
+            if not r.get("file") or netpath.elsewhere(r["file"], project.get("source")) or not inside(r["file"]):
                 continue
             try:
                 rr = sf.info(str(r["file"])).samplerate

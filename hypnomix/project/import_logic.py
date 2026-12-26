@@ -91,6 +91,8 @@ import struct
 from xml.parsers.expat import ExpatError
 from pathlib import Path
 
+from hypnomix.core import netpath
+
 PPQ = 960
 REGION_ORIGIN = 34560            # 9 bars of 4/4 at 960 PPQ: placement positions count from here
 TEMPO_ORIGIN = 38400             # tempo, meter and note positions count from here
@@ -979,7 +981,7 @@ class Reader:
         return out
 
     def file_rate(self, p):
-        if p is None or not Path(p).is_file():
+        if p is None or netpath.elsewhere(p, self.bundle) or not Path(p).is_file():
             return None
         try:
             import soundfile as sf

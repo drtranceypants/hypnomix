@@ -108,9 +108,12 @@ def write_private(path, text, mode=0o600, encoding="utf-8"):
 
 def tighten_home():
     """At app start: the HypnoMix home folder (~/.hypnomix) is made 0700 if it exists and is yours. Not done when
-    HYPNOMIX_HOME points at your own home folder or above it, so a mistaken setting never locks you out of something."""
+    HYPNOMIX_HOME points at your own home folder or above it, so a mistaken setting never locks you out of something.
+    What a killed program left half written there goes too (atomic.tidy)."""
     try:
         if HOME.is_dir() and HOME != Path.home() and HOME not in Path.home().parents:
             private_dir(HOME)
+            from hypnomix.core import atomic
+            atomic.tidy(HOME)
     except OSError:
         pass

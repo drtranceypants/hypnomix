@@ -21,6 +21,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from hypnomix.core import netpath
 from hypnomix.project import drum_kit
 
 MEDIA_EXTS = frozenset({
@@ -76,6 +77,8 @@ def _looks_like_path_ref(raw: str) -> bool:
 
 def _find_local_candidate(session_dir: Path, raw: str) -> Path | None:
     """Return an existing Path inside `session_dir` if `raw` already resolves locally."""
+    if netpath.elsewhere(raw, session_dir):                      # another computer is never asked
+        return None
     p = Path(raw)
     if p.is_absolute():
         if _is_inside(p, session_dir) and p.is_file():
@@ -345,6 +348,12 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
                 out_lines.append(line)
                 continue
             norm_sample = raw_sample.replace("\\", "/")
+            if netpath.elsewhere(norm_sample, root_dir) or netpath.elsewhere(default_path, root_dir):
+                if raw_sample not in seen_missing:               # on another computer: never asked for it
+                    seen_missing.add(raw_sample)
+                    missing.append(raw_sample)
+                out_lines.append(line)
+                continue
             sample_p = Path(norm_sample)
             if sample_p.is_absolute():
                 cand_src = sample_p
@@ -485,8 +494,8 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
                 return rel
             return None
 
-        ext_path = _resolve_external(root_dir, raw)
-        if ext_path.is_file():
+        ext_path = None if netpath.elsewhere(raw, root_dir) else _resolve_external(root_dir, raw)
+        if ext_path is not None and ext_path.is_file():
             resolved = ext_path.resolve()
             if resolved in seen_copied:
                 dest_rel = seen_copied[resolved]
@@ -512,6 +521,11 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
         if decoded is None:
             return None
         path, is_abs_uri = decoded
+        if netpath.elsewhere(path, root_dir):                    # on another computer: never asked for it
+            if uri not in seen_missing:
+                seen_missing.add(uri)
+                missing.append(uri)
+            return None
 
         if _is_inside(path, root_dir) and path.is_file():
             rel = path.resolve().relative_to(root_dir.resolve()).as_posix()

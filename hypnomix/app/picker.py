@@ -17,6 +17,8 @@ import shutil
 import subprocess
 import sys
 
+from hypnomix.core import netpath
+
 
 class PickUnavailable(RuntimeError):
     """The file chooser could not be shown: the caller tells the person to type or paste the path instead."""
@@ -350,11 +352,11 @@ def open_file(prompt="Choose a file", filetypes=None, initial_dir=None, *, allow
             return _run_osascript(_OSA_OPEN_FILE_OR_PACKAGE, [prompt, str(initial_dir) if initial_dir else ""])
         return _run_osascript(_OSA_OPEN_FILE, [prompt, str(initial_dir) if initial_dir else "", *_macos_extensions(filetypes)])
     if sys.platform == "win32":
-        return _run_powershell(_PS_OPEN_FILE, {
+        return netpath.remember(_run_powershell(_PS_OPEN_FILE, {
             "HYPNOMIX_PICK_PROMPT": prompt,
             "HYPNOMIX_PICK_FILTER": _windows_filter(filetypes),
             "HYPNOMIX_PICK_DIR": str(initial_dir) if initial_dir else "",
-        })
+        }))
     return _run_tk("open_file", prompt, initial_dir=initial_dir, filetypes=filetypes)
 
 
@@ -363,10 +365,10 @@ def open_folder(prompt="Choose a folder", initial_dir=None):
     if sys.platform == "darwin":
         return _run_osascript(_OSA_OPEN_FOLDER, [prompt, str(initial_dir) if initial_dir else ""])
     if sys.platform == "win32":
-        return _run_powershell(_PS_OPEN_FOLDER, {
+        return netpath.remember(_run_powershell(_PS_OPEN_FOLDER, {
             "HYPNOMIX_PICK_PROMPT": prompt,
             "HYPNOMIX_PICK_DIR": str(initial_dir) if initial_dir else "",
-        })
+        }))
     return _run_tk("open_folder", prompt, initial_dir=initial_dir)
 
 

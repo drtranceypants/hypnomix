@@ -4233,9 +4233,11 @@ footer.status, .status { display: flex; align-items: center; gap: var(--s3); pad
 .exp-prog-text { font-size: calc(11.5px * var(--exp-scale)); color: var(--tx2); font-family: var(--mono); }
 .exp-prog.err .exp-prog-text { color: var(--bad); }
 .exp-summary { background: var(--bg0); border: 1px solid var(--line2); border-radius: var(--r2); padding: var(--s3) var(--s4); font-family: var(--mono); font-size: calc(11.5px * var(--exp-scale)); color: var(--tx1); display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
-.exp-actions { position: sticky; bottom: 0; background: var(--bg1); padding-top: var(--s3); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s3); margin-top: var(--s2); }
+/* the footer covers the window's own bottom padding too: the rows scroll behind it, and a field reached by Tab stops above it */
+.export-dlg { --exp-pad: var(--s6); scroll-padding-bottom: calc(76px * var(--exp-scale)); }
+.exp-actions { position: sticky; bottom: calc(-1 * var(--exp-pad)); margin-bottom: calc(-1 * var(--exp-pad)); padding-bottom: var(--exp-pad); z-index: 1; flex-shrink: 0; background: var(--bg1); box-shadow: 3px 0 var(--bg1), -3px 0 var(--bg1); padding-top: var(--s3); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s3); margin-top: var(--s2); }
 @media (max-width: 520px) {
-  .export-dlg { min-width: 0; width: min(460px, calc(100vw - 16px)); padding: var(--s4) var(--s5); gap: var(--s3); }
+  .export-dlg { --exp-pad: var(--s4); min-width: 0; width: min(460px, calc(100vw - 16px)); padding: var(--s4) var(--s5); gap: var(--s3); }
   .exp-grid { grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
   .exp-grid > label { margin-top: var(--s2); }
   .exp-grid > label:first-child { margin-top: 0; }

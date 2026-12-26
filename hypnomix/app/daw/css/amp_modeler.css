@@ -865,7 +865,8 @@
   gap: 8px;
   font-size: 11.5px;
   color: var(--tx2);
-  padding-top: 4px;
+  padding: 6px 14px 8px;                /* below the part that scrolls: what happened is always in view */
+  flex-shrink: 0;
   border-top: 1px solid var(--line);
 }
 

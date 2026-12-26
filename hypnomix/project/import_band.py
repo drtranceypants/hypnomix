@@ -36,7 +36,7 @@ from pathlib import Path, PurePosixPath
 
 import soundfile as sf
 
-from hypnomix.core import gz, tools
+from hypnomix.core import gz, netpath, tools
 from hypnomix.project import als2ardour as A
 from hypnomix.project import import_logic
 
@@ -507,6 +507,7 @@ class BandBinaryReader(import_logic.Reader):
         if _is_unsafe_rel(name):
             self._refused_names.append(name)
             return None
+        name = str(netpath.local(name, self.bundle))              # another computer is never asked
         p_in = Path(name)
         if p_in.is_absolute():
             return p_in                                       # never opened here; importer._outside enforces policy
@@ -862,7 +863,7 @@ class BandXmlReader:
     def _resolve_media(self, raw_ref, media_map):
         if not raw_ref:
             return None, False
-        ref = media_map.get(raw_ref, raw_ref)
+        ref = str(netpath.local(media_map.get(raw_ref, raw_ref), self.bundle))    # another computer is never asked
         if _is_unsafe_rel(ref):
             self.warn.append(f"refused unsafe audio file path outside the .band bundle: {ref!r}")
             return None, True

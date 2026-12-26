@@ -22,6 +22,7 @@ import re
 from pathlib import Path
 
 from hypnomix.project import rpp
+from hypnomix.core import netpath
 from hypnomix.project.model import Clip, Device, Project, Take, Track, quarters_per_bar
 
 AUDIO_SOURCES = {"WAVE", "FLAC", "MP3", "VORBIS", "OPUS", "WAVPACK", "AIFF", "OGG", "CAF"}
@@ -69,6 +70,9 @@ def resolve(path, proj_dir, record_path=""):
     if os.sep != "\\":
         text = text.replace("\\", "/")
         record_path = str(record_path or "").replace("\\", "/")
+    text = str(netpath.local(text, proj_dir))                    # another computer is never asked
+    if netpath.elsewhere(record_path, proj_dir):
+        record_path = ""
     p = Path(text)
     foreign = _foreign(text)                    # a Windows path on a Mac or Linux, or the other way round
     # for an import, an absolute path outside the project folder is never touched (it may be a network share):

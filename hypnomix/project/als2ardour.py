@@ -68,7 +68,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from hypnomix.core import atomic, tools
+from hypnomix.core import atomic, netpath, tools
 
 SCPS = 282240000                 # Ardour superclock ticks per second
 TICKS = 1920                     # Ardour ticks per beat
@@ -879,6 +879,7 @@ def clip_source(c, als_dir):
     fr = c.find("./SampleRef/FileRef")
     p = _v(fr, "./Path", str, "")
     rel = _v(fr, "./RelativePath", str, "")
+    p, rel = str(netpath.local(p, als_dir)), str(netpath.local(rel, als_dir))      # another computer is never asked
     cands = [Path(p)] if p else []
     if rel:
         cands.append(als_dir / rel)

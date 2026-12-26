@@ -1,7 +1,7 @@
 """HypnoDAW's crash autosave: it writes the engine's CURRENT state (never a copy of the stale saved file), says
 saved only for a file it checked, remembers which engine tool works, and recovery prefers a newer autosave. A fake
 engine stands in for the real one."""
-import json, os, tempfile, time, unittest
+import json, os, shutil, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -192,6 +192,34 @@ class AutosaveTests(unittest.TestCase):
         os.utime(pend, (now + 50, now + 50))
         self.assertIsNone(DW.set_aside_stale_pending(str(self.main)))
         self.assertTrue(pend.exists())
+
+    def test_work_autosaved_right_after_a_save_is_offered_and_never_loaded_by_itself(self):
+        self.eng()
+        saved = self.main.read_text(encoding="utf-8")
+        pend = self.dir / "Song.pending"
+        now = time.time() - 60
+        os.utime(self.main, (now, now))
+        pend.write_text(XML % "<after-the-save/>", encoding="utf-8")
+        os.utime(pend, (now + 1.0, now + 1.0))
+        self.assertEqual(DW.set_aside_stale_pending(str(self.main)), self.auto)
+        self.assertEqual(DW.recovery_choice(str(self.main)), "autosave")
+        self.assertTrue(DW.autosave_info(str(self.main))["recovery_available"])
+        self.assertEqual(self.main.read_text(encoding="utf-8"), saved)       # only the person's click replaces it
+        code, _ = DW.autosave_handle({"action": "recover", "session": str(self.main)})
+        self.assertEqual(code, 200)
+        self.assertIn("<after-the-save/>", self.main.read_text(encoding="utf-8"))
+        self.assertEqual((self.dir / "Song.pre-recover.ardour").read_text(encoding="utf-8"), saved)
+
+    def test_a_copy_equal_to_the_saved_song_is_not_offered(self):
+        self.eng()
+        pend = self.dir / "Song.pending"
+        now = time.time() - 60
+        shutil.copyfile(self.main, pend)
+        os.utime(self.main, (now, now))
+        os.utime(pend, (now + 1.0, now + 1.0))
+        self.assertEqual(DW.set_aside_stale_pending(str(self.main)), self.dir / "Song.pending.stale")
+        self.assertIsNone(DW.recovery_choice(str(self.main)))
+        self.assertFalse(DW.autosave_info(str(self.main))["recovery_available"])
 
     def test_discard_keeps_a_pending_the_engine_already_loaded(self):
         e = self.eng()

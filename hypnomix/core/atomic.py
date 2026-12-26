@@ -20,7 +20,9 @@ import contextlib
 import errno
 import json
 import os
+import re
 import shutil
+import stat
 import sys
 import threading
 import time
@@ -82,6 +84,52 @@ def clear(p):
     of a run that crashed, or a link someone put in the folder. The link itself goes, never what it points to, and the
     exclusive open that follows cannot write through one (if the name could not be cleared, that open says why)."""
     _drop(p)
+
+
+_OURS = re.compile(r"\..+\.\d+\.\d+\.tmp")       # what _tmp() makes: .name.process.thread.tmp
+DAY = 86400.0
+
+
+def settled(p, age=DAY):
+    """Has nothing changed about this file for longer than `age`? Both clocks: a copy keeps the old time of its source."""
+    st = os.lstat(p)
+    return time.time() - max(st.st_mtime, st.st_ctime) > age
+
+
+def tidy(folder, age=DAY):
+    """Remove the temporary files write_text left in this folder when the program was killed in the middle of a write:
+    only names of its own pattern, only plain files, only when they are older than a day. -> how many."""
+    n = 0
+    try:
+        names = [x for x in os.listdir(folder) if _OURS.fullmatch(x)]
+    except OSError:
+        return 0
+    for x in names:
+        p = Path(folder) / x
+        try:
+            if stat.S_ISREG(os.lstat(p).st_mode) and settled(p, age):
+                os.unlink(p)
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
+def keep_damaged(path):
+    """Before a settings file is written anew: when the one on disk is damaged (it read as "no settings"), a copy of it
+    is kept as "<name>.corrupt", so what was in it can still be looked up."""
+    p = Path(path)
+    try:
+        if not p.stat().st_size or isinstance(json.loads(p.read_text(encoding="utf-8-sig")), dict):
+            return
+    except OSError:
+        return
+    except (ValueError, RecursionError):
+        pass
+    try:
+        shutil.copy(p, p.with_name(p.name + ".corrupt"))
+    except OSError:
+        pass
 
 
 def _parses(p):

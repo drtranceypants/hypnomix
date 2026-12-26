@@ -38,6 +38,7 @@ from pathlib import Path
 
 import numpy as np
 
+from hypnomix.core import netpath
 from hypnomix.core.gz import CAP as _GZ_CAP, read_gz
 
 PROJECT_GZ_CAP = _GZ_CAP           # a gzipped Live set may unpack to at most this (1 GB): project_tracks reads it capped
@@ -1637,7 +1638,7 @@ def _project_tracks(p):
         for src in root.findall(".//Sources/Source"):
             sid = src.attrib.get("id")
             if sid:
-                sources_by_id[sid] = src.attrib.get("origin") or src.attrib.get("name") or ""
+                sources_by_id[sid] = str(netpath.local(src.attrib.get("origin") or src.attrib.get("name") or "", p.parent))
         playlists = {}
         for pl in root.findall(".//Playlists/Playlist"):
             pname = pl.attrib.get("name") or ""
@@ -1696,6 +1697,7 @@ def _project_tracks(p):
                 pth_el = fref.find("./Path")
                 rel_el = fref.find("./RelativePath")
                 val = (pth_el.attrib.get("Value") if pth_el is not None else "") or (rel_el.attrib.get("Value") if rel_el is not None else "")
+                val = str(netpath.local(val, p.parent))         # another computer is never asked
                 if val and val not in afiles:
                     afiles.append(val)
             tracks.append(dict(
@@ -1857,11 +1859,11 @@ def scan_missing_files(session=None, sources=None):
         seen.add(dedupe)
         found = False
         try:
-            if clean_orig:
+            if clean_orig and not netpath.elsewhere(clean_orig, sess_dir):       # another computer is never asked
                 op = Path(clean_orig).expanduser()
                 if op.is_file():
                     found = True
-            if not found:
+            if not found and not netpath.elsewhere(clean_name, sess_dir):
                 for d in audio_dirs:
                     if (d / clean_name).is_file():
                         found = True

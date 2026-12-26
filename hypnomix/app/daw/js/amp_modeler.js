@@ -1115,9 +1115,9 @@
         buildFaceplate(),
         h('div.hx-amp-deck', null, buildCabCard(irInput), buildNamCard(namInput)),
         h('div.hx-amp-limits', null, LIMITS.all),
-        buildToneMatchCard(refInput),
-        h('div.hx-amp-status', null, ui.status, ui.folder)
-      )
+        buildToneMatchCard(refInput)
+      ),
+      h('div.hx-amp-status', null, ui.status, ui.folder)
     ));
   }
 

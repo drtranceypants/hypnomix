@@ -53,11 +53,11 @@ stops or restarts that window, and opening a session is done in its own window.
 The browser talks to the engine only through the app (POST /mcp, same origin, the page's token), and the
 Assistant uses the engine's own tools through the same path, asking before anything that changes the session.
 """
-import concurrent.futures, contextlib, errno, hashlib, http.client, io, json, math, os, re, secrets, select, shlex, shutil, signal, socket, stat, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import concurrent.futures, contextlib, errno, filecmp, hashlib, http.client, io, json, math, os, re, secrets, select, shlex, shutil, signal, socket, stat, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from hypnomix.core import loopback, tools
+from hypnomix.core import loopback, netpath, tools
 _ORIG_LOOPBACK_URLOPEN = loopback.urlopen
 from . import daw_audio
 from . import daw_midi_clip_length as MCL
@@ -1255,12 +1255,23 @@ def pending_path_for(session_path):
     return ap.parent / (ap.name[:-len(".autosave.ardour")] + ".pending") if ap is not None else None
 
 
+def _soon_after(copy, main):
+    """Is `copy` from the two seconds after `main` was saved, and does it hold something else? The clock alone cannot
+    say whether that is work done after the save, so such a copy is offered, and never loaded by itself."""
+    try:
+        return (0.0 < copy.stat().st_mtime - main.stat().st_mtime <= 2.0 and autosave_file_ok(copy)
+                and not filecmp.cmp(str(copy), str(main), shallow=False))
+    except OSError:
+        return False
+
+
 def recovery_choice(session_path):
     """Which copy of unsaved work wins when both the engine's recovery copy (.pending) and the app's autosave exist:
     "pending" (the engine loads it by itself on its next start), "autosave" (the app offers it), or None. The newest
     valid copy wins: the autosave only beats the .pending when it is more than 2 s newer. A copy that is not valid
     XML, or not more than 2 s newer than the saved file, is not a copy (a .pending left from before the last save
-    must never load over it: see set_aside_stale_pending)."""
+    must never load over it: see set_aside_stale_pending); an autosave from within those 2 s with other content is
+    still offered (_soon_after)."""
     ap = autosave_path_for(session_path)
     pp = pending_path_for(session_path)
     if ap is None or pp is None:
@@ -1272,7 +1283,7 @@ def recovery_choice(session_path):
         p_mt = pp.stat().st_mtime if autosave_file_ok(pp) else 0.0
     except OSError:
         return None
-    a_ok, p_ok = a_mt > m_mt + 2.0, p_mt > m_mt + 2.0
+    a_ok, p_ok = a_mt > m_mt + 2.0 or _soon_after(ap, main), p_mt > m_mt + 2.0
     if p_ok and not (a_ok and a_mt > p_mt + 2.0):
         return "pending"
     return "autosave" if a_ok else None
@@ -1280,8 +1291,9 @@ def recovery_choice(session_path):
 
 def set_aside_stale_pending(session_path):
     """A valid .pending that is not newer than the saved file is from before the last save: the engine would load it by
-    itself over the saved work, so it is renamed to <Stem>.pending.stale (kept, never deleted) before a start. Returns
-    the new path or None."""
+    itself over the saved work, so it is renamed to <Stem>.pending.stale (kept, never deleted) before a start. One from
+    the 2 s after the save that holds something else becomes the autosave instead, which the app offers. Returns the
+    new path or None."""
     pp = pending_path_for(session_path)
     if pp is None or not pp.is_file():
         return None
@@ -1290,6 +1302,9 @@ def set_aside_stale_pending(session_path):
         if not main.is_file() or not autosave_file_ok(pp) or pp.stat().st_mtime > main.stat().st_mtime + 2.0:
             return None
         dst = pp.parent / (pp.name + ".stale")
+        auto = autosave_path_for(session_path)
+        if _soon_after(pp, main) and not (autosave_file_ok(auto) and auto.stat().st_mtime >= pp.stat().st_mtime):
+            dst = auto
         os.replace(str(pp), str(dst))
         return dst
     except OSError:
@@ -1468,7 +1483,7 @@ def autosave_info(session_path=None):
             a_mt = float(auto_p.stat().st_mtime)
             m_mt = float(main_p.stat().st_mtime)
             recovery_mtime = a_mt
-            if (a_mt > m_mt + 2.0 and not getattr(ENGINE, "_autosave_live", False)
+            if ((a_mt > m_mt + 2.0 or _soon_after(auto_p, main_p)) and not getattr(ENGINE, "_autosave_live", False)
                     and not getattr(ENGINE, "_pending_expected", False) and not getattr(ENGINE, "_pending_loaded", False)):
                 recovery_available = True      # (not when the engine loads its own newer .pending copy: one offer, never two)
         except OSError:
@@ -2437,6 +2452,13 @@ def snapshot(path):
     return p
 
 
+def _on_this_computer(session):
+    """The engine opens every sound a song names: one that leads to a computer nobody chose is not opened (ValueError)."""
+    hosts = netpath.song_hosts(session)
+    if hosts:
+        raise ValueError(netpath.song_question(session, hosts))
+
+
 def free_port():
     with socket.socket() as so:
         so.bind(("127.0.0.1", 0))
@@ -3262,7 +3284,7 @@ def find_missing_media(session_path, limit=MISSING_MEDIA_MAX):
             continue
         found = False
         for cand in (name, origin):
-            if not cand:
+            if not cand or netpath.elsewhere(cand, session_dir):     # another computer is never asked
                 continue
             norm = cand.replace("\\", "/")
             cp = Path(norm)
@@ -3277,7 +3299,7 @@ def find_missing_media(session_path, limit=MISSING_MEDIA_MAX):
                     break
             except OSError:
                 pass
-        if not found:
+        if not found and not netpath.elsewhere(name, session_dir):
             norm_name = name.replace("\\", "/")
             rel_name = Path(norm_name)
             if not rel_name.is_absolute():
@@ -3413,6 +3435,7 @@ class Engine:
         """Start our engine (on a session, a new one, or none). Without an engine program, attach instead."""
         if session:
             session = snapshot(session)                # a folder works too (`--session DIR`, /api/daw/start)
+            _on_this_computer(session)
         if _restart_gen is None:
             _clear_m4l_pause()
             self.hung_plugin, self.hung_at = False, 0.0   # a start the person asked for: the last hang is old news
@@ -3462,6 +3485,8 @@ class Engine:
             self._stopping = False
             self._failed = ""
             lost = bool(_restart_gen is not None and (self.dirty or self.edirty))   # the engine died with changes the file does not have
+            if self.session and not self.new:
+                set_aside_stale_pending(self.session)  # from before the last save: never loaded over the saved file
             choice = recovery_choice(self.session) if (self.session and not self.new) else None
             cause_note, self._last_exit = (self._last_exit if _restart_gen is not None else None), None
             self._exit_line, self._drained = None, threading.Event()
@@ -3489,8 +3514,6 @@ class Engine:
                 pp = pending_path_for(self.session)    # the newest valid copy wins: the older .pending must not load over the autosave
                 if pp is not None:
                     pp.unlink(missing_ok=True)
-            elif choice is None and self.session and not self.new:
-                set_aside_stale_pending(self.session)  # from before the last save: never loaded over the saved file
             elif choice == "pending":
                 self._pending_expected = True          # decided after READY, by what this engine can do (see _check_pending)
             if cause_note is not None:
@@ -3820,6 +3843,7 @@ class Engine:
     def open(self, path):
         """Open a session: start the engine on it (restarting ours if it runs another one)."""
         p = snapshot(path)
+        _on_this_computer(p)
         _clear_m4l_pause()
         kit_fixes = []
         if self.binary() is None:
@@ -7994,7 +8018,11 @@ def handle_post(path, body, headers=None, *, host_context=False, client_addr="")
         return 200, ENGINE.open(str(edm_path))
     if path == "/api/daw/open":
         target = _text(body, "path")
-        snapshot(target)                              # a path that is not a session is refused before anything is asked or saved
+        song = snapshot(target)                       # a path that is not a session is refused before anything is asked or saved
+        far = netpath.song_hosts(song)
+        if far and "?" not in far and body.get("known_computers") != far:
+            return 409, {"error": netpath.song_question(song, far), "other_computers": far}
+        _on_this_computer(song) if "?" in far else netpath.remember_hosts(far)
         return _unsaved(body) or (200, ENGINE.open(target))
     if path == "/api/daw/recovery-restore":
         raw_target = _text(body, "path")
