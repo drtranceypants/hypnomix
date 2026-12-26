@@ -647,6 +647,34 @@ class Takes(CollabCase):
         monkeypatch.setattr(bridge_mod, "MAX_REMOTE_JSON_BYTES", 10)
         assert "more than this app accepts" in _post(mgr, "/poll", {"sessionId": sid}, host_context=True)[1]["remoteError"]
 
+    def test_the_beats_of_a_song_without_one_tempo_go_along(self) -> None:
+        beats = [[0, 0, 75, 1, 4], [0.8, 1, 90.5, 4, 4], [3.451934, 5, 98, 4, 4]]
+        res = _share(self.mgr, mode="lan", bpm=94, tempoMap=beats)
+        assert _get(self.mgr, f"/sessions/{res['id']}")[1]["session"]["tempoMap"] == beats, "a phone gets them"
+        assert "tempoMap" not in _share(self.mgr, mode="lan", bpm=120), "a steady song has none"
+        for bad in ("x", {}, [], [[0, 0, 120, 4]], [[1, 0, 120, 4, 4]], [[0, 0, 120, 4, 3]], [[0, 0, math.nan, 4, 4]],
+                    [[0, 0, "120", 4, 4]], [[0, 0, True, 4, 4]], [[0, 0, 120, 4, 4], [0, 4, 120, 4, 4]],
+                    [[0, 0, 120, 4, 4], [1.5, 3, 120, 3, 4]], [[i, i * 2, 120, 4, 4] for i in range(2001)]):
+            assert "tempoMap" not in _share(self.mgr, mode="lan", tempoMap=bad), str(bad)[:60]
+
+    @cases("site", ["new", "old", "strict"])
+    def test_a_collab_site_that_does_not_know_the_beats_still_makes_the_link(self, site: str) -> None:
+        beats, seen = [[0, 0, 75, 1, 4], [0.8, 1, 90, 4, 4], [60.8, 91, 98, 4, 4]], []
+
+        def fake(req: Any, timeout: float) -> Any:
+            body = json.loads(req.data)
+            seen.append(body)
+            if site == "strict" and "tempoMap" in body:
+                raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(b"{}"))
+            session = {"bpm": body["bpm"], **({"tempoMap": body["tempoMap"]} if site == "new" else {})}
+            return io.BytesIO(json.dumps({"id": "0123456789abcdef01234567", "hostToken": "a" * 32, "session": session}).encode())
+
+        self.monkeypatch.setattr(bridge_mod, "_open_remote", fake)
+        share = _share(self.mgr, title="Far", mode="remote", publishRemote=True, bpm=94, tempoMap=beats)
+        assert share["remotePublished"] is True and seen[0]["tempoMap"] == beats and seen[-1]["bpm"] == 94
+        assert len(seen) == (2 if site == "strict" else 1)
+        assert ("older than this app" in share.get("warning", "")) is (site != "new")
+
     def test_two_polls_at_once_never_place_a_take_twice(self) -> None:
         mgr = self.mgr
         sid = _share(mgr)["id"]

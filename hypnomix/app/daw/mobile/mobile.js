@@ -7,7 +7,7 @@
  *   3. Time Travel & Comments (Snapshots + Timestamped Text/Voice Notes)
  *   4. How a take feels ("Keep My Feel" / "Too Robotic" / "Love It")
  */
-import { CollabAudioEngine } from './js/audio-engine.js';
+import { CollabAudioEngine, readTempoMap, tempoInWords } from './js/audio-engine.js';
 import { SessionApi, clientIdentity, newId, saveWav } from './js/collab-api.js';
 import { OfflineTakeQueue } from './js/offline-queue.js';
 import { concatChannelChunks, encodeWav24 } from './js/wav-encoder.js';
@@ -186,16 +186,12 @@ function fmtTime(sec) {
 }
 
 function fmtBar(sec) {
-  const beatSec = 60 / (engine.bpm || 120);
-  const totalBeats = Math.max(0, sec) / beatSec;
-  const bar = Math.floor(totalBeats / (engine.timeSigNum || 4)) + 1;
-  const beat = Math.floor(totalBeats % (engine.timeSigNum || 4)) + 1;
+  const { bar, beat } = engine.barBeatAt(Math.max(0, sec));
   return `${bar}.${beat}`;
 }
 
 function barToSec(barNum) {
-  const b = Math.max(1, Number(barNum) || 1);
-  return (b - 1) * (60 / (engine.bpm || 120)) * (engine.timeSigNum || 4);
+  return engine.barToSec(Math.max(1, Number(barNum) || 1));
 }
 
 /**
@@ -749,7 +745,7 @@ function askPasscode(err) {
 /** Tempo, key and time signature of the song. A key the session does not give is never guessed. */
 function renderInfoPill(s) {
   const key = typeof s.key === 'string' ? s.key.trim().slice(0, 24) : '';
-  setText(el.infoBpm, `${Math.round((Number(s.bpm) || 120) * 10) / 10} BPM`);
+  setText(el.infoBpm, tempoInWords(readTempoMap(s.tempoMap)) || `${Math.round((Number(s.bpm) || 120) * 10) / 10} BPM`);
   setText(el.infoKey, key || 'Key not set');
   setText(el.infoSig, `${s.timeSigNum || 4}/${s.timeSigDen || 4}`);
 }
@@ -791,7 +787,9 @@ async function loadSession() {
   setText(el.hostNoteText, words);
   el.hostNote.classList.toggle('hidden', !words);
   if (!engine.isPlaying && !engine.isCountingIn) {
-    engine.setTransportConfig({ bpm: s.bpm || 120, timeSigNum: s.timeSigNum || 4, timeSigDen: s.timeSigDen || 4 });
+    engine.setTransportConfig({
+      bpm: s.bpm || 120, timeSigNum: s.timeSigNum || 4, timeSigDen: s.timeSigDen || 4, tempoMap: s.tempoMap || null,
+    });
     applyLoop();
   }
   if (firstTime) {
