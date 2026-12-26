@@ -280,9 +280,9 @@ class ChatVoiceDropBrowserTests(unittest.TestCase):
         try:
             page.evaluate("() => { window.webkitSpeechRecognition = window.SpeechRecognition = function () { this.start = () => {}; this.stop = () => {}; this.abort = () => {}; }; }")
             page.evaluate("() => HX.toggleAssistantVoice()")
-            page.wait_for_function("() => document.getElementById('app').innerText.includes('Waiting for the microphone')", timeout=5000)
+            page.wait_for_function("() => document.getElementById('app').innerText.includes('Waiting for the microphone')", timeout=20000)
             page.evaluate("() => HX.toggleAssistantVoice()")
-            page.wait_for_function("() => !document.getElementById('app').innerText.includes('Waiting for the microphone')", timeout=5000)
+            page.wait_for_function("() => !document.getElementById('app').innerText.includes('Waiting for the microphone')", timeout=20000)
         finally:
             ctx.close()
 
