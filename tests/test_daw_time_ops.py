@@ -943,7 +943,7 @@ console.log(JSON.stringify({
         self.assertEqual(res["holdAfterRedo2"], [])
         self.assertEqual(res["afterRedo2"], res["afterPaste"])
 
-    def test_r_b3_3_followup_session_end_and_export_length_unchanged_after_cut(self):
+    def test_r_b3_3_followup_session_end_unchanged_and_export_ends_with_the_song_after_cut(self):
         res = _exec_live(r"""
 const spb = 24000;
 const eng = makeRpcLiveEngine([
@@ -983,7 +983,8 @@ console.log(JSON.stringify({
         self.assertEqual(res["lenAfterCut"], res["lenBefore"])
         self.assertEqual(res["lenAfterRefresh"], res["lenBefore"])
         self.assertEqual(res["lenAfterReloadKeep"], res["lenBefore"])
-        self.assertEqual(res["exportEndAfter"], res["exportEndBefore"])
+        # the export ends one bar after the last clip that sounds: the cut clip, kept aside for Undo, does not make it longer
+        self.assertEqual((res["exportEndBefore"], res["exportEndAfter"]), (20 * 24000, 16 * 24000))
         # Without explicit end_samples, session_export_mix is bounded to non-holding song end (12 beats = 288000 samples)
         self.assertIsNotNone(res["directMixCall"]["args"].get("end_samples"))
         self.assertEqual(res["directMixCall"]["args"]["end_samples"], 12 * 24000)

@@ -132,7 +132,7 @@
     add('act:addMidi', 'Track', 'Insert MIDI Track', 'Add a new MIDI instrument track', '⇧⌘T', 'new track midi synth', () => {
       if (typeof HX.addTrack === 'function') HX.addTrack('midi');
     });
-    add('act:customDevice', 'AI', 'Create Custom MIDI Instrument / FX Device…', 'Design a custom synth, dubstep bass, or FX rack with 8 macros and optional free HypnoMix Store upgrades', '', 'custom instrument synth dubstep bass ai device plugin builder', () => {
+    add('act:customDevice', 'AI', 'Create Custom MIDI Instrument / FX Device…', 'Design a custom synth, dubstep bass, or FX rack with 8 macros and optional free upgrades from the Store', '', 'custom instrument synth dubstep bass ai device plugin builder', () => {
       if (HX.customDeviceBuilder && HX.customDeviceBuilder.open) HX.customDeviceBuilder.open({ kind: 'instrument_rack' });
     });
     add('act:addReturn', 'Track', 'Insert Return / Bus Track', 'Add a new aux return bus', '⌥⌘T', 'new return aux bus', () => {

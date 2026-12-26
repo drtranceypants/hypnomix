@@ -2630,7 +2630,7 @@
 
       function ensureAppOverlay() {
         if (appOv) return appOv;
-        appTitleEl = HX.h('b', null, 'HypnoMix');
+        appTitleEl = HX.h('b', null, 'HypnoDAW');
         appSubEl = HX.h('small', null, 'Studio');
         appFullLink = HX.h('a.btn.sm.ghost', {
           href: '/#home', target: '_blank', rel: 'noopener',
@@ -2641,7 +2641,7 @@
           onclick: () => HX.closeAppOverlay(),
         }, 'Close ×');
 
-        const sidebar = HX.h('nav.hx-app-nav', { 'aria-label': 'HypnoMix sections' });
+        const sidebar = HX.h('nav.hx-app-nav', { 'aria-label': 'Sections of the app' });
         APP_TABS.forEach((tab) => {
           const btn = HX.h('button.hx-app-tab', {
             type: 'button',
@@ -4905,7 +4905,7 @@
         type: 'button',
         id: 'btnScanLocalProjects',
         onclick: async () => {
-          if (!HX.api || !HX.api.inApp) { HX.toast('Scanning requires the HypnoMix app'); return; }
+          if (!HX.api || !HX.api.inApp) { HX.toast('Scanning needs HypnoDAW: open the song there'); return; }
           scanBtn.disabled = true;
           scanBtn.textContent = 'Scanning…';
           statusLine.textContent = 'Scanning ~/Music, ~/Desktop, ~/Documents, and ~/Downloads for compatible DAW sessions…';

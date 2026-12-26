@@ -911,7 +911,7 @@
     if (!inApp && !engineIsOn()) return runDemoSeparation(track, clip, chosenMode);   /* the demo page on the website */
     if (HX.userMock) return stemFail(NO_CLIP_MESSAGE);                                /* the sample song has no audio files */
     if (!inApp || typeof HX.api.post !== 'function' || typeof HX.api.get !== 'function') {
-      return stemFail('Splitting stems needs the HypnoMix app. Open this song there and try again.');
+      return stemFail('Splitting stems needs HypnoDAW. Open this song there and try again.');
     }
     return runLiveSeparation(track, clip, chosenMode, opts);
   }

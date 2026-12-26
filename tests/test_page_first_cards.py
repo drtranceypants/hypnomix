@@ -38,9 +38,9 @@ def cut(path, start, end):
 
 class FirstCards(unittest.TestCase):
     def test_the_welcome_card_goes_beside_the_gen_ai_panel(self):
-        place = cut(APP / "setup.js", "function placeDawBanner() {", "\n}\n")
+        place = "".join(cut(APP / "setup.js", f"function {f}() {{", "\n}\n") for f in ("placeByAssistant", "placeDawBanner")) + "return placeDawBanner;"
         r = _pagejs.run(self, DOM + "const placeDawBanner = new Function('window', 'document', 'getComputedStyle', "
-                        + "'return ' + " + _pagejs.json.dumps(place) + ")(win, doc, css);\n" + r"""
+                        + _pagejs.json.dumps(place) + ")(win, doc, css);\n" + r"""
 run(async () => {
   const b = nodes['#su-banner'] = node('#su-banner', 340, 152);
   const at = (more) => { clear(); Object.assign(rects, more); placeDawBanner(); return box(b); };
@@ -58,7 +58,7 @@ run(async () => {
 
     def test_the_tour_offer_goes_beside_the_panel_and_waits_in_compose(self):
         tours = APP / "daw" / "js" / "tours.js"
-        src = cut(tours, "    const visRect = (sel) => {", "\n    };\n") + cut(tours, "    const placeOffer = (el) => {", "\n    };\n")
+        src = "".join(cut(tours, f"    const {f} => {{", "\n    };\n") for f in ("visRect = (sel)", "placeOffer = (el)", "clearOfHeaders = (el)", "placeInCorner = (el)"))
         r = _pagejs.run(self, DOM + "win.getComputedStyle = css;\nconst placeOffer = new Function('window', 'document', "
                         + _pagejs.json.dumps(src + "return placeOffer;") + ")(win, doc);\n" + r"""
 run(async () => {

@@ -98,7 +98,7 @@ HX.api.get('/a').then(function () { print('no'); }, function (e) {
   }).then(function () { print([e.message, timers.join('/'), seen.join('/')].join('|')); });
 });
 """)
-        self.assertEqual(out.strip(), "the HypnoMix app did not answer within 15 s|15000/5000|signal/none/signal")
+        self.assertEqual(out.strip(), "HypnoDAW did not answer within 15 s|15000/5000|signal/none/signal")
 
     def test_mcp_call_timeout_is_per_call(self):
         out = run(["util.js", "mcp.js"], r"""

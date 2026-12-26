@@ -1566,7 +1566,7 @@
     function triggerVoiceToggle(opts) {
       const V = window.HXVoice;
       if (!V) {
-        setVoiceBar('Voice input is not supported in this host. Open the HypnoMix app, Chrome, Edge, or Safari.', 'err');
+        setVoiceBar('Voice input is not supported in this host. Open HypnoDAW, Chrome, Edge, or Safari.', 'err');
         return false;
       }
       if (V.isListening()) {

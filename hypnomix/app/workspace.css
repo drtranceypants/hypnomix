@@ -173,6 +173,8 @@ body:not(.ws-on) #ws-bar{position:fixed;left:0;right:0;bottom:0}
 .wg-app{max-width:92%;margin:0 0 .8em}
 .wg-app p{margin:0 0 .5em}.wg-app p:last-child{margin:0}
 .wg-app ul{margin:.2em 0 .5em;padding-left:1.4em}
+.wg-can{list-style:none;margin:0 0 1em;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15.5em),1fr));gap:.7em 1.4em;font-size:.94em;color:var(--ink2)}
+.wg-can li{margin:0}.wg-can b{display:block;color:var(--ink);font-weight:650}
 .wg-me{margin:.2em 0 1em auto}
 .wg-card{border:1px solid var(--line2,var(--line));border-radius:12px;background:var(--bg1,var(--card));padding:.9em 1em;margin:0 0 .8em}
 .wg-card:focus{outline:none}.wg-card h3{font-size:1.06em;margin:0 0 .2em}

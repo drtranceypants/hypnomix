@@ -337,8 +337,8 @@
     if (o.silent !== true && prev !== next && typeof HX.toast === 'function') {
       HX.toast(
         next === 'simple'
-          ? 'HypnoMix Simple Mode — clean studio + Voice AI'
-          : 'HypnoMix Advanced Mode — full studio controls',
+          ? 'Simple layout: the tools you need most'
+          : 'Advanced layout: every control',
         2400
       );
     }

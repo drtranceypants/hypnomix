@@ -529,6 +529,7 @@ function closeCan(refocus) {
   if (refocus && back && document.contains(back) && back.focus) back.focus({preventScroll: true});
 }
 window.openWhatItCanDo = openCan;
+window.WHAT_IT_CAN_DO = CAN.map(([title, what]) => ({title, what}));      // the guide in the chat tells the same (onboarding.js)
 document.addEventListener('click', e => {
   const d = document.getElementById('su-can'); if (!d) return;
   if (e.target === d) return closeCan(true);

@@ -370,7 +370,7 @@
   /* the outline of the loaded file, from the app (it reads the file; the page never gets more than the outline) */
   async function loadPeaks(d, path, redraw) {
     const s = st(d);
-    if (!path || !apiOk()) { s.peaks = null; s.err = path && !apiOk() ? 'The waveform needs the HypnoMix app' : ''; redraw(); return; }
+    if (!path || !apiOk()) { s.peaks = null; s.err = path && !apiOk() ? 'The waveform needs HypnoDAW' : ''; redraw(); return; }
     if (s.peaksPath === path && s.peaks) { redraw(); return; }
     s.busy = true; redraw();
     try {
@@ -858,7 +858,7 @@
     loadBtn.addEventListener('click', async () => {
       if (HX.editBlocked && HX.editBlocked()) { toast(HX.editBlocked(), 3200); return; }
       const p = HX.pickPath ? await HX.pickPath('open') : '';
-      if (!p) { if (!apiOk()) toast('Choosing a file needs the HypnoMix app: drop a file on the waveform instead'); return; }
+      if (!p) { if (!apiOk()) toast('Choosing a file needs HypnoDAW: drop a file on the waveform instead'); return; }
       await setSample(t, d, p, redraw, nameEl);
     });
 

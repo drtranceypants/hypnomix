@@ -528,7 +528,7 @@
       try { const f = await HX.stemSeparate.clipFile(clip); if (f.path && f.offsetS != null) { path = f.path; fromClip = true; } }   // exactly what the clip plays: beat 0 is the file's start
       catch (e) { HX.toast && HX.toast('Could not read chords from that clip: ' + plain(e), 4800); return; }
     }
-    if (!path || !(HX.api && HX.api.inApp)) { HX.toast && HX.toast('Chord detection needs the audio file of that clip. Open a saved session in the HypnoMix app.', 4200); return; }
+    if (!path || !(HX.api && HX.api.inApp)) { HX.toast && HX.toast('Chord detection needs the audio file of that clip. Open a saved song in HypnoDAW.', 4200); return; }
     const bpm = tempo();
     const k = songKey();
     CT.busy = true; rerender();

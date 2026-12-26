@@ -21,7 +21,7 @@
       el.append(
         HX.h('div.hx-fp-head', null,
           HX.h('div', null, HX.h('b.hx-fp-title', null, 'Made by HypnoMix'),
-            HX.h('span.hx-fp-sub', null, 'The Hypno Suite: our own plug-ins, free and included with HypnoMix')),
+            HX.h('span.hx-fp-sub', null, 'The Hypno Suite: our own plug-ins, free and included')),
           count),
         grid);
       const cards = list.map((it) => {
@@ -30,7 +30,7 @@
           HX.h('p.hx-fp-pitch', null, pitch(it)),
           HX.h('div.hx-fp-fmts', null, ...(it.formats || []).map((f) => HX.h('span.hx-fp-fmt', null, f))),
           HX.h('div.hx-fp-acts', null,
-            HX.h('span.hx-fp-incl', null, '✓ Included with HypnoMix'),
+            HX.h('span.hx-fp-incl', null, '✓ Included'),
             HX.h('button.hx-fp-open', { type: 'button', 'data-info': 'Setup → Extras installs every Hypno Suite plug-in',
               onclick: () => { if (HX.closeAppOverlay) HX.closeAppOverlay(); if (typeof window.openSetup === 'function') window.openSetup('extras'); else if (HX.openAppOverlay) HX.openAppOverlay('setup'); } }, 'Open in Setup → Extras')));
         return { it, card, h: hay(it) };

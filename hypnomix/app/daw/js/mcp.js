@@ -92,13 +92,13 @@
         /* the limit covers the body as well: headers that arrive and a body that never ends used to wait for ever */
         if (!isNotification && res.status !== 403) text = await res.text();
       } catch (e) {
-        throw new Error(e.name === 'AbortError' ? 'timed out after ' + limit + ' ms' : 'cannot reach ' + mcp.endpoint + (location.protocol === 'file:' ? ' (from file:// the browser blocks it: open it from the HypnoMix app, /daw/)' : ''));
+        throw new Error(e.name === 'AbortError' ? 'timed out after ' + limit + ' ms' : 'cannot reach ' + mcp.endpoint + (location.protocol === 'file:' ? ' (from file:// the browser blocks it: open it from HypnoDAW, /daw/)' : ''));
       } finally {
         clearTimeout(timer);
         if (long) mcp.busy = Math.max(0, (mcp.busy || 0) - 1);
       }
       if (isNotification) return null;
-      if (res.status === 403) throw new Error('the app refused the call: reload the page from the HypnoMix app');
+      if (res.status === 403) throw new Error('the app refused the call: reload the page from HypnoDAW');
       let msg;
       try { msg = JSON.parse(text); } catch (e) { throw new Error(res.ok ? 'reply is not JSON' : 'HTTP ' + res.status + ' from ' + mcp.endpoint); }
       if (!msg || typeof msg !== 'object') throw new Error(res.ok ? 'reply is not JSON' : 'HTTP ' + res.status + ' from ' + mcp.endpoint);
@@ -219,7 +219,7 @@
           clearTimeout(timer);
           if (long) mcp.busy = Math.max(0, (mcp.busy || 0) - 1);
         }
-        if (res.status === 403) throw failed('the app refused the call: reload the page from the HypnoMix app');
+        if (res.status === 403) throw failed('the app refused the call: reload the page from HypnoDAW');
         let arr;
         try { arr = JSON.parse(text); } catch (e) { throw failed(res.ok ? 'reply is not JSON' : 'HTTP ' + res.status + ' from ' + mcp.endpoint); }
         if (res.ok && arr && typeof arr === 'object') mcp.lastReplyAt = performance.now();
@@ -311,7 +311,7 @@
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), limit);
       try { return await fetch(u, Object.assign({}, init, { signal: ctl.signal })); }
-      catch (e) { throw e && e.name === 'AbortError' ? new Error('the HypnoMix app did not answer within ' + Math.round(limit / 1000) + ' s') : e; }
+      catch (e) { throw e && e.name === 'AbortError' ? new Error('HypnoDAW did not answer within ' + Math.round(limit / 1000) + ' s') : e; }
       finally { clearTimeout(timer); }
     },
     async get(u, opts) { const r = await HX.api._fetch(u, { cache: 'no-store' }, (opts && opts.timeoutMs) || HX.api.timeoutMs); const j = await r.json().catch(() => ({})); if (!r.ok) throw httpError(r, j); return j; },

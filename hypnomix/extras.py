@@ -213,7 +213,7 @@ def installed(name):
 def hint(name):
     """What to tell someone who runs a command that needs a missing extra."""
     if bundled():
-        return f"this needs the optional extra '{name}': in the HypnoMix app click Setup, then Extras, and install \"{EXTRAS[name]['title']}\""
+        return f"this needs the optional extra '{name}': open Setup in the app, then Extras, and install \"{EXTRAS[name]['title']}\""
     return f"this needs the optional extra '{name}': in the HypnoMix folder, run: uv pip install -e \".[{name}]\""
 
 

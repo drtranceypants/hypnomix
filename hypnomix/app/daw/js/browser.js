@@ -733,7 +733,7 @@
   HX.browserImport = (it) => HX.browserPlace(it, { trackId: S.ui.trackId, beat: HX.pos() });
 
   function askAddPlace() {
-    if (!HX.api || !HX.api.inApp) return HX.toast('Adding folders needs the HypnoMix app');
+    if (!HX.api || !HX.api.inApp) return HX.toast('Adding folders needs HypnoDAW');
     const pathIn = h('input', { type: 'text', placeholder: '/path/to/samples', 'aria-label': 'Folder path' });
     const nameIn = h('input', { type: 'text', placeholder: 'Optional label', 'aria-label': 'Place name' });
     const body = h('div.dlg-form', null,
@@ -1523,7 +1523,7 @@
       return 'Could not read your sound folders right now. Check that HypnoMix is running and try again.';
     }
     if (/failed to fetch|networkerror|load failed|econnrefused/i.test(s)) {
-      return 'Could not reach the HypnoMix app. Make sure it is running and try again.';
+      return 'Could not reach HypnoDAW. Make sure it is running and try again.';
     }
     return s;
   }
@@ -2841,7 +2841,7 @@
           type: 'button',
           id: cat === 'inst' ? 'btnBrowserCustomInst' : 'btnBrowserCustomFx',
           onclick: () => HX.customDeviceBuilder && HX.customDeviceBuilder.open({ kind: cat === 'inst' ? 'instrument_rack' : 'fx_rack' }),
-          'data-info': 'Design a custom AI MIDI instrument or FX rack with 8 macro knobs and optional free HypnoMix Store upgrades',
+          'data-info': 'Design a custom AI MIDI instrument or FX rack with 8 macro knobs and optional free upgrades from the Store',
         }, cat === 'inst' ? '+ Custom AI MIDI Instrument' : '+ Custom AI FX Device')));
     }
     if (!similarState && cat === 'snaps' && !query) {

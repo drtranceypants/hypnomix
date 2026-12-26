@@ -1515,7 +1515,7 @@
           });
         }
         if (taste.length) {
-          wrap.append(h('div.taste-head', null, 'Learned HypnoMix Taste & Profile'));
+          wrap.append(h('div.taste-head', null, 'What the app learned about your taste'));
           taste.forEach((line) => wrap.append(h('div.taste-row', null, h('span', null, line))));
         }
         if (HX.tasteRecord) wrap.append(...HX.tasteRecord(memState.data, memAct).filter(Boolean));
@@ -2408,7 +2408,7 @@
     { id: 'review', name: 'Review & Mix Scan', where: 'Top bar -> Review tab (or Tools ▾ -> Scan Mix)', key: '⌘4', info: 'Scan vocal levels, harmony balance, comp edges, pitch, timing, masking, and loudness, then A/B and approve fixes.', kw: ['review', 'scan mix', 'findings', 'vocal level'], chip: 'Open Review' },
     { id: 'record', name: 'Record View', where: 'Top bar -> View -> Record View (global Record arm: F9)', key: '⌘5', info: 'Focused recording mode with inputs, big transport clock, meter bridge, soundcheck, count-in, and punch in/out.', kw: ['record', 'recording', 'soundcheck', 'meter bridge', 'punch', 'count-in'], chip: 'Open Record' },
     { id: 'dj', name: 'DJ Mode (Entrancer)', where: 'Top bar -> DJ tab (or View -> DJ View)', key: '⌘6', info: 'Live DJ performance rack with 3-band kill EQ, washout transitions, and momentary FX.', kw: ['dj', 'dj mode', 'entrancer', 'kill eq', 'washout'], chip: 'Open DJ Mode' },
-    { id: 'modular', name: 'Modular Rack', where: 'Top bar -> Modular tab (or View -> Modular Rack / Create -> Open Modular Rack…)', key: '⌘8', info: '10-module Eurorack synthesizer with braided patch cables, keyboard strip, Follow Song MIDI, and Record to Song Track.', kw: ['modular', 'modular rack', 'eurorack', 'patch cables', 'synth'], chip: 'Open Modular Rack' },
+    { id: 'modular', name: 'Modular Rack', where: 'Top bar -> Create -> Open Modular Rack… (also in Tools ▾)', key: '', info: '10-module Eurorack synthesizer with braided patch cables, keyboard strip, Follow Song MIDI, and Record to Song Track.', kw: ['modular', 'modular rack', 'eurorack', 'patch cables', 'synth'], chip: 'Open Modular Rack' },
     { id: 'looper', name: '32-Track Loop Station', where: 'Top bar -> Looper tab (or View -> Loop Station)', key: '⌘9', info: 'Expandable 32-track live looper with Grid/Freeform timing, 24-pad Drum Kit, 40-patch Synth, Smart FX, and Master DJ FX.', kw: ['looper', 'loop station', '32-track', 'live looper'], chip: 'Open Looper' },
     { id: 'controller', name: 'Control Surface Companion & Push 3', where: 'Top bar -> View -> Control Surface Companion (or View -> Toggle Push 3 Pedalboard LCD)', key: '⌥⇧P', info: 'Interactive Push 3 Pedalboard LCD & Control Surface Companion for pads, encoders, pedalboard FX, and looper.', kw: ['push', 'push 3', 'push3', 'control surface', 'companion', 'pedalboard', 'controller'], chip: 'Open Push 3' },
     { id: 'hypnojam', name: 'HypnoJam (MRT3 Live AI Bandmate)', where: 'Top bar -> Create -> AI Jam Track (HypnoJam)…', key: '', info: 'Embedded Magenta RealTime 3 live AI accompaniment that listens to your playing and follows your human tempo locally.', kw: ['hypnojam', 'mrt3', 'magenta', 'jam track', 'bandmate', 'accompaniment'], chip: 'Open HypnoJam' },
@@ -2767,7 +2767,7 @@
       if (/apply\s*(approved|findings|fixes)/.test(q)) {
         const n = rvApi.applyApproved();
         return {
-          say: n ? ('Applied <b>' + n + ' approved fix' + (n === 1 ? '' : 'es') + '</b> into a new HypnoMix snapshot in Review.') : 'No findings are approved yet. Approve one or more findings first:',
+          say: n ? ('Applied <b>' + n + ' approved fix' + (n === 1 ? '' : 'es') + '</b> into a new snapshot in Review.') : 'No findings are approved yet. Approve one or more findings first:',
           chips: n ? ['Summarize open findings'] : ['Approve all high-priority findings', 'Focus finding #1'],
         };
       }
@@ -3443,7 +3443,7 @@
     const el = h('div.card' + cls);
     it._seen = it._seen || Date.now();
     const title = daw ? (it.title || it.tool) : scan ? (it.title || 'Save the session and scan it') : budget ? (it.title || 'This message has used a lot: keep going?') : measure ? (it.title || 'Measure the mix') : hear ? 'Listen to the song' : 'Run a HypnoMix command';
-    el.append(h('div.card-h', null, h('b', null, title), h('small', null, daw ? 'engine call' : budget ? 'tokens' : scan ? 'scan' : measure ? 'measure' : 'HypnoMix')));
+    el.append(h('div.card-h', null, h('b', null, title), h('small', null, daw ? 'engine call' : budget ? 'tokens' : scan ? 'scan' : measure ? 'measure' : 'HypnoDAW')));
     if ((daw || scan || budget || measure) && it.summary) el.append(h('p', { style: { margin: '6px 8px', color: 'var(--tx2)', fontSize: '11px' } }, it.summary));
     /* what it changes, read from the engine just before the card was shown: before → after */
     if ((it.rows || []).length) el.append(h('table.rows', null, it.rows.map((r) => {
@@ -3629,7 +3629,7 @@
       { k: 'View', n: 'Show Mixer', kb: '⌘3', run: () => HX.setView('mixer') },
       { k: 'View', n: 'Show Review', kb: '⌘4', run: () => HX.setView('review') },
       { k: 'View', n: 'Show DJ Mode', kb: '⌘6', run: () => HX.setView('dj') },
-      { k: 'View', n: 'Show Modular Rack', kb: '⌘8', run: () => HX.setView('modular') },
+      { k: 'View', n: 'Show Modular Rack', kb: '', run: () => HX.setView('modular') },
       { k: 'View', n: 'Show Loop Station', kb: '⌘9', run: () => executeAssistantUiAction({ action: 'set_view', params: { view: 'looper' }, summary: 'Switched to 32-Track Loop Station' }) },
       { k: 'View', n: 'Show Control Surface Companion (Push 3)', kb: '⌥⇧P', run: () => HX.setView('controller') },
       { k: 'View', n: 'Open Studio Settings', kb: '⌘,', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'settings' }, summary: 'Opened Studio Settings' }) },
@@ -3642,9 +3642,9 @@
       { k: 'View', n: 'Show keyboard shortcuts', kb: '?', run: HX.showHelp },
       { k: 'Edit', n: 'Undo', kb: '⌘Z', run: HX.undo },
       { k: 'Edit', n: 'Redo', kb: '⇧⌘Z', run: HX.redo },
-      { k: 'HypnoMix', n: 'Scan session', kb: '', run: () => HX.runScan() },
-      { k: 'HypnoMix', n: 'Arrange loops', kb: '', run: () => HX.arranger && HX.arranger.open() },
-      { k: 'HypnoMix', n: 'Open HypnoJam (MRT3)', kb: '', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'hypnojam' }, summary: 'Opened HypnoJam (MRT3)' }) },
+      { k: 'Review', n: 'Scan session', kb: '', run: () => HX.runScan() },
+      { k: 'Create', n: 'Arrange loops', kb: '', run: () => HX.arranger && HX.arranger.open() },
+      { k: 'Create', n: 'Open HypnoJam (MRT3)', kb: '', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'hypnojam' }, summary: 'Opened HypnoJam (MRT3)' }) },
       { k: 'Studio', n: 'Time Travel (Versions / Milestones)', kb: '', run: () => HX.studioTools && HX.studioTools.timeTravel() },
       { k: 'Studio', n: 'Save Time Travel Milestone', kb: '', run: () => HX.studioTools && HX.studioTools.saveMilestone() },
       { k: 'Studio', n: 'Amp & Tone Studio (Guitar / Bass Tone Match)', kb: '', run: () => HX.studioTools && HX.studioTools.ampStudio() },

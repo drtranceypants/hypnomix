@@ -1681,10 +1681,10 @@
       )
     );
 
-    const modal = el('div', { className: 'gd-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'HypnoMix Groove Drummer', tabindex: -1 },
+    const modal = el('div', { className: 'gd-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Groove Drummer', tabindex: -1 },
       el('div', { className: 'gd-hdr gd-head' },
         el('div', null,
-          el('h2', null, '🥁 HypnoMix Groove Drummer · Virtual Session Drummer'),
+          el('h2', null, '🥁 Groove Drummer · Virtual Session Drummer'),
           el('p', null, 'Generate a breathing, humanized multi-section drum track with turnarounds, fills & locators — or seed from any MIDI or Audio clip in your session.')
         ),
         el('button', { type: 'button', className: 'gd-btn', onClick: closeModal }, '✕ Close')

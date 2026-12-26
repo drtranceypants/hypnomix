@@ -1018,7 +1018,7 @@
   function build() {
     if (root) return;
     ui = {
-      demo: h('p.aia-warn', { hidden: true, text: 'The AI Arranger needs the HypnoMix app and a connected engine. It is not available in the demo.' }),
+      demo: h('p.aia-warn', { hidden: true, text: 'The AI Arranger needs HypnoDAW and a connected engine. It is not available in the demo.' }),
       install: h('div.aia-install', { hidden: true }),
       form: h('div.aia-form'),
       jobs: h('div.aia-jobs'),

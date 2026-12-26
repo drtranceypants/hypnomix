@@ -53,7 +53,7 @@ var WS = (() => {
   const modeBox = mk('div', 'ws-mode', '<button type="button" data-ws-mode="beginner">Beginner</button><button type="button" data-ws-mode="advanced">Advanced</button>');
   modeBox.className = 'ws-seg'; modeBox.setAttribute('role', 'group'); modeBox.setAttribute('aria-label', 'How much the page shows');
   const more = mk('div', 'ws-morebox', `<button type="button" id="ws-more" class="tab" aria-expanded="false" aria-controls="ws-menu">More<span aria-hidden="true"> ▾</span></button>
-    <div id="ws-menu" hidden><div id="ws-menu-mode"></div><div id="ws-menu-tabs"></div><div id="ws-menu-rest"></div></div>`);
+    <div id="ws-menu" hidden><div id="ws-menu-mode"></div><div id="ws-menu-tabs"></div><button type="button" id="ws-can" class="tab">What HypnoMix can do</button><div id="ws-menu-rest"></div></div>`);
   header.append(modeBox, more);
   const menu = $('#ws-menu'), moreBtn = $('#ws-more'), menuTabs = $('#ws-menu-tabs'), menuRest = $('#ws-menu-rest');
   // What other scripts put into the bar (the version, free disk space, Report a problem, Theme) goes into More, whenever it comes.
@@ -89,6 +89,8 @@ var WS = (() => {
     if (on) { const f = menu.querySelector('button:not([hidden])'); if (f) f.focus(); } else if (back) moreBtn.focus();
   }
   moreBtn.addEventListener('click', () => openMenu(menu.hidden));
+  $('#ws-can').hidden = !window.openWhatItCanDo;      // the list in setup.js
+  $('#ws-can').addEventListener('click', () => { openMenu(false, true); window.openWhatItCanDo(); });      // closed first: the list gives the focus back to More
   menu.addEventListener('click', e => { if (e.target.closest('button.tab, #rpbtn')) openMenu(false); });
   document.addEventListener('click', e => {      // a click elsewhere closes it, but not one in a small window opened from it
     if (!menu.hidden && !e.target.closest('#ws-morebox, .theme-pop, #dcpop, #updpop') && document.contains(e.target)) openMenu(false);

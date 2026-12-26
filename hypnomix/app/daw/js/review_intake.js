@@ -178,7 +178,7 @@
     const traits = Array.isArray(T.traits) ? T.traits : [];   /* a reply without the list (an older taste file) still opens */
     const box = h('div.rvi-taste#rviTaste');
     const head = h('button.rvi-link', { type: 'button', 'aria-expanded': String(I.tasteOpen),
-      'data-info': 'Teach HypnoMix your sound from projects and finished songs you like, so fixes move toward your own habits',
+      'data-info': 'Teach HypnoDAW your sound from projects and finished songs you like, so fixes move toward your own habits',
       onclick: () => { I.tasteOpen = !I.tasteOpen; redraw(); } }, (I.tasteOpen ? '▾ ' : '▸ ') + 'Train on my taste' + (T.trained ? ' · ' + traits.filter((t) => t.kept).length + ' kept' : ''));
     box.append(head);
     if (!I.tasteOpen) return box;

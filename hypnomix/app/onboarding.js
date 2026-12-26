@@ -12,6 +12,8 @@
   const host = () => chat.guideHost();
   const says = (...t) => G.log.push({t: t.join('\n')});
   const mine = t => G.log.push({me: 1, t});
+  const canDo = () => (Array.isArray(window.WHAT_IT_CAN_DO) ? window.WHAT_IT_CAN_DO : []);      // one list for the whole app: setup.js
+  const greet = () => { says(WELCOME); if (canDo().length) G.log.push({can: 1}); says(foundText()); };
 
   const KEYS = {
     gemini: {name: 'Google Gemini', why: 'The free way: a Google account is enough, no card. It has daily limits, and Google may use what you send on the free tier.'},
@@ -20,7 +22,7 @@
     openrouter: {name: 'OpenRouter', why: 'One key for models of many companies. You pay for what you use.'},
   };
   const DAW = {live: 'Ableton Live', reaper: 'REAPER', logic: 'Logic', none: 'No music program'};
-  const WELCOME = 'Welcome to HypnoMix! I will help you to set things up. This part needs no AI and costs nothing.';
+  const WELCOME = 'Welcome to HypnoMix! I help you with your songs, beside the music program you already use. You play and decide. This is what we can do together:';
   const cliName = id => ((T.found && T.found.clis || []).find(c => c.id === id) || {}).name || id;
 
   // ---------------------------------------------------------------- what is there
@@ -46,10 +48,10 @@
   const nth = s => { const xs = steps(), i = xs.indexOf(s); return xs.length > 1 && i >= 0 ? `<div class="wg-step">Step ${i + 1} of ${xs.length}</div>` : ''; };
   const card = (step, title, body, row) => `<div class="wg-card" role="group" aria-labelledby="wg-t" tabindex="-1">${nth(step)}<h3 id="wg-t">${esc(title)}</h3>${body}
     <div class="wg-err" role="alert" ${T.err ? '' : 'hidden'}>${esc(T.err)}</div><div class="wg-row">${T.busy ? `<span class="ws-spin" aria-hidden="true"></span><span>${esc(T.busy)}</span>` : row}</div></div>`;
-  const SKIP = btn('skip', 'Skip this step', 'quiet');
+  const SKIP = btn('skip', 'Skip this step', 'quiet'), CAN_BTN = () => (window.openWhatItCanDo ? btn('can', 'What HypnoMix can do') : '');
 
   const CARD = {
-    welcome: () => card('', 'Shall we set things up?', '<p>It takes about two minutes. You can skip every step and come back later.</p>',
+    welcome: () => card('', 'Shall we set things up?', '<p>It takes about two minutes, needs no AI and costs nothing. You can skip every step and come back later.</p>',
       btn('begin', 'Start', 'primary') + btn('never', 'Not now', 'quiet')),
     ai() {
       const f = T.found, now = chat.ai(), xs = [];
@@ -111,14 +113,14 @@
       btn('listened', 'Got it', 'primary') + btn('song', 'Add a song now') + SKIP),
     end() {
       const a = chat.ai();
-      return card('', a.ready ? 'All set' : 'All set, without an AI for now', `<p>${a.ready ? `From here on you talk to ${esc(a.name)}. Ask anything, or start with one of these.` : 'Songs, scans and the Listening Zone work without one. Connect one whenever you like, with the button at the top left.'}</p>`,
-        a.ready ? btn('hello', `Say hello to ${a.name}`, 'primary') + (T.plugins ? btn('plugins', 'Add the HypnoMix plug-ins') : '') + btn('close', 'Close the guide', 'quiet')
-          : btn('close', 'Finish', 'primary') + btn('to:ai', 'Connect an AI') + (T.plugins ? btn('plugins', 'Add the HypnoMix plug-ins') : ''));
+      return card('', a.ready ? 'All set' : 'All set, without an AI for now', `<p>${a.ready ? `From here on you talk to ${esc(a.name)}. Ask anything, or start with one of these.` : 'Scans, fixes, mixing, mastering and the Listening Zone work without one. Connect one whenever you like, with the button at the top left.'}</p>`,
+        a.ready ? btn('hello', `Say hello to ${a.name}`, 'primary') + CAN_BTN() + (T.plugins ? btn('plugins', 'Add the HypnoMix plug-ins') : '') + btn('close', 'Close the guide', 'quiet')
+          : btn('close', 'Finish', 'primary') + CAN_BTN() + btn('to:ai', 'Connect an AI') + (T.plugins ? btn('plugins', 'Add the HypnoMix plug-ins') : ''));
     },
   };
 
   // ---------------------------------------------------------------- drawing
-  const bubble = m => (m.me ? `<div class="ws-me wg-me">${esc(m.t)}</div>` : `<div class="wg-app">${String(m.t).split('\n').map(p => `<p>${esc(p)}</p>`).join('')}</div>`);
+  const bubble = m => (m.can ? `<ul class="wg-can">${canDo().map(x => `<li><b>${esc(x.title)}</b> ${esc(x.what)}</li>`).join('')}</ul>` : m.me ? `<div class="ws-me wg-me">${esc(m.t)}</div>` : `<div class="wg-app">${String(m.t).split('\n').map(p => `<p>${esc(p)}</p>`).join('')}</div>`);
   const stale = () => !!(G.conv && chat.store.id && G.conv !== chat.store.id);
   function draw() {
     const h = host(); if (!h) return;
@@ -224,6 +226,7 @@
     else if (what === 'dawdone') { says('Ableton Live is prepared.'); next('daw'); }
     else if (what === 'listened') { mine('Got it'); next('listen'); }
     else if (what === 'song') { const f = document.getElementById('ws-file'); if (f) f.click(); }
+    else if (what === 'can') { if (window.openWhatItCanDo) window.openWhatItCanDo(); }
     else if (what === 'plugins') { if (window.openSetup) window.openSetup('extras'); }
     else if (what === 'hello') { end(true); chat.send('Hello! I just finished the setup. What can you do for me, and what should we start with?', {chip: true}); chat.focus(); }
     else if (what === 'close') { end(true); chat.focus(); }
@@ -239,7 +242,7 @@
     G.on = true; G.done = false; G.step = part === 'ai' ? 'ai' : 'welcome'; T.err = ''; T.busy = '';
     to(G.step);
     await look();
-    if (part !== 'ai') says(WELCOME, foundText());
+    if (part !== 'ai') greet();
     show();
   }
   async function begin() {
@@ -251,7 +254,7 @@
     if (!s || s.done || G.on) return;
     G.on = true; G.done = false; G.part = ''; G.log = []; G.step = 'welcome'; draw();
     await look();
-    says(WELCOME, foundText());
+    greet();
     save(); draw(); chat.toLatest();
   }
   async function boot() {      // once, when the conversation is there; then teacher.js may open its tab, if the guide is not needed

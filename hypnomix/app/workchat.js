@@ -6,7 +6,7 @@
   const DRAFT = 'hx.ws.draft', CTX_LINE = /\n*^\[Listening: ([^\n]*)\]\s*$/m;
   const store = HX.chat.getState();
   const R = {rows: new Map(), open: new Map(), dirty: new Set(), all: true, queued: false, follow: true, unseen: false, shown: false,
-    busyAt: 0, stopping: false, editing: '', editText: '', full: false, first: true, heard: '', lastTop: 0, lastH: 0, readyText: '', sending: false};
+    busyAt: 0, stopping: false, editing: '', editText: '', full: false, first: true, heard: '', lastTop: 0, lastH: 0, note: undefined, noteAi: '', noteOld: '', sending: false};
   let el = {}, pollT = 0, tickT = 0;
 
   const secs = ms => { const s = Math.max(0, ms) / 1000; return s < 60 ? s.toFixed(1) + ' s' : Math.floor(s / 60) + ' min ' + Math.floor(s % 60) + ' s'; };
@@ -246,7 +246,7 @@
     if (none) {
       const a = ai();
       el.empty.innerHTML = `<h2>What are we working on?</h2><p>${a.ready || !a.known ? 'Ask about your song, drop a file here, or pick one of these.' : 'Connect an AI first. The guide takes about two minutes, and there is a free way.'}</p>
-        <div class="ws-chips">${a.ready || !a.known ? starters().map(chip).join('') : ''}<button type="button" class="ws-chip${a.ready || !a.known ? '' : ' primary'}" data-ws-act="guide">Run guided setup</button></div>`;
+        <div class="ws-chips">${a.ready || !a.known ? starters().map(chip).join('') : ''}<button type="button" class="ws-chip${a.ready || !a.known ? '' : ' primary'}" data-ws-act="guide">Run guided setup</button>${a.known && !a.ready && window.openWhatItCanDo ? '<button type="button" class="ws-chip" data-ws-act="can">What HypnoMix can do</button>' : ''}</div>`;
     }
   }
   const chip = t => `<button type="button" class="ws-chip" data-ws-say="${esc(t)}">${esc(t)}</button>`;
@@ -281,25 +281,40 @@
     b.dataset.state = a.known ? (a.ready ? 'ok' : 'no') : '';
     $('#ws-ai-t').textContent = !a.known ? 'Your AI' : !a.ready ? 'Connect an AI' : a.name + (adv() && a.model ? ' · ' + a.model : '');
   }
-  // "Ready · Loaded …", from what the app really has: shown once, above the conversation, when an AI is connected.
-  async function readReady() {
+  // "Ready · Loaded …", from what the app really has. Once, under the first message a newly connected AI answered: it stays with that
+  // message (kept over a reload), and comes again only when another AI is connected.
+  const READY = 'hx.ws.ready';
+  async function readReady(note) {
+    let text = 'Ready';
     try {
       const [k, m] = await Promise.all([get('/api/chat/skills', 15000), get('/api/chat/memory', 15000).catch(() => ({}))]);
       const n = (k.skills || []).length, got = [];
       if ((k.guides || []).length) got.push('HypnoMix Guide');
       if (n) got.push(n + ' skill' + (n === 1 ? '' : 's'));
-      const mem = m.settings && m.settings.remember ? ' & Taste Memory' : '';
-      R.readyText = 'Ready' + (got.length || mem ? ' · Loaded ' + (got.join(', ') + mem).replace(/^ & /, '') : '');
-    } catch (_) { R.readyText = 'Ready'; }
-    drawReady();
+      if (m.settings && m.settings.remember) got.push('Taste Memory');
+      if (got.length) text += ' · Loaded ' + (got.length > 1 ? got.slice(0, -1).join(', ') + ' & ' + got[got.length - 1] : got[0]);
+    } catch (_) {}
+    LS.set(READY, R.note = Object.assign(note, {text})); drawReady();
+  }
+  function lastAnswer() {
+    for (let i = store.items.length - 1; i >= 0; i--) { const x = store.items[i]; if (x.kind === 'assistant' && !x.replaced && !x.gone && String(x.text || '').trim()) return x.id; }
+    return '';
   }
   function drawReady() {
-    const on = ai().ready && R.loaded && (store.items.length > 0 || el.guide.dataset.on === '1');
-    if (on && !R.readyAsked) { R.readyAsked = true; readReady(); }
-    el.ready.hidden = !(on && R.readyText);
-    if (el.ready.hidden) return;
-    if (el.ready.textContent !== R.readyText) el.ready.textContent = R.readyText;
-    if (el.guide.nextElementSibling !== el.ready) el.guide.after(el.ready);
+    const a = ai(), key = a.ready ? a.id + ' ' + a.name : '';
+    if (R.loaded && key) {
+      if (R.note === undefined) R.note = LS.get(READY, null);
+      if (!R.note || R.note.ai !== key) {
+        const id = lastAnswer(), last = id && store.id + ' ' + id;
+        if (R.noteAi !== key) { R.noteAi = key; R.noteOld = last; if (!R.note && last) LS.set(READY, R.note = {ai: key}); }      // answers that were there before
+        else if (last && last !== R.noteOld && lastUser) { R.note = {ai: key, conv: store.id, after: lastUser}; readReady(R.note); }
+      }
+    }
+    const n = R.note, row = n && n.text && n.conv === store.id ? R.rows.get(n.after) : null;
+    el.ready.hidden = !row;
+    if (!row) return;
+    if (el.ready.textContent !== n.text) el.ready.textContent = n.text;
+    if (row.nextElementSibling !== el.ready) row.after(el.ready);
   }
 
   // ---------------------------------------------------------------- following the stream
@@ -595,6 +610,7 @@
     else if (a === 'resend') resend();
     else if (a === 'closepanel') openPanel(false);
     else if (a === 'fullpanel') { R.full = true; drawPanel(true); const s = $('#cprov'); if (s) s.focus(); }
+    else if (a === 'can') { if (window.openWhatItCanDo) window.openWhatItCanDo(); }
     else if (a === 'ai' || a === 'guide') { C.open = false; drawPanel(); if (WS.guide) WS.guide.start(a === 'ai' ? 'ai' : ''); }
     else if (a === 'moment') {
       const n = nowLine(); if (!n) return;
