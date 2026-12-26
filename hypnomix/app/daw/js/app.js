@@ -3607,6 +3607,8 @@
         opts.before && opts.before();
         const st = await HX.api.post(url, Object.assign({}, body, g));
         if (g.save || g.discard) { HX.dirty = false; dirtyAt = performance.now(); }
+        /* another song is open from here on: what reads the song's folder must not get the folder of the one before */
+        if (st && st.connected && st.session) { HX.engineState = st; HX.engineSessionPath = st.session; if (st.pid != null) HX.enginePid = st.pid; }
         opts.after && opts.after(st);
         return st;
       } catch (e) {

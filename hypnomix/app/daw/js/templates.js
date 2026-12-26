@@ -304,20 +304,35 @@
     }
   }
 
+  /* The starters are lists of tracks, not templates the engine knows: the new song gets their tempo, meter and tracks. */
+  async function layOut(tpl) {
+    const call = (tool, args) => HX.mcp.call(tool, args, { quiet: true });
+    const bpm = goodTempo(tpl.tempo), sig = goodSig(tpl.timeSig);
+    if (bpm && bpm !== 120) await call('tempo_set_points', { mode: 'replace-all', points: [{ bar: 1, beat: 1, bpm }] });
+    if (sig && (sig[0] !== 4 || sig[1] !== 4)) await call('tempo_set_meter', { bar: 1, divisions_per_bar: sig[0], note_value: sig[1] });
+    for (const t of tpl.tracks || []) {
+      const r = await call('tracks_add', { type: t.kind === 'midi' ? 'midi' : 'audio', count: 1, name: t.name });
+      const made = r && ((r.tracks && r.tracks[0]) || (r.created && ((r.created.routes && r.created.routes[0]) || r.created[0])) || r);
+      const id = made && (made.id != null ? made.id : made.trackId);
+      if (id != null && /^#[0-9a-f]{6}$/i.test(t.color || '')) await call('track_set_color', { track_id: String(id), color: t.color }).catch(() => {});
+    }
+    if (HX.loadFromEngine) await HX.loadFromEngine();
+  }
+
   async function applyTemplate(tpl) {
     if (!tpl) return false;
-    if (HX.mcp && HX.mcp.connected && HX.api && HX.api.inApp) {
+    if (HX.api && HX.api.inApp && !HX.userMock && HX.startQuickNewProject) {
+      const saved = tpl.engineTemplate && (tpl.engineName || tpl.name);
+      /* beside the song that is open, not inside its folder; the unsaved-work question is asked there */
+      const beside = HX.songParts ? HX.songParts.folder().replace(/[\\/][^\\/]*$/, '') : '';
+      const made = await HX.startQuickNewProject({ name: tpl.name + ' Session', folder: beside || undefined, template: saved || undefined, silentToast: true });
+      if (!made) return false;
       try {
-        const templateArg = (tpl.engineTemplate && (tpl.engineName || tpl.name)) ? (tpl.engineName || tpl.name) : tpl.id;
-        const res = await HX.api.post('/api/daw/new', {
-          folder: (HX.S && HX.S.session && HX.S.session.folder) || '',
-          name: tpl.name + ' Session',
-          template: templateArg,
-        });
-        if (HX.toast) HX.toast('Created session from template: ' + tpl.name, 3500);
-        return res;
+        if (!saved) await layOut(tpl);
+        if (HX.toast) HX.toast('New song from “' + tpl.name + '”.', 3500);
+        return true;
       } catch (e) {
-        if (HX.toast) HX.toast('Could not create from template: ' + ((e && e.message) || e), 5000);
+        if (HX.toast) HX.toast('The new song is open, but not all of “' + tpl.name + '” could be set up: ' + ((e && e.message) || e), 6000);
         return false;
       }
     }
@@ -569,6 +584,7 @@
     applyTemplate,
     collectAll,
     openModal,
+    open: openModal,
     closeModal,
     formatCollectSummary,
   };

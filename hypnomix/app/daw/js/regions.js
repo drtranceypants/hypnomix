@@ -2969,7 +2969,7 @@
       const p = c.sourcePath || c.path || c.source;
       if (p) {
         try {
-          const pr = await HX.api.post('/api/daw/tempo-map/probe', { path: p, session_dir: S.session && S.session.dir });
+          const pr = await HX.api.post('/api/daw/tempo-map/probe', { path: p, session_dir: (HX.songParts && HX.songParts.folder()) || null });
           if (pr && pr.bpm > 0) {
             clipBpm = Number(pr.bpm);
             c.detectedBpm = clipBpm;
@@ -3012,7 +3012,7 @@
 
   async function postImportTempoCheck(paths, opts, ctx) {
     if (!HX.api || typeof HX.api.post !== 'function' || !paths || !paths.length) return null;
-    const sessDir = S && S.session ? S.session.dir : null;
+    const sessDir = (HX.songParts && HX.songParts.folder()) || null;
     const sessSr = (S && S.session && S.session.sampleRate) || 48000;
     const metaByPath = new Map();
     if (Array.isArray(opts.fileMeta)) {

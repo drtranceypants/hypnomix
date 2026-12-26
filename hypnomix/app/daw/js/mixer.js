@@ -717,9 +717,7 @@
               return null;
             }
             const sess = S.session;
-            const fallbackBase = (sess && (sess.exportDir || sess.dir || sess.folder))
-              ? String(sess.exportDir || sess.dir || sess.folder).replace(/[\\/]+$/, '')
-              : '~/Music/HypnoMix Exports';
+            const fallbackBase = String((sess && sess.exportDir) || HX.songParts.folder() || '~/Music/HypnoMix Exports').replace(/[\\/]+$/, '');
             outPath = fallbackBase + '/' + spec.fileName;
           }
           const bounceArgs = {
@@ -991,9 +989,7 @@
         HX.toast && HX.toast('Bounce failed: ' + msg, 4000);
         throw new Error(msg);
       }
-      const fallbackBase = (sess && (sess.exportDir || sess.dir || sess.folder))
-        ? String(sess.exportDir || sess.dir || sess.folder).replace(/[\\/]+$/, '')
-        : '~/Music/HypnoMix Exports';
+      const fallbackBase = String((sess && sess.exportDir) || HX.songParts.folder() || '~/Music/HypnoMix Exports').replace(/[\\/]+$/, '');
       const sep = (fallbackBase.includes('\\') && (!fallbackBase.includes('/') || /^[A-Za-z]:\\|^\\\\/.test(fallbackBase))) ? '\\' : '/';
       outPath = fallbackBase + sep + fileName;
     }
