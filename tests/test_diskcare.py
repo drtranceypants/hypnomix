@@ -64,6 +64,70 @@ class DiskCare(unittest.TestCase):
         bounces = [p for p in got if "bounces" in p]
         self.assertEqual(sorted(bounces), ["Documents/Hypnomix/bounces/master-5.wav", "Documents/Hypnomix/bounces/master-6.wav"])
 
+    def test_a_name_is_known_however_the_project_spells_it(self):
+        """"Rock & Roll" is `&amp;` in a Live set, and an umlaut has two spellings: such audio used to be cleared."""
+        import unicodedata
+        out = self.r / "Documents/Hypnomix/hypnomix-out/x"
+        two = unicodedata.normalize("NFD", "Gr\u00fc\u00dfe.wav")
+        for n in ("Rock & Roll.wav", two, "Bob's take.wav", "free.wav"):
+            touch(out / n)
+        als, rpp, ses = (self.r / "Music" / n for n in ("A/a.als", "B/b.rpp", "C/c.ardour"))
+        for p in (als, rpp, ses):
+            p.parent.mkdir(parents=True)
+        als.write_bytes(gzip.compress(b'<Path Value="/x/Rock &amp; Roll.wav" />'))
+        rpp.write_text('FILE "/x/Bob\'s take.wav"\n', encoding="utf-8")
+        ses.write_text(f'<Source name="{unicodedata.normalize("NFC", two)}" origin=""/>', encoding="utf-8")
+        self.assertEqual([p for p in self.paths() if "hypnomix-out" in p], ["Documents/Hypnomix/hypnomix-out/x/free.wav"])
+        rpp.write_text("FILE '/x/free.wav'\n", encoding="utf-8")
+        self.assertEqual([p for p in self.paths() if "hypnomix-out" in p], ["Documents/Hypnomix/hypnomix-out/x/Bob's take.wav"])
+
+    def test_a_project_that_cannot_be_read_now_still_protects_what_it_used(self):
+        touch(self.r / "Documents/Hypnomix/hypnomix-out/x/lead.wav")
+        als = self.r / "Music/A/a.als"
+        als.parent.mkdir(parents=True)
+        als.write_bytes(gzip.compress(b'<Path Value="/x/lead.wav" />'))
+        self.assertEqual(self.paths(), set())
+        als.write_bytes(als.read_bytes()[:12])                        # cut off by a crash of the other program
+        for _ in range(2):
+            items, blocked = self.DC.plan("ok")
+            self.assertEqual((items, blocked), ([], [str(als)]))
+
+    def test_an_older_version_of_a_song_protects_its_audio_too(self):
+        touch(self.r / "Documents/Hypnomix/hypnomix-out/x/lead.wav")
+        touch(self.r / "Music/HypnoMix/Song/Song.ardour")
+        old = self.r / "Music/HypnoMix/Song/.hypnodaw_timetravel/states/tt_1.ardour"
+        old.parent.mkdir(parents=True)
+        old.write_text('<Source name="x" origin="/x/lead.wav"/>', encoding="utf-8")
+        self.assertEqual(self.paths(), set())
+
+    def test_songs_stay_when_nobody_can_tell_which_ones_were_rated(self):
+        touch(self.r / "Documents/Hypnomix/hypnomix-out/x/lead.wav")
+        real = self.DC.listened_to
+        self.DC.listened_to = lambda: None
+        try:
+            self.assertEqual(self.paths(), set())
+        finally:
+            self.DC.listened_to = real
+        self.assertEqual(len(self.paths()), 1)
+
+    def test_held_files_keep_their_14_days_on_a_full_disk(self):
+        b = self.r / ".hypnomix/holding/2026-01-01_120000"
+        touch(b / "take.wav")
+        for days, gone in ((4, False), (15, True)):
+            when = time.time() - days * 86400
+            os.utime(b, (when, when))
+            self.assertEqual(any(i[0] == "holding" for i in self.DC.plan("critical")[0]), gone)
+
+    def test_a_chat_that_was_damaged_still_keeps_its_audio(self):
+        a = self.r / "Documents/Hypnomix/assistant"
+        for n in ("att_1", "att_2", "att_3"):
+            touch(a / "attachments/song" / n / "x.wav")
+        (a / "chats").mkdir()
+        (a / "chats/c1.json").write_text('{"items": [{"data": {"attachment_id": "att_1"', encoding="utf-8")
+        (a / "conversation.json.bad").write_text('{"items": [{"data": {"attachment_id": "att_2"', encoding="utf-8")
+        got = {i[2].name for i in self.DC.plan("ok")[0] if i[0] == "attachments"}
+        self.assertEqual(got, {"att_3"})
+
     def test_never_audio_a_project_uses(self):
         r = self.r
         touch(r / "Documents/Hypnomix/hypnomix-out/dehiss/Lead clean.wav")

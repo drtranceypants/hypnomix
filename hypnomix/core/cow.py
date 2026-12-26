@@ -82,19 +82,30 @@ def share_the_same_space(a: Path, b: Path) -> bool:
         return False
 
 
-def try_clone_file(src: Path | str, dst: Path | str, keep_metadata: bool = False) -> bool:
+def _state(p: Path):
+    st = os.stat(p, follow_symlinks=False)
+    return st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _in_the_cloud(st: os.stat_result) -> bool:
+    """True for a file iCloud Drive (or another cloud folder) keeps only online: reading it would download it."""
+    return bool(getattr(st, "st_flags", 0) & 0x40000000)     # SF_DATALESS
+
+
+def try_clone_file(src: Path | str, dst: Path | str, keep_metadata: bool = False, unchanged=None) -> bool:
     """Atomically copy-on-write clone `src` to `dst` (0 extra disk blocks on APFS/reflink).
 
     Returns True iff a true CoW clone succeeded; returns False without modifying `dst` if the
     OS/filesystem does not support CoW cloning or the paths are on different volumes.
     keep_metadata: an existing `dst` keeps its own permissions, dates and Finder tags; if that cannot be done, it stays as it is.
+    unchanged: asked last, just before the clone takes the place of `dst`; when it says False nothing is replaced.
     """
     src_p = Path(src)
     dst_p = Path(dst)
     if not src_p.is_file() or src_p.is_symlink():
         return False
     dst_p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst_p.with_name(f".{dst_p.name}.cow_{os.getpid()}_{time.time_ns() % 1_000_000}.tmp")
+    tmp = dst_p.with_name(f".{dst_p.name[:40]}.cow_{os.getpid()}_{time.time_ns() % 1_000_000}.tmp")
     try:
         if tmp.exists() or tmp.is_symlink():
             tmp.unlink()
@@ -129,6 +140,8 @@ def try_clone_file(src: Path | str, dst: Path | str, keep_metadata: bool = False
             return False
         if keep_metadata and not _keep_metadata(dst_p, tmp):
             return False
+        if unchanged is not None and not unchanged():
+            return False
         os.replace(str(tmp), str(dst_p))
         return True
     except OSError:
@@ -142,7 +155,8 @@ def try_clone_file(src: Path | str, dst: Path | str, keep_metadata: bool = False
 
 
 def clone_or_copy(src: Path | str, dst: Path | str) -> str:
-    """Copy `src` -> `dst`, preferring zero-byte CoW clone on APFS/reflink, else shutil.copy2.
+    """Copy `src` -> `dst`, preferring zero-byte CoW clone on APFS/reflink, else shutil.copy2. Whole or not at all: a full
+    disk or a crash in the middle never leaves half a file called `dst`.
 
     Returns "cloned" or "copied".
     """
@@ -151,7 +165,15 @@ def clone_or_copy(src: Path | str, dst: Path | str) -> str:
     if try_clone_file(src_p, dst_p):
         return "cloned"
     dst_p.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(str(src_p), str(dst_p))
+    tmp = dst_p.with_name(f".{dst_p.name[:40]}.{os.getpid()}_{time.time_ns() % 1_000_000}.part")
+    try:
+        shutil.copy2(str(src_p), str(tmp))
+        os.replace(str(tmp), str(dst_p))
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
     return "copied"
 
 
@@ -175,11 +197,13 @@ def dedup_audio_tree(
     min_bytes: int = 100_000,
     active_s: float = 3600.0,
     exts: Iterable[str] = AUDIO_EXTS,
+    stop=lambda: False,
 ) -> Dict[str, object]:
     """Non-destructively deduplicate exact SHA-256 identical audio files via CoW clones.
 
     Every file keeps its exact path, filename, permissions, and timestamps so DAW sessions
-    (.ardour, .als, .rpp) remain 100% intact. Skips symlinks and files modified within `active_s`.
+    (.ardour, .als, .rpp) remain 100% intact. Skips symlinks, files modified within `active_s` and files that are only in the cloud.
+    A file that was written to since it was compared is left alone. `stop` is asked before each file: True ends the work there.
     """
     root_p = Path(root).expanduser().resolve()
     if not root_p.is_dir():
@@ -233,7 +257,7 @@ def dedup_audio_tree(
             total_audio += 1
             if st.st_size < min_bytes:
                 continue
-            if active_s > 0 and (now - st.st_mtime) < active_s:
+            if active_s > 0 and (now - st.st_mtime) < active_s or _in_the_cloud(st):
                 continue
             by_size[st.st_size].append(fp)
 
@@ -247,8 +271,12 @@ def dedup_audio_tree(
         if len(paths) < 2:
             continue
         by_hash: Dict[str, List[Path]] = defaultdict(list)
+        was: Dict[Path, tuple] = {}
         for p in sorted(paths):
+            if stop():
+                break
             try:
+                was[p] = _state(p)                           # before the read: a write from here on is seen below
                 by_hash[_sha256_file(p)].append(p)
             except OSError:
                 errors += 1
@@ -259,6 +287,8 @@ def dedup_audio_tree(
             dupe_groups += 1
             canon = hpaths[0]
             for dup in hpaths[1:]:
+                if stop():
+                    break
                 if share_the_same_space(canon, dup):         # done by an earlier clean: nothing to gain, nothing to touch
                     continue
                 dupe_files += 1
@@ -267,9 +297,15 @@ def dedup_audio_tree(
                     continue
                 try:
                     orig_st = dup.stat()
-                    if try_clone_file(canon, dup, keep_metadata=True):
+                    if _state(dup) != was[dup] or _state(canon)[:3] != was[canon][:3]:
+                        continue                             # one of them changed while the others were read
+                    if try_clone_file(canon, dup, keep_metadata=True, unchanged=lambda: _state(dup) == was[dup]):
                         os.utime(dup, ns=(orig_st.st_atime_ns, orig_st.st_mtime_ns))
                         cloned_files += 1
+                    elif _state(dup)[:3] != was[dup][:3]:
+                        continue                             # written to at the last moment
+                    elif cloned_files:                       # this disk can do it: only this file cannot be replaced (locked, say)
+                        errors += 1
                     else:
                         # Filesystem does not support CoW (e.g. ext4/FAT); stop cleanly without error spam
                         return {

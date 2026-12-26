@@ -164,6 +164,50 @@ def _probe_dir_writable(folder_p):
         pass
 
 
+def cannot_write_why(folder, need=0):
+    """Why nothing can be written into the song's folder just now, in words for the person, or "" when it can be."""
+    try:
+        _probe_dir_writable(folder)
+        if shutil.disk_usage(folder).free < max(48 << 20, need):
+            return "The disk your song is on is full. Free some space, then try again. Keep HypnoDAW open until then."
+    except OSError as e:
+        if _is_space_disk_error(e):
+            return "The disk your song is on is full. Free some space, then try again. Keep HypnoDAW open until then."
+        if isinstance(e, FileNotFoundError):
+            return "The folder of your song is not there any more. If it is on another disk, connect it again."
+        if _is_permission_disk_error(e):
+            return f"The folder of your song is read-only: {folder}. Allow changes there, or use Save As."
+    return ""
+
+
+_WRITES_SONG = ("session_save", "session_save_as", "session_save_snapshot", "session_import_audio")
+_VAGUE = re.compile(r"Failed to save session state|Import failed for every file(?: \(unreadable or unsupported audio\))?")
+
+
+def _say_write_error(payload, raw, session):
+    """The engine says "Failed to save session state", and "unreadable or unsupported audio" for good files, when the disk
+    is full or read-only: the reason goes there instead."""
+    text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw or "")
+    if not session or not _VAGUE.search(text) or not any(_calls_tool(payload, t) for t in _WRITES_SONG):
+        return raw
+    need = 0                                       # an import needs room for its WAVs: twice the files, at least
+    with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
+        msg = json.loads(payload) if isinstance(payload, (bytes, bytearray, str)) else payload
+        need = 2 * sum(os.path.getsize(p) for p in msg["params"]["arguments"].get("paths") or [])
+    why = cannot_write_why(Path(session).parent, need)
+    return _VAGUE.sub(lambda _m: json.dumps(why)[1:-1], text).encode() if why else raw
+
+
+def _file_state(path):
+    """((date, size), what is in it) of a file, or None when it cannot be read."""
+    try:
+        with open(path, "rb") as fh:
+            st = os.fstat(fh.fileno())
+            return (st.st_mtime_ns, st.st_size), hashlib.sha256(fh.read()).digest()
+    except (OSError, TypeError, ValueError):
+        return None
+
+
 def conf_path():
     """daw.json in the HypnoMix home (HYPNOMIX_HOME, read now so a test or a second copy has its own)."""
     return Path(os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix").expanduser() / "daw.json"
@@ -1540,6 +1584,7 @@ def autosave_handle(body):
         res = autosave_write(main_p, auto_p)
         if not res.get("saved"):
             return 200, {"ok": True, "saved": False, "skipped" if res["reason"] == "exporting" else "reason": res["reason"],
+                         "why": cannot_write_why(main_p.parent) if res["reason"] in ("disk_full", "read_only", "autosave_failed") else "",
                          **autosave_info(sp)}
         ENGINE._autosave_live = True
         ENGINE._last_autosave_at = time.time()
@@ -3286,6 +3331,7 @@ class Engine:
         self.state = "stopped"                     # stopped | starting | running | attached | crashed | exited | failed
         self.port = None
         self.session = None                        # what the engine was asked to open (a path), or a new one
+        self._disk = (None, None)                  # (the song's path, its file as this app opened or saved it last)
         self.new = None                            # (folder, name) for a new session
         self.made = None                           # the session file this app made new and has had open since (not one opened again)
         self.error = ""
@@ -3814,7 +3860,7 @@ class Engine:
         if not name or re.search(r'[\\/:*?"<>|\x00-\x1f]', name) or name.startswith(("-", ".")):
             raise ValueError("give the new session a name without / \\ : * ? \" < > |, that does not start with - or .")
         if len(name.encode("utf-8")) > 200:
-            raise ValueError("that session name is too long (200 characters at most)")
+            raise ValueError("that session name is too long")
         _fits(folder)
         try:
             d = Path(str(folder)).expanduser().absolute()     # absolute: the engine starts inside this folder
@@ -3936,6 +3982,23 @@ class Engine:
             self._autosave_live = False
         autosave_clear(self.session)
         return self.status()                           # (the session's path was read back in _rpc_send, after the session_save)
+
+    def _note_disk(self):
+        self._disk = (self.session, _file_state(self.session))
+
+    def _keep_other_version(self):
+        """Called before a save: when somebody else wrote the song's file since this app opened or saved it (a second copy
+        of the app, another computer that shares the folder), that version is kept beside the song, not lost under ours."""
+        path, was = self._disk
+        now = _file_state(path) if was and path == self.session else None
+        if not now or now[0] == was[0] or now[1] == was[1]:
+            return
+        from hypnomix.core.cow import clone_or_copy
+        p = Path(path)
+        dst = _unique_ardour_path(p.parent, f"{p.stem[:60]} (other copy {time.strftime('%Y-%m-%d %H.%M')})")
+        clone_or_copy(p, dst)
+        self.notice = (f"Somebody else saved this song while it was open here: another HypnoDAW window, or another computer. "
+                       f"Both versions are kept. The other one is “{dst.stem}”, in the folder of the song.")
 
     def _sync_session(self, url=None):
         """Read the open session's path back from the engine and update self.session and daw.json ("last").
@@ -4065,6 +4128,7 @@ class Engine:
                         continue                       # only the first READY (or ERROR) of this process counts
                     if m and int(m.group(1)) == self._want:   # the port it was told to use, nothing else
                         self.port, self.state = int(m.group(1)), "running"
+                        self._note_disk()
                         if not self.safe_mode_active:
                             self.load_crashed = False
                             self.load_crashed_at = 0.0
@@ -4319,6 +4383,11 @@ class Engine:
         guarded = self._guard_track_add_send(url, payload)
         if guarded is not None:
             return guarded
+        if _calls_tool(payload, "session_save"):
+            try:
+                self._keep_other_version()
+            except OSError as e:
+                return 200, _err(None, -32000, cannot_write_why(Path(self.session).parent) or f"The song was not saved: {e}")
         payload = self._fit_midi_clip(url, payload)
         renamed = self._give_up_names(url, payload)
         try:
@@ -4337,6 +4406,7 @@ class Engine:
             bad = _failed_ids(code, raw)
             if bad is not True and not bad:
                 self._sync_session(url)
+                self._note_disk()
                 if any(kind == "save" for _, kind in _events(payload)):   # saved through the proxy (the page, a script):
                     with self.lock:                                       # as Engine.save does
                         self._pending_expected = self._pending_loaded = False
@@ -4346,7 +4416,7 @@ class Engine:
             self._remember_click(payload, raw)
         if self._meters_wanted and self.dirty:
             self._switch_meters()
-        return code, raw
+        return code, _say_write_error(payload, raw, self.session)
 
     def _rpc_send_batch(self, url, batch, timeout, edits0):
         """A JSON-RPC batch, sent one message at a time under ONE deadline for the whole batch (never N x timeout).
@@ -4410,6 +4480,7 @@ class Engine:
             bad = _failed_ids(code, raw)
             if bad is not True and not bad:
                 self._sync_session(url)
+                self._note_disk()
                 if any(kind == "save" for _, kind in _events(batch)):
                     with self.lock:
                         self._pending_expected = self._pending_loaded = False
@@ -4983,6 +5054,8 @@ def _expand_import_paths(payload):
                         sub = root / secrets.token_hex(6)
                     existing_wav = sub / f"{p_obj.stem}.wav"
                     if existing_wav.is_file() and existing_wav.stat().st_size > 44:
+                        with contextlib.suppress(OSError):
+                            os.utime(sub)          # in use again: tidy_uploads leaves it for another day
                         cur, hit = str(existing_wav), True
                     else:
                         sub.mkdir(mode=0o700, exist_ok=True)
@@ -9325,7 +9398,7 @@ UPLOAD_MAX = 4 << 30              # 4 GB: a long multitrack stem is a few hundre
 UPLOAD_KEEP = 24 * 3600           # uploads are only needed until the engine has copied them; older ones are removed
 
 
-UPLOAD_SUB = re.compile(r"[0-9a-f]{12}")           # the folders save_upload makes (secrets.token_hex(6)): the only ones it ever removes
+UPLOAD_SUB = re.compile(r"(?:tx_)?[0-9a-f]{12}")   # the folders save_upload and the import of an MP3 or M4A make: the only ones it ever removes
 UPLOAD_SPARE = 512 << 20          # free space kept beyond the file itself
 
 

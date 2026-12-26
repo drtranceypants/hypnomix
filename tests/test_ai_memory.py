@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from hypnomix.app import ai_memory as AM, chat as CH, server as S
 
@@ -325,6 +326,16 @@ class TestAIMemoryBugs(unittest.TestCase):
         self.addCleanup(undo)
 
     # ---- ai_memory.py
+    def test_memory_that_cannot_be_read_just_now_is_not_overwritten(self):
+        # Windows: a virus scanner can hold the file for a moment. The next note must not replace all the others.
+        AM.remember("Never touch the lead vocal timing", home=self.home)
+        before = AM.memory_json_path(self.home).read_bytes()
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError("in use")):
+            self.assertEqual(AM.load_memory(self.home)["global"], [])
+            with self.assertRaises(OSError):
+                AM.remember("Less reverb", home=self.home)
+        self.assertEqual(AM.memory_json_path(self.home).read_bytes(), before)
+
     def test_corrupt_memory_file_is_set_aside_not_overwritten(self):
         p = AM.memory_json_path(self.home)
         p.write_text('{"global": [{"text": "my hand-edited note", ', encoding="utf-8")   # cut short

@@ -5440,10 +5440,10 @@
     }
   }
   /* an engine with no way to save the current state aside: say so once, quietly, and never show an "Autosaved" time */
-  function showAutosaveUnavailable() {
+  function showAutosaveUnavailable(why) {
     if (autosaveNoticeActive || recoveryBannerActive) return;
     autosaveNoticeActive = true;
-    showEngineNotice('Autosave is not available with this engine version. Save often.');
+    showEngineNotice(why ? 'Autosave cannot save your song. ' + why : 'Autosave is not available with this engine version. Save often.');
   }
   HX.on('saved', () => { autosaveNoticeActive = false; });   /* the banner goes on Save; it comes back with the next edit's tick */
   async function maybeRunAutosave() {
@@ -5457,7 +5457,7 @@
       const r = await HX.api.post('/api/daw/autosave', { action: 'tick' });
       lastAutosaveRunAt = Date.now();
       if (r && r.saved) showAutosaveHint(true);
-      else if (r && r.reason === 'engine_cannot_autosave') showAutosaveUnavailable();
+      else if (r && (r.why || r.reason === 'engine_cannot_autosave')) showAutosaveUnavailable(r.why);   /* a full or read-only disk: say so while there is time */
     } catch (e) {}
     finally { autosaveBusy = false; }
   }

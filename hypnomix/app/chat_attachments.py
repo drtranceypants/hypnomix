@@ -1275,11 +1275,16 @@ def active_attachment_ids() -> set[str]:
 
 
 def orphan_attachment_dirs(root: Path | None = None) -> list[Path]:
-    """Attachment folders under `assistant/attachments/` not referenced by any chat or saved reference."""
+    """Attachment folders under `assistant/attachments/` not referenced by any chat or saved reference. A chat or a list
+    that is damaged (or was put aside for that) still counts: an id that stands anywhere in its text is kept. One that
+    cannot be opened at all raises OSError: then nobody knows, and Disk care takes nothing."""
     base = root or attachments_root()
     if not base.is_dir():
         return []
     keep = active_attachment_ids()
+    home = _server().work() / "assistant"
+    texts = [f.read_bytes() for f in (*home.glob("conversation.*"), *(home / "chats").glob("*.json*"),
+                                      *references_path().parent.glob(references_path().name + "*")) if f.is_file()]
     orphans: list[Path] = []
     for song_dir in base.iterdir():
         if not song_dir.is_dir():
@@ -1287,7 +1292,7 @@ def orphan_attachment_dirs(root: Path | None = None) -> list[Path]:
         for sub in song_dir.iterdir():
             if not sub.is_dir():
                 continue
-            if sub.name not in keep:
+            if sub.name not in keep and not any(sub.name.encode("utf-8", "replace") in t for t in texts):
                 orphans.append(sub)
     return orphans
 

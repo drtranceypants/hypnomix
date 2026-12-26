@@ -871,5 +871,74 @@ class ArrangerSpeedParityTests(unittest.TestCase):
             self.assertLess(elapsed, 15.0)
 
 
+class TestTheReasonIsSaid(unittest.TestCase):
+    """The engine only says "Failed to save session state", and "unreadable or unsupported audio" for good files."""
+    SAVE = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "session_save", "arguments": {}}})
+    REFUSED = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"isError": True, "content": [
+        {"type": "text", "text": "Failed to save session state"}]}}).encode()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="hypnomix-")
+        self.addCleanup(tmp.cleanup)
+        self.song = Path(tmp.name) / 'My "song"' / "s.ardour" if os.name != "nt" else Path(tmp.name) / "My song" / "s.ardour"
+        self.song.parent.mkdir()
+
+    def said(self, payload, raw):
+        return json.loads(DW._say_write_error(payload, raw, str(self.song)))
+
+    def test_full_disk(self):
+        with mock.patch.object(DW.shutil, "disk_usage", return_value=mock.Mock(free=3_000_000)):
+            text = self.said(self.SAVE, self.REFUSED)["result"]["content"][0]["text"]
+            self.assertIn("is full", text)
+            wav = self.song.parent / "take.wav"
+            wav.write_bytes(b"x")
+            imp = self.SAVE.replace("session_save", "session_import_audio").replace('"arguments": {}', '"arguments": ' + json.dumps({"paths": [str(wav)]}))
+            err = json.dumps({"id": 1, "error": {"code": -32000, "message": "Import failed for every file (unreadable or unsupported audio)"}}).encode()
+            msg = self.said(imp, err)["error"]["message"]
+            self.assertIn("is full", msg)
+            self.assertNotIn("unreadable", msg)
+
+    def test_folder_that_is_gone_or_read_only(self):
+        with mock.patch.object(DW, "_probe_dir_writable", side_effect=PermissionError(errno.EACCES, "no")):
+            self.assertIn("read-only", self.said(self.SAVE, self.REFUSED)["result"]["content"][0]["text"])
+        self.song.parent.rmdir()
+        self.assertIn("not there any more", self.said(self.SAVE, self.REFUSED)["result"]["content"][0]["text"])
+
+    def test_nothing_wrong_with_the_disk_keeps_the_engines_words(self):
+        self.assertEqual(DW._say_write_error(self.SAVE, self.REFUSED, str(self.song)), self.REFUSED)
+
+
+class TestTwoWindowsOnOneSong(unittest.TestCase):
+    """Two copies of the app (or two computers that share a folder) have one song open: the last save must not erase the other."""
+
+    def test_the_other_version_is_kept_beside_the_song(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-") as d:
+            song = Path(d) / "Song.ardour"
+            song.write_text(XML_SESSION % "as opened", encoding="utf-8")
+            eng = DW.Engine()
+            eng.session = str(song)
+            eng._note_disk()
+            eng._keep_other_version()
+            os.utime(song)                                            # a new date on the same song is nobody's work
+            eng._keep_other_version()
+            self.assertEqual([p.name for p in Path(d).iterdir()], ["Song.ardour"])
+            song.write_text(XML_SESSION % "from the other window", encoding="utf-8")
+            save = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "session_save", "arguments": {}}}
+
+            def engine_saves(url, payload, timeout):
+                if "session_save" in str(payload):
+                    song.write_text(XML_SESSION % "ours", encoding="utf-8")
+                return 200, b'{"jsonrpc": "2.0", "id": 1, "result": {"content": []}}'
+            with mock.patch.object(DW, "post_json", engine_saves):
+                eng._rpc_send("http://127.0.0.1:9/mcp", save, 5, 0)
+                other = [p for p in Path(d).glob("*other copy*.ardour")]
+                self.assertEqual(len(other), 1)
+                self.assertIn("from the other window", other[0].read_text(encoding="utf-8"))
+                self.assertIn("ours", song.read_text(encoding="utf-8"))
+                self.assertIn(other[0].stem, eng.notice)
+                eng._rpc_send("http://127.0.0.1:9/mcp", save, 5, 0)      # our own save is not somebody else's
+                self.assertEqual(len(list(Path(d).glob("*other copy*"))), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

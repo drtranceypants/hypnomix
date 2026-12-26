@@ -50,7 +50,7 @@ file names, for the person to clear with one click (`clear_old`, which removes o
   python -m hypnomix.app.diskcare --clear-old   list the old unprefixed temp folders described above, ask, then remove them
                                                 (--yes answers for you when there is no terminal)
 """
-import json, os, re, shutil, subprocess, sys, threading, time
+import html, json, os, re, shutil, subprocess, sys, threading, time, unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -341,23 +341,47 @@ def walk(root: Path, blocked, depth=6):
 
 
 REF_PAT = {".als": re.compile(rb'<(?:Path|RelativePath|Name) Value="([^"]+)"'),
-           ".rpp": re.compile(rb'FILE "([^"]+)"'),
+           ".rpp": re.compile(rb"""FILE (?:"([^"\r\n]+)"|'([^'\r\n]+)'|`([^`\r\n]+)`|([^\s"'`]+))"""),   # it quotes a name with a " by ' or `
            ".ardour": re.compile(rb'(?:origin|name)="([^"]+)"')}
 
 
+def plain_name(name):
+    """A file name as it is compared: lower case, and an umlaut always spelled one way (a Mac's disk and a project may
+    spell the same name with different bytes)."""
+    return unicodedata.normalize("NFC", name).lower()
+
+
+def _names_in(ext, data):
+    """The audio file names a project's text points at. Live and HypnoDAW projects are XML: `Rock &amp; Roll.wav` is
+    the file "Rock & Roll.wav"."""
+    out = set()
+    for m in REF_PAT[ext].finditer(data):
+        x = m.group(m.lastindex).decode("utf-8", "replace")
+        if ext != ".rpp":
+            x = html.unescape(x)
+        x = os.path.basename(x.replace("\\", "/"))
+        if os.path.splitext(x)[1].lower() in AUDIO:
+            out.add(plain_name(x))
+    return out
+
+
 def listened_to():
-    """Names of the songs the person rated, approved or wrote about in the Listening Zone."""
+    """Names of the songs the person rated, approved or wrote about in the Listening Zone. None when the lists cannot be
+    read: then nobody knows what was rated, and `plan` leaves every song alone."""
     from hypnomix.app import remix_desk
     try:
-        return remix_desk.Desk().names_kept()
+        return {plain_name(x) for x in remix_desk.Desk().names_kept()}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        return set()
+        return None
+
+
+TIMETRAVEL = ".hypnodaw_timetravel"
 
 
 def project_refs(blocked):
     """Names of every audio file a Live (.als), REAPER (.rpp) or HypnoDAW (.ardour) project here points at.
     Each project's list is cached by its size and time, so only changed projects are read again."""
-    cf = hx_home() / "cache" / "diskcare-refs.json"
+    cf = hx_home() / "cache" / "diskcare-refs-2.json"            # -2: the names are spelled as plain_name() does
     try:
         cache = json.loads(cf.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -369,7 +393,9 @@ def project_refs(blocked):
     for root in roots:
         if not root.is_dir():
             continue
-        for d, _, files in walk(root, blocked, depth=8):
+        for d, dirnames, files in walk(root, blocked, depth=8):
+            if (d / TIMETRAVEL).is_dir():                         # the older versions of a song use audio too
+                dirnames.append(TIMETRAVEL)
             for f in files:
                 ext = os.path.splitext(f)[1].lower()
                 if ext not in REF_PAT:
@@ -394,14 +420,13 @@ def project_refs(blocked):
                         else:
                             with open(p, "rb") as fh:
                                 data = fh.read()
-                    except ValueError:                                 # unpacks past the cap: not read, and listed as not readable
-                        blocked.add(p)
+                    except Exception:                                  # unpacks past the cap, is damaged or half written, or may not be
+                        blocked.add(p)                                 # read: listed as not readable, and what it used when it could
+                        if isinstance(hit, list) and len(hit) == 2 and isinstance(hit[1], list):       # still be read stays
+                            fresh[p] = ["", [x for x in hit[1] if isinstance(x, str)]]
+                            names.update(fresh[p][1])
                         continue
-                    except Exception:
-                        continue
-                    refs = sorted({os.path.basename(m.group(1).decode("utf-8", "replace").replace("\\", "/")).lower()
-                                   for m in REF_PAT[ext].finditer(data)
-                                   if os.path.splitext(m.group(1))[1].lower().decode("utf-8", "replace") in AUDIO})
+                    refs = sorted(_names_in(ext, data))
                 fresh[p] = [key, refs]
                 names.update(refs)
     try:
@@ -504,13 +529,14 @@ def plan(lvl=None):
     s = load()
     blocked = set()
     items = []
-    refs = None
+    refs, unknown = None, False
 
     def used(p):
-        nonlocal refs
+        nonlocal refs, unknown
         if refs is None:
-            refs = project_refs(blocked) | listened_to()
-        return p.name.lower() in refs
+            heard = listened_to()
+            unknown, refs = heard is None, project_refs(blocked) | (heard or set())
+        return unknown or plain_name(p.name) in refs
 
     # cache
     cache = hx_home() / "cache"
@@ -602,11 +628,11 @@ def plan(lvl=None):
                         and idle_days(p) > (14 if low else 30) and not used(p)):
                     items.append(("wavs", "hold", p, _fsize(p)))
 
-    # the holding area's batches past their 14 days
-    keep = 0 if lvl == "critical" else 3 if low else 14
+    # the holding area's batches past their 14 days, however full the disk is: these are the person's own files, and they
+    # were told they can be put back for 14 days
     if holding().is_dir():
         for b in listdir(holding(), blocked):
-            if b.is_dir() and (time.time() - _mtime(b)) / DAY > keep:
+            if b.is_dir() and (time.time() - _mtime(b)) / DAY > 14:
                 items.append(("holding", "delete", b, size(b)))
 
     now = time.time()
@@ -653,7 +679,7 @@ def dedup_projects(apply=True, job_running=lambda: False):
     for root in _dedup_roots():
         if job_running():
             break
-        res = COW.dedup_audio_tree(root, apply=apply, active_s=ACTIVE_S)
+        res = COW.dedup_audio_tree(root, apply=apply, active_s=ACTIVE_S, stop=job_running)
         if not res.get("supported", True):
             return dict(supported=False, cloned_files=0, logical_bytes=0, reclaimed_bytes=0, roots=[])
         total_cloned += int(res.get("cloned_files", 0))

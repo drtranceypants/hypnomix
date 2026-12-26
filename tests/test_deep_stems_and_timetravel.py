@@ -754,6 +754,16 @@ class TestTimeTravelSafety(unittest.TestCase):
         self.assertEqual(self.ardour.read_text(encoding="utf-8"), "saved")
         self.assertEqual(self._blob(res["backup_snapshot"]), "v2 later")
 
+    # -- the list of versions itself
+    def test_a_damaged_history_is_read_from_its_copy_and_no_version_is_forgotten(self):
+        ids = [self._snap(n)["id"] for n in ("one", "two", "three")]
+        f = self.tt / DRS.TIMETRAVEL_INDEX_FILE
+        f.write_text(f.read_text(encoding="utf-8")[:200], encoding="utf-8")            # cut off, as by a power cut
+        listed = [x["id"] for x in DRS.list_timetravel_snapshots(self.sess)["snapshots"]]
+        self.assertEqual(listed, ids[1::-1])                                           # all but the newest one
+        self._snap("four")
+        self.assertEqual(DRS.list_timetravel_snapshots(self.sess)["count"], 3)
+
     # -- restore
     def test_restore_stops_when_the_save_fails(self):
         first = self._snap()

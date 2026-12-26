@@ -210,8 +210,8 @@ def load_memory(home: Path | None = None) -> dict:
         return _empty_memory()
     try:
         raw = json.loads(p.read_text(encoding="utf-8-sig"))     # -sig: a file saved by an editor that adds a BOM still reads
-    except OSError:
-        return _empty_memory()
+    except OSError as e:
+        return dict(_empty_memory(), unread=str(e))             # not empty, only not readable now: save_memory keeps it
     except ValueError:
         raw = None
     if not isinstance(raw, dict):
@@ -280,6 +280,8 @@ def _render_memory_md(mem: dict) -> str:
 
 
 def save_memory(mem: dict, home: Path | None = None) -> dict:
+    if mem.get("unread"):                       # what is in the file was never seen: writing now would erase it
+        raise OSError(f"Your saved notes could not be read just now, so nothing was changed. Please try again. ({mem['unread']})")
     mem["schema_version"] = MEMORY_SCHEMA_VERSION
     mem["app_version"] = _app_version()
     mem["updated_at"] = _now_iso()

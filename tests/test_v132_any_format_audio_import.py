@@ -497,6 +497,11 @@ class TestServerAndDawMultiFormatAudioWiring(unittest.TestCase):
             self.assertTrue(out_path.is_file())
             self.assertEqual(out_path.parent.parent, up_root)
             self.assertEqual(src_m4a.read_bytes(), orig_bytes)
+            DW.tidy_uploads(up_root)                                  # still needed: the engine is copying it
+            self.assertTrue(out_path.is_file())
+            os.utime(out_path.parent, (0, 0))
+            DW.tidy_uploads(up_root)                                  # a day later: 24-bit WAVs must not pile up unseen
+            self.assertFalse(out_path.parent.exists())
 
     def test_app_js_parses_and_handles_document_audio_drop(self):
         cmd = _jscheck.need_runner(self)
