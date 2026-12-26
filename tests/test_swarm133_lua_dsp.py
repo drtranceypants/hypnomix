@@ -222,11 +222,12 @@ def _band_peak_rms_db(sig, sr, flo, fhi):
     return _db(float(np.max(spec[mask]))), _db(float(np.sqrt(np.mean(spec[mask] ** 2))))
 
 
-def _centroid_hz(sig, sr):
+def _centroid_hz(sig, sr, top=1e9):
     s = sig.astype(np.float64)
     w = np.hanning(len(s))
     mag = np.abs(np.fft.rfft(s * w))
     freqs = np.fft.rfftfreq(len(s), 1.0 / sr)
+    mag = mag * (freqs < top)
     return float(np.sum(freqs * mag) / (np.sum(mag) + 1e-20))
 
 
@@ -277,6 +278,33 @@ class TestDubstepLuaDsp(unittest.TestCase):
         print(f"[dubstep NaN/Inf] non_finite={nf}/{y.size} (was 134400/134400 L tail)")
         self.assertEqual(nf, 0, "NaN/Inf spike must produce 0 non-finite samples")
         self.assertGreater(_rms(y[sr:]), 0.05, "Signal must recover cleanly after sanitized spike")
+
+    def test_every_kind_of_style_plays_level_with_the_bass_or_a_little_under(self):
+        # each made the bass up to 16 LU louder: the growl had one fixed level, however quiet the track was
+        from hypnomix.core.dsp import lufs
+        sr = 48000
+        t = np.arange(sr * 10) / sr
+        f = np.array([55.0, 55.0, 65.4, 49.0])[(t // 1.5).astype(int) % 4]
+        ph = 2 * np.pi * np.cumsum(f) / sr
+        bass = sum(np.sin(k * ph) / k for k in range(1, 12)) * (1.0 - 0.7 * ((t % 0.75) / 0.75))
+        hats = 0.25 * np.random.default_rng(1).normal(size=len(t)) * np.exp(-(t % 0.25) * 60.0)
+        styles = {
+            "talking": "0=0.88,1=3,2=0.72,3=0.88,4=0.66,5=0.76,6=0.34,7=0.68,8=0.74,9=0.44,19=1,30=1,31=0.86,33=0.84,36=0.86,37=0.55,38=0.9",
+            "tearout": "0=0.9,1=5,2=0.68,3=0.64,4=0.76,5=0.82,6=0.52,7=0.72,8=0.74,19=2,28=0.94,30=8,31=0.88,33=0.86,36=0.9,38=0.92",
+            "deep": "0=0.78,1=2,2=0.44,3=0.18,5=0.28,7=0.24,8=0.34,11=0.34,12=0.18,18=0,30=12,36=0.68",
+        }
+        for name, params in styles.items():
+            for place, song, apply_to in (("bass track", bass, 0), ("whole mix", bass + hats, 2)):
+                for peak_db in (-3.0, -13.4, -24.0):
+                    one = song / np.abs(song).max() * 10 ** (peak_db / 20)
+                    x = np.stack([one, one], axis=1).astype(np.float32)
+                    y, _ = _run_plugin(DUBSTEP_LUA, x, sr=sr, bpm=120.0, params=f"{params},17={apply_to}")
+                    lu, pk = lufs(y, sr) - lufs(x, sr), _db(np.abs(y).max()) - _db(np.abs(x).max())
+                    print(f"[dubstep level] {name} {place} {peak_db}: {lu:+.2f} LU, peak {pk:+.2f} dB")
+                    with self.subTest(style=name, place=place, peak=peak_db):
+                        self.assertLessEqual(lu, 0.0)
+                        self.assertGreaterEqual(lu, -3.0)
+                        self.assertLess(pk, 1.0)
 
     def test_silence_produces_exact_zero_no_thump(self):
         sr = 48000
@@ -344,7 +372,8 @@ class TestDubstepLuaDsp(unittest.TestCase):
             xx = np.stack([0.4 * np.sin(2 * np.pi * 80 * tt), 0.4 * np.sin(2 * np.pi * 80 * tt)], axis=1).astype(np.float32)
             yy, _ = _run_plugin(DUBSTEP_LUA, xx, sr=sr_t, bpm=140.0,
                                 params="26=0,0=0.8,5=0.8,11=1.0,24=0.80,12=0,38=0.9", blocks=blk)
-            cents.append(_centroid_hz(yy[sr_t:, 0], sr_t))
+            # what can be heard: at 96 kHz the soft ceiling also writes overtones above 24 kHz, which 48 kHz cannot hold
+            cents.append(_centroid_hz(yy[sr_t:, 0], sr_t, top=20000.0))
         print(f"[dubstep blk/SR] 512vPrime={rms_diff_db:.2f} dBFS (was -51.68), centroid 48k={cents[0]:.1f}Hz vs 96k={cents[1]:.1f}Hz")
         self.assertLess(abs(cents[1] - cents[0]), 40.0, f"48k vs 96k centroid diverged: {cents[0]:.1f} vs {cents[1]:.1f} Hz")
 
