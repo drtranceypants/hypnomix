@@ -658,7 +658,8 @@
   /* ── Main entry point invoked by HX.chatSuggest tool `slice_to_sampler` or `/slice` ── */
   async function runSliceToSampler(opts) {
     const o = opts || {};
-    const { track, clip } = resolveTarget(o);
+    /* a file dropped into the chat stands for itself: it has nothing to do with the selected track */
+    const { track, clip } = o.path ? { track: null, clip: { kind: 'audio', name: o.name || '', path: o.path } } : resolveTarget(o);
     if (!track && !clip) {
       if (HX.toast) HX.toast('Select an audio clip or audio track first to slice into HypnoSampler.', 3200);
       return { ok: false, error: 'no_audio_selected' };
@@ -682,6 +683,8 @@
           gain_db: Number(c.gainDb || 0),
         }))
       : [];
+    /* a dropped file plays from the playhead, as it would if it were brought in as a track */
+    if (o.path && asksApp && typeof HX.pos === 'function') atSec = Math.max(0, typeof HX.beatsToSec === 'function' ? HX.beatsToSec(HX.pos()) : HX.pos() * (60 / bpm));
     if (asksApp && !o.path) {
       /* in the app each clip gives the file with exactly what it plays: a cut clip is not sliced as its whole recording */
       const wanted = clip && clip.kind === 'audio' ? [clip]

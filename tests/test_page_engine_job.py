@@ -93,6 +93,37 @@ run(async () => {
         self.assertIn("instrument not found", r["msg"])
         self.assertEqual(r["tracks"], 0)
 
+    def test_undo_of_a_track_made_from_slices_leaves_the_edits_before_it_undoable(self):
+        """The track went, its notes stayed as a step in the engine's list: 'Not undone: the engine's last step is
+        "add midi region", not this edit', for every edit before it."""
+        r = _pagejs.run(self, SETUP + """
+HX.opHandlers = HX.opHandlers || {};
+P.load(['slice_midi.js']);
+run(async () => {
+  HX.S.ui = HX.S.ui || {};
+  await HX.mcp.call('track_add_midi', { name: 'Old', instrument: 'x' });
+  const base = E.undo.length, tracks = E.tracks.length;
+  const op = { trackId: '', param: 'sliceMidiTrack', key: 'slice_to_sampler', before: null, after: { id: 'x1', name: 'Slices', kind: 'midi', devices: [],
+    clips: [{ id: 'c1', name: 'Slices', kind: 'midi', start: 0, len: 4, notes: [{ t: 0, len: 1, pitch: 36, vel: 100, channel: 1 }] }] } };
+  const h = HX.opHandlers.sliceMidiTrack;
+  await h.send(op, op.after);
+  const made = { steps: E.undo.length - base, tracks: E.tracks.length - tracks };
+  await h.send(op, null);
+  const undone = { steps: E.undo.length - base, tracks: E.tracks.length - tracks, regions: Object.keys(E.regions).length };
+  await h.send(op, op.after);
+  await HX.mcp.call('markers_add', { name: 'later', type: 'mark', bar: 2, beat: 1 });     // somebody's step after it: it stays
+  await h.send(op, null);
+  HX.S.future = [{ label: 'import' }, { label: 'slices', ops: [{ param: 'sliceMidiTrack' }] }];
+  HX.engineJob.pruneRedo();
+  out({ made, undone, later: Object.keys(E.markers).length, future: HX.S.future.map((f) => f.label) });
+});
+""")
+        self.assertEqual(r["made"]["tracks"], 1)
+        self.assertGreater(r["made"]["steps"], 0)
+        self.assertEqual(r["undone"], {"steps": 0, "tracks": 0, "regions": 0})
+        self.assertEqual(r["later"], 1)
+        self.assertEqual(r["future"], ["slices"])            # its redo makes it anew
+
     def test_prune_redo_keeps_only_the_jobs_next_to_the_redo(self):
         r = _pagejs.run(self, SETUP + """
 run(async () => {

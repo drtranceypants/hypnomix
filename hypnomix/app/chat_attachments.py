@@ -995,10 +995,10 @@ def create_batch_question(attachments: list[dict], *, note: str = "", sampler_av
     rec = intent or usual or "reference"
 
     opts = [
-        {"id": "reference", "label": f"Use all {n} as references", "why": "Match tone, loudness, and width in guided Review (ears/match.py).", "recommended": rec == "reference"},
-        {"id": "import", "label": f"Import all {n} as tracks", "why": "Place your audio at the playhead on new tracks (human-first).", "recommended": rec == "import"},
-        {"id": "scan", "label": f"Scan / review these {n}", "why": "Measure loudness, balance, and issues locally.", "recommended": rec == "scan"},
-        {"id": "remix", "label": "Use in a remix (own parts only)", "why": "Uses your dropped audio directly — never Demucs-split.", "recommended": rec == "remix"},
+        {"id": "reference", "label": f"Use all {n} as references", "why": "Hear them next to your mix, at the same loudness.", "recommended": rec == "reference"},
+        {"id": "import", "label": f"Import all {n} as tracks", "why": "Each file on a track of its own, at the playhead.", "recommended": rec == "import"},
+        {"id": "scan", "label": f"Scan / review these {n}", "why": "Measures loudness, peaks and key on this computer.", "recommended": rec == "scan"},
+        {"id": "remix", "label": "Use in a remix (own parts only)", "why": "Puts them on new tracks and opens Remix. They are used as they are, never split.", "recommended": rec == "remix"},
     ]
     if sampler_available and rec == "sampler":
         opts[3] = {"id": "sampler", "label": "Make sampler instruments", "why": "Slice into playable pads using your own audio.", "recommended": True}
@@ -1096,7 +1096,7 @@ def _apply_action_to_attachment(att: dict, action: str, *, mix_path: str = "", v
                 from hypnomix.ears import match as EM
                 res = EM.analyse(str(mix_path), str(path))
                 n_find = len(res.get("findings") or [])
-                detail = f"Matched against '{name}' via ears/match.py: {n_find} suggestion{'s' if n_find != 1 else ''} ready for A/B review."
+                detail = f"Compared your mix with '{name}': {n_find} suggestion{'s' if n_find != 1 else ''} ready for A/B review."
                 match_data["match_findings_count"] = n_find
             except Exception:
                 pass
@@ -1106,7 +1106,7 @@ def _apply_action_to_attachment(att: dict, action: str, *, mix_path: str = "", v
     if action == "import":
         SIG.dropped_audio_action("import", name=name, project=song_name, att_id=att["id"])
         CH.tell_model(f"The person wants to import their own audio '{name}' (attachment {att['id']}) as a track/clip at the playhead.")
-        return True, f"Ready to import '{name}' at the playhead (your own audio, original untouched).", {
+        return True, f"'{name}' goes on a new track at the playhead. Your original file is untouched.", {
             "action_taken": "import",
             "import_path": str(path),
         }
@@ -1114,7 +1114,7 @@ def _apply_action_to_attachment(att: dict, action: str, *, mix_path: str = "", v
     if action == "sampler":
         SIG.dropped_audio_action("sampler", name=name, project=song_name, att_id=att["id"])
         CH.tell_model(f"The person wants to make a HypnoSampler instrument from slices of '{name}' (attachment {att['id']}, own audio only).")
-        return True, f"Opening slice-to-sampler for '{name}' (own audio only).", {
+        return True, f"Cutting '{name}' into slices: listen to them on the card below, then build the instrument.", {
             "action_taken": "sampler",
             "sampler_path": str(path),
         }
@@ -1132,15 +1132,16 @@ def _apply_action_to_attachment(att: dict, action: str, *, mix_path: str = "", v
             bits.append(f"key {an['key']}")
         summary = ", ".join(bits) if bits else "measured locally"
         CH.tell_model(f"Local scan/review of dropped bounce '{name}': {summary}. No audio left this computer.")
-        return True, f"Scanned '{name}' locally ({summary}).", dict(action_taken="scan", **an)
+        return True, f"Measured '{name}' on this computer: {summary}.", dict(action_taken="scan", **an)
 
     if action == "remix":
         SIG.dropped_audio_action("remix", name=name, project=song_name, att_id=att["id"])
         CH.tell_model(
             f"The person wants to use '{name}' (attachment {att['id']}) in a remix — own parts only, NEVER Demucs-split."
         )
-        return True, f"Added '{name}' for remix (own parts only — never Demucs-split).", {
+        return True, f"'{name}' goes on a new track, and Remix opens. It is used as it is, never split.", {
             "action_taken": "remix",
+            "import_path": str(path),
             "own_parts_only": True,
             "no_demucs": True,
         }
@@ -1204,6 +1205,7 @@ def on_batch_choice(card: dict, action: str, value) -> dict:
         return {"state": "done", "data": {"answer": said}, "result": said["label"]}
     act = said["id"]
     done_names = []
+    files = []                                        # what the page still has to do with them (add tracks, open the deck)
     for aid in ids:
         att = get_attachment(aid)
         if not att:
@@ -1211,11 +1213,16 @@ def on_batch_choice(card: dict, action: str, value) -> dict:
         ok, msg, extra = _apply_action_to_attachment(att, act)
         if ok:
             done_names.append(att["name"])
+            files.append({"name": att["name"], "path": str(att.get("play_path") or att["path"]),
+                          "url": f"/api/chat/attachments/audio?id={aid}"})
             if att.get("card_id"):
                 K.update(att["card_id"], state="done", data=extra, result=msg)
+    if not done_names:
+        return {"state": "failed", "data": {"answer": said},
+                "result": "Nothing was done: the chat's copies of these files are no longer there. Drop them again."}
     return {
         "state": "done",
-        "data": {"answer": said, "applied_ids": ids},
+        "data": {"answer": said, "applied_ids": ids, "action_taken": act, "files": files},
         "result": f"{said['label']} ({len(done_names)} file{'s' if len(done_names) != 1 else ''})",
     }
 

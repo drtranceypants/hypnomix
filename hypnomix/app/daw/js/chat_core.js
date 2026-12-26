@@ -573,14 +573,33 @@
     return r;
   }
 
+  /* What a file's button promised and only the page can do: new tracks, the slices, the reference deck, the Remix view.
+     Called once, with the answer to the click itself (a card that is drawn again does nothing). */
+  async function cardFollowUp(card) {
+    const d = (card && card.state === 'done' && card.data) || {};
+    const act = d.action_taken;
+    const files = Array.isArray(d.files) ? d.files
+      : (d.name ? [{ name: d.name, path: d.import_path || d.sampler_path || '', url: d.url || '' }] : []);
+    const paths = files.map((f) => f.path).filter(Boolean);
+    try {
+      if ((act === 'import' || act === 'remix') && paths.length && typeof HX.importAudio === 'function') {
+        await HX.importAudio(paths, { beat: HX.pos ? HX.pos() : 0 });
+        if (act === 'remix' && typeof HX.setView === 'function') HX.setView('remix');
+      } else if (act === 'sampler' && HX.sliceSampler) {
+        for (const f of files) if (f.path) await HX.sliceSampler.run({ path: f.path, name: f.name });
+      } else if (act === 'reference' && HX.refDeck && typeof HX.refDeck.loadUrls === 'function') {
+        await HX.refDeck.loadUrls(files);
+      }
+    } catch (e) {
+      if (HX.toast) HX.toast('That did not work: ' + ((e && e.message) || e), 5000);
+    }
+  }
+
   async function cardAct(id, action, value, rev) {
     const r = await apiPost('/api/chat/card', { id, action, value, rev });
     if (r && r.card && r.card.id) {
       applyDelta({ changed: [r.card], items: [], total: store.total, rev: Math.max(store.rev, r.card.rev || 0) }, false);
-      const imp = r.card.data && r.card.data.import_path;
-      if (action === 'import' && imp && typeof HX.importAudio === 'function') {
-        HX.importAudio([imp], { beat: HX.pos ? HX.pos() : 0 }).catch(() => {});
-      }
+      cardFollowUp(r.card);
     }
     await sync(false);
     return r;
@@ -1830,6 +1849,7 @@
     stop,
     queueOp,
     cardAct,
+    cardFollowUp,
     jobAct,
     newChat,
     highlightApproveIn,

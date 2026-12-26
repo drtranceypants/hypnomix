@@ -192,6 +192,54 @@ class ChatVoiceDropBrowserTests(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_a_dropped_file_shows_its_question_and_its_buttons_do_what_they_say(self):
+        """In the low panel only the card's last line was in sight; 'Import all', 'Make sampler', 'Use as reference' and
+        'Use in remix' were marked done and did nothing."""
+        wav_b64 = base64.b64encode(_wav_bytes(1.0)).decode("ascii")
+        ctx, page = self._open_daw((1440, 900))
+        try:
+            page.evaluate("() => { HX.chatDock.setMode('bottom'); window.did = []; HX.importAudio = async (p) => { did.push(['import', p.length]); };"
+                          " HX.sliceSampler.run = async (o) => { did.push(['slices', o.name, !!o.path]); };"
+                          " const v = HX.setView; HX.setView = (x) => { did.push(['view', x]); }; }")
+            drop = """async ([b, names]) => {
+              const raw = Uint8Array.from(atob(b), c => c.charCodeAt(0));
+              await HX.chatDrop.dropFilesAndPaths({ files: names.map((n) => new File([raw], n, { type: 'audio/wav' })), paths: [] }, { samplerAvailable: true });
+            }"""
+            seen = """(title) => { const b = document.getElementById('asBody').getBoundingClientRect();
+              const c = [...document.querySelectorAll('#asBody .hx-card-open')].pop(); if (!c || !c.textContent.includes(title)) return false;
+              const t = c.querySelector('.hx-card-h').getBoundingClientRect(); return t.top >= b.top - 1 && t.bottom <= b.bottom + 1; }"""
+            press = "(a) => { const c = [...document.querySelectorAll('#asBody .hx-card-open')].pop(); c.querySelector(a).click(); }"
+            page.evaluate(drop, [wav_b64, ["One.wav", "Two.wav"]])
+            page.wait_for_function(seen, arg="2 audio files", timeout=15000)
+            page.evaluate(press, "[data-choice-id=import]")
+            page.wait_for_function("() => did.length === 1", timeout=15000)
+            for name, act, n in (("Three.wav", "sampler", 2), ("Four.wav", "reference", 2), ("Five.wav", "remix", 4)):
+                page.evaluate(drop, [wav_b64, [name]])
+                page.wait_for_function(seen, arg=name, timeout=15000)
+                page.evaluate(press, f"[data-card-action={act}]")
+                page.wait_for_function("(n) => did.length === n", arg=n, timeout=15000)
+                if act == "reference":
+                    page.wait_for_function("() => HX.refDeck.isOpen() && HX.refDeck.getState().slots[0].name === 'Four'", timeout=15000)
+                # what came of it is in sight
+                page.wait_for_function("""() => { const b = document.getElementById('asBody').getBoundingClientRect();
+                  const r = [...document.querySelectorAll('#asBody .hx-card-result')].pop(); if (!r) return false;
+                  const q = r.getBoundingClientRect(); return q.top >= b.top - 1 && q.bottom <= b.bottom + 1; }""", timeout=15000)
+            self.assertEqual(page.evaluate("() => did"), [["import", 2], ["slices", "Three.wav", True], ["import", 1], ["view", "remix"]])
+        finally:
+            ctx.close()
+
+    def test_the_mic_button_says_that_it_waits_for_the_microphone(self):
+        """A browser that asks for the microphone sends nothing until you answered: the click looked as if it did nothing."""
+        ctx, page = self._open_daw((1440, 900))
+        try:
+            page.evaluate("() => { window.webkitSpeechRecognition = window.SpeechRecognition = function () { this.start = () => {}; this.stop = () => {}; this.abort = () => {}; }; }")
+            page.evaluate("() => HX.toggleAssistantVoice()")
+            page.wait_for_function("() => document.getElementById('app').innerText.includes('Waiting for the microphone')", timeout=5000)
+            page.evaluate("() => HX.toggleAssistantVoice()")
+            page.wait_for_function("() => !document.getElementById('app').innerText.includes('Waiting for the microphone')", timeout=5000)
+        finally:
+            ctx.close()
+
     def test_real_file_drop_paste_voice_approve_and_visual_qa_zero_overflow(self):
         shots_dir = os.environ.get("HX_VOICE_DROP_SHOTS_DIR", "")
         if shots_dir:

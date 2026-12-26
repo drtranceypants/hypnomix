@@ -313,9 +313,11 @@
       if (HX.showAssistantInClip) HX.showAssistantInClip();
       if (appEl && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
       setTab('chat');
+      let heard = false;                                    /* anything at all from the recognizer: it started, or said why not */
       const ok = window.HXVoice.start({
         forceDuck: !!(opts && opts.ptt),
         onStart: () => {
+          heard = true;
           setVoiceUi(true, 'Listening… speak now (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')');
           if (input) input.placeholder = 'Listening… speak now';
         },
@@ -347,16 +349,20 @@
           HX.assistantAsk(clean, { spoken: true });
         },
         onEnd: () => {
+          heard = true;
           setVoiceUi(false);
           if (input) input.placeholder = 'Ask, or type a command…';
         },
         onError: (msg) => {
+          heard = true;
           setVoiceUi(false);
           if (input) input.placeholder = 'Ask, or type a command…';
           HX.toast && HX.toast(msg, 5000);
         },
       });
-      if (!ok) setVoiceUi(false);
+      if (!ok) { setVoiceUi(false); return; }
+      /* a browser that asks for the microphone says nothing until you answered: the click must not look as if it did nothing */
+      setTimeout(() => { if (!heard && window.HXVoice.isListening()) setVoiceUi(true, 'Waiting for the microphone. If a question appears, choose Allow. Click the mic again to cancel.'); }, 700);
     }
     HX.toggleAssistantVoice = toggleVoice;
     HX.toggleAssistantSpeak = toggleSpeak;
@@ -1386,11 +1392,24 @@
   function endPlace() {
     const end = body.scrollHeight - body.clientHeight;
     if (!body.querySelector || !body.getBoundingClientRect) return end;
+    /* the newest thing is a card that asks you something ("What should we do with this file?"): a low panel begins at its
+       question, not at its last button. Answered, its last line says what came of it: that one is in sight then */
+    const ask = newestCard();
+    if (ask && ask.getBoundingClientRect().height > 0) {
+      const top = ask.getBoundingClientRect().top - (body.getBoundingClientRect().top - body.scrollTop) - 4;
+      if (ask.matches('.hx-card-open') && ask.getBoundingClientRect().height + 8 > body.clientHeight) return Math.max(0, Math.min(end, top));
+      return Math.max(0, Math.min(end, top + ask.getBoundingClientRect().height + 8 - body.clientHeight));
+    }
     const mine = body.querySelectorAll('.msg.me'), tip = body.querySelector('.as-quick-prompts, .as-next');
     if (!mine.length || !tip || tip.closest('.msg')) return end;
     const zero = body.getBoundingClientRect().top - body.scrollTop;
     const turn = mine[mine.length - 1].getBoundingClientRect().top - zero, tips = tip.getBoundingClientRect().top - zero;
     return tips <= turn || body.scrollHeight - turn <= body.clientHeight ? end : Math.max(0, Math.min(end, tips - body.clientHeight));
+  }
+  function newestCard() {
+    let el = body.lastElementChild;
+    while (el && el.matches && el.matches('.as-quick-prompts, .as-next, .chips, .as-jump-latest')) el = el.previousElementSibling;
+    return el && el.matches && el.matches('.hx-card-open, .hx-card-file, .hx-card-choices, [data-card-type="slices"]') ? el : null;
   }
   function noteScroll() {
     if (!body || !(body.clientHeight > 0)) return;          /* hidden (minimized): its scroll place means nothing */
@@ -1425,7 +1444,11 @@
     const sameTab = shownTab === tab;
     toLatest = false; shownTab = tab;
     const appEl = document.getElementById && document.getElementById('app');
-    if (appEl && appEl.classList) appEl.classList.toggle('as-asking', !!(tab === 'chat' && R.on && R.pending));
+    if (appEl && appEl.classList) {
+      const newest = R.items[R.items.length - 1];
+      appEl.classList.toggle('as-asking', !!(tab === 'chat' && R.on && R.pending));
+      appEl.classList.toggle('as-card-asks', !!(tab === 'chat' && HX.chatCards && newest && newest.kind === 'card' && !newest.gone && newest.state === 'open' && ['file', 'choices', 'slices'].includes(newest.card)));
+    }
     body.innerHTML = '';
     if (!sameTab) body.scrollTop = 0;                       /* another tab begins at its top, not where the last one stood */
     if (tab === 'chat' && R.on) { renderReal(); settleScroll(was, follow); return; }
@@ -3004,10 +3027,7 @@
   function appCard(it) {
     return HX.chatCards.render(it, {
       act: (action, value) => HX.api.post('/api/chat/card', { id: it.id, action, value, rev: it.rev }).then((res) => {
-        const imp = res && res.card && res.card.data && res.card.data.import_path;
-        if (action === 'import' && imp && typeof HX.importAudio === 'function') {
-          HX.importAudio([imp], { beat: HX.pos ? HX.pos() : 0 }).catch(() => {});
-        }
+        if (res && res.card && HX.chat && HX.chat.cardFollowUp) HX.chat.cardFollowUp(res.card);
         realPoll(false);
         return res;                    /* the card goes on from its own answer (the slices card adds its track) */
       }),
