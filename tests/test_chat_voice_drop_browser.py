@@ -168,6 +168,26 @@ class ChatVoiceDropBrowserTests(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_slicing_a_clip_is_offered_without_an_ai(self):
+        """The suggestions of a view stand under a conversation with an AI, so without one nobody ever saw this one."""
+        from hypnomix.app import chat as CH
+        CH.CONF.unlink()                          # as on the first day: no provider, no key
+        ctx, page = self._open_daw()
+        try:
+            got = page.evaluate("""async () => {
+              const names = () => [...document.querySelectorAll('#asBody .as-next button')].map((b) => b.textContent);
+              const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+              const t = HX.S.session.tracks.find((x) => x.clips.some((c) => c.kind === 'audio'));
+              HX.setView('arrange'); HX.select(t.id); await wait(400);
+              const before = names();
+              HX.select(t.id, t.clips.find((c) => c.kind === 'audio').id); await wait(400);
+              return { before, after: names() };
+            }""")
+            self.assertNotIn("Make a sampler instrument from slices", got["before"])
+            self.assertIn("Make a sampler instrument from slices", got["after"])
+        finally:
+            ctx.close()
+
     def test_mic_and_drop_overlay_across_views_and_floating_window(self):
         ctx, page = self._open_daw((1440, 900))
         try:

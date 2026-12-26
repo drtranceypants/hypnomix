@@ -6,8 +6,8 @@
      const notes = await HX.stripCopy.put(E, newId, strip);     // E: HX.mcp or a job of js/engine_job.js
      HX.stripCopy.words(notes)                                  // '' or what the person has to look at
 
-   A plug-in is copied by its controls and its files. What it keeps to itself (the pads of a sampler, a preset an AU or VST
-   holds in its own memory) can't be read here: those plug-ins are named, so nobody finds out by ear. */
+   A plug-in is copied by its controls and its files. The pads of a HypnoMix Sampler come along too: the app knows them
+   (js/sampler_ui.js, readZones). What a plug-in keeps to itself (a preset an AU or VST holds in its own memory) can't be read here: those plug-ins are named, so nobody finds out by ear. */
 (function () {
   'use strict';
   const HX = window.HX = window.HX || {};
@@ -32,12 +32,17 @@
     const src = (((k && k.sidechains && k.sidechains[0]) || {}).sources || []).find((x) => x && x.trackId != null);
     if (src) out.key = { from: String(src.trackId), tap: src.tap || 'pre_fader' };
     if (formatOf(out.uid) !== 'lv2') { out.own = true; return out; }
+    if (out.uid === 'urn:hypnomix:sampler' && HX.samplerUI && HX.track) {
+      const t = HX.track(id);
+      const dev = ((t && t.devices) || []).find((x) => x && x.index === p.index);
+      if (dev) out.zones = await HX.samplerUI.readZones(t, dev).then((z) => (z.length ? HX.samplerUI.serializeZones(z) : '')).catch(() => '');
+    }
     if (!has('plugin_get_files')) return out;
     const f = await ask('plugin_get_files', { id, pluginIndex: p.index }).catch(() => null);
     for (const x of (f && f.files) || []) {
       if (!x || !x.writable) continue;
       if (x.value) out.files.push([x.uri, x.value]);
-      else out.own = true;
+      else out.own = !out.zones;
     }
     return out;
   }
@@ -86,6 +91,7 @@
           if (now.get(ix) !== v) await E.call('plugin_set_parameter_by_index_value', { id, pluginIndex: at, parameterIndex: ix, value: v }, { quiet: true }).catch(() => {});
         }
         for (const [uri, path] of p.files) await E.call('plugin_set_file', { id, pluginIndex: at, property: uri, path }, { quiet: true });
+        if (p.zones) await E.call('plugin_set_property', { id, pluginIndex: at, propertyUri: 'urn:hypnomix:sampler:zones', value: p.zones, valueType: 'string' }, { quiet: true });
         if (p.key && (!HX.track || HX.track(p.key.from))) await E.call('plugin_set_sidechain', { track_id: id, plugin_index: at, source_track_id: p.key.from, tap: p.key.tap });
         if (p.own) notes.look.push(p.name);
       } catch (e) {

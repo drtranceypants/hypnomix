@@ -4344,6 +4344,7 @@ class Engine:
                     autosave_clear(self.session)
         if code == 200:
             self._remember_click(payload, raw)
+            self._remember_zones(payload, raw)
         if self._meters_wanted and self.dirty:
             self._switch_meters()
         return code, raw
@@ -4417,6 +4418,7 @@ class Engine:
                     autosave_clear(self.session)
         if code == 200:
             self._remember_click(batch, raw)
+            self._remember_zones(batch, raw)
         if self._meters_wanted and self.dirty:
             self._switch_meters()
         return code, raw
@@ -4570,6 +4572,22 @@ class Engine:
         if self.new:
             return Path(self.new[0]) / self.new[1]
         return None
+
+    def zones_song(self):
+        """(a name for this opening of the song, its file or folder): what daw_slice_sampler keeps a sampler's slices by."""
+        folder = self._session_dir()
+        p = Path(self.session) if self.session else None
+        return f"{folder}|{self.started}", (p if p and p.suffix.lower() == ".ardour" else folder) or ""
+
+    def _remember_zones(self, payload, raw):
+        """The slices written into a HypnoMix Sampler: the engine cannot be asked for them later."""
+        if not any(_calls_tool(payload, t) for t in ("plugin_set_property", "plugin_remove")):
+            return
+        try:
+            from hypnomix.app import daw_slice_sampler as SS
+            SS.remember_zones(self.zones_song()[0], payload, raw)
+        except Exception:                                     # never in the way of an engine answer
+            pass
 
     def _remember_click(self, payload, raw):
         """Keep the session's click settings (enabled, gain_db, record_only, emphasis) in the session folder so they

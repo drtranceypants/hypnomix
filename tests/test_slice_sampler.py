@@ -652,6 +652,7 @@ class SliceSamplerChromeBrowserTests(unittest.TestCase):
             )
             result_text = page.locator("#hxSliceTestHost .hx-card-slices .hx-card-result").text_content()
             self.assertIn("64 slices on the notes C1–D#6", result_text)
+            self.assertIn("In your song it is a new track", result_text)      # it said "It is not on a track yet."
             self.assertEqual(console_errors, [], f"Uncaught page errors: {console_errors}")
         finally:
             ctx.close()

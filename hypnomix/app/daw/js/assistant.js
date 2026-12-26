@@ -1636,6 +1636,11 @@
     else add('drums', 'Add drums to my groove', 'Writes drum takes that follow your timing, on new take lanes', 85, tool('matchPart', 'drums'));
     /* never first: it needs a voice converter that many computers do not have */
     if (vox.length && selRole === 'vox') add('voice', 'Hear this in another voice', 'Opens Voice Convert: your phrasing leads, on a new track', 45, tool('voiceConvert'));
+    /* without an AI the view's own suggestions are not shown, and this one needs none */
+    const picked = !R.on && sel && S.ui.clipId ? sel.clips.find((c) => c && c.id === S.ui.clipId && c.kind === 'audio') : null;
+    if (picked && HX.sliceSampler && HX.chatSuggest && HX.chatSuggest.hasTool('slice_to_sampler')) {
+      add('slice', 'Make a sampler instrument from slices', 'Cuts ' + (picked.name || 'this clip') + ' into slices you can play. You hear them before anything is added.', 80, () => HX.sliceSampler.run({ track: sel, clip: picked }));
+    }
     const edits = ((S.history && S.history.length) || 0) - milestoneAt;
     if (edits > 0) out.push({ id: 'milestone', label: 'Save Time Travel milestone', title: 'Keeps this moment so you can come back to it', score: 75 + Math.min(20, edits * 2), run: async () => {
       const at = (S.history && S.history.length) || 0;
