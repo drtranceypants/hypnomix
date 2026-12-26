@@ -118,7 +118,7 @@ class TablesTest(unittest.TestCase):
             set(D.PRESETS),
             {
                 "worn-cassette", "blown-tape", "dusty-record", "thin-radio",
-                "crushed-low-bit", "slowed-print", "april-base-redline", "22-over-soon-varispeed",
+                "crushed-low-bit", "slowed-print", "redline-tape", "varispeed-reel",
             },
         )
         for name, pr in D.PRESETS.items():
