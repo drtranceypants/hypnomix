@@ -112,9 +112,14 @@ console.log(JSON.stringify({ parts, none, sent: sent(), line }));
         self.assertEqual((q["part"], q["caption"], q["count"], q["start_s"], q["end_s"], q["bpm"], q["timesignature"]),
                          ("bass", "warm upright bass", 1, 4.0, 8.0, 120, "4"))
         self.assertEqual(len(q["sources"]), 2)
+        self.assertEqual([x["track_db"] for x in q["sources"]], [0, 0])
+        # the seconds of the song's own beats, from its tempo map, in and around the range
+        self.assertEqual((q["bar_beats"], q["beats"]["first"], q["beats"]["times"][:3]), (4, 0, [0, 0.5, 1]))
+        self.assertGreaterEqual(q["beats"]["times"][-1], 8.0 + 24)
         # 3/4: the playhead at beat 33.2 is nearest to bar 12 (beat 33); four bars are 12 beats, 6 s at 120
         q = b["params"]
         self.assertEqual((q["start_s"], q["end_s"], q["timesignature"], q["bars"]), (16.5, 22.5, "3", 4))
+        self.assertEqual(q["bar_beats"], 3)
         self.assertIn("Starts at bar 12 (the playhead), 4 bars, 6.0 s", out["line"])
 
     def test_remix_the_selected_clip(self):
@@ -123,12 +128,16 @@ HX.S.session.tracks[1].clips[0].start = 8; HX.S.session.tracks[1].clips[0].len =
 HX.selectedClipIds = () => ['c2'];
 const p = await show(ready(), 'remix');
 type(role(p, 'desc')[0], 'dub reggae');
+const steps = ['close', 'free', 'freest', 'closest'].map((x) => byAct(p, 'strength-' + x).length);
+const help = role(p, 'strength-help')[0].textContent;
 await click(byAct(p, 'strength-free')[0]);
 await click(byAct(p, 'generate')[0]);
 await click(byAct(p, 'from-mix')[0]);
 await click(byAct(p, 'generate')[0]);
-console.log(JSON.stringify({ sent: sent(), text: p.textContent }));
+console.log(JSON.stringify({ sent: sent(), text: p.textContent, steps, help }));
 """)
+        self.assertEqual(out["steps"], [1, 1, 1, 0])
+        self.assertIn("The same notes", out["help"])                      # close is what you get without choosing
         clip, mix = (x["params"] for x in out["sent"])
         self.assertEqual([x["kind"] for x in out["sent"]], ["remix_clip"] * 2)
         self.assertEqual((clip["strength"], clip["start_s"], clip["end_s"], clip["src_track_id"], clip["track_name"]),

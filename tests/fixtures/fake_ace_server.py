@@ -2,8 +2,9 @@
 `python fake_ace_server.py --models . --host 127.0.0.1 --port N`, like the program.
 
 The caption steers it: "SLOW" runs until it is cancelled (or 60 s), "STUCK" does not end after a cancel, "BROKEN" fails
-with an error line, "SILENT" returns silence, "ONCE-SILENT" returns silence only for the first job. GET /seen (not part
-of the real program) returns what was asked.
+with an error line, "HOLE" leaves the middle silent, "SILENT" returns silence, "ONCE-SILENT" returns silence only for the first job. A cover plays what it
+was given (the guide of a new part, the clip of a remix), unless the words say "RUMBLE" or "OFFKEY": then it is one wrong note. GET /seen (not
+part of the real program) returns what was asked.
 """
 import argparse
 import io
@@ -54,7 +55,7 @@ def tone(frames, hz, amp):
     return b.getvalue()
 
 
-def work(jid, req, frames):
+def work(jid, req, frames, sound=None):
     job, cap = JOBS[jid], req.get("caption", "")
     steps = 600 if "SLOW" in cap or "STUCK" in cap else int(req.get("inference_steps", 8))
     for i in range(steps):
@@ -70,7 +71,15 @@ def work(jid, req, frames):
         return
     say("[VAE-Decode] tile 1/1")
     silent = "SILENT" in cap and not ("ONCE-SILENT" in cap and jid != "1")
-    job["wavs"] = [tone(frames, {'RUMBLE': 47, 'OFFKEY': 155.56}.get(cap.split()[0] if cap else '', NOTES[i % 4]), 0 if silent else 16000) for i in range(int(req.get("synth_batch_size", 1)))]
+    wrong = next((hz for word, hz in (("RUMBLE", 47), ("OFFKEY", 155.56)) if word in cap), None)
+    n = int(req.get("synth_batch_size", 1))
+    if "HOLE" in cap and sound:                      # three seconds of silence in the middle
+        at = 44 + (len(sound) - 44) // 8 * 4 - 6 * SR
+        sound = sound[:at] + bytes(12 * SR) + sound[at + 12 * SR:]
+    if req.get("task_type", "").startswith("cover") and sound and not wrong and not silent:
+        job["wavs"] = [sound] * n
+    else:
+        job["wavs"] = [tone(frames, wrong or NOTES[i % 4], 0 if silent else 16000) for i in range(n)]
     job["status"] = "done"
 
 
@@ -134,7 +143,7 @@ class H(BaseHTTPRequestHandler):
             jid = str(len(JOBS) + 1)
             JOBS[jid] = {"status": "running", "cancel": False, "wavs": []}
             SEEN.append({"request": req, "parts": sorted(parts), "frames": frames})
-        threading.Thread(target=work, args=(jid, req, frames), daemon=True).start()
+        threading.Thread(target=work, args=(jid, req, frames, parts.get("audio")), daemon=True).start()
         self.send({"id": jid})
 
 

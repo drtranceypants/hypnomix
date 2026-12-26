@@ -31,7 +31,7 @@
   const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
   const st = {
-    open: false, mode: 'add', bars: null, makeDesc: {}, remixDesc: '', remixLyrics: '', strength: 'free', remixFrom: null, size: null, part: 'bass', desc: {}, lyrics: '', count: 2, ticked: null, redoTrack: null, redoDesc: '',
+    open: false, mode: 'add', bars: null, makeDesc: {}, remixDesc: '', remixLyrics: '', strength: 'close', remixFrom: null, size: null, part: 'bass', desc: {}, lyrics: '', count: 2, ticked: null, redoTrack: null, redoDesc: '',
     models: null, jobs: [], otherActive: 0, error: '', busy: false, allowed: true, probed: false,
     engine: 'ace-step', lyriaKey: null, keyError: '',
   };
@@ -194,10 +194,9 @@
   }
   /* ── Remix: the selected audio clip, else the ticked tracks ── */
   const STRENGTHS = [
-    { id: 'closest', label: 'Closest', say: 'Nearly the same music. Only the sound changes a little.' },
-    { id: 'close', label: 'Close', say: 'The same notes and beat, with more of the new style.' },
-    { id: 'free', label: 'Free', say: 'Most of the music stays; some notes and sounds change.' },
-    { id: 'freest', label: 'Freest', say: 'New music in the new style, at the same tempo. Only a hint of the original is left.' },
+    { id: 'close', label: 'Close', say: 'The same notes and the same beat, in a new sound.' },
+    { id: 'free', label: 'Free', say: 'You still know the music, but some notes and hits change.' },
+    { id: 'freest', label: 'Freest', say: 'New music in the new style. The key and the tempo stay, the tune does not.' },
   ];
   function selectedClip() {
     let ids = [];
@@ -225,12 +224,19 @@
   function hearing(r) {
     const out = [];
     tickedTracks().forEach((t) => (t.clips || []).forEach((c) => {
-      if (c.kind === 'audio' && clipPath(c) && overlapS(c, r) > 0) out.push(clipSource(c));
+      if (c.kind === 'audio' && clipPath(c) && overlapS(c, r) > 0) out.push(Object.assign(clipSource(c), { track_db: Number(t.faderDb) || 0 }));
     }));
     return out;
   }
+  /* The seconds of every beat in and around the range, from the song's own tempo map: a new part is played on these. */
+  function beatTimes(r) {
+    const first = Math.floor(s2b(Math.max(0, r.start_s - 30))), last = Math.min(first + 4000, Math.ceil(s2b(r.end_s + 30)));
+    const times = [];
+    for (let b = first; b <= last; b++) times.push(Math.round(b2s(b) * 1e5) / 1e5);
+    return { first: first, times: times };
+  }
   function musicParams(r) {
-    return { bpm: tempo(), key: songKey(), timesignature: String(meter()[0]), start_s: r.start_s, end_s: r.end_s, count: st.count,
+    return { bpm: tempo(), key: songKey(), timesignature: String(meter()[0]), bar_beats: barBeats(), start_s: r.start_s, end_s: r.end_s, count: st.count,
       session_dir: sessionDir() || null, seed: null, engine: 'ace-step' };
   }
   function buildMake() {
@@ -240,7 +246,7 @@
     if (tooLong(r)) return { why: tooLong(r) };
     /* what surrounds the range is sent too: a short part fits better when the model hears more of the song */
     const wide = { start_s: Math.max(0, r.start_s - 24), end_s: r.end_s + 24 };
-    return { kind: 'make_part', params: Object.assign(musicParams(r), { part: p.id, caption: words, bars: r.bars || null,
+    return { kind: 'make_part', params: Object.assign(musicParams(r), { part: p.id, caption: words, bars: r.bars || null, beats: beatTimes(r),
       sources: hearing(r).length ? hearing(wide) : [] }), region: r };
   }
   function buildRemix() {
@@ -284,7 +290,7 @@
     const r = region(tracks);
     const sources = [];
     tracks.forEach((t) => (t.clips || []).forEach((c) => {
-      if (c.kind === 'audio' && clipPath(c) && overlapS(c, r) > 0) sources.push(clipSource(c));
+      if (c.kind === 'audio' && clipPath(c) && overlapS(c, r) > 0) sources.push(Object.assign(clipSource(c), { track_db: Number(t.faderDb) || 0 }));
     }));
     if (!sources.length && resolving) return { why: 'Reading the clips on your tracks…' };
     if (!sources.length) return { why: 'Tick at least one audio track that has audio in this range, so the model has something to listen to.' };
@@ -294,7 +300,7 @@
     const p = partById(st.part);
     return { kind: 'add_part', params: { part: p.id, caption: (st.desc[p.id] || '').trim() || p.label.toLowerCase(),
       lyrics: p.lyrics ? ((st.lyrics || '').trim() || null) : null, count: st.count, bpm: tempo(), key: songKey(),
-      start_s: r.start_s, end_s: r.end_s, sources, session_dir: sessionDir() || null, seed: null, engine: st.engine }, region: r };
+      timesignature: String(meter()[0]), bar_beats: barBeats(), beats: beatTimes(r), start_s: r.start_s, end_s: r.end_s, sources, session_dir: sessionDir() || null, seed: null, engine: st.engine }, region: r };
   }
   function lyriaLenWhy(r) {
     const d = r.end_s - r.start_s;
@@ -711,9 +717,12 @@
   function droppedNote(res) {
     const d = (res && res.dropped) || [];
     if (!d.length) return '';
-    const WHY = { noise: 'mostly noise', copy: 'too much like a copy of your mix', silent: 'silent', broken: 'broken sound', key: 'out of key', rumble: 'only a low rumble' };
+    const WHY = { noise: 'mostly noise', copy: 'too much like a copy of your mix', silent: 'silent', broken: 'broken sound', key: 'out of key', rumble: 'only a low rumble',
+      instrument: 'mostly another instrument', beat: 'off the beat', gap: 'silent for part of it' };
     const why = Object.keys(WHY).filter((k) => d.some((x) => x.reason === k)).map((k) => WHY[k]);
-    return d.length + (d.length === 1 ? ' variant was dropped: ' : ' variants were dropped: ') + 'it was ' + (why.join(', ') || 'not usable') + '.';
+    const some = (Number(res.wanted) || 0) - (res.variants || []).length;
+    return (some > 0 ? 'Only ' + (res.variants || []).length + ' of ' + res.wanted + ' passed the check. ' : '') +
+      d.length + (d.length === 1 ? ' variant was dropped: ' : ' variants were dropped: ') + 'it was ' + (why.join(', ') || 'not usable') + '.';
   }
   function unsureNote(res) {
     const v = ((res && res.variants) || []).filter((x) => x.unsure);
@@ -854,7 +863,7 @@
         h('textarea.aia-text', { rows: '2', 'data-role': 'desc', placeholder: 'For example: slow dub reggae, deep bass, tape echo', text: st.remixDesc || '', oninput: (e) => { st.remixDesc = e.target.value; } })));
       f.append(h('div.aia-row', { role: 'group', 'aria-label': 'How close to the original' }, h('span.aia-lab', { text: 'How close to the original' }),
         STRENGTHS.map((x) => h('button.aia-chip' + (x.id === st.strength ? '.on' : ''), { type: 'button', 'data-act': 'strength-' + x.id, onclick: () => { st.strength = x.id; renderForm(); } }, x.label))));
-      f.append(h('p.aia-dim', { 'data-role': 'strength-help', text: (STRENGTHS.find((x) => x.id === st.strength) || STRENGTHS[2]).say }));
+      f.append(h('p.aia-dim', { 'data-role': 'strength-help', text: (STRENGTHS.find((x) => x.id === st.strength) || STRENGTHS[0]).say }));
       f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Lyrics (only when somebody sings in it)' }),
         h('textarea.aia-text', { rows: '2', 'data-role': 'lyrics', placeholder: 'Leave empty for an instrumental remix', text: st.remixLyrics || '', oninput: (e) => { st.remixLyrics = e.target.value; } })));
       if (from === 'clip') where = 'The whole clip, ' + fmtT(b2s(sel.clip.start)) + '-' + fmtT(b2s(sel.clip.start) + clipLenS(sel.clip));

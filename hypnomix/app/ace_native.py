@@ -134,7 +134,7 @@ def tier(ram_gb=None) -> dict:
     elif ram < 20:
         t = {"set": "full", "max_s": 300, "batch": 1, "flags": ["--max-seq", "4096", "--max-batch", "1", "--no-batch-cfg"]}
     else:
-        t = {"set": "full", "max_s": 600, "batch": 2, "flags": ["--max-seq", "8192", "--max-batch", "2"]}
+        t = {"set": "full", "max_s": 600, "batch": 2, "flags": ["--max-seq", "8192", "--max-batch", "2", "--keep-loaded"]}
     return dict(t, ok=True, why=None, ram_gb=round(ram, 1))
 
 

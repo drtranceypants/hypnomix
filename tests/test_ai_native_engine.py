@@ -114,18 +114,24 @@ class JobTests(Base):
         self.assertEqual(j["state"], "done", j.get("error"))
         vs = j["result"]["variants"]
         self.assertEqual([v["name"] for v in vs], ["Bass (AI 1)", "Bass (AI 2)", "Bass (AI 3)"])
-        self.assertEqual([v["seed"] for v in vs], [7, 8, 9])
         for v in vs:
-            self.check_file(v, 4.0)
+            y = self.check_file(v, 4.0)
             self.assertEqual(v["position_s"], 2.0)
+            self.assertIsNotNone(v["seed"])
+            # a little under the song's own track (a sine of amplitude 0.4), not at full level
+            under = 20 * np.log10(A._level_of(y) / (0.4 / 2 ** 0.5))
+            self.assertTrue(-4.0 < under < -0.5, under)
+        self.assertEqual(j["result"]["wanted"], 3)
         asked = self.seen()
-        self.assertEqual([a["request"]["synth_batch_size"] for a in asked], [2, 1])     # two at a time with 32 GB
+        self.assertEqual([a["request"]["synth_batch_size"] for a in asked], [2, 2])     # two at a time with 32 GB
         r = asked[0]["request"]
-        self.assertEqual((r["task_type"], r["track"], r["bpm"], r["keyscale"], r["timesignature"], r["output_format"]),
-                         ("lego", "bass", 96, "A minor", "4", "wav32"))
-        self.assertIn("-base-", r["synth_model"])
+        self.assertEqual((r["task_type"], r["bpm"], r["keyscale"], r["timesignature"], r["output_format"]),
+                         ("cover-nofsq", 96, "A minor", "4", "wav32"))
+        self.assertIn("solo electric bass guitar", r["caption"])
+        self.assertIn("warm and simple", r["caption"])
+        self.assertIn("-turbo-", r["synth_model"])
         self.assertEqual(asked[0]["parts"], ["audio", "request"])
-        self.assertEqual(asked[0]["frames"], 8 * SR)            # it hears the song around the four seconds too
+        self.assertEqual(asked[0]["frames"], A.PART_LEAST_S * SR)       # it plays more than the four seconds that are kept
         self.assertEqual(hashlib.sha256(self.src.read_bytes()).hexdigest(), before)
         self.assertFalse(list((self.home / "ai" / "work").glob("*")))
 
@@ -142,23 +148,56 @@ class JobTests(Base):
     def test_silence_is_not_kept_but_tried_again(self):
         j = self.run_job("make_part", part="bass", caption="ONCE-SILENT", sources=[self.source()])
         self.assertEqual(j["state"], "done", j.get("error"))
-        self.assertEqual([d["reason"] for d in j["result"]["dropped"]], ["silent"])
+        self.assertEqual([d["reason"] for d in j["result"]["dropped"]], ["silent", "silent"])     # two takes at a time
         self.assertEqual(j["result"]["retries"], 1)
-        self.assertEqual(self.run_job("make_part", part="bass", caption="SILENT", sources=[self.source()])["state"], "failed")
+        with mock.patch.object(A, "PART_LIMIT_S", 0.001):
+            self.assertEqual(self.run_job("make_part", part="bass", caption="SILENT", sources=[self.source()])["state"], "failed")
 
-    def test_a_part_that_does_not_fit_is_tried_again_and_marked(self):
-        for part, words, why in (("synth", "OFFKEY", "key"), ("guitar", "RUMBLE", "rumble")):
-            j = self.run_job("make_part", part=part, caption=words, sources=[self.source()])
-            self.assertEqual(j["state"], "done", j.get("error"))
-            r = j["result"]
-            self.assertEqual((r["retries"], [v["unsure"] for v in r["variants"]]), (A.MAX_RETRIES, [why]))
-            self.assertEqual([d["reason"] for d in r["dropped"]], [why] * A.MAX_RETRIES)
-        j = self.run_job("make_part", part="bass", caption="RUMBLE", key=None)        # a bass may be that low
-        self.assertEqual(j["result"]["retries"], 0)
-        self.assertNotIn("unsure", j["result"]["variants"][0])
+    def test_a_part_that_does_not_fit_is_never_given_out(self):
+        with mock.patch.object(A, "PART_LIMIT_S", 0.001):
+            for part, words in (("synth", "OFFKEY"), ("guitar", "RUMBLE"), ("drums", "OFFKEY")):
+                j = self.run_job("make_part", part=part, caption=words, sources=[self.source()])
+                self.assertEqual(j["state"], "failed")
+                self.assertIn("Couldn't make a good %s part this time: %d takes" % (A.PART_LABELS[part].lower(), 2 * A.PART_ROUNDS), j["error"])
+                self.assertTrue(any(j["error"].endswith(t) for t in A.TRY_NEXT.values()), j["error"])
+        self.assertFalse(list(self.song.rglob("*.wav")))
+
+    def test_the_songs_audio_never_goes_to_the_model(self):
+        """Given the song, the model played the song's instruments back; it gets the notes the app wrote."""
+        heard = []
+        real = A._NativeServer.generate
+
+        def generate(eng, req, *a, **k):
+            heard.append(sf.read(req["src_audio_path"], always_2d=True)[0])
+            return real(eng, req, *a, **k)
+        with mock.patch.object(A._NativeServer, "generate", generate):
+            self.assertEqual(self.run_job("make_part", part="drums", sources=[self.source()])["state"], "done")
+        song = sf.read(str(self.src), always_2d=True)[0]
+        self.assertLess(A.copy_score(heard[0], song, SR), 0.2)
+
+    def test_the_part_follows_the_songs_own_beats(self):
+        """A tempo map from the page: the beats speed up, and so do the notes."""
+        from hypnomix.app import ai_guide as G
+        times = [0.0]
+        while times[-1] < 40:
+            times.append(times[-1] + 0.7 - 0.004 * len(times))
+        got = {}
+        real = G.write
+
+        def write(part, words, start_s, end_s, grid, *a, **k):
+            got["grid"], got["notes"] = grid, real(part, words, start_s, end_s, grid, *a, **k)
+            return got["notes"]
+        with mock.patch.object(G, "write", write):
+            j = self.run_job("make_part", part="drums", beats={"first": 0, "times": times}, sources=[self.source()])
+        self.assertEqual(j["state"], "done", j.get("error"))
+        kicks = [n[0] for n in got["notes"] if n[2] == "kick" and n[0] > 0]
+        self.assertGreater(len(kicks), 4)
+        for t in kicks:
+            b = got["grid"].beat(t) * 2
+            self.assertLess(abs(b - round(b)), 0.08)
 
     def test_add_a_part_and_redo_a_section_use_the_same_engine(self):
-        j = self.run_job("add_part", part="guitar", count=2, sources=[self.source()])
+        j = self.run_job("add_part", part="keyboard", count=2, sources=[self.source()])
         self.assertEqual(j["state"], "done", j.get("error"))
         self.assertEqual(j["result"]["model"], N.MODEL_ID)
         j = self.run_job("redo_section", count=2, source=self.source(), track_name="Gtr: L/R")
@@ -182,6 +221,31 @@ class JobTests(Base):
             self.assertEqual(r["task_type"], A.REMIX_STRENGTHS[s]["task_type"])
             self.assertIn("-turbo-", r["synth_model"])
         self.assertEqual(hashlib.sha256(self.src.read_bytes()).hexdigest(), before)
+
+    def test_a_remix_stays_close_unless_it_is_told_otherwise(self):
+        self.assertEqual(list(A.REMIX_STRENGTHS), ["close", "free", "freest"])
+        self.assertEqual(self.run_job("remix_clip", sources=[self.source()])["result"]["strength"], "close")
+
+    def test_a_clip_with_nothing_around_it_goes_round(self):
+        """The model fades out at the end of what it gets, so it gets more than is kept, on both sides."""
+        t = np.arange(4 * SR) / SR
+        ramp = (0.05 + 0.1 * t).astype("float32")                          # louder and louder: every place can be told
+        f = self.home / "ramp.wav"
+        sf.write(str(f), np.stack([ramp, ramp], 1), SR, subtype="FLOAT")
+        got = A._go_round(f, 10.0, 14.0, 10.0, 14.0, 600.0)
+        y = sf.read(str(f))[0][:, 0]
+        self.assertEqual((got, len(y)), (4.0, 12 * SR))
+        for k in range(3):
+            np.testing.assert_allclose(y[4 * SR * k:4 * SR * (k + 1)], ramp, atol=1e-4)
+        sf.write(str(f), np.stack([ramp, ramp], 1), SR, subtype="FLOAT")
+        self.assertEqual(A._go_round(f, 11.0, 12.0, 9.0, 13.0, 4.0), 2.0)  # no room for more
+        self.assertEqual(sf.info(str(f)).frames, 4 * SR)
+
+    def test_a_remix_with_a_hole_is_not_given_out(self):
+        j = self.run_job("remix_clip", caption="HOLE", end_s=8.0, sources=[self.source()])
+        self.assertEqual(j["state"], "failed")
+        self.assertIn("Try again", j["error"])
+        self.assertEqual(len(self.seen()), A.REMIX_ROUNDS)
 
     def test_what_a_remix_refuses(self):
         self.assertIn("style", self.run_job("remix_clip", caption="", sources=[self.source()])["error"])

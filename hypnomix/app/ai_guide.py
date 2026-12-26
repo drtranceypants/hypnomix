@@ -161,9 +161,8 @@ def tones(chord):
     return (r, (r + (4 if q == "maj" else 3)) % 12, (r + 7) % 12)
 
 
-def chords(y, start_s, grid, key, sr=SR):
-    """{half bar number: (root, "maj" or "min")} for every half bar this stretch of song touches. Where nothing has a
-    pitch the chord before goes on; a song without any gets a plain progression in the key."""
+def _halves(y, start_s, grid, sr=SR):
+    """(first half bar, [(its 12 notes, its 12 low notes) or None, ...]) for every half bar this stretch of song touches."""
     from scipy.signal import resample_poly
     m = np.asarray(y, dtype=np.float64)
     m = m.mean(axis=1) if m.ndim == 2 else m
@@ -171,27 +170,54 @@ def chords(y, start_s, grid, key, sr=SR):
     fs, half = sr / 4.0, grid.per_bar / 2.0
     end_s = start_s + len(m) / fs
     lo, hi = math.floor(grid.beat(start_s) / half + 1e-6), math.ceil(grid.beat(end_s) / half - 1e-6)
-    pool = _triads(key)
     loud = float(np.sqrt(np.mean(m * m))) if m.size else 0.0
     rows = []
     for k in range(lo, hi):
-        a = int((grid.sec(k * half) - start_s) * fs)
-        b = int((grid.sec((k + 1) * half) - start_s) * fs)
+        a, b = (int((grid.sec(x * half) - start_s) * fs) for x in (k, k + 1))
         seg = m[max(0, a):max(0, b)]
         if seg.size < 1024 or np.sqrt(np.mean(seg * seg)) < max(1e-5, 0.05 * loud):
             rows.append(None)
             continue
         v, low = _peaks_of(seg, fs, 110.0, 1600.0), _peaks_of(seg, fs, 38.0, 180.0, 16384)
-        if v is None:
-            rows.append(None)
-            continue
-        s = []
-        for c in pool:
-            r, t, f = tones(c)
-            s.append(v[r] + v[t] + 0.8 * v[f] + (0.35 * low[r] if low is not None else 0.0))
-        rows.append(np.array(s))
+        rows.append(None if v is None else (v, np.zeros(12) if low is None else low))
+    return lo, rows
+
+
+def _score(row, chord):
+    r, t, f = tones(chord)
+    return row[0][r] + row[0][t] + 0.8 * row[0][f] + 0.35 * row[1][r]
+
+
+def key_of(y, start_s, grid, sr=SR):
+    """The key whose own chords explain the song best ("D minor"), or None for a song without notes. Between a major key
+    and its relative minor the one whose home chord is heard more, and heard first, wins."""
+    from hypnomix.app.ai_arranger import NOTE_NAMES
+    _, rows = _halves(y, start_s, grid, sr)
+    rows = [r for r in rows if r is not None]
+    if not rows:
+        return None
+    best = None
+    for root in range(12):
+        for mode in ("major", "minor"):
+            key = "%s %s" % (NOTE_NAMES[root], mode)
+            home = (root, "min" if mode == "minor" else "maj")
+            pool = _triads(key)
+            picks = [max((_score(r, c), c) for c in pool) for r in rows]
+            fit = sum(p[0] for p in picks) / len(rows)
+            fit += 0.10 * sum(p[1] == home for p in picks) / len(rows) + (0.03 if picks[0][1] == home else 0.0)
+            if best is None or fit > best[0]:
+                best = (fit, key)
+    return best[1]
+
+
+def chords(y, start_s, grid, key, sr=SR):
+    """{half bar number: (root, "maj" or "min")} for every half bar this stretch of song touches. Where nothing has a
+    pitch the chord before goes on; a song without any gets a plain progression in the key."""
+    lo, rows = _halves(y, start_s, grid, sr)
+    pool = _triads(key)
+    rows = [None if r is None else np.array([_score(r, c) for c in pool]) for r in rows]
     if all(r is None for r in rows):
-        return plain(key, lo, hi)
+        return plain(key, lo, lo + len(rows))
     # the best path: a change in the middle of a bar needs a better reason than one on the bar line
     cost = np.zeros(len(pool))
     back = []
@@ -244,6 +270,8 @@ _CHORD = {
     "stabs": [[(.5, .25, "all", .9), (1.5, .25, "all", .8), (2.5, .25, "all", .9), (3.5, .25, "all", .8)],
               [(0, .25, "all", .95), (1.5, .25, "all", .85), (2.5, .25, "all", .85)]],
 }
+_FUNK = [[(k * .25, .3 if k in hits else .08, "all", .9 if k in hits else .45) for k in range(16) if k in hits or k % 4 != 3]
+         for hits in ((2, 6, 10, 13), (0, 3, 6, 10, 14))]               # short chords, and muted strings struck between them
 _DRUMS = {"long": ["halftime"], "normal": ["backbeat", "twostep"], "busy": ["break", "electro_funk"], "house": ["four", "trance_drive"],
           "boombap": ["boombap"], "trap": ["rolls", "trap_triplet"], "dnb": ["dnb_roller"], "afro": ["afrobeat"],
           "percussion": ["perc"]}
@@ -269,6 +297,9 @@ def feel(part, words, dense=None):
     if part == "brass":
         return "stabs"
     return "long" if dense is not None and dense > 7.0 and part in ("keyboard", "synth") else "normal"
+
+
+ROCK = r"\b(?:over-?driv\w*|distort\w*|rock|metal|punk|power chords?|heavy|crunch\w*|fuzz\w*)\b"
 
 
 def _fit_bar(pat, per_bar):
@@ -318,6 +349,10 @@ def write(part, words, start_s, end_s, grid, harmony, sits, rng, dense=None):
         if a < end_s and b > start_s:
             out.append((a, max(0.05, b - a), what, max(0.2, min(1.0, vel + rng.uniform(-0.06, 0.06)))))
 
+    if part == "fx":                                                # a rise into the end of the range, and a soft hit on it
+        long = min(4 * per, (b1 - b0) * per)
+        return [(grid.sec(b1 * per - long), grid.sec(b1 * per) - grid.sec(b1 * per - long), "rise", 0.8),
+                (grid.sec(b0 * per), 1.0, "crash", 0.6)]
     if part in DRUM_PARTS:
         name = rng.choice(_DRUMS.get(kind) or _DRUMS["normal"])
         _, steps, swing, rows = DS.PATTERNS[name]
@@ -335,7 +370,13 @@ def write(part, words, start_s, end_s, grid, harmony, sits, rng, dense=None):
     half = per / 2.0
     lo, hi = RANGES.get(part, (50, 74))
     book = _BASS if part == "bass" else _CHORD
-    pat = [_fit_bar(p, per) for p in book.get(kind) or book["normal"]]
+    power = part == "guitar" and kind != "arp" and re.search(ROCK, str(words or "").lower())
+    pats = book.get(kind) or book["normal"]
+    if part == "guitar" and kind == "stabs" and grid.bpm < 125:
+        pats = _FUNK
+    elif power and kind == "long":                                  # an overdriven chord held for a bar turned into an organ
+        pats = [[(0, 1.9, "all", .9), (2, 1.4, "all", .85), (3.5, .45, "all", .8)], [(0, 1.4, "all", .9), (1.5, 2.4, "all", .85)]]
+    pat = [_fit_bar(p, per) for p in pats]
     main = rng.randrange(len(pat))
     last = None
     for bar in range(b0, b1):
@@ -355,12 +396,15 @@ def write(part, words, start_s, end_s, grid, harmony, sits, rng, dense=None):
                 put(at, l * 0.95, n, vel)
                 continue
             v = _voicing(chord, lo, hi, last)
+            if power:                                               # root, fifth and octave on the low strings, no third
+                r = 40 + (chord[0] - 40) % 12
+                v = [r, r + 7, r + 12]
             last = v
             if which == "all":
                 for i, n in enumerate(v):
-                    put(at + (i * 0.02 if part == "guitar" else 0.0), l * 0.95, n, vel)
+                    put(at + (i * 0.02 if part == "guitar" and l > 0.3 else 0.0), l * 0.95, n, vel)
                 if s < half < s + l + 0.01 and change and change != chord and kind == "long":
-                    v = last = _voicing(change, lo, hi, last)
+                    v = last = [n + 40 + (change[0] - 40) % 12 for n in (0, 7, 12)] if power else _voicing(change, lo, hi, last)
                     for n in v:
                         put(bar * per + half, half * 0.95, n, vel)
             else:
@@ -374,45 +418,81 @@ def write(part, words, start_s, end_s, grid, harmony, sits, rng, dense=None):
 
 # ---------------------------------------------------------------- playing it
 
-def _string(midi, seconds, bright=0.5):
-    """A plucked steel string: a short burst going round a loop as long as one wave (Karplus and Strong)."""
+def _string(midi, seconds, side=0):
+    """A plucked steel string: a short burst going round a loop as long as one wave (Karplus and Strong), struck near the
+    bridge. `side` 0 and 1 are two different plucks of the same note."""
     from scipy.signal import lfilter
     f = 440.0 * 2.0 ** ((midi - 69) / 12.0)
-    n, period = int((seconds + 0.12) * SR), SR / f - 0.5
+    n, period = int((seconds + 0.15) * SR), SR / f - 0.5
     p = int(period)
     frac = period - p
-    burst = np.random.default_rng(int(midi)).uniform(-1.0, 1.0, p)
+    burst = lfilter([0.4], [1.0, -0.6], np.random.default_rng(int(midi) * 7 + side).uniform(-1.0, 1.0, p))
+    burst -= burst.mean()
+    burst -= np.roll(burst, max(1, int(p * 0.13)))
     x = np.zeros(n)
-    x[:min(n, p)] = np.convolve(burst, [1 - bright, bright], "same")[:min(n, p)]
-    keep = 0.5 ** (1.0 / (f * 1.6))                                  # half as loud after about 1.6 seconds
+    x[:min(n, p)] = burst[:min(n, p)]
+    keep = 10.0 ** (-3.0 / (f * (4.0 if midi < 60 else 2.8)))        # the seconds it takes to fall by 60 dB
     a = np.zeros(p + 3)
     a[0] = 1.0
     a[p] -= keep * 0.5 * (1 - frac)
     a[p + 1] -= keep * 0.5
     a[p + 2] -= keep * 0.5 * frac
     y = lfilter([1.0], a, x)
-    y *= np.where(np.arange(n) < seconds * SR, 1.0, np.exp(-(np.arange(n) - seconds * SR) / (0.03 * SR)))
-    y /= np.max(np.abs(y)) + 1e-9
-    return np.stack([y, y], axis=1)
+    y *= np.where(np.arange(n) < seconds * SR, 1.0, np.exp(-(np.arange(n) - seconds * SR) / (0.025 * SR)))
+    return y / (np.max(np.abs(y)) + 1e-9)
+
+
+def _amp(m, drive):
+    """A guitar amplifier: a little or a lot of overdrive, more upper middle, and a speaker that ends at 5 kHz."""
+    from scipy.signal import butter, lfilter, sosfilt
+    top = float(np.max(np.abs(m)))
+    if top < 1e-9:
+        return m
+    m = np.tanh(m / top * drive)
+    for f, gain, q in ((2500.0, 5.0, 1.0), (400.0, -3.0, 1.0)):
+        g, w = 10.0 ** (gain / 40.0), 2 * math.pi * f / SR
+        al, c = math.sin(w) / (2 * q), -2 * math.cos(w)
+        m = lfilter([1 + al * g, c, 1 - al * g], [1 + al / g, c, 1 - al / g], m)
+    m = sosfilt(butter(2, 90.0, "high", fs=SR, output="sos"), m)
+    return sosfilt(butter(4, 5000.0, "low", fs=SR, output="sos"), m)
+
+
+def _guitars(notes, start_s, frames, words):
+    """Two electric guitars playing the same, one more to each side. Played clean the model took them for a keyboard."""
+    hard = re.search(ROCK, str(words or "").lower())
+    out = np.zeros((int(frames), 2))
+    for side in (0, 1):
+        late = np.random.default_rng(side)
+        for a, l, what, vel in notes:
+            y, at = _string(what, l, side) * vel, int(round((a - start_s + float(late.normal(0.0, 0.003))) * SR))
+            y, at = (y[-at:], 0) if at < 0 else (y, at)
+            y = y[:max(0, len(out) - at)]
+            out[at:at + len(y), side] += y
+        out[:, side] = _amp(out[:, side], 6.0 if hard else 2.5)
+    return out @ np.array([[0.8, 0.2], [0.2, 0.8]])
 
 
 VOICE = {"bass": "bass", "keyboard": "keys", "synth": "lead", "strings": "strings", "brass": "lead", "woodwinds": "organ"}
 
 
-def play(part, notes, start_s, frames):
+def play(part, notes, start_s, frames, words=""):
     """The notes as stereo audio, `frames` long at 48 kHz, starting at start_s of the song; peak -3 dB."""
     from hypnomix.app import daw_sounds as DS
     buf, cache = np.zeros((int(frames), 2)), {}
+    if part == "guitar":
+        buf, notes = _guitars(notes, start_s, frames, words), []
     for a, l, what, vel in notes:
         k = (what, round(l, 2))
         if k not in cache:
-            if isinstance(what, str):
+            if what == "rise":
+                y = np.asarray(DS._sweep(k[1], True), dtype=np.float64)
+                y = _at_48k(y if y.ndim == 2 else np.stack([y, y], axis=1), DS.SR)
+            elif isinstance(what, str):
                 y = np.asarray(DS.hit("clean", what), dtype=np.float64)
                 y = y[:, None] * (DS.LEVEL[what] * np.array([1.0 - max(0.0, DS.PAN.get(what, 0.0)), 1.0 + min(0.0, DS.PAN.get(what, 0.0))]))
                 y = _at_48k(y, DS.SR)
             else:
-                y = _string(what, k[1]) if part == "guitar" else DS._note(VOICE.get(part, "keys"), what, k[1])
-                y = y if part == "guitar" else _at_48k(y, DS.SR)
+                y = _at_48k(DS._note(VOICE.get(part, "keys"), what, k[1]), DS.SR)
             cache[k] = y
         y, at = cache[k] * vel, int(round((a - start_s) * SR))
         if at < 0:
