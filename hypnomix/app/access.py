@@ -99,6 +99,7 @@ GET_PUBLIC_ROUTES = frozenset({
     "/", "/daw", "/daw/", "/m4l-chat", "/m4l-chat/", "/m4l-arranger", "/m4l-arranger/", "/m4l-remixer", "/m4l-remixer/", "/favicon.ico",
     "/review.js", "/chat.js", "/wiki.js", "/store.js", "/report.js",
     "/diskcare.js", "/update.js", "/setup.js", "/voice.js", "/teacher.js", "/create.js", "/studio-link",
+    "/workspace.js", "/workspace.css", "/workchat.js", "/onboarding.js",
 })
 GET_PUBLIC_PREFIXES = ("/daw/", "/wiki/assets/")
 GET_DEVICE_ROUTES = frozenset({

@@ -2,6 +2,7 @@
 // Runs in both the standalone app (/) and as a modal overlay inside HypnoDAW (/daw/).
 (() => {
 const IN_DAW = !!(window.HX && typeof location !== 'undefined' && location.pathname.startsWith('/daw'));
+const CHAT_GUIDE = !IN_DAW && typeof DAW_MODE !== 'undefined' && !DAW_MODE;      // the app without HypnoDAW: its first run is the guide in the chat
 const APP_NAME = IN_DAW ? 'HypnoDAW' : 'HypnoMix';   // the app this setup is opened in
 const _$ = s => (typeof $ === 'function' ? $(s) : document.querySelector(s));
 const _esc = s => (typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])));
@@ -303,6 +304,7 @@ async function open(force, atStep) {
   try { U = tidyState(await _get('/api/setup/state')); } catch (e) { clearDawPending('error'); if (force) throw e; return; }
   const plLoad = _get('/api/setup/plugins').then(tidyPlugins, () => tidyPlugins(null));        // an older server has none: nothing is shown
   if (U.done && !force) { clearDawPending('already-done'); PL.data = await plLoad; pluginPrompt(); return; }
+  if (CHAT_GUIDE && !force) return;      // the first run is guided in the chat (onboarding.js): one guide, not two
   plLoad.then(d => { PL.data = d; if (document.getElementById('su') && steps()[step] === 'Extras') draw(); });                 // never holds up the first screen
   // 'ardour' was saved by 0.3.0's Setup: the same DAW as 'hypnomix'
   mode = U.mode || ''; daw = U.daw === 'ardour' ? 'hypnomix' : (U.daw || '');
@@ -849,6 +851,7 @@ async function plRefresh() { try { PL.data = tidyPlugins(await _get('/api/setup/
 function plClose() { const p = document.getElementById('su-plug'); if (p) p.remove(); }
 function pluginPrompt() {
   const d = PL.data;
+  if (CHAT_GUIDE && typeof WS !== 'undefined' && WS && WS.guiding()) return;      // the guide in the chat asks this itself
   if (!d || !d.prompt_due || PL.dismissed || document.getElementById('su-plug') || document.getElementById('su')) return;
   if (IN_DAW && typeof activeStudioDialog === 'function' && activeStudioDialog()) return;
   const p = document.createElement('div'); p.id = 'su-plug'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-modal', 'true');

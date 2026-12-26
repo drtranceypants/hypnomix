@@ -2191,6 +2191,9 @@ _STATIC_FILE_LOCK = threading.Lock()
 _STATIC_FILE_CACHE = {}   # str(path) -> (mtime_ns, size, raw_bytes)
 
 
+WORKSPACE_FILES = ("/workspace.js", "/workspace.css", "/workchat.js", "/onboarding.js")
+
+
 def _read_static_file_cached(path):
     """Mtime+size validated file read so repeated GET /review.js (etc.) skip disk reads and trigger O(1) ETag/gzip cache hits."""
     key = str(path)
@@ -2919,7 +2922,7 @@ def make_handler(port):
                     r = NP.handle_get(u.path, q)
                     if r:
                         return self.send(*r)
-                if u.path in ("/setup.js", "/api/setup/state", "/api/setup/extras", "/api/setup/engine", "/api/setup/agent"):    # the guided setup (first run, the Setup button)
+                if u.path in ("/setup.js", "/api/setup/state", "/api/setup/found", "/api/setup/extras", "/api/setup/engine", "/api/setup/agent"):    # the guided setup (first run, the Setup button)
                     from hypnomix.app import setup as SU
                     r = SU.handle_get(u.path, q)
                     if r:
@@ -2934,6 +2937,9 @@ def make_handler(port):
                     r = TE.handle_get(u.path, q)
                     if r:
                         return self.send(*r)
+                if u.path in WORKSPACE_FILES:             # the page of the app without HypnoDAW: workspace, chat, guided setup
+                    return self.send(200, _read_static_file_cached(Path(__file__).with_name(u.path[1:])),
+                                     "text/css; charset=utf-8" if u.path.endswith(".css") else "text/javascript; charset=utf-8")
                 if u.path == "/review.js":                # the review screen's own script (keyboard, one player per card, batches)
                     return self.send(200, _read_static_file_cached(Path(__file__).with_name("review.js")), "text/javascript; charset=utf-8")
                 if u.path == "/api/chat/stream":          # the chat while it is being written, as Server-Sent Events
