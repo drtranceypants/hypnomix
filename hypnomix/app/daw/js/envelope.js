@@ -1,7 +1,7 @@
 /* HypnoMix · Ableton-style Clip Gain Envelope editor in the Clip view (over the selected audio clip's waveform).
-   Points are stored in clip-relative seconds and dB ({ t, db }). There is no engine read tool for
-   region envelope points (region_get_info only reports envelopeActive), so a page-side copy is kept
-   per session and region after each write. Every gesture commits once on release via region_set_envelope
+   Points are stored in clip-relative seconds and dB ({ t, db }). A page-side copy is kept per session and
+   region after each write; after a cut, a trim, an Undo or on another computer the line is read from the
+   engine through the app (POST /api/daw/clip-line, readLine below). Every gesture commits once on release via region_set_envelope
    with [sample_offset, linear_gain] pairs, shaped by a smooth raised-cosine S-curve by default.
    Manual producer edits allow the full Ableton range (-48 dB / -inf to +12 dB) with zero 3 dB refusals;
    the smooth-automation guardrail (<= 3 dB from original, < 7 dB/s) remains available for automated AI rides
@@ -119,7 +119,10 @@
     const mult = shape === 'linear' ? 1.0 : S_PEAK;
     return (mult * Math.abs(dv)) / MAX_SLOPE;
   }
-  function sCurve(pts) {
+  /* the engine joins two points along its own curve, neither straight in dB nor an S: both shapes are written as many
+     short steps, so what is heard is the line that is drawn */
+  function sCurve(pts) { return steps(pts, false); }
+  function steps(pts, straight) {
     if (!pts || !pts.length) return [];
     const out = [{ t: pts[0].t, db: pts[0].db }];
     for (let i = 1; i < pts.length; i++) {
@@ -131,7 +134,7 @@
         const f = k / n;
         out.push({
           t: a.t + dt * f,
-          db: a.db + (dv * (1 - Math.cos(Math.PI * f))) / 2,
+          db: a.db + dv * (straight ? f : (1 - Math.cos(Math.PI * f)) / 2),
         });
       }
     }
@@ -196,7 +199,7 @@
   /* ── engine serialization: [sample_offset, linear_gain] ── */
   function toEnginePoints(pts, shape) {
     const sh = shape || 's_curve';
-    const dense = sh === 'linear' ? clonePts(pts) : sCurve(pts);
+    const dense = steps(pts, sh === 'linear');
     const sr = sampleRate();
     return dense.map((p) => [
       Math.max(0, Math.round(p.t * sr)),
@@ -243,6 +246,58 @@
     try { localStorage.setItem(MEMO_KEY, JSON.stringify(memo)); } catch (e) {}
   }
 
+  /* ── the line the engine really plays ── */
+  const dbOf = (g) => (g > 0 ? HX.clamp(20 * Math.log10(g), DB_MIN, DB_MAX) : DB_MIN);
+  /* the fewest points whose straight lines stay within tol dB of the engine's many short steps */
+  function thin(pts, tol) {
+    if (pts.length < 3) return pts.slice();
+    const a = pts[0], b = pts[pts.length - 1];
+    let far = 0, at = -1;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const d = Math.abs(pts[i].db - (a.db + ((b.db - a.db) * (pts[i].t - a.t)) / Math.max(1e-9, b.t - a.t)));
+      if (d > far) { far = d; at = i; }
+    }
+    return far <= tol ? [a, b] : thin(pts.slice(0, at + 1), tol).concat(thin(pts.slice(at), tol).slice(1));
+  }
+  function fromEnginePoints(points, dur) {
+    const sr = sampleRate();
+    const pts = (points || []).map((p) => ({ t: p[0] / sr, db: dbOf(p[1]) })).filter((p) => p.t <= dur + 1e-6);
+    if (!pts.length) return flatLine(dur);
+    if (pts[0].t > 0) pts.unshift({ t: 0, db: pts[0].db });
+    if (pts[pts.length - 1].t < dur - 1e-6) pts.push({ t: dur, db: pts[pts.length - 1].db });
+    return normalizePts(thin(pts, 0.1), dur);
+  }
+  /* true when the line drawn here is the one the engine plays (then its own few points and its shape are kept) */
+  function playsAs(pts, shape, line) {
+    const mine = toEnginePoints(pts, shape), sr = sampleRate(), dur = pts[pts.length - 1].t;
+    const drawn = mine.map((p) => ({ t: p[0] / sr, db: dbOf(p[1]) })), real = line.map((p) => ({ t: p[0] / sr, db: dbOf(p[1]) }));
+    if (!real.length) return drawn.every((p) => Math.abs(p.db) < 1e-6);
+    return real.filter((p) => p.t <= dur).concat(drawn).every((p) => Math.abs(along(drawn, p.t) - along(real, p.t)) < 0.15);
+  }
+  const placeOf = (c) => [sessionName(), Math.round(c.offS || 0), Math.round(c.lenS || 0), c.reversed ? 1 : 0].join('|');
+  /* asked once for a clip as it is now: again when it was cut, trimmed or slipped since */
+  async function readLine(c) {
+    if (!c || !c.real || c.kind === 'midi' || c.temp || !HX.api || !HX.api.inApp || !HX.mcp || !HX.mcp.connected) return false;
+    const place = placeOf(c);
+    if (c._linePlace === place) return false;
+    c._linePlace = place;
+    const wasActive = c.envelopeActive, before = c.envelope;
+    if (!wasActive && getPoints(c).every((p) => Math.abs(p.db) < 1e-6)) {
+      const info = await HX.mcp.call('region_get_info', { regionId: c.id }, { quiet: true }).catch(() => null);
+      if (!info || !info.envelopeActive) return false;
+    }
+    let r = null;
+    try { r = await HX.api.post('/api/daw/clip-line', { region_id: String(c.id) }); } catch (e) { c._linePlace = ''; return false; }
+    if (!r || !r.ok || HX.dragging || placeOf(c) !== place || (c.envelope !== before && c.envelopeActive !== wasActive)) { c._linePlace = ''; return false; }
+    if (playsAs(getPoints(c), c.envelopeShape, r.points)) return false;
+    c.envelope = fromEnginePoints(r.points, clipDurSec(c));
+    c.envelopeShape = 'linear';
+    c.envelopeActive = c.envelope.some((p) => Math.abs(p.db) > 1e-6);
+    delete originals[memoKey(c.id)];
+    remember(c);
+    return true;
+  }
+
   /* ── coordinate mapping ── */
   /* the drawing area starts below the warp markers' strip (16 px, css .warp-overlay) plus 8 px, so a point at the top of
      the range is under the pointer, not under the strip; the same two numbers draw the line and find the clicks */
@@ -264,23 +319,33 @@
     return HX.clamp(x / Math.max(1, w), 0, 1) * dur;
   }
 
+  function envelopeOp(t, c, prev, prevShape, next, sh) {
+    return {
+      trackId: t.id,
+      param: 'regionEnvelope',
+      key: c.id,
+      before: { points: clonePts(prev), shape: prevShape, enginePoints: toEnginePoints(prev, prevShape) },
+      after: { points: clonePts(next), shape: sh, enginePoints: toEnginePoints(next, sh) },
+    };
+  }
+  /* the op alone, for a line drawn in the Env tab (js/clip_envelopes.js) */
+  function opFor(t, c, afterPts, shape) {
+    const dur = clipDurSec(c);
+    return envelopeOp(t, c, normalizePts(getPoints(c), dur), c.envelopeShape || 's_curve', normalizePts(afterPts, dur), shape || 's_curve');
+  }
+
   /* ── commit helper: one undo step and one region_set_envelope call per gesture ── */
   function commitEnvelope(t, c, beforePts, afterPts, shape, label) {
     const dur = clipDurSec(c);
     const sh = shape || c.envelopeShape || 's_curve';
     const next = normalizePts(afterPts, dur);
     const prev = normalizePts(beforePts, dur);
+    const prevShape = c.envelopeShape || sh;
     c.envelope = next;
     c.envelopeShape = sh;
     c.envelopeActive = next.some((p) => Math.abs(p.db) > 1e-6);
     remember(c);
-    const op = {
-      trackId: t.id,
-      param: 'regionEnvelope',
-      key: c.id,
-      before: { points: clonePts(prev), shape: sh, enginePoints: toEnginePoints(prev, sh) },
-      after: { points: clonePts(next), shape: sh, enginePoints: toEnginePoints(next, sh) },
-    };
+    const op = envelopeOp(t, c, prev, prevShape, next, sh);
     if (HX.commit) {
       const fail = (e) => {
         if (HX.log) HX.log('err', 'envelope commit · ' + ((e && e.message) || e));
@@ -436,6 +501,7 @@
     getPoints(c);
     getOriginal(c);
     if (!c.envelopeShape) c.envelopeShape = 's_curve';
+    readLine(c).then((changed) => { if (changed) HX.emit('param', { trackId: t.id, param: 'clipEnvelope', key: c.id }); });
     if (selectedClipId !== c.id) {
       selectedClipId = c.id;
       selectedIdx = -1;
@@ -857,7 +923,10 @@
     getPoints,
     getOriginal,
     remember,
+    readLine,
+    fromEnginePoints,
     commitEnvelope,
+    op: opFor,
     deleteSelected,
     resetEnvelope,
     buildPresetPoints,

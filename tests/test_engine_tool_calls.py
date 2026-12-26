@@ -19,7 +19,7 @@ TOOLS = json.loads((ROOT / "tests" / "fixtures" / "engine_tools_0.6.2.json").rea
 # commands of older or later engines. Each use asks first whether the engine has it and does something else when not.
 ONLY_WHEN_THERE = {
     "plugin_add": "live.js addPlugin: the shipped engine gets plugin_add_by_plugin_id",
-    "region_set_clip_envelope": "clip_envelopes.js: automation_write, region_set_pitch",
+    "region_set_clip_envelope": "clip_envelopes.js: only the gain is offered",
     "scene_cancel": "clips.js: the clips are taken back one by one",
     "cue_cancel": "clips.js: cue_unbang",
     "midi_list_ports": "io_routing.js: midi_ports_list",
@@ -27,7 +27,6 @@ ONLY_WHEN_THERE = {
     "midi_track_connect_output": "io_routing.js: says that this engine can't",
     "midi_track_disconnect_output": "io_routing.js: says that this engine can't",
     "track_set_fader": "mixer.js: track_set_fader_db",
-    "session_set_metadata": "mixer.js: the frozen notes are kept by the page",
     "rack_set_chain_gain": "racks.js: rack_set_chain",
     "cue_clear": "session_record.js: cue_set_clip with clear",
     "cue_set_region": "session_record.js: cue_set_clip",

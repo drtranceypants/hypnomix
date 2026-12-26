@@ -1320,7 +1320,7 @@ const TESTS = {
     assert.strictEqual(file.name, 'Guitar \u00b7 ' + body.tone_name);
     assert(label.includes(file.name));
     assert.deepStrictEqual(song.picked, [['t1', 'r7']], 'the dry clip is selected again');
-    assert(/as loud as the dry one.*kept and muted.*Undo brings it back/.test(song.toasts.pop()));
+    assert(/as loud as the dry one.*clip is kept, muted.*Undo brings it back/.test(song.toasts.pop()));
 
     // Whatever goes wrong, no track is made and nobody is told it worked
     const fails = async (words, prepare, during) => {

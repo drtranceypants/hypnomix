@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import unittest
 
+from tests import _pagejs
 from tests.test_daw_keys import run_js
 
 DAW_DIR = Path(__file__).resolve().parent.parent / "hypnomix" / "app" / "daw"
@@ -150,54 +151,49 @@ print(JSON.stringify({
         self.assertAlmostEqual(res["unlinkedNeg"], 3.0)
         self.assertAlmostEqual(res["emptyDef"], -3.0)
 
-    def test_commit_undo_redo_and_engine_gain_sync(self):
-        res = _run_clip_env(self, r"""
-var clip = { id: 'r1', name: 'Vox', len: 4, real: true };
-var track = { id: 't1', clips: [clip], devices: [] };
-HX.S.session.tracks = [track];
-HX.mcp.connected = true;
-
-var spec = HX.clipEnv.targetSpec(track, clip, 'gain');
-var env1 = HX.clipEnv.addPoint(HX.clipEnv.ensure(clip, 'gain'), 0, 0, spec, clip);
-env1 = HX.clipEnv.addPoint(env1, 2, -6, spec, clip);
-HX.clipEnv.commit(track, clip, 'gain', env1, 'Edit gain env');
-
-var panEnv = HX.clipEnv.addPoint(HX.clipEnv.ensure(clip, 'pan'), 1, 0.5, HX.clipEnv.targetSpec(track, clip, 'pan'), clip);
-HX.clipEnv.commit(track, clip, 'pan', panEnv, 'Edit pan env');
-
-var historyLen = HX.S.history.length;
-var callsAfterCommit = HX.mcp.calls.slice();
-
-HX.undo(); // undoes pan
-var panAfterUndo = clip.envelopes.pan || null;
-HX.undo(); // undoes gain
-var gainAfterUndo = clip.envelopes.gain || null;
-HX.redo(); // redoes gain
-var gainAfterRedo = clip.envelopes.gain || null;
-
-print(JSON.stringify({
-  historyLen: historyLen,
-  callsAfterCommit: callsAfterCommit,
-  panAfterUndo: panAfterUndo,
-  gainAfterUndo: gainAfterUndo,
-  gainAfterRedo: gainAfterRedo,
-}));
+    def test_a_real_clip_writes_only_the_gain_and_it_is_the_line_over_the_waveform(self):
+        r = _pagejs.run(self, r"""
+P.load(['util.js', 'store.js', 'regions.js', 'envelope.js', 'clip_envelopes.js']);
+run(async () => {
+  const sent = [];
+  HX.mcp.connected = true; HX.mcp.has = (n) => n !== 'region_set_clip_envelope';
+  HX.mcp.call = async (tool, args) => { sent.push({ tool, args }); return {}; };
+  const clip = { id: 'r1', name: 'Vox', kind: 'audio', start: 0, len: 4, real: true }, track = { id: 't1', real: true, clips: [clip], devices: [] };
+  HX.S.session = Object.assign(HX.S.session || {}, { name: 'Song', tempo: 120, sampleRate: 48000, tracks: [track], returns: [], master: null });
+  HX.commit = async (label, ops) => { for (const o of ops) { HX.opHandlers[o.param].apply(o, o.after); if (o.param === 'regionEnvelope') { const c = HX.opHandlers.regionEnvelope.call(o, o.after); await HX.mcp.call(c.tool, c.args); } else await HX.opHandlers[o.param].send(o, o.after); } HX._last = ops; };
+  const CE = HX.clipEnv, at = (pts, s) => { let i = pts.findIndex((p) => p[0] >= s); if (i <= 0) i = 1; const a = pts[i - 1], b = pts[i]; return 20 * Math.log10(a[1] + (b[1] - a[1]) * (s - a[0]) / (b[0] - a[0])); };
+  const line = (shape) => ({ linked: true, lengthBeats: 4, shape, points: [{ beat: 0, value: 0 }, { beat: 4, value: -24 }] });
+  await CE.commit(track, clip, 'gain', line('linear')); const lin = sent.pop();
+  await CE.commit(track, clip, 'gain', line('s_curve')); const sc = sent.pop();
+  const undoSteps = HX._last.filter((o) => HX.engineUndoOp(o)).length;
+  const wave = HX.envelope.getPoints(clip);
+  /* a line drawn over the waveform is what the Env tab shows */
+  HX.envelope.commitEnvelope(track, clip, wave, [{ t: 0, db: -6 }, { t: 2, db: -12 }], 'linear'); sent.length = 0;
+  const seen = CE.get(clip, 'gain');
+  /* a loop of its own: two rounds of two beats, each starting at its first point */
+  await CE.commit(track, clip, 'gain', { linked: false, lengthBeats: 2, shape: 'linear', points: [{ beat: 0, value: -12 }, { beat: 2, value: 0 }] });
+  const loop = sent.pop();
+  const db = (c, sec) => at(c.args.points, sec * 48000);
+  /* an old pitch or pan line sends nothing: neither an average nor a pan at the wrong place */
+  sent.length = 0;
+  await CE.commit(track, clip, 'transpose', line('linear')); await CE.commit(track, clip, 'pan', line('linear'));
+  out({ tool: lin.tool, lin: [0.5, 1, 1.5].map((s) => db(lin, s)), sc: [0.5, 1, 1.5].map((s) => db(sc, s)), undoSteps, wave, seen: seen.points, seenShape: seen.shape,
+    loop: [0.5, 0.9, 1.5].map((s) => db(loop, s)), other: sent.length, midi: CE.uiTargetsFor(track, { id: 'm', kind: 'midi', real: true, len: 4 }).length });
+});
 """)
-        self.assertEqual(res["historyLen"], 2)
-        # Only gain should have called region_set_envelope (pan must not)
-        self.assertEqual(len(res["callsAfterCommit"]), 1)
-        self.assertEqual(res["callsAfterCommit"][0]["tool"], "region_set_envelope")
-        self.assertEqual(res["callsAfterCommit"][0]["args"]["region_id"], "r1")
-        pts = res["callsAfterCommit"][0]["args"]["points"]
-        self.assertEqual(len(pts), 2)
-        self.assertEqual(pts[0][0], 0)
-        self.assertAlmostEqual(pts[0][1], 1.0, places=4)
-        self.assertEqual(pts[1][0], 48000)  # 2 beats at 120 BPM = 1.0 sec = 48000 samples
-        self.assertAlmostEqual(pts[1][1], 0.501187, places=4)
-        # Undo/redo state
-        self.assertEqual(res["panAfterUndo"]["points"], [])
-        self.assertEqual(res["gainAfterUndo"]["points"], [])
-        self.assertEqual(len(res["gainAfterRedo"]["points"]), 2)
+        self.assertEqual(r["tool"], "region_set_envelope")
+        for got, want in zip(r["lin"], [-6, -12, -18]):
+            self.assertAlmostEqual(got, want, delta=0.1)          # straight in dB, as drawn
+        for got, want in zip(r["sc"], [-3.51, -12, -20.49]):
+            self.assertAlmostEqual(got, want, delta=0.1)
+        self.assertEqual(r["undoSteps"], 1)
+        self.assertEqual([p["db"] for p in r["wave"]], [0, -24])
+        self.assertEqual(r["seen"], [{"beat": 0, "value": -6}, {"beat": 4, "value": -12}])
+        self.assertEqual(r["seenShape"], "linear")
+        for got, want in zip(r["loop"], [-6, -1.2, -6]):
+            self.assertAlmostEqual(got, want, delta=0.2)
+        self.assertEqual(r["other"], 0)
+        self.assertEqual(r["midi"], 0)
 
 
 if __name__ == "__main__":

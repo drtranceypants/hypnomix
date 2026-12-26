@@ -643,8 +643,7 @@ console.log(JSON.stringify(out));
 
     def test_new_tracks_from_the_mixer_start_disarmed(self):
         src = (ROOT / "js" / "mixer.js").read_text(encoding="utf-8")
-        frozen = src[src.index("const frozenTrack = {"):]
-        self.assertIn("arm: false", frozen[:frozen.index("clips: [")])
+        self.assertNotIn("const frozenTrack = {", src)      # the rendered track of a Freeze is made by the engine (js/track_copy.js)
         ret = src[src.index("isReturn: true,\n                faderDb: -3.0"):]
         self.assertIn("arm: false", ret[:ret.index("devices:")])
 

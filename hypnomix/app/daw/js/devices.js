@@ -4536,7 +4536,7 @@
       mkSideTab('sample', 'Audio', 'Clip gain, transpose, loop, fades & warp settings'),
       c.kind === 'audio' ? mkSideTab('trans', 'Trans', 'Detect transients, map to warp markers & align to grid or vocal stack') : null,
       c.kind === 'audio' ? mkSideTab('tune', 'Tune', 'Per-clip pitch & vocal tuning (applies to this clip only)') : null,
-      mkSideTab('env', 'Env', 'Per-clip modulation envelopes (Gain, Pan, Pitch, Filter)'),
+      mkSideTab('env', 'Env', 'The volume of this clip over time, drawn as a line'),
       fxAllowed ? mkSideTab('fx', 'FX' + (fxList.length ? ' (' + fxList.length + ')' : ''), 'Audio effects applied to this clip only') : null);
 
     const sideCol = h('div.clip-side', null, clipHdr, sideTabs, h('div.clip-panes', null, samplePane, transPane, tunePane, envPane, fxAllowed ? fxPane : null));

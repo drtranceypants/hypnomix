@@ -542,6 +542,8 @@
      Writes updated unlocked automation lanes to Engine via automation_write when connected. */
   A.onClipMoved = function (trackId, oldStartBeat, newStartBeat, lenBeats, opts) {
     if (A.isLocked()) return { moved: false, locked: true, lanes: 0, writes: 0 };
+    /* on the engine the lines go with the clip in the edit itself (js/regions.js), and are read back after it */
+    if (HX.mcp && HX.mcp.connected && HX.timeOps && HX.timeOps.readClipLines) return { moved: false, locked: false, lanes: 0, writes: 0 };
     const t = HX.track && HX.track(trackId);
     const d = t && A.data[trackId];
     if (!d) return { moved: false, locked: false, lanes: 0, writes: 0 };

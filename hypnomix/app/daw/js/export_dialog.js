@@ -236,11 +236,11 @@
         format: o.format,
         /* Engine schema names (plural): the singular forms were silently ignored, exporting the whole song. */
         start_samples: startSample,
-        end_samples: endSample,
+        /* the engine has a tail only for stems: a mix with one ends that much later */
+        end_samples: endSample + Math.round((o.tailSeconds || 0) * sessSr),
       };
       if (o.convertMono) args.mono = true;
       if (o.realtime) args.realtime = true;
-      if (o.tailSeconds > 0) args.tail_seconds = o.tailSeconds;
       return {
         tool: 'session_export_mix',
         args,
@@ -773,7 +773,7 @@
     const includeMasterChain = h('input', { id: 'expIncludeMaster', type: 'checkbox', 'aria-label': 'Include Return and Master FX' });
     const tailSeconds = h('input', {
       id: 'expTailSec', type: 'number', min: '0', max: '30', step: '0.5', value: '0',
-      'aria-label': 'Tail Seconds', oninput: updateDerived,
+      'aria-label': 'Tail Seconds', title: 'So many seconds more after the end, for reverbs and echoes to ring out. Clips after the end are heard in it too.', oninput: updateDerived,
     });
 
     const format = h('select', { id: 'expFormat', 'aria-label': 'Format', onchange: updateDerived },

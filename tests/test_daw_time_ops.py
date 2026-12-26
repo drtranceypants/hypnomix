@@ -831,6 +831,298 @@ console.log(JSON.stringify({
         self.assertEqual(res["afterUndoAllRegs"], res["orig"])
         self.assertEqual([(c["start"], c["len"]) for c in res["afterUndoAllUi"]], [(0, 12)])
 
+    _ENGINE = r"""
+const B = 24000, SR = 48000;
+let regs = [
+  { regionId: '1', trackId: 't1', name: 'Long', startSample: 3 * B, lengthSamples: 12 * B, off: 0, fadeInSamples: 20000, fadeOutSamples: 30000 },
+  { regionId: '2', trackId: 't1', name: 'In', startSample: 5 * B, lengthSamples: 2 * B, off: 0, fadeInSamples: 64, fadeOutSamples: 64 },
+];
+let line = [{ time: 0, value: 0 }, { time: 2, value: 0 }, { time: 2.6, value: -1.5 }, { time: 3.2, value: -3 }, { time: 9, value: -3 }];
+let seq = 10, refuseLine = false;
+const calls = [];
+const id = () => String(++seq);
+const cut = (r, at) => {                          // both parts get a new id, as in the engine
+  const a = Object.assign({}, r, { regionId: id(), lengthSamples: at - r.startSample, fadeOutSamples: 64 });
+  const b = Object.assign({}, r, { regionId: id(), startSample: at, lengthSamples: r.startSample + r.lengthSamples - at, off: r.off + at - r.startSample, fadeInSamples: 64 });
+  regs = regs.filter((x) => x !== r).concat([a, b]);
+};
+const at = (x) => { const r = regs.find((y) => y.regionId === x); if (!r) throw new Error('Region has no playlist'); return r; };
+const ends = (r) => r.startSample + r.lengthSamples;
+const tools = {
+  track_get_regions: () => ({ regions: regs.map((r) => Object.assign({}, r)) }),
+  region_get_info: (a) => Object.assign({}, at(a.regionId)),
+  region_split: (a) => cut(at(a.regionId), a.sample),
+  region_remove: (a) => { const r = at(a.region_id); regs = regs.filter((x) => x !== r); },
+  region_move_to_sample: (a) => { at(a.regionId).startSample = a.sample; },
+  region_resize_samples: (a) => { const r = at(a.regionId); r.off += a.startSample - r.startSample; r.startSample = a.startSample; r.lengthSamples = a.endSample - a.startSample; },
+  region_copy_to_sample: (a) => { const r = Object.assign({}, at(a.regionId), { regionId: id(), startSample: a.sample }); regs.push(r); return { regionId: r.regionId }; },
+  region_set_fades: (a) => { const r = at(a.region_id); if (a.fade_in_samples != null) r.fadeInSamples = a.fade_in_samples; if (a.fade_out_samples != null) r.fadeOutSamples = a.fade_out_samples; },
+  region_mute: (a) => { at(a.region_id).muted = a.muted; },
+  session_insert_time: (a) => {
+    regs.filter((r) => r.startSample < a.at_sample && ends(r) > a.at_sample).forEach((r) => cut(r, a.at_sample));
+    regs.forEach((r) => { if (r.startSample >= a.at_sample) r.startSample += a.length_samples; });
+    line.forEach((p) => { if (p.time >= a.at_sample / SR) p.time += a.length_samples / SR; });
+  },
+  session_delete_time: (a) => {
+    const full = regs.filter((r) => r.startSample < a.end_sample && ends(r) > a.start_sample);
+    if (full.length) throw new Error('not empty');
+    regs.forEach((r) => { if (r.startSample >= a.end_sample) r.startSample -= a.end_sample - a.start_sample; });
+  },
+  automation_list: () => ({ controls: [{ control: 'gain', name: 'Fader', state: 'play' }] }),
+  automation_get: () => ({ pointList: line.map((p) => Object.assign({}, p)) }),
+  automation_write: (a) => { if (refuseLine) throw new Error('not written'); },
+  session_undo: () => ({}), session_redo: () => ({}), tempo_get_map: () => ({}),
+};
+HX.mcp.connected = true; HX.mcp.tools = Object.keys(tools); HX.mcp.has = (t) => HX.mcp.tools.includes(t);
+delete HX.mcp.trackRegions;
+HX.mcp.call = async (t, a) => { const r = tools[t](a || {}); if (!/get|list/.test(t)) calls.push([t, a]); return r || {}; };
+HX.refreshRegions = async () => {};
+HX.auto = { reloadShown: async () => { calls.push(['lines read again', {}]); } };
+HX.S.session = {
+  name: 'T', tempo: 120, sampleRate: SR, lengthBeats: 32, returns: [], master: { id: 'm', isMaster: true, clips: [] },
+  tracks: [{ id: 't1', name: 'Vox', kind: 'audio', real: true, clips: [
+    { id: '1', name: 'Long', kind: 'audio', real: true, start: 3, len: 12 }, { id: '2', name: 'In', kind: 'audio', real: true, start: 5, len: 2 }] }],
+};
+const shown = () => regs.map((r) => [r.name, r.startSample / B, r.lengthSamples / B, r.off / B, r.fadeInSamples, r.fadeOutSamples]).sort((a, b) => a[1] - b[1] || b[2] - a[2]);
+const wait = () => new Promise((r) => setTimeout(r, 60));
+"""
+
+    def test_a_clip_across_the_end_of_the_bars_is_duplicated_with_its_automation(self):
+        res = _exec_live(self._ENGINE + r"""
+HX.timeOps.duplicateTime({ start: 4, end: 8 }); await wait();
+const w = calls.find((c) => c[0] === 'automation_write');
+console.log(JSON.stringify({ regs: shown(), w: w && w[1], names: calls.map((c) => c[0]), toasts }));
+""")
+        self.assertEqual(res["toasts"], [])
+        self.assertEqual(res["regs"], [["Long", 3, 5, 0, 20000, 64], ["In", 5, 2, 0, 64, 64],
+                                       ["Long", 8, 4, 1, 64, 64], ["In", 9, 2, 0, 64, 64], ["Long", 12, 7, 5, 64, 30000]])
+        w = res["w"]
+        self.assertEqual((w["mode"], w["curve"]), ("replace-range", "s_curve"))
+        self.assertEqual([(w["points"][k]["time"], round(w["points"][k]["value"], 3)) for k in (0, -1)], [(4, -3), (6, -3)])
+        self.assertTrue(all(-3.001 <= p["value"] <= 0 for p in w["points"]))
+        self.assertGreater(max(p["value"] for p in w["points"]), -2.9)
+        self.assertIn("lines read again", res["names"])
+
+    def test_the_engine_deletes_time_only_from_an_empty_range(self):
+        """Clips its delete-time cuts or takes out are lost to the Undo and Redo of the clip edits around it."""
+        res = _exec_live(self._ENGINE + r"""
+HX.timeOps.deleteTime({ start: 4, end: 8 }); await wait();
+const one = shown(), names = calls.map((c) => c[0]), steps = HX.S.history[0].ops[0].engineSteps.slice();
+console.log(JSON.stringify({ one, names, steps, toasts }));
+""")
+        self.assertEqual(res["toasts"], [])
+        self.assertEqual(res["one"], [["Long", 3, 1, 0, 20000, 64], ["Long", 4, 7, 5, 64, 30000]])
+        self.assertEqual(res["names"][:5], ["region_split", "region_split", "region_remove", "region_remove", "session_delete_time"])
+        self.assertEqual(len(res["steps"]), 5)
+
+    def test_pasted_bars_bring_their_automation_and_say_when_they_cannot(self):
+        res = _exec_live(self._ENGINE + r"""
+HX.timeOps.cutTime({ start: 4, end: 8 }); await wait();
+line = [{ time: 0, value: 0 }, { time: 9, value: 0 }];
+HX.timeOps.pasteTime(6); await wait();
+const w = calls.filter((c) => c[0] === 'automation_write').map((c) => c[1]);
+refuseLine = true;
+HX.timeOps.pasteTime(20); await wait();
+console.log(JSON.stringify({ regs: shown().filter((r) => r[1] < 20), w, toasts }));
+""")
+        self.assertEqual(len(res["w"]), 1)
+        self.assertEqual([(res["w"][0]["points"][k]["time"], res["w"][0]["points"][k]["value"]) for k in (0, -1)], [(3, 0), (5, 0)])
+        self.assertLess(min(p["value"] for p in res["w"][0]["points"]), -1)
+        self.assertEqual(res["toasts"], ["Not copied with the bars: the automation of Fader on Vox"])
+        self.assertIn(["Long", 6, 4, 1, 64, 64], res["regs"])
+
+    # clip edits on the same small engine: what the engine answers and refuses as measured on the real one
+    _CLIPS = _ENGINE + r"""
+regs = [{ regionId: '1', trackId: 't1', name: 'Long', startSample: 4 * B, lengthSamples: 8 * B, off: 2 * B, fadeInSamples: 5000, fadeOutSamples: 7000 }];
+HX.S.session.tracks[0].clips = [{ id: '1', name: 'Long', kind: 'audio', real: true, start: 4, len: 8 }];
+HX.S.session.tracks.push({ id: 't2', name: 'Keys', kind: 'audio', real: true, clips: [] });
+const plainCut = tools.region_split, info = tools.region_get_info, gone = Object.assign({}, regs[0]);
+tools.region_split = (a) => { const was = new Set(regs); plainCut(a); return { createdRegions: regs.filter((r) => !was.has(r)).map((r) => ({ regionId: r.regionId, startSample: r.startSample })) }; };
+tools.region_get_info = (a) => { const r = info(a); return Object.assign(r, { sourceStartSamples: r.off, sourceFileLengthSamples: 12 * B }); };
+tools.region_get_warp = () => ({ warped: false, anchors: [] });
+tools.region_set_warp = (a) => ({ regionId: a.region_id });
+tools.track_get_regions = (a) => ({ regions: regs.filter((r) => r.trackId === a.id).map((r) => Object.assign({}, r)) });
+let slot = null;
+tools.cue_list = () => ({ tracks: [{ trackId: 't1', slots: [{ slot: 0, empty: false }, { slot: 1, empty: true }] }] });
+tools.cue_set_clip = (a) => { slot = a.clear ? null : a; };
+tools.cue_capture_to_arrangement = (a) => { const r = Object.assign({}, gone, { regionId: id(), startSample: a.at_sample }); regs.push(r); return { regionId: r.regionId }; };
+HX.mcp.tools = Object.keys(tools);
+const steps = () => HX.S.history[HX.S.history.length - 1].ops.map((o) => o.engineSteps);
+"""
+
+    def test_a_clip_that_was_cut_is_pasted_whole(self):
+        res = _exec_live(self._CLIPS + r"""
+HX.cutClip('1'); await wait();
+const left = regs.length;
+HX.pasteClip('t1', 20); await wait();
+console.log(JSON.stringify({ left, regs: shown(), slot, steps: steps(), used: calls.filter((c) => c[0] === 'cue_set_clip').map((c) => c[1].slot), toasts }));
+""")
+        self.assertEqual((res["left"], res["slot"]), (0, None))
+        self.assertEqual(res["regs"], [["Long", 20, 8, 2, 5000, 7000]])
+        self.assertEqual(res["steps"], [["capture cue to arrangement"]])
+        self.assertEqual(res["used"], [1, 1])
+        self.assertFalse([t for t in res["toasts"] if "refused" in t], res["toasts"])
+
+    def test_a_selection_inside_a_clip_is_deleted_exactly(self):
+        res = _exec_live(self._CLIPS + r"""
+HX.S.ui.timeSel = { start: 6, end: 8, trackIds: ['t1'] };
+HX.deleteTimeSelection(); await wait();
+console.log(JSON.stringify({ regs: shown(), steps: steps() }));
+""")
+        self.assertEqual(res["regs"], [["Long", 4, 2, 2, 5000, 64], ["Long", 8, 4, 6, 64, 7000]])
+        self.assertEqual(res["steps"], [["split region", "resize region"]])
+
+    def test_an_edit_refused_half_way_is_taken_back(self):
+        res = _exec_live(self._CLIPS + r"""
+tools.region_resize_samples = () => { throw new Error('refused'); };
+HX.S.ui.timeSel = { start: 6, end: 8, trackIds: ['t1'] };
+HX.deleteTimeSelection(); await wait();
+console.log(JSON.stringify({ undo: calls.filter((c) => c[0] === 'session_undo').map((c) => c[1]) }));
+""")
+        self.assertEqual(res["undo"], [{"count": 1}])
+
+    def test_a_stretched_clip_gets_its_new_length_and_says_when_it_cannot(self):
+        res = _exec_live(self._CLIPS + r"""
+const st = (len) => HX.commit('Stretch', [{ trackId: 't1', param: 'regionStretch', key: '1', before: { start: 4, len: 8, stretchFactor: 1, warped: false }, after: { start: 4, len, stretchFactor: len / 8, warped: true } }]);
+st(10); await wait();
+const one = shown(), names = steps(), warp = calls.find((c) => c[0] === 'region_set_warp')[1].anchors;
+calls.length = 0;
+st(16); await wait();
+console.log(JSON.stringify({ one, names, warp, after: calls.map((c) => c[0]), toasts }));
+""")
+        b = 24000
+        self.assertEqual([r[1:3] for r in res["one"]], [[4, 10]])
+        self.assertEqual(res["names"], [["warp region", "resize region"]])
+        self.assertEqual(res["warp"], [{"source_sample": 2 * b, "timeline_sample": 4 * b}, {"source_sample": 10 * b, "timeline_sample": 14 * b}])
+        self.assertNotIn("region_set_warp", res["after"])
+        self.assertTrue(any("cannot be longer than its audio file" in t for t in res["toasts"]), res["toasts"])
+
+    # a song with a tempo change at bar 4 (12 quarters, 6 s) and 7/8 from bar 5; the engine keeps the map in bars and beats
+    _TEMPO = r"""
+let tp = [{ bar: 1, beat: 1, bpm: 120 }, { bar: 4, beat: 1, bpm: 90 }], mt = [{ bar: 1, num: 4, den: 4 }, { bar: 5, num: 7, den: 8 }];
+const quarter = (bar, beat) => { let q = 0; for (let b = 1; b < bar; b++) { const m = mt.filter((x) => x.bar <= b).pop(); q += m.num * 4 / m.den; } return q + (beat - 1) * 4 / mt.filter((x) => x.bar <= bar).pop().den; };
+const mapNow = () => {
+  const T = []; let t = 0, q = 0, b = 0;
+  for (const p of tp) { const x = quarter(p.bar, p.beat); if (T.length) t += (x - q) * 60 / b; q = x; b = p.bpm; T.push({ time: t, sample: Math.round(t * SR), quarters: x, bpm: p.bpm, bpmEnd: p.bpm_end || p.bpm, ramped: !!p.bpm_end, noteType: 4, bbt: { bar: p.bar, beat: p.beat } }); }
+  const sec = (x) => { const p = T.filter((y) => y.quarters <= x + 1e-9).pop(); return p.time + (x - p.quarters) * 60 / p.bpm; };
+  return { tempos: T, meters: mt.map((m) => ({ time: sec(quarter(m.bar, 1)), bbt: { bar: m.bar }, divisionsPerBar: m.num, noteValue: m.den })), bbtMarkers: [] };
+};
+tools.tempo_get_map = mapNow;
+tools.tempo_set_points = (a) => { tp = a.points.map((p) => Object.assign({}, p)); };
+tools.tempo_set_meter = (a) => { mt = mt.filter((m) => m.bar !== a.bar); if (!a.remove) mt.push({ bar: a.bar, num: a.divisions_per_bar, den: a.note_value }); mt.sort((x, y) => x.bar - y.bar); };
+HX.mcp.tools = Object.keys(tools);
+const song = () => ({ tp: tp.map((p) => [p.bar, p.beat, p.bpm]), mt: mt.map((m) => [m.bar, m.num, m.den]) });
+const engineOnly = () => calls.filter((c) => /_time$/.test(c[0])).map((c) => c[1].move_tempo);
+"""
+
+    def test_tempo_and_time_signature_changes_go_with_their_bars(self):
+        """The engine's own move puts them on the wrong bar, so the page writes the map that belongs to the new bars."""
+        for what, js, want in (
+            ("insert", "HX.timeOps.insertSilence({ start: 4, end: 8 })", ([[1, 1, 120], [5, 1, 90]], [[1, 4, 4], [6, 7, 8]])),
+            ("delete before", "HX.timeOps.deleteTime({ start: 4, end: 8 })", ([[1, 1, 120], [3, 1, 90]], [[1, 4, 4], [4, 7, 8]])),
+            # bar 3 and the bar at 90: what comes after keeps its 90
+            ("delete over it", "HX.timeOps.deleteTime({ start: 8, end: 8 + 4 + 16 / 3 })", ([[1, 1, 120], [3, 1, 90]], [[1, 4, 4], [3, 7, 8]])),
+            ("duplicate over it", "HX.timeOps.duplicateTime({ start: 8, end: 8 + 4 + 16 / 3 })",
+             ([[1, 1, 120], [4, 1, 90], [5, 1, 120], [6, 1, 90]], [[1, 4, 4], [7, 7, 8]])),
+        ):
+            with self.subTest(what):
+                res = _exec_live(self._ENGINE + self._TEMPO + js + r"""; await wait();
+console.log(JSON.stringify({ song: song(), moved: engineOnly(), steps: HX.S.history[0].ops[0].engineSteps, n: calls.filter((c) => !/again/.test(c[0])).length, toasts }));
+""")
+                self.assertEqual((res["song"]["tp"], res["song"]["mt"]), want)
+                self.assertEqual(res["moved"], [False])
+                self.assertEqual(len(res["steps"]), res["n"])
+                self.assertIn("set tempo map", res["steps"])
+                self.assertEqual(res["toasts"], [])
+
+    def test_while_time_goes_in_or_out_the_song_has_one_tempo_from_there_on(self):
+        """MIDI clips and markers are kept by their beat: so all of them move by the beats that come or go."""
+        res = _exec_live(self._ENGINE + self._TEMPO + r"""
+HX.timeOps.deleteTime({ start: 8, end: 8 + 4 + 16 / 3 }); await wait();
+const i = calls.findIndex((c) => c[0] === 'session_delete_time');
+console.log(JSON.stringify(calls[i - 1]));
+""")
+        self.assertEqual(res[0], "tempo_set_points")
+        pts = res[1]["points"]
+        self.assertEqual([(p["bar"], p["beat"]) for p in pts], [(1, 1), (3, 1)])
+        self.assertAlmostEqual(pts[1]["bpm"], 8 * 60 / (2 + 8 / 3), places=2)     # 8 beats in the 4.67 s that go
+
+    def test_pasted_bars_bring_their_tempo_and_a_song_in_one_tempo_is_left_alone(self):
+        res = _exec_live(self._ENGINE + self._TEMPO + r"""
+HX.timeOps.cutTime({ start: 12, end: 12 + 16 / 3 }); await wait();
+const afterCut = song();
+HX.timeOps.pasteTime(4); await wait();
+const pasted = song();
+tp = [{ bar: 1, beat: 1, bpm: 120 }]; mt = [{ bar: 1, num: 4, den: 4 }]; calls.length = 0;
+HX.timeOps.insertSilence({ start: 4, end: 8 }); await wait();
+console.log(JSON.stringify({ cut: afterCut, pasted, plain: calls.map((c) => c[0]).filter((c) => /tempo/.test(c)), moved: engineOnly() }));
+""")
+        self.assertEqual(res["cut"], {"tp": [[1, 1, 120], [4, 1, 90]], "mt": [[1, 4, 4], [4, 7, 8]]})
+        self.assertEqual(res["pasted"], {"tp": [[1, 1, 120], [2, 1, 90], [3, 1, 120], [5, 1, 90]], "mt": [[1, 4, 4], [5, 7, 8]]})
+        self.assertEqual((res["plain"], res["moved"]), ([], [None]))
+
+    def test_the_engine_is_asked_for_the_transport_after_a_tempo_change(self):
+        """Until then it works out where MIDI clips are with the tempos from before."""
+        res = _exec_live(r"""
+const said = [];
+const answers = { session_undo: { nextRedo: 'set tempo map' }, session_redo: { nextUndo: 'move region' } };
+HX.mcp.rpc = async (m, p) => { said.push(p.name); return { structuredContent: answers[p.name] || {} }; };
+for (const [t, a] of [['tempo_set_points', { points: [] }], ['region_move_to_sample', {}], ['tempo_set_meter', { bar: 2 }], ['session_undo', { count: 1 }], ['session_redo', { count: 1 }], ['session_redo', { count: 3 }]]) await HX.mcp.call(t, a, { quiet: true });
+console.log(JSON.stringify(said));
+""")
+        self.assertEqual(res, ["tempo_set_points", "transport_get_state", "region_move_to_sample", "tempo_set_meter", "transport_get_state",
+                               "session_undo", "transport_get_state", "session_redo", "session_redo", "transport_get_state"])
+
+    _MOVE = r"""
+const locked = { on: false };
+HX.auto.isLocked = () => locked.on;
+const lines = { t1: { gain: line, pan_azimuth: [{ time: 0, value: 0 }, { time: 3, value: 0.5 }, { time: 4, value: -0.5 }, { time: 7, value: 0 }] }, t2: {} };
+lines.t1.gain = [{ time: 0, value: 0 }, { time: 2.5, value: 0 }, { time: 4, value: -3 }, { time: 5.5, value: 0 }];
+tools.automation_list = (a) => ({ controls: ['gain', 'pan_azimuth'].map((c) => ({ control: c, name: c, state: lines[a.track_id][c] ? 'play' : 'manual', points: (lines[a.track_id][c] || []).length, current: 0 })) });
+tools.automation_get = (a) => ({ pointList: (lines[a.track_id][a.control] || []).map((p) => Object.assign({}, p)) });
+const at2 = (pts, t) => { let v = pts[0].value; for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i]; if (t >= a.time) v = t >= b.time ? b.value : a.value + (b.value - a.value) * (t - a.time) / (b.time - a.time); } return Math.round(v * 1000) / 1000; };
+const written = () => calls.filter((c) => c[0] === 'automation_write').map((c) => c[1]);
+const move = (to, track) => HX.commit('Move', [{ trackId: 't1', param: 'regionMove', key: '1', before: { trackId: 't1', start: 4 }, after: { trackId: track || 't1', start: to } }]);
+"""
+
+    def test_the_automation_goes_with_a_moved_clip_in_the_same_undo_step(self):
+        res = _exec_live(self._CLIPS + self._MOVE + r"""
+move(20); await wait();
+const w = written(), names = steps(), order = calls.map((c) => c[0]);
+const gain = w.find((x) => x.control === 'gain'), pan = w.find((x) => x.control === 'pan_azimuth');
+await HX.undo(); await wait();
+const undone = calls.filter((c) => c[0] === 'session_undo').length;
+console.log(JSON.stringify({ names, order, undone, gain: [3, 4, 5, 11, 12, 13].map((t) => at2(gain.points, t)), mode: [gain.mode, gain.curve, pan.mode],
+  pan: [3, 4, 5, 10.5, 11, 12].map((t) => at2(pan.points, t)) }));
+""")
+        self.assertEqual(res["names"], [["move region", "write automation", "write automation"]])
+        self.assertEqual(res["order"][0], "region_move_to_sample")
+        self.assertEqual(res["mode"], ["replace-range", "s_curve", "replace-all"])
+        # the clip was at 2 to 6 s and is now at 10 to 14 s: its dip is under it, and gone from where it was
+        self.assertEqual(res["gain"][:3], [0, 0, 0])
+        self.assertEqual(res["gain"][4], -3)
+        self.assertEqual(res["pan"][4:], [0.5, -0.5])
+        self.assertGreater(res["undone"], 0)
+
+    def test_the_automation_goes_to_the_other_track_and_stays_when_envelopes_are_locked(self):
+        res = _exec_live(self._CLIPS + self._MOVE + r"""
+move(4, 't2'); await wait();
+const across = written().map((w) => [w.track_id, w.control]);
+calls.length = 0; locked.on = true;
+HX.commit('Move', [{ trackId: 't2', param: 'regionMove', key: '1', before: { trackId: 't2', start: 4 }, after: { trackId: 't2', start: 8 } }]); await wait();
+const lockedWrites = written().length;
+calls.length = 0; locked.on = false;
+tools.automation_write = () => { throw new Error('not written'); };
+regs.forEach((r) => { r.trackId = 't1'; });
+HX.track('t1').clips = [{ id: '1', name: 'Long', kind: 'audio', real: true, start: 4, len: 8 }]; HX.track('t2').clips = [];
+move(20); await wait();
+console.log(JSON.stringify({ across, lockedWrites, toasts, moved: shown().map((r) => r[1]) }));
+""")
+        self.assertEqual(sorted(res["across"]), [["t1", "gain"], ["t1", "pan_azimuth"], ["t2", "gain"], ["t2", "pan_azimuth"]])
+        self.assertEqual(res["lockedWrites"], 0)
+        self.assertEqual(res["moved"], [20])
+        self.assertIn("The clip moved, but its automation stayed: gain on Vox, pan_azimuth on Vox", res["toasts"])
+
     def test_r_b3_3_followup_cut_save_reopen_leaves_no_holding_regions(self):
         res = _exec_live(r"""
 const spb = 24000;

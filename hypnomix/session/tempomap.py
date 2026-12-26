@@ -199,7 +199,7 @@ def main(argv=None):
     ap.add_argument("--anyway", action="store_true", help="use a tempo map that looks unreliable")
     ap.add_argument("--apply", metavar="NEW_PROJECT")
     ap.add_argument("--engine", nargs="?", const="", metavar="URL",
-                    help="HypnoDAW: write the tempo map into the open HypnoMix engine (one undo step)")
+                    help="HypnoDAW: write the tempo map into the open HypnoMix engine (one undo step, and one more for each new time signature)")
     from hypnomix.session import liveversion as LV
     LV.add_force_flag(ap)
     a = ap.parse_args(argv)

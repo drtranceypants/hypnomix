@@ -244,6 +244,9 @@
     region_remove: 'remove region',
     'region/rename': 'rename region',
     region_rename: 'rename region',
+    region_set_fades: 'set region fades',
+    automation_write: 'write automation',
+    tempo_set_points: 'set tempo map',
   };
   function hasTool(name) {
     if (!HX.mcp) return false;
@@ -379,6 +382,19 @@
     } catch (_) {}
     return out;
   }
+  /* the clips of a track as the engine has them now, in samples */
+  async function trackRegionList(trackId) {
+    const rg = (HX.mcp && typeof HX.mcp.trackRegions === 'function')
+      ? await HX.mcp.trackRegions(trackId)
+      : await HX.mcp.call('track_get_regions', { id: trackId }, { quiet: true });
+    return regionRows(rg);
+  }
+  function regionRows(rg) {
+    return ((rg && (rg.regions || rg)) || []).map((g) => {
+      const from = Number(g.startSample != null ? g.startSample : (g.positionSamples != null ? g.positionSamples : g.position || 0));
+      return { id: g.regionId || g.region_id || g.id, from, to: from + Number(g.lengthSamples || 0), locked: !!(g.locked || g.positionLocked) };
+    }).filter((g) => g.id && g.to > g.from);
+  }
   async function findNewRegionId(trackId, excludeIds, targetSample, fallbackStartIds) {
     try {
       const rg = (HX.mcp && typeof HX.mcp.trackRegions === 'function')
@@ -395,6 +411,286 @@
       return best;
     } catch (_) { return null; }
   }
+  /* ---- the automation of copied bars ----
+     The engine moves the lines when bars go in or out, but a copy of bars has none: the lines of the bars are read
+     before, and written into the place of the copy. */
+  const quiet = { quiet: true };
+  const isLevelLine = (c) => c === 'gain' || c === 'trim' || /^send:/.test(c);
+  const lineAt = (pts, t) => {
+    const i = pts.findIndex((p) => p.time >= t);
+    if (i < 0) return pts[pts.length - 1].value;
+    if (!i) return pts[0].value;
+    const a = pts[i - 1], b = pts[i];
+    return a.value + (b.value - a.value) * (t - a.time) / Math.max(1e-9, b.time - a.time);
+  };
+  const sessionRate = () => Number(S.session && (S.session.sampleRate || S.session.sr)) || 48000;
+  async function readLines(startBeat, durBeats) {
+    const out = [];
+    if (!hasTool('automation_list') || !hasTool('automation_get') || !hasTool('automation_write')) return out;
+    const from = b2s(startBeat) / sessionRate(), dur = b2s(durBeats) / sessionRate();
+    for (const t of HX.allTracks().filter((x) => x.real && !x.isMaster)) {
+      const r = await HX.mcp.call('automation_list', { track_id: String(t.id), only_automated: true }, quiet).catch(() => null);
+      for (const c of (r && r.controls) || []) {
+        if (!c || !/^(play|touch|latch)$/.test(String(c.state))) continue;
+        const g = await HX.mcp.call('automation_get', { track_id: String(t.id), control: c.control }, quiet).catch(() => null);
+        const pts = ((g && g.pointList) || []).filter((p) => p && Number.isFinite(p.time));
+        if (!pts.length) continue;
+        out.push({
+          trackId: String(t.id), track: t.name, control: c.control, name: c.name || c.control, dur,
+          silent: pts.some((p) => p.value == null),
+          points: [{ time: 0, value: lineAt(pts, from) }]
+            .concat(pts.filter((p) => p.time > from + 1e-4 && p.time < from + dur - 1e-4).map((p) => ({ time: p.time - from, value: p.value })))
+            .concat([{ time: dur, value: lineAt(pts, from + dur) }]),
+        });
+      }
+    }
+    return out;
+  }
+  /* A level line as the rules for smooth automation want it. eased(): copied bars leave and meet the line around them
+     (rest, a time -> its value) in an S-curve. knots(): a line is written by the points it turns at; where it is no whole
+     S-curve, by a point every tenth of a second. */
+  const s01 = (x) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, x)));
+  function eased(line, rest) {
+    const dur = line.dur, d0 = rest(0) - line.points[0].value, d1 = rest(dur) - line.points[line.points.length - 1].value;
+    const over = (d) => Math.min(dur / 2, Math.max(1.2, Math.abs(d) * Math.PI / 2 / 3));
+    const near = (d) => Math.abs(d) < 0.02;
+    return (t) => rest(t) + (lineAt(line.points, t) - rest(t)) * (near(d0) ? 1 : s01(t / over(d0))) * (near(d1) ? 1 : s01((dur - t) / over(d1)));
+  }
+  function knots(at, dur) {
+    const n = Math.max(2, Math.round(dur / 0.05)), all = [];
+    for (let i = 0; i <= n; i++) all.push({ time: dur * i / n, value: at(dur * i / n) });
+    const way = (i) => Math.sign(Math.round((all[i + 1].value - all[i].value) * 500));
+    const turn = all.map((p, i) => i).filter((i) => i === 0 || i === n || way(i - 1) !== way(i));
+    const out = [all[0]];
+    for (let k = 1; k < turn.length; k++) {
+      const i0 = turn[k - 1], i1 = turn[k], a = all[i0], b = all[i1];
+      const whole = all.slice(i0, i1 + 1).every((p) => Math.abs(a.value + (b.value - a.value) * s01((p.time - a.time) / (b.time - a.time)) - p.value) < 0.06);
+      if (!whole) for (let i = i0 + 2; i < i1 - 1; i += 2) out.push(all[i]);
+      out.push(b);
+    }
+    return out;
+  }
+  async function writeLines(lines, atBeat, step) {
+    const at = b2s(atBeat) / sessionRate(), left = [];
+    for (const l of lines || []) {
+      try {
+        const g = await HX.mcp.call('automation_get', { track_id: l.trackId, control: l.control }, quiet);
+        const now = ((g && g.pointList) || []).filter((p) => p && Number.isFinite(p.time));
+        const rest = now.length ? lineAt(now, at + l.dur / 2) : null;
+        if (rest != null && l.points.every((p) => p.value != null && Math.abs(p.value - rest) < 1e-4)) continue;   // the line is the same there
+        const level = isLevelLine(l.control);
+        if (level && (l.silent || rest == null)) throw new Error('the line goes to silence');
+        const pts = level ? knots(eased(l, () => rest), l.dur) : l.points;
+        await step('automation_write', {
+          track_id: l.trackId, control: l.control, mode: 'replace-range', curve: level ? 's_curve' : 'linear', state: 'play',
+          points: pts.map((p) => ({ time: at + p.time, value: p.value })),
+        });
+      } catch (e) {
+        left.push(l.name + ' on ' + l.track);
+        if (HX.log) HX.log('warn', 'automation of copied bars · ' + l.track + ' · ' + l.name + ' · ' + ((e && e.message) || e));
+      }
+    }
+    return left;
+  }
+  /* ---- the automation under clips that move or are copied (Lock Envelopes off) ----
+     moves: [{ from, to (track ids), old, now, len (beats), copy }], all of one edit together: the lines are read before
+     the clips go, and written once after, one step for each line. */
+  async function readClipLines(moves) {
+    const out = [], secs = (b) => b2s(b) / sessionRate();
+    if (!hasTool('automation_list') || !hasTool('automation_get') || !hasTool('automation_write')) return out;
+    const list = async (id) => (await HX.mcp.call('automation_list', { track_id: id }, quiet).catch(() => null) || {}).controls || [];
+    const points = async (id, control) => (((await HX.mcp.call('automation_get', { track_id: id, control }, quiet)) || {}).pointList || []).filter((p) => p && Number.isFinite(p.time));
+    const m = moves.map((x) => ({ id: x, from: String(x.from), to: String(x.to), old: secs(x.old), now: secs(x.now), dur: secs(x.len), copy: !!x.copy }));
+    const ids = Array.from(new Set(m.map((x) => x.from))), here = {};
+    for (const id of ids) {
+      for (const c of await list(id)) {
+        if (!/^(play|touch|latch)$/.test(String(c.state)) || !c.points) continue;
+        const pts = await points(id, c.control);
+        if (!pts.length) continue;
+        here[id + ' ' + c.control] = pts;
+        const over = m.filter((x) => x.from === id);
+        const dest = Array.from(new Set(over.map((x) => x.to))).filter((t) => t !== id);
+        for (const track of [id].concat(/^(send|plugin):/.test(c.control) ? [] : dest)) {
+          if (out.some((l) => l.track === track && l.control === c.control)) continue;
+          const own = track === id ? c : (await list(track)).find((x) => x.control === c.control);
+          if (own) out.push({ track, control: c.control, name: c.name || c.control, was: track === id ? pts : await points(track, c.control), current: own.current });
+        }
+      }
+    }
+    return { lines: out, moves: m, here };
+  }
+  async function writeClipLines(read, failed, step) {
+    const left = [];
+    for (const l of (read && read.lines) || []) {
+      const level = isLevelLine(l.control), moves = read.moves.filter((x) => !failed.has(x.id));
+      const gone = moves.filter((x) => x.from === l.track && !x.copy), come = moves.filter((x) => x.to === l.track && read.here[x.from + ' ' + l.control]);
+      if (!gone.length && !come.length) continue;
+      try {
+        const was = l.was.length ? l.was : [{ time: 0, value: l.current }];
+        if (level && (was.some((p) => p.value == null) || come.some((x) => read.here[x.from + ' ' + l.control].some((p) => p.value == null)))) throw new Error('the line goes to silence');
+        const part = (pts, a, b) => pts.filter((p) => p.time > a + 1e-4 && p.time < b - 1e-4);
+        /* what stays when the clips are gone: the line goes straight from the one edge to the other */
+        let base = was.slice();
+        for (const g of gone) {
+          const a = { time: g.old, value: lineAt(was, g.old) }, b = { time: g.old + g.dur, value: lineAt(was, g.old + g.dur) };
+          base = base.filter((p) => p.time < a.time - 1e-4 || p.time > b.time + 1e-4).concat([a, b]).sort((x, y) => x.time - y.time);
+        }
+        const bits = come.map((x) => {
+          const src = read.here[x.from + ' ' + l.control];
+          return { at: x.now, dur: x.dur, points: [{ time: 0, value: lineAt(src, x.old) }]
+            .concat(part(src, x.old, x.old + x.dur).map((p) => ({ time: p.time - x.old, value: p.value })), [{ time: x.dur, value: lineAt(src, x.old + x.dur) }]) };
+        });
+        const edges = gone.map((x) => x.old).concat(gone.map((x) => x.old + x.dur), bits.map((x) => x.at), bits.map((x) => x.at + x.dur));
+        const lo = Math.min(...edges), hi = Math.max(...edges);
+        let pts;
+        if (level) {
+          const rest = (t) => {
+            const g = gone.find((x) => t > x.old && t < x.old + x.dur);
+            return g ? lineAt(was, g.old) + (lineAt(was, g.old + g.dur) - lineAt(was, g.old)) * s01((t - g.old) / g.dur) : lineAt(base, t);
+          };
+          const ease = bits.map((x) => ({ a: x.at, b: x.at + x.dur, f: eased(x, (t) => rest(x.at + t)) }));
+          const now = (t) => { const e = ease.filter((x) => t >= x.a && t <= x.b).pop(); return e ? e.f(t - e.a) : rest(t); };
+          if (part(was, lo, hi).concat([{ time: lo }, { time: hi }]).every((p) => Math.abs(now(p.time) - lineAt(was, p.time)) < 1e-4)
+            && ease.every((e) => [0.25, 0.5, 0.75].every((k) => { const t = e.a + (e.b - e.a) * k; return Math.abs(now(t) - lineAt(was, t)) < 1e-4; }))) continue;
+          pts = knots((t) => now(lo + t), hi - lo).map((p) => ({ time: lo + p.time, value: p.value }));
+        } else {
+          pts = base.slice();
+          for (const x of bits) {
+            const a = x.at, b = x.at + x.dur, v0 = lineAt(pts, a - 1e-3), v1 = lineAt(pts, b + 1e-3);
+            const edge = (t, v, w) => (t < 0 || Math.abs(v - w) < 1e-6 ? [] : [{ time: t, value: v }]);
+            pts = pts.filter((p) => p.time < a - 1e-4 || p.time > b + 1e-4)
+              .concat(edge(a - 1e-3, v0, x.points[0].value), x.points.map((p) => ({ time: a + p.time, value: p.value })), edge(b + 1e-3, v1, x.points[x.points.length - 1].value))
+              .sort((p, q) => p.time - q.time);
+          }
+          /* a point added on a straight line says nothing */
+          const old = new Set(was.map((p) => p.time.toFixed(4)));
+          pts = pts.filter((p, i) => i === 0 || i === pts.length - 1 || old.has(p.time.toFixed(4)) || Math.abs(lineAt([pts[i - 1], pts[i + 1]], p.time) - p.value) > 1e-6);
+          if (pts.length === was.length && pts.every((p, i) => Math.abs(p.time - was[i].time) < 1e-6 && p.value === was[i].value)) continue;
+        }
+        await step('automation_write', {
+          track_id: l.track, control: l.control, mode: level ? 'replace-range' : 'replace-all', curve: level ? 's_curve' : 'linear', state: 'play', points: pts,
+        });
+      } catch (e) {
+        const t = HX.track(l.track);
+        left.push(l.name + (t ? ' on ' + t.name : ''));
+        if (HX.log) HX.log('warn', 'automation of moved clips · ' + l.name + ' · ' + ((e && e.message) || e));
+      }
+    }
+    return left;
+  }
+  /* ---- the tempo map when bars go in or out ----
+     The engine's own "move the tempo" puts tempo changes on the wrong bar, forgets the tempo a deleted bar began, and its
+     Undo leaves MIDI clips in the wrong place (measured). So in a song with tempo or time signature changes the engine
+     moves only the clips, lines and markers, and the page writes the map that belongs to the new order of the bars. */
+  const EPS_T = 1e-5;
+  function tempoMap(m) {
+    const T = ((m && m.tempos) || []).map((p) => ({
+      t: p.sample != null ? p.sample / sessionRate() : p.time, q: p.quarters, bpm: p.bpm, end: p.ramped && p.bpmEnd ? p.bpmEnd : p.bpm, note: p.noteType || 4,
+      bar: p.bbt && p.bbt.bar, beat: p.bbt && p.bbt.beat,
+    })).sort((a, b) => a.t - b.t);
+    const M = ((m && m.meters) || []).map((k) => ({ t: k.time, bar: k.bbt && k.bbt.bar, num: k.divisionsPerBar, den: k.noteValue })).sort((a, b) => a.t - b.t);
+    if (!T.length || !M.length || !T.every((p) => Number.isFinite(p.t) && Number.isFinite(p.q) && p.bpm > 0) || !M.every((k) => Number.isFinite(k.t) && k.num > 0 && k.den > 0)) return null;
+    const last = (list, t) => { let i = 0; while (i + 1 < list.length && list[i + 1].t <= t + EPS_T) i++; return i; };
+    const bpmIn = (i, t) => { const p = T[i], n = T[i + 1]; return !n || p.end === p.bpm ? p.bpm : p.bpm + (p.end - p.bpm) * Math.max(0, Math.min(1, (t - p.t) / (n.t - p.t))); };
+    const q = (t) => {
+      const i = last(T, t), p = T[i], n = T[i + 1], b = bpmIn(i, t);
+      if (!n || p.end === p.bpm) return p.q + (t - p.t) * p.bpm * 4 / p.note / 60;
+      return p.q + (n.q - p.q) * (p.bpm + b) * (t - p.t) / ((p.bpm + p.end) * (n.t - p.t));
+    };
+    const time = (x) => {
+      let i = 0; while (i + 1 < T.length && T[i + 1].q <= x + 1e-9) i++;
+      if (!T[i + 1] || T[i].end === T[i].bpm) return T[i].t + (x - T[i].q) * 60 / (T[i].bpm * 4 / T[i].note);
+      let a = T[i].t, b = T[i + 1].t;
+      for (let k = 0; k < 40; k++) { const c = (a + b) / 2; if (q(c) < x) a = c; else b = c; }
+      return (a + b) / 2;
+    };
+    const piece = (from, to) => {
+      const i = last(T, from), end = (k) => (T[k + 1] && T[k + 1].t > to ? bpmIn(k, to) : T[k].end);
+      return {
+        dq: to === Infinity ? 0 : q(to) - q(from),
+        tempos: [{ q: 0, bpm: bpmIn(i, from), end: end(i), note: T[i].note }]
+          .concat(T.map((p, k) => ({ q: p.q - q(from), bpm: p.bpm, end: end(k), note: p.note, t: p.t })).filter((p) => p.t > from + EPS_T && p.t < to - EPS_T)),
+        meters: [Object.assign({ q: 0 }, { num: M[last(M, from)].num, den: M[last(M, from)].den })]
+          .concat(M.filter((k) => k.t > from + EPS_T && k.t < to - EPS_T).map((k) => ({ q: q(k.t) - q(from), num: k.num, den: k.den }))),
+      };
+    };
+    /* the bars put in are in the tempo and time signature just before them */
+    const gap = (at, dur) => {
+      const i = last(T, Math.max(0, at - 3 * EPS_T)), k = M[last(M, Math.max(0, at - 3 * EPS_T))], bpm = bpmIn(i, at);
+      return { dq: dur * bpm * 4 / T[i].note / 60, tempos: [{ q: 0, bpm, end: bpm, note: T[i].note }], meters: [{ q: 0, num: k.num, den: k.den }] };
+    };
+    /* The engine keeps MIDI clips and markers by their beat. While time goes in or out the song has one steady tempo from
+       there on, in which that time holds as many beats as the bars that come or go: so all of them move by those beats. */
+    const steady = (at, dur, beats) => {
+      const bpm = beats * 60 / dur;
+      return joinTempo([at > EPS_T ? piece(0, at) : null, Object.assign(gap(at, dur), { tempos: [{ q: 0, bpm, end: bpm, note: 4 }] })]).points;
+    };
+    const like = (p) => p.tempos.length < 2 && p.meters.length < 2 && Math.abs(p.tempos[0].bpm - T[0].bpm) < 1e-6 && p.tempos[0].note === T[0].note && p.meters[0].num === M[0].num && p.meters[0].den === M[0].den;
+    return { T, M, q, time, piece, gap, steady, like, plain: T.length < 2 && M.length < 2 };
+  }
+  /* pieces one after another -> { points, meters } as tempo_set_points and tempo_set_meter take them */
+  function joinTempo(pieces) {
+    const tempos = [], meters = [];
+    let q0 = 0;
+    for (const p of pieces.filter(Boolean)) {
+      p.tempos.forEach((x, i) => {
+        const l = tempos[tempos.length - 1];
+        if (l && i === 0 && l.end === l.bpm && x.end === x.bpm && Math.abs(l.bpm - x.bpm) < 1e-6 && l.note === x.note) return;
+        tempos.push(Object.assign({}, x, { q: q0 + x.q }));
+      });
+      for (const x of p.meters) meters.push({ q: q0 + x.q, num: x.num, den: x.den });
+      q0 += p.dq;
+    }
+    const bars = [];
+    for (const m of meters) {
+      const l = bars[bars.length - 1];
+      if (!l) { bars.push({ q: 0, bar: 1, num: m.num, den: m.den }); continue; }
+      if (l.num === m.num && l.den === m.den) continue;
+      const len = l.num * 4 / l.den, n = Math.round((m.q - l.q) / len);
+      if (n <= 0) { l.num = m.num; l.den = m.den; } else bars.push({ q: l.q + n * len, bar: l.bar + n, num: m.num, den: m.den });
+    }
+    const at = new Map();
+    for (const x of tempos) {
+      let i = 0; while (i + 1 < bars.length && bars[i + 1].q <= x.q + 0.01) i++;
+      const m = bars[i], n = Math.max(0, Math.round((x.q - m.q) * m.den / 4)), p = { bar: m.bar + Math.floor(n / m.num), beat: n % m.num + 1, bpm: x.bpm };
+      if (x.end !== x.bpm) p.bpm_end = x.end;
+      if (x.note !== 4) p.note_type = x.note;
+      at.set(p.bar + '|' + p.beat, p);
+    }
+    const points = [...at.values()];
+    if (points.length) delete points[points.length - 1].bpm_end;
+    return { points, meters: bars.map((m) => ({ bar: m.bar, num: m.num, den: m.den })) };
+  }
+  async function readTempoMap() {
+    if (!hasTool('tempo_get_map') || !hasTool('tempo_set_points') || !hasTool('tempo_set_meter')) return null;
+    const m = await HX.mcp.call('tempo_get_map', {}, quiet).catch(() => null);
+    return !m || (m.bbtMarkers && m.bbtMarkers.length) ? null : tempoMap(m);
+  }
+  async function writeTempoMap(want, step) {
+    const now = await readTempoMap();
+    if (!now) return;
+    const is = (m) => want.meters.some((w) => w.bar === m.bar);
+    let moved = false;
+    for (const m of now.M.slice(1).reverse()) if (!is(m)) { await step('tempo_set_meter', { bar: m.bar, remove: true }); moved = true; }
+    for (const w of want.meters) {
+      if (now.M.some((m) => m.bar === w.bar && m.num === w.num && m.den === w.den)) continue;
+      await step('tempo_set_meter', { bar: w.bar, divisions_per_bar: w.num, note_value: w.den }); moved = true;
+    }
+    const same = !moved && now.T.length === want.points.length && now.T.every((p, i) => {
+      const w = want.points[i];
+      return p.bar === w.bar && p.beat === w.beat && Math.abs(p.bpm - w.bpm) < 1e-6 && Math.abs(p.end - (w.bpm_end || w.bpm)) < 1e-6 && p.note === (w.note_type || 4);
+    });
+    if (!same) await step('tempo_set_points', { mode: 'replace-all', points: want.points });
+  }
+
+  /* the lines and the tempo the page shows are the engine's again after bars went in or out */
+  async function rereadLines() {
+    const A = HX.auto;
+    if (!A || !HX.mcp || !HX.mcp.connected) return;
+    if (hasTool('tempo_get_map') && A.loadTempo) await A.loadTempo().catch(() => {});
+    if (A.reloadShown) await A.reloadShown().catch(() => {});
+  }
+
   async function sendTimeOpLive(op, value) {
     if (!HX.mcp || !HX.mcp.connected) {
       HX.log && HX.log('mock', 'time_op ' + (op.key || 'edit'));
@@ -417,7 +713,7 @@
       const r = await HX.mcp.call(tool, args);
       const defaultName = tool === 'region_mute'
         ? ((args && args.muted) ? 'mute region' : 'unmute region')
-        : (STEP_NAMES[tool] || null);
+        : tool === 'tempo_set_meter' ? (args.remove ? 'remove meter' : 'set meter') : (STEP_NAMES[tool] || null);
       const uName = (r && typeof r.undoStep === 'string' && r.undoStep.toLowerCase()) || defaultName;
       op.engineSteps.push(uName);
       return r;
@@ -426,7 +722,23 @@
       const t = HX.track && HX.track(tid);
       return !!(t && t.real);
     };
-    const runInsertLive = async (at, dur) => {
+    const map = hasTool('tempo_get_map') ? await readTempoMap() : null, secs = (beat) => b2s(beat) / sessionRate();
+    /* among tempo changes (see tempoMap); fill: the tempo of the bars that come into the gap (copied or pasted ones bring their own) */
+    const insertAmongTempos = async (at, dur, fill) => {
+      const t = secs(at), gap = map.gap(t, secs(dur)), want = joinTempo([map.piece(0, t), fill || gap, map.piece(t, Infinity)]);
+      await step('tempo_set_points', { mode: 'replace-all', points: map.steady(t, secs(dur), (fill || gap).dq) });
+      await step('session_insert_time', { at_sample: b2s(at), length_samples: b2s(dur), move_tempo: false });
+      await writeTempoMap(want, step);
+    };
+    const deleteAmongTempos = async (start, end) => {
+      const from = secs(start), to = secs(end);
+      await emptyRangeLive(b2s(start), b2s(end));
+      await step('tempo_set_points', { mode: 'replace-all', points: map.steady(from, to - from, map.q(to) - map.q(from)) });
+      await step('session_delete_time', { start_sample: b2s(start), end_sample: b2s(end), move_tempo: false });
+      await writeTempoMap(joinTempo([from > EPS_T ? map.piece(0, from) : null, map.piece(to, Infinity)]), step);
+    };
+    const runInsertLive = async (at, dur, fill) => {
+      if (map && hasTool('session_insert_time') && (!map.plain || (fill && !map.like(fill)))) { await insertAmongTempos(at, dur, fill); return; }
       if (hasTool('session_insert_time') || hasTool('session/insert_time')) {
         const toolName = hasTool('session_insert_time') ? 'session_insert_time' : 'session/insert_time';
         await step(toolName, { at_sample: b2s(at), length_samples: b2s(dur) });
@@ -467,9 +779,28 @@
         }
       }
     };
+    /* The engine's delete-time takes out and cuts clips in a way that the Undo and Redo of any other edit of the same
+       clip no longer reaches (measured: a clip came back twice). So the range is cut free and emptied by the ordinary
+       clip edits first; delete-time then only closes the gap, and moves the automation, markers and tempo. */
+    const emptyRangeLive = async (from, to) => {
+      if (!hasTool('region_split') || !hasTool('region_remove')) return;
+      for (const t of nonMasterTracks().filter((x) => x.real && !x.isReturn)) {
+        const crosses = async (at) => (await trackRegionList(t.id)).filter((g) => g.from < at && g.to > at);
+        for (const at of [from, to]) {
+          for (const g of await crosses(at)) {
+            if (!g.locked && g.to > from && g.from < to) await step('region_split', { regionId: g.id, sample: at });
+          }
+        }
+        for (const g of await trackRegionList(t.id)) {
+          if (!g.locked && g.from >= from && g.to <= to) await step('region_remove', { region_id: g.id });
+        }
+      }
+    };
     const runDeleteLive = async (start, end) => {
+      if (map && !map.plain && hasTool('session_delete_time')) { await deleteAmongTempos(start, end); return; }
       if (hasTool('session_delete_time') || hasTool('session/delete_time')) {
         const toolName = hasTool('session_delete_time') ? 'session_delete_time' : 'session/delete_time';
+        await emptyRangeLive(b2s(start), b2s(end));
         await step(toolName, { start_sample: b2s(start), end_sample: b2s(end) });
         return;
       }
@@ -519,20 +850,52 @@
         }
       }
     };
-    const copyPieceLive = async (tid, srcId, targetStart, trimLeft, keepLen, isSlice) => {
+    /* a piece from the middle of a clip begins and ends where it was cut, not with the fades of the whole clip */
+    const plainEdges = async (id, begin, end) => {
+      if ((!begin && !end) || !hasTool('region_set_fades') || !hasTool('region_get_info')) return;
+      const a = await HX.mcp.call('region_get_info', { regionId: id }, quiet).catch(() => null);
+      const args = { region_id: id };
+      if (a && begin && a.fadeInSamples > 64) args.fade_in_samples = 64;
+      if (a && end && a.fadeOutSamples > 64) args.fade_out_samples = 64;
+      if (Object.keys(args).length > 1) await step('region_set_fades', args);
+    };
+    /* where a piece begins and ends in a copy that starts at atBeat: notes are counted in beats, and another tempo at the
+       copy makes them longer or shorter; audio is not touched by the tempo */
+    const pieceEdges = async (tid, atBeat, srcBeat, trim, len) => {
+      const now = map && (HX.track(tid) || {}).kind === 'midi' ? await readTempoMap() : null;
+      if (!now || (now.plain && map.plain)) return { startSample: b2s(atBeat + trim), endSample: b2s(atBeat + trim + len) };
+      const to = (beat) => Math.round(now.time(now.q(secs(atBeat)) + map.q(secs(beat)) - map.q(secs(srcBeat))) * sessionRate());
+      return { startSample: to(srcBeat + trim), endSample: to(srcBeat + trim + len) };
+    };
+    const copyPieceLive = async (tid, srcId, targetStart, trimLeft, keepLen, isSlice, cutEnd, srcStart) => {
       const knownIds = isSlice ? await trackRegionIds(tid) : null;
       const targetSample = b2s(targetStart);
+      const now = isSlice && trimLeft > bEps && map && (HX.track(tid) || {}).kind === 'midi' ? await readTempoMap() : null;
+      if (now && !(now.plain && map.plain)) {
+        /* notes among tempo changes: the copy is laid so that the piece is in its place at once (after a trim and a
+           move the engine left out its first note until the song was opened again) */
+        const from = Math.round(now.time(now.q(secs(targetStart)) - map.q(secs(srcStart + trimLeft)) + map.q(secs(srcStart))) * sessionRate());
+        if (from >= 0) {
+          const r = await step('region_copy_to_sample', { regionId: srcId, sample: from, trackId: tid }), made = r && (r.regionId || r.region_id || r.id);
+          if (!made) throw new Error('the copied clip could not be read');
+          const end = now.time(now.q(secs(targetStart)) + map.q(secs(srcStart + trimLeft + keepLen)) - map.q(secs(srcStart + trimLeft)));
+          await step('region_resize_samples', { regionId: made, startSample: targetSample, endSample: Math.round(end * sessionRate()) });
+          return;
+        }
+      }
       const rc = await step('region_copy_to_sample', { regionId: srcId, sample: targetSample, trackId: tid });
       if (!isSlice) return;
       let newId = (rc && (rc.regionId || rc.region_id || rc.id)) || null;
       if (!newId) newId = await findNewRegionId(tid, knownIds, targetSample);
       if (newId) {
-        await step('region_resize_samples', { regionId: newId, startSample: b2s(targetStart + trimLeft), endSample: b2s(targetStart + trimLeft + keepLen) });
+        await step('region_resize_samples', Object.assign({ regionId: newId }, await pieceEdges(tid, targetStart, srcStart, trimLeft, keepLen)));
         if (trimLeft > bEps) {
           await step('region_move_to_sample', { regionId: newId, sample: targetSample });
         }
+        await plainEdges(newId, trimLeft > bEps, cutEnd);
       }
     };
+    let left = [];
     try {
       if (plan.kind === 'insert') {
         await runInsertLive(plan.at, plan.dur);
@@ -581,11 +944,9 @@
             if (!holdId) throw new Error('could not stage cut clip for paste: ' + p.srcId);
             knownIds.add(holdId);
             if (p.isSlice) {
-              await step('region_resize_samples', {
-                regionId: holdId,
-                startSample: b2s(holdBeat + (p.trimLeft || 0)),
-                endSample: b2s(holdBeat + (p.trimLeft || 0) + p.len),
-              });
+              await step('region_resize_samples', Object.assign({ regionId: holdId },
+                await pieceEdges(tid, holdBeat, plan.start + (p.offset || 0) - (p.trimLeft || 0), p.trimLeft || 0, p.len)));
+              await plainEdges(holdId, (p.trimLeft || 0) > bEps, (p.trimLeft || 0) + p.len < (p.srcLen || 0) - bEps);
             }
             let mutedIt = false;
             if (!p.origMuted) {
@@ -629,12 +990,16 @@
             });
           }
         }
+        if (plan.lines) plan.lines.splice(0, plan.lines.length, ...await readLines(plan.start, plan.dur));
+        if (plan.lines) plan.lines.tempo = map ? map.piece(secs(plan.start), secs(plan.end)) : null;
         await runDeleteLive(plan.start, plan.end);
       } else if (plan.kind === 'duplicate') {
-        await runInsertLive(plan.end, plan.dur);
+        const lines = await readLines(plan.start, plan.dur);
+        await runInsertLive(plan.end, plan.dur, map && map.piece(secs(plan.start), secs(plan.end)));
         const beforeTracks = (op.before && op.before.tracks) || {};
         for (const tid of Object.keys(beforeTracks)) {
           if (!isRealTrack(tid)) continue;
+          const used = new Set();
           for (const c of (beforeTracks[tid] || [])) {
             if (!c || !c.real) continue;
             const cEnd = c.start + c.len;
@@ -642,10 +1007,20 @@
             const e = Math.min(cEnd, plan.end);
             if (e - s <= minLen) continue;
             const trimLeft = s - c.start;
-            const isSlice = trimLeft > bEps || e < cEnd - bEps;
-            await copyPieceLive(tid, c.id, plan.end + (s - plan.start), trimLeft, e - s, isSlice);
+            let isSlice = trimLeft > bEps || e < cEnd - bEps;
+            let src = c.id;
+            if (cEnd > plan.end + bEps) {      // the gap cut this clip in two: its first part has another id now
+              const now = await trackRegionList(tid);
+              const part = now.find((g) => g.id === c.id) || now.find((g) => !used.has(g.id) && Math.abs(g.from - b2s(c.start)) <= 2 && Math.abs(g.to - b2s(plan.end)) <= 2);
+              if (!part) throw new Error('the clip ' + (c.name || '') + ' could not be read');
+              src = part.id;
+              used.add(src);
+              isSlice = trimLeft > bEps;       // it ends where the bars end already
+            }
+            await copyPieceLive(tid, src, plan.end + (s - plan.start), trimLeft, e - s, isSlice, isSlice && e < cEnd - bEps, c.start);
           }
         }
+        left = await writeLines(lines, plan.end, step);
       } else if (plan.kind === 'paste') {
         const cbTracks = plan.clipSources || {};
         const beforeTracks = (op.before && op.before.tracks) || {};
@@ -680,7 +1055,7 @@
             }
           }
         }
-        await runInsertLive(plan.at, plan.dur);
+        await runInsertLive(plan.at, plan.dur, plan.lines && plan.lines.tempo);
         for (const tid of Object.keys(cbTracks)) {
           if (!isRealTrack(tid)) continue;
           for (const p of (cbTracks[tid] || [])) {
@@ -716,10 +1091,11 @@
             } else if (p.holdConsumed && p.pastedId) {
               await copyPieceLive(tid, p.pastedId, targetBeat, 0, p.len, false);
             } else if (p.srcId) {
-              await copyPieceLive(tid, p.srcId, targetBeat, p.trimLeft || 0, p.len, !!p.isSlice);
+              await copyPieceLive(tid, p.srcId, targetBeat, p.trimLeft || 0, p.len, !!p.isSlice, (p.trimLeft || 0) + p.len < (p.srcLen || 0) - bEps);
             }
           }
         }
+        left = await writeLines(plan.lines, plan.at, step);
       }
     } catch (err) {
       for (let i = rollbackFns.length - 1; i >= 0; i--) {
@@ -731,6 +1107,8 @@
       op.engineSteps = [];
       throw err;
     }
+    await rereadLines();
+    if (left.length && HX.toast) HX.toast('Not copied with the bars: the automation of ' + left.join(', '), 6000);
     return null;
   }
 
@@ -776,6 +1154,7 @@
       if (Array.isArray(op._tempHolds)) {
         for (const { holdId } of op._tempHolds) unregisterHolding(holdId);
       }
+      return rereadLines();
     },
   };
 
@@ -1012,6 +1391,7 @@
 
   const T = (HX.timeOps = {
     HOLD_PREFIX,
+    readClipLines, writeClipLines,
     getRange,
     isHoldingRegion,
     hasActiveHoldings,
@@ -1117,10 +1497,11 @@
         if (HX.toast) HX.toast('Cut Time requires region_mute on the DAW engine (use Delete Time or update the engine)', 4200);
         return false;
       }
-      clipboardVal = { dur, tracks: extractRange(before.tracks, r.start, r.end), clipSources };
+      const lines = [];                 // filled by the engine's part of the edit, before the bars go
+      clipboardVal = { dur, tracks: extractRange(before.tracks, r.start, r.end), clipSources, lines };
       const next = rippleDeleteRange(before.tracks, r.start, r.end);
       const markers = rippleDeleteMarkers(before, r.start, r.end);
-      commitTime('Cut time (' + fmtRange(r) + ')', 'cutTime', before, next, { kind: 'cut', start: r.start, end: r.end, dur, clipSources }, markers);
+      commitTime('Cut time (' + fmtRange(r) + ')', 'cutTime', before, next, { kind: 'cut', start: r.start, end: r.end, dur, clipSources, lines }, markers);
       return true;
     },
 
@@ -1148,7 +1529,7 @@
         next[id].sort((a, b) => a.start - b.start);
       }
       const label = 'Paste time at ' + (HX.bbtStr ? HX.bbtStr(at) : at);
-      commitTime(label, 'pasteTime', before, next, { kind: 'paste', at, dur, clipSources: clipboardVal.clipSources || null }, markers);
+      commitTime(label, 'pasteTime', before, next, { kind: 'paste', at, dur, clipSources: clipboardVal.clipSources || null, lines: clipboardVal.lines || null }, markers);
       return true;
     },
   });

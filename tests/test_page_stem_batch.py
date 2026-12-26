@@ -80,7 +80,7 @@ run(async () => {
         made = {"names": ["Loop (bar 1) · Drums", "Loop (bar 1) · Bass", "Take · Drums", "Take · Bass"],
                 "files": [["/stems/Loop/Drums.wav", 0], ["/stems/Loop/Bass.wav", 0], ["/stems/Take/Drums.wav", 192000], ["/stems/Take/Bass.wav", 192000]],
                 "groups": [["Loop (bar 1) · stems", 2, True], ["Take · stems", 2, True]], "muted": ["c1", "c3"], "history": 1, "future": 0}
-        self.assertEqual(r["res"], {"items": ["a", "b"], "failed": []})
+        self.assertEqual(r["res"], {"items": ["a", "b"], "failed": [], "left": [], "ids": r["ids"]})
         self.assertEqual(r["made"], made)
         self.assertEqual(r["roles"], ["drums", "bass", "drums", "bass"])
         self.assertEqual(r["adds"], [["after", "t1"], ["after", r["ids"][0]], ["after", "t2"], ["after", r["ids"][2]]])
@@ -104,7 +104,7 @@ run(async () => {
   out({ res, some, undone, none, last: now() });
 });
 """)
-        self.assertEqual(r["res"], {"items": ["a"], "failed": ["Take: this file is damaged"]})
+        self.assertEqual((r["res"]["items"], r["res"]["failed"]), (["a"], ["Take: this file is damaged"]))
         self.assertEqual((r["some"]["names"], r["some"]["muted"], r["some"]["history"]), (["Loop · Drums", "Loop · Bass"], ["c1"], 1))
         self.assertEqual((r["undone"]["names"], r["undone"]["files"], r["undone"]["muted"]), ([], [], []))
         self.assertEqual((r["none"]["items"], len(r["none"]["failed"])), ([], 2))
@@ -126,6 +126,60 @@ run(async () => {
         self.assertEqual(r["files"], [["One", "", [96000], ["x"]], ["Three", "", [96000 + 5 * 48000], ["z"]]])   # the damaged file keeps its room
         self.assertEqual(r["again"], [["Three", "", [96000 + 2 * 48000], ["z"]]])
         self.assertEqual(r["names"], ["Loop (bar 1)", "Take", "Loop (bar 5)"])
+
+
+class SoundsLikeTheOriginal(unittest.TestCase):
+    CARRY = SETUP + """
+const told = [];
+HX.trackCopy = { clip: async (call, from, to) => { told.push(['clip', from, to]); return []; },
+  strip: async (call, from, to, stems) => { told.push(['strip', from, to, stems.map((s) => s.db)]); return ['the send to Reverb']; },
+  monoDb: async () => 3, words: (l) => l.join(', ') };
+const engine = HX.mcp.call;
+HX.mcp.call = async (tool, args) => {
+  const r = await engine(tool, args);
+  if (tool === 'session_import_audio' && !(r && r.failed)) return { imported: [{ regionId: 'r' + W.files.length }] };
+  if (tool === 'group_create') r.group.busId = 'bus-' + args.name;
+  return r;
+};
+"""
+
+    def test_each_stem_gets_the_clips_settings_and_the_group_those_of_the_track(self):
+        r = _pagejs.run(self, self.CARRY + """
+run(async () => {
+  const list = [item('a', 'Loop (bar 1)', 'c1', 't1', 0, 'Loop'), item('b', 'Loop (bar 5)', 'c2', 't1', 16, 'Loop')];
+  const res = await HX.stemBatch.putIn(HX.stemBatch.plan(list));
+  const one = told.slice();
+  told.length = 0;
+  await HX.stemBatch.putIn(HX.stemBatch.plan([item('x', 'File', '', '', 4)]));
+  out({ one, left: res.left, said: HX.stemBatch.notSame(res.left), faders: E.tracks.map((t) => t.faderDb), file: told });
+});
+""")
+        self.assertEqual(r["one"], [["clip", "c1", "r1"], ["clip", "c2", "r2"], ["clip", "c1", "r3"], ["clip", "c2", "r4"],
+                                    ["strip", "t1", "bus-Loop · stems", [3, 3]]])
+        self.assertEqual(r["said"], ". Not carried over from the original: the send to Reverb")
+        self.assertEqual(r["faders"], [3, 3, 0, 0])
+        self.assertEqual(r["file"], [])                              # a file has no original: its stems come as they are
+
+    def test_one_clip_comes_in_the_same_way_and_only_it_goes_quiet(self):
+        r = _pagejs.run(self, self.CARRY + """
+P.load(['stem_separate.js']);
+HX.toast = (m) => toasts.push(String(m));
+HX.api = { inApp: true, get: async () => ({}), post: async (u, b) => ({ job_id: 'j', status: 'done', stems: stems('Take').map((s) => ({ path: s.path, label: s.label, role: s.role })) }) };
+run(async () => {
+  const f = HX.findClip('c3');
+  Object.assign(f.clip, { path: '/songs/One/take.wav' });
+  const made = await HX.stemSeparate.separateClip(f.track, f.clip, 'vocals');
+  const then = now();
+  await HX.undo();
+  out({ names: made.map((t) => t.name), then, told, undone: now(), toast: toasts.filter((t) => /into 2/.test(t)), trackMuted: E.callsOf('track_set_mute').length });
+});
+""")
+        self.assertEqual(r["names"], ["Take · Drums", "Take · Bass"])
+        self.assertEqual((r["then"]["muted"], r["then"]["groups"], r["then"]["history"]), (["c3"], [["Take · stems", 2, True]], 1))
+        self.assertEqual(r["trackMuted"], 0)
+        self.assertEqual([t[:2] for t in r["told"]], [["clip", "c3"], ["clip", "c3"], ["strip", "t2"]])
+        self.assertEqual(r["toast"], ["Separated Take into 2 stem tracks, in a folded group. Not carried over from the original: the send to Reverb"])
+        self.assertEqual((r["undone"]["names"], r["undone"]["muted"], r["undone"]["groups"]), ([], [], []))
 
 
 class Asking(unittest.TestCase):

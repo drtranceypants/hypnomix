@@ -58,6 +58,10 @@
   HX._toEngineArgs = toEngineArgs;
 
   const IMPORTING = 'your audio is still being added to the song. Try again in a moment';
+  /* After a tempo change the engine goes on working out clip positions (and where an edit lands) with the tempos from
+     before, until it is asked for the transport (measured): so it is asked at once. */
+  const changesTempo = (name, args, r) => /^tempo_set_(points|meter)$/.test(name)
+    || (/^session_(undo|redo)$/.test(name) && (args.count > 1 || /tempo|meter/.test(String((r && (name === 'session_undo' ? r.nextRedo : r.nextUndo)) || ''))));
   const mcp = (HX.mcp = {
     endpoint: viaProxy ? '/mcp' : DIRECT,
     connected: false,
@@ -151,6 +155,7 @@
         if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
         if (!READS.test(name) && HX.markDirty) HX.markDirty();   // a change reached the engine: the session has unsaved edits (the app keeps the true count)
         if (name === 'session_rename') renamed(callArgs);
+        if (changesTempo(name, callArgs, r && r.structuredContent)) await mcp.rpc('tools/call', { name: 'transport_get_state', arguments: {} }).catch(() => {});
         if (r && r.structuredContent !== undefined) return r.structuredContent;
         const txt = r && r.content && r.content[0] && r.content[0].text;
         try { return JSON.parse(txt); } catch (e) { return txt; }

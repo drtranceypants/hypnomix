@@ -2480,6 +2480,24 @@
     }
   }
 
+  /* audio copied from a song of another tempo: its tempo and this song's, or null */
+  function pasteTempos() {
+    const it = state.clipboard && Array.isArray(state.clipboard.items) ? state.clipboard.items[0] : null;
+    const from = Number(it && it.tempo), here = Number(HX.S && HX.S.session && HX.S.session.tempo);
+    if (!(from > 0) || !(here > 0) || Math.abs(from - here) < 0.05) return null;
+    return (it.regions || []).some((r) => r && r.type !== 'midi') ? { from: bpmWords(from), here: bpmWords(here) } : null;
+  }
+  const bpmWords = (v) => String(Math.round(v * 10) / 10);
+  function pasteWords(res) {
+    const n = res.pasted_regions || 0, t = res.tempo;
+    let out = 'Pasted into active version: ' + (res.summary || 'Track') + ' (' + n + (n === 1 ? ' clip)' : ' clips)') + '.';
+    if (t) out += t.matched ? ' The audio was stretched from ' + bpmWords(t.clips) + ' to ' + bpmWords(t.song) + ' BPM.'
+      : ' Every clip starts on its bar, but the audio runs at its own ' + bpmWords(t.clips) + ' BPM; this song has ' + bpmWords(t.song) + '.';
+    if (res.missing && res.missing.length) out += ' Not pasted, because the audio file is gone: ' + res.missing.join(', ') + '.';
+    if (res.left_out && res.left_out.length) out += ' Not copied: ' + res.left_out.join(', ') + '.';
+    return out;
+  }
+
   async function pasteFromCrossClipboard() {
     if (state.busy) return;
     state.busy = true;
@@ -2487,7 +2505,7 @@
     render();
     try {
       const paste = async () => {
-        const got = await apiPost('/api/daw/remix/clipboard/paste', {});
+        const got = await apiPost('/api/daw/remix/clipboard/paste', { match_tempo: !!pasteTempos() && state.matchTempo !== false });
         if (!got || !got.ok) throw new Error((got && got.error) || 'Paste failed');
         return got;
       };
@@ -2496,7 +2514,7 @@
       if (!one && typeof HX.loadFromEngine === 'function') {
         try { await (HX.reloadKeepingHistory || HX.loadFromEngine)(); } catch (_) {}
       }
-      state.notice = 'Pasted into active version: ' + (res.summary || 'Track') + ' (' + (res.pasted_regions || 0) + ' clips)';
+      state.notice = pasteWords(res);
     } catch (err) {
       state.notice = 'Paste failed: ' + (err && err.message ? err.message : String(err));
     } finally {
@@ -2562,7 +2580,10 @@
           disabled: !!state.busy || !cb,
           onclick: pasteFromCrossClipboard,
           title: cb ? ('Paste ' + (cb.summary || 'item') + ' into this remix version') : 'Copy a track or clip first',
-        }, cb ? ('Paste: ' + String(cb.summary || 'Item').slice(0, 26)) : 'Paste Here')));
+        }, cb ? ('Paste: ' + String(cb.summary || 'Item').slice(0, 26)) : 'Paste Here'),
+        cb && pasteTempos() ? h('label.rmx-check#rmxPasteMatchTempo', { title: 'Stretch the pasted audio to the tempo of this song. The pitch stays. Without it the audio starts on its bar and runs at its own tempo.' },
+          h('input', { type: 'checkbox', checked: state.matchTempo !== false, onchange: (e) => { state.matchTempo = !!e.target.checked; } }),
+          h('span', null, 'Match the tempo (' + pasteTempos().from + ' to ' + pasteTempos().here + ' BPM)')) : null));
   }
 
   /* Remixes that were in the song when it was opened: this page's own list is empty then, their "R2 · …" tracks and markers are not. */

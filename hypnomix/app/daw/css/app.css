@@ -5081,6 +5081,7 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 .clip-env-pt { fill: var(--acc); stroke: var(--bg0); stroke-width: 1.5; cursor: grab; }
 .clip-env-pt:hover { r: 5.5px; }
 .clip-env-readout { font-size: var(--fs-xs); color: var(--tx2); }
+.clip-env-hint { font-size: var(--fs-xs); color: var(--tx2); line-height: 1.4; }
 /* Track delay (D), track-colour-to-clips action, and inline scene header editing */
 .mx-toggles { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s2); align-items: center; flex: none; }
 .mx-delay-tog { width: 22px; height: 22px; font-weight: 600; font-size: var(--fs-xs); }

@@ -582,6 +582,25 @@ class TempoCommands(Base):
             AA.write_tempo_engine(Eng(), pts, 4, bars)
         self.assertEqual([n for n, _ in calls], ["tempo_get_map"])
 
+    def test_new_meters_are_counted_as_undo_steps_and_go_again_when_the_tempos_are_refused(self):
+        bars = [dict(beat=0.0, bar=1, num=4, den=4), dict(beat=8.0, bar=3, num=7, den=8)]
+        pts = [dict(beat=0, bpm=120.0, bpm_end=120.0)]
+        calls = []
+
+        class Eng:
+            bad = False
+
+            def call(self, tool, args):
+                calls.append((tool, args))
+                if tool == "tempo_set_points" and self.bad:
+                    raise RuntimeError("refused")
+                return {"meters": [{"bbt": {"bar": 1}, "divisionsPerBar": 4, "noteValue": 4}]} if tool == "tempo_get_map" else {}
+        self.assertEqual(AA.write_tempo_engine(Eng(), pts, 4, bars)["undoSteps"], 2)
+        Eng.bad = True
+        with self.assertRaises(RuntimeError):
+            AA.write_tempo_engine(Eng(), pts, 4, bars)
+        self.assertEqual(calls[-1], ("session_undo", {"count": 1}))
+
     def test_breathe_needs_grid_only_when_the_session_has_audio(self):
         from hypnomix.session import tempo_ardour as TA
         d = self.make()

@@ -1613,6 +1613,7 @@
     if (!t || t.isMaster || t.isReturn) return false;
     const why = HX.editBlocked && HX.editBlocked();
     if (why) { HX.toast && HX.toast(why, 3600); return false; }
+    if (HX.mcp && HX.mcp.connected && t.real && HX.bounceTrackInPlace && HX.trackCopy && HX.trackCopy.canRender()) return HX.bounceTrackInPlace(t);
     const isHold = (c) => !!(HX.timeOps && HX.timeOps.isHoldingRegion && HX.timeOps.isHoldingRegion(c));
     const clips = (t.clips || []).filter((c) => c && c.len > 0 && !isHold(c));
     const startBeat = clips.length ? Math.min(...clips.map((c) => Math.max(0, c.start || 0))) : 0;
@@ -2121,7 +2122,7 @@
           run: () => (HX.toggleFreeze ? HX.toggleFreeze(t) : HX.edit({ trackId: t.id, param: 'frozen' }, !t.frozen, (t.frozen ? 'Unfreeze ' : 'Freeze ') + t.name)),
         },
         !t.isMaster && !t.isReturn && {
-          label: 'Flatten Track / Bounce in Place',
+          label: 'Bounce Track in Place',
           run: () => bounceTrack(t),
         },
         !t.isMaster && HX.trackOrganizer && {
@@ -5046,6 +5047,12 @@
     if (!t || t.isMaster || t.isReturn) {
       HX.toast('Select an audio or MIDI track to duplicate');
       return false;
+    }
+    if (HX.mcp && HX.mcp.connected && t.real !== false && HX.trackCopy && HX.engineJob && HX.engineJob.able()) {
+      HX.toast('Duplicating ' + t.name + '…');
+      return HX.trackCopy.duplicate(t).then(
+        (r) => { HX.toast('Duplicated ' + t.name + (r.left.length ? '. Not copied: ' + HX.trackCopy.words(r.left) : ''), r.left.length ? 7000 : undefined); return true; },
+        (e) => { HX.toast(t.name + ' could not be duplicated: ' + ((e && e.message) || e), 6000); return false; });
     }
     const copy = JSON.parse(JSON.stringify(t));
     copy.id = 't_' + Date.now().toString(36) + '_' + (++dupSeq);

@@ -856,7 +856,7 @@
         P.drop(n.id); enqueueClip(n);
         return n;
       });
-      if (HX.liveEngine && HX.liveEngine.colourClips) HX.liveEngine.colourClips(t.clips);
+      if (HX.liveEngine && HX.liveEngine.colourClips) HX.liveEngine.colourClips(t.clips, gone);
       if (pendingRev && pendingRev.ts + 15000 >= Date.now()) revPendingByTrack.delete(id);
     }
     /* gains: an undo or redo may have changed them (and a split's halves carry the gain of the region they came from) */
@@ -988,6 +988,41 @@
           mode,
         },
       };
+    },
+    /* The engine: a warp keeps the clip's length, so the clip is moved, warped and then given its new length. The audio
+       between the clip's edges is what is stretched, on top of the warp it has already. */
+    async send(op, v) {
+      if (!v) return null;
+      if (!HX.mcp.connected) { const d = H.regionStretch.call(op, v); HX.log('mock', d.tool + ' ' + JSON.stringify(d.args)); return null; }
+      const id = op.key, g = await HX.mcp.call('region_get_info', { regionId: id }, { quiet: true });
+      const w = await HX.mcp.call('region_get_warp', { region_id: id }, { quiet: true });
+      if (w.followTempo) throw new Error('this clip follows the tempo of the song: switch that off first');
+      const from = g.startSample, len = g.lengthSamples, off = g.sourceStartSamples || 0, start = b2s(v.start), want = b2s(v.start + v.len) - start;
+      if (want > len && g.sourceFileLengthSamples && off + want > g.sourceFileLengthSamples) {
+        const most = Math.floor(Math.max(len, g.sourceFileLengthSamples - off) / spb() * 100) / 100;
+        throw new Error('a clip cannot be longer than its audio file: here at most ' + most + ' beats');
+      }
+      const marks = (w.warped && w.anchors ? w.anchors : []).map((a) => [a.source_sample, a.timeline_sample]).sort((a, b) => a[1] - b[1]);
+      const heard = (t) => {
+        if (!marks.length) return off + t - from;
+        const last = marks[marks.length - 1];
+        if (t <= marks[0][1]) return marks[0][0] - (marks[0][1] - t);
+        if (t >= last[1]) return last[0] + t - last[1];
+        const i = marks.findIndex((m) => m[1] >= t), a = marks[i - 1], b = marks[i];
+        return a[0] + (b[0] - a[0]) * (t - a[1]) / (b[1] - a[1]);
+      };
+      const all = [[heard(from), from]].concat(marks.filter((m) => m[1] > from && m[1] < from + len), [[heard(from + len), from + len]]);
+      const c = findC(id), warp = w.warped ? { semitones: w.semitones || 0, cents: w.cents || 0, mode: w.mode } : { semitones: (c && c.pitch) || 0, cents: (c && c.detune) || 0, mode: (c && c.warpMode) || 'smooth' };
+      if (w.warped && w.formants != null && w.formants !== 100) warp.formants = w.formants;
+      return wholeOrNothing(op, async () => {
+        if (start !== from) await stepCall(op, 'region_move_to_sample', { regionId: id, sample: start });
+        const r = await stepCall(op, 'region_set_warp', Object.assign({
+          region_id: id,
+          anchors: all.map((m) => ({ source_sample: Math.max(0, Math.round(m[0])), timeline_sample: Math.round(start + (m[1] - from) * want / len) })),
+        }, warp));
+        if (want !== len) await stepCall(op, 'region_resize_samples', { regionId: (r && r.regionId) || id, startSample: start, endSample: start + want });
+        return r;
+      });
     },
   };
   if (!H.regionSlip) {
@@ -1285,7 +1320,7 @@
       for (const g of list) {
         const id = g && (g.regionId || g.id);
         if (!id || (excludeIds && excludeIds.has(id))) continue;
-        const pos = Number(g.positionSamples != null ? g.positionSamples : g.position || 0);
+        const pos = Number(g.startSample != null ? g.startSample : g.positionSamples != null ? g.positionSamples : g.position || 0);
         const d = Math.abs(pos - targetSample);
         if (d < bestDist) { bestDist = d; best = id; }
       }
@@ -1295,11 +1330,47 @@
   /* an op that makes more than one engine step (a paste that carves the clips under it, a range carve, a loop unrolled)
      records each step's name on the op as it goes (op.engineSteps); HX.engineUndo then takes back (or redoes) every
      one of them, each checked against its own name, so the whole edit is one undo */
-  const STEP_NAME = { region_copy_to_sample: 'copy region', region_resize_samples: 'resize region', region_move_to_sample: 'move region', region_split: 'split region', region_remove: 'remove region', cue_capture_to_arrangement: 'capture cue to arrangement' };
+  const STEP_NAME = { region_copy_to_sample: 'copy region', region_resize_samples: 'resize region', region_move_to_sample: 'move region', region_split: 'split region', region_set_fades: 'set region fades', region_remove: 'remove region', region_set_warp: 'warp region', cue_capture_to_arrangement: 'capture cue to arrangement' };
   async function stepCall(op, tool, args) {
     const r = await HX.mcp.call(tool, args);
     if (op) (op.engineSteps = op.engineSteps || []).push(STEP_NAME[tool] || null);
     return r;
+  }
+  /* an edit of several steps that is refused half way leaves nothing behind */
+  async function wholeOrNothing(op, run) {
+    op.engineSteps = [];
+    try { return await run(); } catch (e) {
+      const n = op.engineSteps.length;
+      if (n) await HX.mcp.call('session_undo', { count: n }).catch(() => {});
+      op.engineSteps = [];
+      throw e;
+    }
+  }
+  /* A clip that is no longer in the arrangement (it was cut, or split after it was copied) cannot be copied by the
+     engine's clip tools, but it is still there: it goes over an empty Session slot, which is emptied again. The slot is
+     no undo step; the clip that lands in the arrangement is one. */
+  async function copyRemoved(op, args) {
+    const track_id = String(args.trackId || op.trackId), r = await HX.mcp.call('cue_list', { track_id, all_slots: true }, { quiet: true });
+    const row = ((r && r.tracks) || []).find((t) => String(t.trackId || t.id) === track_id);
+    const free = ((row && row.slots) || []).filter((x) => x && x.empty).pop();
+    if (!free) throw new Error('a clip that was cut is pasted over an empty slot of the Session view, and this track has none');
+    await HX.mcp.call('cue_set_clip', { track_id, slot: free.slot, region_id: args.regionId });
+    try { return await stepCall(op, 'cue_capture_to_arrangement', { track_id, slot: free.slot, target_track_id: track_id, at_sample: args.sample }); }
+    finally { await HX.mcp.call('cue_set_clip', { track_id, slot: free.slot, clear: true }); }
+  }
+  async function copyRegion(op, args) {
+    try { return await stepCall(op, 'region_copy_to_sample', args); } catch (e) {
+      if (!/playlist/i.test(String(e && e.message)) || !HX.mcp.has || !['cue_list', 'cue_set_clip', 'cue_capture_to_arrangement'].every((t) => HX.mcp.has(t))) throw e;
+      return copyRemoved(op, args);
+    }
+  }
+  /* an edge that was cut inside a clip is a plain one, without the clip's own fade */
+  async function plainEdges(op, id, begin, end) {
+    if ((!begin && !end) || !HX.mcp.has || !HX.mcp.has('region_set_fades')) return;
+    const g = await HX.mcp.call('region_get_info', { regionId: id }, { quiet: true }).catch(() => null), args = { region_id: id };
+    if (g && begin && g.fadeInSamples > 64) args.fade_in_samples = 64;
+    if (g && end && g.fadeOutSamples > 64) args.fade_out_samples = 64;
+    if (Object.keys(args).length > 1) await stepCall(op, 'region_set_fades', args);
   }
   async function sendCarveActions(trackId, actions, a, b, skipIds, op) {
     if (!HX.mcp.connected || !actions || !actions.length) return null;
@@ -1310,13 +1381,16 @@
         last = await stepCall(op, 'region_remove', { region_id: act.clipId });
       } else if (act.kind === 'trimR') {
         last = await stepCall(op, 'region_resize_samples', { regionId: act.clipId, startSample: b2s(act.start), endSample: b2s(a) });
+        await plainEdges(op, act.clipId, false, true);
       } else if (act.kind === 'trimL') {
         last = await stepCall(op, 'region_resize_samples', { regionId: act.clipId, startSample: b2s(b), endSample: b2s(act.end) });
+        await plainEdges(op, act.clipId, true, false);
       } else if (act.kind === 'split') {
         const beforeSet = new Set(skipIds ? [...skipIds] : []);
         beforeSet.add(act.clipId);
         const rSplit = await stepCall(op, 'region_split', { regionId: act.clipId, sample: b2s(a) });
         let rightId = (rSplit && (rSplit.rightRegionId || rSplit.right_region_id || (Array.isArray(rSplit.regions) && rSplit.regions[1] && (rSplit.regions[1].regionId || rSplit.regions[1].id)))) || null;
+        if (!rightId) { const made = ((rSplit && rSplit.createdRegions) || []).find((g) => g && g.startSample === b2s(a)); rightId = (made && made.regionId) || null; }
         if (!rightId) rightId = await findRegionAtSample(trackId, b2s(a), beforeSet);
         if (rightId) {
           last = await stepCall(op, 'region_resize_samples', { regionId: rightId, startSample: b2s(b), endSample: b2s(act.end) });
@@ -1347,8 +1421,7 @@
         HX.log('mock', 'region_range_carve ' + JSON.stringify({ trackId: op.trackId, start: b2s(v.start), end: b2s(v.end), actions: v.actions.length }));
         return null;
       }
-      op.engineSteps = [];
-      return sendCarveActions(op.trackId, v.actions, v.start, v.end, null, op);
+      return wholeOrNothing(op, () => sendCarveActions(op.trackId, v.actions, v.start, v.end, null, op));
     },
     tracks: (op) => [op.trackId],
   };
@@ -1448,7 +1521,7 @@
       const args = { regionId: v.sourceRegionId, sample: b2s(v.start) };
       if (targetId) args.trackId = targetId;
       op.engineSteps = [];
-      let res = await stepCall(op, 'region_copy_to_sample', args);
+      let res = await copyRegion(op, args);
       let newId = (res && (res.regionId || res.region_id || res.id)) || null;
       if (!newId && (isSlice || hasCarve)) {
         newId = await findRegionAtSample(targetId, b2s(v.start), beforeIds);
@@ -1463,6 +1536,7 @@
         if (tl > EPS) {
           res = await stepCall(op, 'region_move_to_sample', { regionId: newId, sample: b2s(v.start) });
         }
+        await plainEdges(op, newId, tl > EPS, !!v.srcLen && tl + v.clip.len < v.srcLen - EPS);
       }
       if (hasCarve) {
         const skip = newId ? new Set([newId]) : new Set();
@@ -1472,6 +1546,7 @@
     },
     tracks: (op) => [op.trackId],
   };
+  { const send = H.regionPaste.send; H.regionPaste.send = (op, v) => (v && v.clip && HX.mcp.connected ? wholeOrNothing(op, () => send(op, v)) : send(op, v)); }
   /* the copies a Loop made (region_copy_to_sample at start + baseLen × i): Unloop removes them again */
   async function loopCopyIds(op, prev) {
     const rg = await HX.mcp.trackRegions(op.trackId);
@@ -2397,7 +2472,40 @@
     const d = h.call && h.call(op, op.after);
     return d || { tool: op.param === 'regionImport' ? 'session_import_audio' : '(local)', args: {} };
   };
+  /* Lock Envelopes off: the automation under clips that are moved or duplicated goes with them, in the same Undo step.
+     The clips of one edit are taken together: the lines are read before its first op and written after its last. */
+  const follows = new WeakMap();
+  HX.on('edit', (entry) => {
+    const A = HX.auto, ops = ((entry && entry.ops) || []).filter((o) => o && (o.param === 'regionMove' || o.param === 'regionDuplicate') && o.after && (findC(o.key) || {}).real !== false);
+    if (!ops.length || !HX.mcp.connected || !A || !A.isLocked || A.isLocked() || !HX.timeOps || !HX.timeOps.readClipLines) return;
+    const all = { moves: new Map(), failed: new Set(), last: ops[ops.length - 1] };
+    ops.forEach((o) => {
+      const dup = o.param === 'regionDuplicate', c = findC(o.key) || (o.after && o.after.clip);
+      const from = dup ? o.trackId : (o.before && o.before.trackId) || o.trackId, old = dup ? c && c.start : o.before && o.before.start;
+      const m = { from, to: dup ? o.trackId : o.after.trackId || from, old, now: o.after.start, len: c && c.len, copy: dup };
+      if ([m.old, m.now, m.len].every(Number.isFinite) && m.len > 0 && (m.from !== m.to || Math.abs(m.old - m.now) > 1e-6)) all.moves.set(o, m);
+    });
+    if (all.moves.size) ops.forEach((o) => follows.set(o, all));
+  });
   HX.sendRegionOp = async function (op, value) {
+    const all = value === op.after ? follows.get(op) : null;
+    if (!all) return sendRegionOp(op, value);
+    follows.delete(op);
+    if (!all.read) all.read = await HX.timeOps.readClipLines([...all.moves.values()]).catch(() => null) || {};
+    let r = null, bad = null;
+    try { r = await sendRegionOp(op, value); } catch (e) { bad = e; if (all.moves.has(op)) all.failed.add(all.moves.get(op)); else all.failed.add(op); }
+    if (!bad) all.done = op;
+    if (op === all.last && all.done && all.read.lines && all.read.lines.length) {
+      const at = all.done, steps = Array.isArray(at.engineSteps) ? at.engineSteps : [H[at.param].undo];
+      const left = await HX.timeOps.writeClipLines(all.read, all.failed, async (tool, args) => { const x = await HX.mcp.call(tool, args); steps.push('write automation'); at.engineSteps = steps; return x; });
+      if (left.length) HX.toast('The clip moved, but its automation stayed: ' + left.join(', '), 6000);
+    }
+    if (bad) throw bad;
+    return r;
+  };
+  const wroteLines = (ops) => ops.some((o) => Array.isArray(o.engineSteps) && o.engineSteps.includes('write automation'));
+  const showLines = async () => { if (HX.auto && HX.auto.reloadShown) await HX.auto.reloadShown().catch(() => {}); };
+  const sendRegionOp = async function (op, value) {
     const h = H[op.param];
     if (h && typeof h.send === 'function') return h.send(op, value);
     const d = h.call(op, value);
@@ -2422,6 +2530,7 @@
     const rops = ops.filter((o) => HX.engineUndoOp(o) && o.param !== 'clipGain');
     if (!rops.length) return;
     if (rops.some((o) => o.param === 'regionImport')) return reloadKeepingHistory();
+    if (wroteLines(rops)) await showLines();
     return HX.refreshRegions(opTracks(rops), { fromEngineOp: true });
   };
 
@@ -2576,7 +2685,10 @@
         await restoreImportTempo(eops, dir);
       }
     }
-    else await HX.refreshRegions(opTracks(eops), { fromUndo: true });
+    else {
+      if (wroteLines(eops) && eops.every((o) => o.param !== 'timeTracks')) await showLines();
+      await HX.refreshRegions(opTracks(eops), { fromUndo: true });
+    }
     if (bad) { HX.toast('Not ' + (dir === 'undo' ? 'undone' : 'redone') + ': ' + bad, 4200); HX.log('err', tool + ' · ' + bad); return false; }
     return true;
   };

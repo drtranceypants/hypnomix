@@ -792,43 +792,6 @@ console.log(JSON.stringify({
         self.assertGreaterEqual(res["wfhStraightCount"], 4)
         self.assertGreaterEqual(res["wfhTransCount"], 3)
 
-    def test_clip_envelopes_gain_12db_vs_legacy_6db_and_nongain_automation(self) -> None:
-        res = _run_node(self, ["clip_envelopes.js"], r"""
-const c = { id: 'r1', name: 'Lead', kind: 'audio', real: true, start: 4, len: 4 };
-const t = { id: 't1', name: 'Lead', kind: 'audio', real: true, clips: [c], devices: [{ name: 'Filter', index: 0, params: [{ n: 'Cutoff', min: 20, max: 20000, v: 1000, realIndex: 2 }] }] };
-HX.S.session.tracks = [t];
-
-// 1. Legacy <0.6.0 engine clamps +12 dB safely to 2.0 (+6 dB)
-HX.mcp.connected = true;
-HX.mcp.tools = ['region_set_envelope'];
-HX.mcp.serverInfo = { version: '0.5.9' };
-const ptsLegacy = HX.clipEnv.toEnginePoints({ linked: true, points: [{ beat: 0, value: 12 }] }, c);
-
-// 2. Engine 0.6.0 allows full +12 dB (~3.981) + wires pan / transpose / dev:* envelopes
-HX.mcp.tools = ['region_set_envelope', 'region_set_pitch', 'automation_write'];
-HX.mcp.serverInfo = { version: '0.6.0' };
-HX.mcp.calls = [];
-const pts060 = HX.clipEnv.toEnginePoints({ linked: true, points: [{ beat: 0, value: 12 }] }, c);
-await HX.clipEnv.commit(t, c, 'pan', { linked: true, lengthBeats: 4, points: [{ beat: 0, value: -1 }, { beat: 4, value: 1 }] });
-await HX.clipEnv.commit(t, c, 'transpose', { linked: true, lengthBeats: 4, points: [{ beat: 0, value: 5 }] });
-await HX.clipEnv.commit(t, c, 'dev:0:0', { linked: true, lengthBeats: 4, points: [{ beat: 0, value: 400 }, { beat: 4, value: 4000 }] });
-
-console.log(JSON.stringify({
-  legacyLinear: ptsLegacy[0][1],
-  e060Linear: pts060[0][1],
-  panBacked: HX.clipEnv.isEngineBacked('pan'),
-  calls: HX.mcp.calls,
-}));
-""")
-        self.assertAlmostEqual(res["legacyLinear"], 2.0, places=4)
-        self.assertGreater(res["e060Linear"], 3.95)
-        self.assertTrue(res["panBacked"])
-        tools = [c["tool"] for c in res["calls"]]
-        self.assertEqual(tools, ["automation_write", "region_set_pitch", "automation_write"])
-        self.assertEqual(res["calls"][0]["args"]["control"], "pan_azimuth")
-        self.assertEqual(res["calls"][1]["args"]["semitones"], 5)
-        self.assertEqual(res["calls"][2]["args"]["control"], "plugin:0:2")
-
     def test_automation_lock_envelopes_clip_moved_and_editable_tempo_lane(self) -> None:
         res = _run_node(self, ["automation.js"], r"""
 const t = { id: 't1', name: 'Vox', kind: 'audio', real: true, clips: [], devices: [], sends: [], faderDb: 0, pan: 0 };

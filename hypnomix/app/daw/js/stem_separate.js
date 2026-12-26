@@ -327,8 +327,8 @@
     return tracks.find(function (t) { return t && t.id === id; }) || null;
   }
 
-  /* What goes quiet under the new tracks: the original track, or only the clip when the track plays other clips too
-     (they have no new track to stand in for them, so they must stay heard). */
+  /* What goes quiet under the new tracks: the clip that was split, and nothing else of its track. An engine that can't
+     mute a clip mutes the track. */
   function muteOriginal(op, value) {
     return op.clipOnly
       ? HX.mcp.call('region_mute', { region_id: op.srcClipId, muted: !!value })
@@ -337,10 +337,6 @@
 
   function clipOf(track, id) {
     return (id && track && track.clips || []).find(function (c) { return c && c.id === id; }) || null;
-  }
-
-  function playsOtherClips(track, id) {
-    return !!clipOf(track, id) && track.clips.some(function (c) { return c && c.id !== id && !c.muted; });
   }
 
   async function reloadTracks() {
@@ -405,7 +401,7 @@
         if (srcTrack && op.preserveParent !== false) {
           if (op.prevSrcMute === undefined) {
             op.prevSrcMute = !!srcTrack.mute;
-            op.clipOnly = playsOtherClips(srcTrack, op.srcClipId) && (!(HX.mcp && HX.mcp.connected) || mcpAccepts('region_mute'));
+            op.clipOnly = !!clipOf(srcTrack, op.srcClipId) && (!(HX.mcp && HX.mcp.connected) || mcpAccepts('region_mute'));
             if (op.clipOnly) op.prevClipMute = !!clipOf(srcTrack, op.srcClipId).muted;
           }
           const srcClip = op.clipOnly ? clipOf(srcTrack, op.srcClipId) : null;
@@ -821,6 +817,10 @@
       return buildStemTrackSpec(track, clip, Object.assign({}, st, { mode: mode }), true);
     });
     const baseName = clip.name || (track && track.name) || 'clip';
+    if (canPutIn(track, clip)) {
+      const now = await putStemsIn(track, clip, trackSpecs, 'Separate Stems (' + modeSpec.label + '): ' + baseName);
+      return now && saidSo(now, baseName, modeSpec, mode);
+    }
     const added = await commitNewTracks(track, clip, trackSpecs, 'Separate Stems (' + modeSpec.label + '): ' + baseName, mode);
     if (!added) return null;   /* the engine refused and everything was put back: HX.commit has said so */
 
@@ -834,6 +834,40 @@
       });
     }
     return trackSpecs;
+  }
+
+  /* With the engine, one clip comes in exactly as many do (stem_batch.js): a folded group that has the track's effects,
+     sends, fader and pan, and stems that have the clip's gain, fades and warp. Only the clip that was split goes quiet. */
+  function canPutIn(track, clip) {
+    return !!(HX.stemBatch && HX.trackCopy && HX.engineJob && HX.engineJob.able && HX.engineJob.able() && track && track.id && clip && clip.id != null
+      && ['region_mute', 'group_create', 'session_import_audio', 'tracks_add'].every(mcpAccepts));
+  }
+
+  async function putStemsIn(track, clip, specs, label) {
+    const hit = typeof HX.findClip === 'function' ? HX.findClip(clip.id) : null;   /* it may have moved while this was made */
+    const at = hit || { track: track, clip: clip };
+    let r;
+    try {
+      r = await HX.stemBatch.putIn([{
+        name: clip.name || track.name || 'clip', after: String(at.track.id), at: [beatsToSamples(Number(at.clip.start) || 0)],
+        from: [hit ? String(clip.id) : ''], items: ['1'], clips: hit ? [String(clip.id)] : [],
+        stems: specs.map(function (t) { return { path: t.stemPath, name: t.name, label: t.name, role: t.stemRole, color: t.color }; }),
+      }], null, label);
+    } catch (e) { return stemFail('The stems could not be added: ' + ((e && e.message) || e)); }
+    if (r.failed.length) return stemFail('The stems could not be added: ' + r.failed[0]);
+    const made = r.ids.map(function (id) { return findTrack(id); }).filter(Boolean);
+    made.left = r.left;
+    return made;
+  }
+
+  function saidSo(made, baseName, modeSpec, mode) {
+    if (typeof HX.toast === 'function') {
+      HX.toast('Separated ' + baseName + ' into ' + made.length + ' stem tracks, in a folded group' + HX.stemBatch.notSame(made.left), made.left.length ? 9000 : 4000);
+    }
+    if (HX.timeTravel && typeof HX.timeTravel.autoSnapshot === 'function') {
+      HX.timeTravel.autoSnapshot('stem_separate', 'Separated ' + baseName + ' (' + modeSpec.shortLabel + ')', { mode: mode, stemCount: made.length });
+    }
+    return made;
   }
 
   /* Add new tracks under the clip's own track and mute the original, as one undoable step.
@@ -859,17 +893,54 @@
     return true;
   }
 
-  /* One finished WAV as a companion of its clip: a new track beside the original, at the same place, with the
-     original muted. Undo removes the track and lets the original play again. Used by Amp & Tone Studio's print.
-     file: { path, name (the track), label (the clip's note), color }. Resolves to the new track, or null. */
+  /* One finished WAV as a companion of its clip: a new track beside the original, at the same place and with everything
+     the original has (effects, sends, fader, pan; fades and gain line of the clip), with the original clip muted. Undo
+     removes the track and lets the original play again. Used by Amp & Tone Studio's print and Voice Convert.
+     file: { path, name (the track), label (the clip's note), color, gainIn (the clip's gain is in the file) }.
+     Resolves to the new track, or null. */
   async function addCompanionTrack(track, clip, file, commitLabel) {
     if (!track || !clip || !file || !file.path) return null;
+    if (canPutIn(track, clip)) return putCompanionIn(track, clip, file, commitLabel);
     const spec = buildStemTrackSpec(track, clip, {
       role: 'print', label: file.label, name: file.name, color: file.color, path: file.path, mode: 'print',
     }, true);
     spec.stemRole = '';               /* a print is not a stem: it must never skip a later split's first step */
     spec.clips[0].stemRole = '';
     return (await commitNewTracks(track, clip, [spec], commitLabel, 'print')) ? spec : null;
+  }
+
+  function putCompanionIn(track, clip, file, label) {
+    const M = HX.mcp, quiet = { quiet: true };
+    const run = async function () {
+      let id = '', left = [];
+      const fill = async function (job) {
+        const made = await job.call('tracks_add', { type: 'audio', count: 1, name: file.name, insert: 'after', relativeToId: String(track.id) }, quiet);
+        id = extractCreatedTrackId(made);
+        if (!id) throw new Error('the engine made no track');
+        if (file.color) await job.call('track_set_color', { track_id: id, color: file.color }, quiet).catch(function () {});
+        let r;
+        M._importing = (M._importing || 0) + 1;
+        try {
+          r = await M.call('session_import_audio', { paths: [file.path], mode: 'to_track', track_id: id, position_samples: beatsToSamples(Number(clip.start) || 0) }, { timeoutMs: 600000, quiet: true });
+        } finally { M._importing = Math.max(0, M._importing - 1); }
+        const no = ((r && r.failed) || [])[0], got = ((r && r.imported) || [])[0];
+        if (no || !got) throw new Error((no && (no.error || no.reason)) || 'the new sound could not be read');
+        left = await HX.trackCopy.clip(job.call, clip.id, String(got.regionId), { gainIn: !!file.gainIn, part: true });
+        left = left.concat(await HX.trackCopy.strip(M.call.bind(M), track.id, id));
+        const was = await M.call('region_get_info', { regionId: String(clip.id) }, quiet);
+        if (!was.muted) await job.call('region_mute', { region_id: String(clip.id), muted: true }, quiet);
+      };
+      const job = await HX.engineJob.begin();
+      if (!job) return null;
+      try { await fill(job); } catch (e) {
+        await job.drop();
+        return stemFail('The new track could not be added: ' + ((e && e.message) || e));
+      }
+      await job.finish(label, { redo: fill });
+      if (left.length && typeof HX.toast === 'function') HX.toast('The new track is in the song' + HX.stemBatch.notSame(left), 7000);
+      return findTrack(id) || { id: id, name: file.name };
+    };
+    return typeof HX.serial === 'function' ? HX.serial(run) : run();
   }
 
   async function runDemoSeparation(track, clip, mode) {
@@ -1020,7 +1091,7 @@
 
     const title = document.createElement('div');
     title.className = 'hx-stem-sel-title';
-    title.textContent = 'Separate Stems (Original Track Kept Muted & Safe)';
+    title.textContent = 'Separate Stems (the original clip is kept, muted)';
     wrap.appendChild(title);
 
     const list = document.createElement('div');
