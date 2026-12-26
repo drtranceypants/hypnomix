@@ -677,7 +677,9 @@
     }
     /* whole bars of the session's own time signature (was always 4 beats, wrong in 3/4, 6/8, 7/8 ...) */
     const bpb = beatsPerBar();
-    const clipLen = round4(Math.max(bpb, Math.ceil(maxEndBeat / bpb - 1e-9) * bpb));
+    const at0 = round4(Math.max(0, playhead)), musicLen = HX.noteLen ? HX.noteLen(at0, maxEndBeat) : maxEndBeat;
+    const barsLen = Math.max(bpb, Math.ceil(musicLen / bpb - 1e-9) * bpb);
+    const clipLen = round4(HX.viewLen ? HX.viewLen(at0, barsLen) : barsLen);
     const clip = {
       id: 'cap-clip-' + (++clipSeq),
       name: 'Captured MIDI',

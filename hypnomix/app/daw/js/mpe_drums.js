@@ -1068,7 +1068,7 @@
       delayReturn.gain.value = 0.68;
 
       if (typeof ctx.createDelay === 'function') {
-        const bpm = (HX.S && HX.S.session && Number(HX.S.session.tempo) >= 40) ? clamp(HX.S.session.tempo, 40, 240) : 120;
+        const bpm = (HX.S && HX.S.session && Number(HX.S.session.tempo) >= 40) ? clamp((HX.grid && HX.grid.playedTempo ? HX.grid.playedTempo() : HX.S.session.tempo), 40, 240) : 120;
         const beatSec = 60 / bpm;
         const timeL = clamp(beatSec * 0.375, 0.08, 0.45); // dotted-16th slap
         const timeR = clamp(beatSec * 0.5,   0.11, 0.65); // eighth-note stereo dub

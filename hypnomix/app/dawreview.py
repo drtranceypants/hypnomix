@@ -1300,14 +1300,15 @@ def _abc_labels(f):
     return "B · Lower note (-1 st)", "C · Upper note (+1 st)", -1.0, 1.0
 
 
-def _first_bar_sec(f, tempo, bpb):
-    """Start time in seconds for a key-question's first bar range (e.g. '17-24'), else at_s or 0.0."""
+def _first_bar_sec(f, tempo, bpb, bar_time=None):
+    """Start time in seconds for a key-question's first bar range (e.g. '17-24'), else at_s or 0.0. bar_time: see seconds_of."""
     bars = f.get("bars") or []
     if bars:
         m = re.match(r"^\s*(\d+)", str(bars[0]))
         if m:
             bar1 = max(1, int(m.group(1)))
-            return (bar1 - 1) * float(bpb or 4) * 60.0 / float(tempo or 120.0)
+            beats = (bar1 - 1) * float(bpb or 4)
+            return max(0.0, bar_time(beats)) if bar_time else beats * 60.0 / float(tempo or 120.0)
     if isinstance(f.get("at_s"), (int, float)):
         return max(0.0, float(f["at_s"]))
     return 0.0
@@ -1390,7 +1391,8 @@ def _build_abc_preview(srv, d, fid):
     info = sf.info(str(src))
     sr = info.samplerate
     dur = float(info.duration)
-    t_center = _first_bar_sec(f, p.get("tempo"), p.get("bpb"))
+    t_center = _first_bar_sec(f, p.get("tempo"), p.get("bpb"),
+                              _BAR_TIMES.get(str(Path(p["source"]))) if p.get("source") else None)
     t0 = max(0.0, min(max(0.0, dur - 8.0), t_center))
     t1 = min(dur, t0 + 8.0)
     if t1 - t0 < 1.0:

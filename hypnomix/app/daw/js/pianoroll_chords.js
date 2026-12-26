@@ -38,8 +38,9 @@
       }
     }
     const label = HX.css('--mono') || 'monospace';
+    const rel = (b) => (HX.noteLen ? HX.noteLen(g.clipStart, b - g.clipStart) : b - g.clipStart);      /* chords lie on the view's axis, the grid counts note beats */
     for (const c of P.list) {
-      const x0 = Math.max(0, g.xOfBeat(c.start - g.clipStart)), x1 = Math.min(g.gw, g.xOfBeat(c.end - g.clipStart));
+      const x0 = Math.max(0, g.xOfBeat(rel(c.start))), x1 = Math.min(g.gw, g.xOfBeat(rel(c.end)));
       if (x1 <= x0) continue;
       const set = new Set(c.pcs);
       ctx.fillStyle = acc;

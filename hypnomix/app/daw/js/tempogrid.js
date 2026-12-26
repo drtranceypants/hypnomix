@@ -191,6 +191,22 @@
      on the view's axis. From one to the other, for a clip that starts at view beat `at`: */
   HX.noteToView = G.noteToView = (at, t) => (G.map ? G.view(G.music(at) + t) - at : t);
   HX.viewToNote = G.viewToNote = (at, d) => (G.map ? G.music(at + d) - G.music(at) : d);
+  /* The same two for a length that is shown, compared or written; a song that keeps one tempo gets its own number back,
+     untouched by any rounding. */
+  G.many = () => !!(G.map && G.map.tempos.length > 1);
+  HX.noteLen = G.noteLen = (at, len) => (G.many() ? tidy(G.viewToNote(Number(at) || 0, Number(len) || 0)) : len);
+  HX.viewLen = G.viewLen = (at, len) => (G.many() ? tidy(G.noteToView(Number(at) || 0, Number(len) || 0)) : len);
+  /* The tempo of the music, for lengths that follow it (a synced echo, a loop made to fit, milliseconds written as
+     beats). S.session.tempo is the first tempo of the song, and with a lead-in that one can be far from what is played.
+     `len` view beats from view beat `at`; without `len` the four bars from there, and never the lead-in in bar 1. */
+  G.playedTempo = () => (G.many() && typeof HX.pos === 'function' ? HX.tempoOf(HX.pos()) : S.session.tempo);      /* around the playhead */
+  HX.tempoOf = G.tempoOf = function (at, len) {
+    if (!G.many()) return S.session.tempo;
+    let from = Math.max(0, Number(at) || 0), to = from + (Number(len) || 0);
+    if (!(to > from)) { from = Math.max(from, G.barStart(2)); to = G.barStart(G.barOf(from) + 4); }
+    const bpm = ((G.music(to) - G.music(from)) * sessBpm()) / (to - from);
+    return bpm > 0 && isFinite(bpm) ? Math.round(bpm * 100) / 100 : S.session.tempo;
+  };
 
   HX.on('session', () => { G.set(null); G.load().then(() => HX.emit('grid-read')); });
   HX.on('assistant', (x) => { if (x && x.what === 'answered' && x.how === 'approved' && S.session) setTimeout(() => G.load(), 400); });

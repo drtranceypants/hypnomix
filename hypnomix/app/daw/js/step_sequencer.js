@@ -453,7 +453,7 @@
     const inTheWay = (t) => (t.clips || []).find((c) => c && c.start < startBeat + viewLen() - 1e-3 && c.start + c.len > startBeat + 1e-3);
     let after = '';
     if (target && !canMakeTrack) {
-      for (let c = inTheWay(target); c; c = inTheWay(target)) { startBeat = Math.ceil(c.start + c.len - 1e-3); after = ', after the clip that is already there'; }
+      for (let c = inTheWay(target); c; c = inTheWay(target)) { startBeat = G ? G.view(Math.ceil(G.music(c.start + c.len) - 1e-3)) : Math.ceil(c.start + c.len - 1e-3); after = ', after the clip that is already there'; }
     }
     const clipName = 'Step Pattern (' + (PRESETS[state.preset] ? PRESETS[state.preset].label.split('·')[0].trim() : 'Custom') + ')';
 

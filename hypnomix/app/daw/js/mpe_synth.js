@@ -2292,7 +2292,7 @@
     /* ── WebAudio Master FX Bus Graph ── */
     function getTempoBpm() {
       if (HX.S && HX.S.session && Number(HX.S.session.tempo) >= 40) {
-        return clamp(HX.S.session.tempo, 40, 240);
+        return clamp((HX.grid && HX.grid.playedTempo ? HX.grid.playedTempo() : HX.S.session.tempo), 40, 240);
       }
       return 120;
     }

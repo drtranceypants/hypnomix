@@ -263,7 +263,7 @@
     for (let ci = ghostClips.length - 1; ci >= 0; ci--) {
       const gc = ghostClips[ci];
       if (activeClip && gc.clipId && gc.clipId === String(activeClip.id)) continue;
-      const beatShift = (activeStart != null && gc.start != null) ? (gc.start - activeStart) : 0;
+      const beatShift = (activeStart != null && gc.start != null) ? (HX.noteLen ? HX.noteLen(activeStart, gc.start - activeStart) : gc.start - activeStart) : 0;
       for (let ni = gc.notes.length - 1; ni >= 0; ni--) {
         const n = gc.notes[ni];
         const nx = view.xOfBeat(n.t + beatShift);
@@ -326,7 +326,7 @@
     for (let ci = 0; ci < ghostClips.length; ci++) {
       const gc = ghostClips[ci];
       if (activeClip && gc.clipId && gc.clipId === String(activeClip.id)) continue;
-      const beatShift = (activeStart != null && gc.start != null) ? (gc.start - activeStart) : 0;
+      const beatShift = (activeStart != null && gc.start != null) ? (HX.noteLen ? HX.noteLen(activeStart, gc.start - activeStart) : gc.start - activeStart) : 0;
       const color = gc.color || '#7c9eb2';
       for (let ni = 0; ni < gc.notes.length; ni++) {
         const n = gc.notes[ni];

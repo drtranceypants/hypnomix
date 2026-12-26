@@ -237,6 +237,30 @@ class Project:
         q = beats - self.lead_in
         return self.clock.beats_to_s(q) if self.clock else q * 60.0 / self.tempo
 
+    @property
+    def follows_a_map(self):
+        """True when the bars are not evenly spaced from 0:00: the tempo changes, or the first bar is a short one."""
+        return bool(self.clock or self.lead_in)
+
+    @property
+    def music_tempo(self):
+        """The tempo of the music, for checks that need one number: `tempo` is the song's first tempo, and in a song with a
+        tempo map that can be its lead-in's. There it is the tempo the song comes to from bar 2 to its end."""
+        if not self.clock:
+            return self.tempo
+        a, b = self.beats_per_bar, self.beats_at(self.end())
+        if b < a + 1:
+            return self.tempo
+        return round(60.0 * (b - a) / (self.seconds_at(b) - self.seconds_at(a)), 2)
+
+    def bar_times(self):
+        """Where each bar of the song starts, in seconds (bar 1 never before 0:00); None in a song whose bars are evenly
+        spaced from 0:00."""
+        if not self.follows_a_map:
+            return None
+        n = max(1, math.ceil(self.beats_at(self.end()) / self.beats_per_bar - 1e-6))
+        return [max(0.0, self.seconds_at(i * self.beats_per_bar)) for i in range(n)]
+
     def where(self, seconds):
         """'bar.beat.sixteenths' like the DAWs show, from seconds."""
         beats = self.beats_at(seconds)

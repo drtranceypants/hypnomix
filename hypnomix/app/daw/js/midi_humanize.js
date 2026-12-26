@@ -187,13 +187,20 @@
     );
   }
 
+  /* the tempo where the clip lies: milliseconds become beats of its notes */
+  function clipBpm() {
+    const f = HX.findClip && HX.S && HX.S.ui && HX.S.ui.clipId ? HX.findClip(HX.S.ui.clipId) : null, c = f && f.clip;
+    const v = c && HX.tempoOf ? HX.tempoOf(c.start, c.len) : HX.S && HX.S.session && HX.S.session.tempo;
+    return Math.max(40, Number(v) || 120);
+  }
+
   function applyHumanize() {
-    const bpm = Math.max(40, Number(HX.S && HX.S.session && HX.S.session.tempo) || 120);
+    const bpm = clipBpm();
     const msToBeats = (ms) => (ms / 1000) * (bpm / 60);
     const maxBeatJitter = msToBeats(state.timingMs);
     const rand = prng(state.seed++ * 7919);
     commitMidiTransform('Humanize MIDI (±' + state.timingMs + 'ms · ±' + state.velSpread + ' vel)', (notes, clip) => {
-      const maxLen = Math.max(0.25, Number(clip.len) || 16);
+      const maxLen = Math.max(0.25, Number(HX.noteLen ? HX.noteLen(clip.start, clip.len) : clip.len) || 16);
       return notes.map((n) => {
         const dt = (rand() * 2 - 1) * maxBeatJitter;
         const dv = Math.round((rand() * 2 - 1) * state.velSpread);
@@ -209,10 +216,10 @@
   }
 
   function applyStrum() {
-    const bpm = Math.max(40, Number(HX.S && HX.S.session && HX.S.session.tempo) || 120);
+    const bpm = clipBpm();
     const stepBeat = (state.strumMs / 1000) * (bpm / 60);
     commitMidiTransform('Strum Chords (' + state.strumDir + ' · ' + state.strumMs + 'ms)', (notes, clip) => {
-      const maxLen = Math.max(0.25, Number(clip.len) || 16);
+      const maxLen = Math.max(0.25, Number(HX.noteLen ? HX.noteLen(clip.start, clip.len) : clip.len) || 16);
       // Group notes starting within 0.03 beats into simultaneous chords
       const sorted = notes.slice().sort((a, b) => a.t - b.t);
       const groups = [];
@@ -243,7 +250,7 @@
 
   function applyGate(ratio, name) {
     commitMidiTransform('MIDI Gate: ' + name, (notes, clip) => {
-      const maxLen = Math.max(0.25, Number(clip.len) || 16);
+      const maxLen = Math.max(0.25, Number(HX.noteLen ? HX.noteLen(clip.start, clip.len) : clip.len) || 16);
       // Cap legato before the next note of the same pitch to prevent overlap/retrigger hangs
       // Start times per pitch, sorted once, so each note finds its next
       // same-pitch neighbour without scanning the whole clip.

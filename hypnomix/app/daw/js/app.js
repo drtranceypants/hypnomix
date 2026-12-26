@@ -5869,8 +5869,8 @@
     switch (true) {
       case k === 'Home' || k === 'Enter': e.preventDefault(); (HX.goToStart ? HX.goToStart() : HX.locate(0)); break;
       case k === 'End': HX.locate(S.session.lengthBeats - 4); break;
-      case k === 'ArrowLeft': e.preventDefault(); HX.locate(Math.max(0, Math.floor(beat / 4 - (e.shiftKey ? 4 : 1) + 0.001) * 4)); HX.scrollToBeat(HX.pos()); break;
-      case k === 'ArrowRight': e.preventDefault(); HX.locate((Math.floor(beat / 4 + 0.001) + (e.shiftKey ? 4 : 1)) * 4); HX.scrollToBeat(HX.pos()); break;
+      case k === 'ArrowLeft': e.preventDefault(); HX.locate(HX.grid && HX.grid.many && HX.grid.many() ? HX.barStart(Math.floor(HX.barOf(beat) - (e.shiftKey ? 4 : 1) + 0.001)) : Math.max(0, Math.floor(beat / 4 - (e.shiftKey ? 4 : 1) + 0.001) * 4)); HX.scrollToBeat(HX.pos()); break;
+      case k === 'ArrowRight': e.preventDefault(); HX.locate(HX.grid && HX.grid.many && HX.grid.many() ? HX.barStart(Math.floor(HX.barOf(beat) + 0.001) + (e.shiftKey ? 4 : 1)) : (Math.floor(beat / 4 + 0.001) + (e.shiftKey ? 4 : 1)) * 4); HX.scrollToBeat(HX.pos()); break;
       case k === 'ArrowUp' || k === 'ArrowDown': { e.preventDefault(); const i = list.indexOf(sel0) + (k === 'ArrowUp' ? -1 : 1); if (list[i]) HX.select(list[i].id); break; }
       case k === 't' && !e.shiftKey: if (!e.repeat) HX.tempo.tap(); break;   // a held key is one tap, not a burst
       case k === 'T' && e.shiftKey: HX.toggleTheme(); break;

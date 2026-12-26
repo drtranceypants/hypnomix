@@ -169,7 +169,7 @@ def _review_space_devices(p, t, devs, role_name, kind, eq_lo_cut_hz, items, note
         label = d.name if p.daw == "ardour" else _label(d)
         base = dict(track=t.name, index=t.index, fx=k, device=label, role=kind)
         if (p.daw == "ardour" and is_ace_delay(d)) or (p.daw == "reaper" and "readelay" in low):
-            it = _param_delay_item(d, label, p.tempo)
+            it = _param_delay_item(d, label, getattr(p, "music_tempo", p.tempo))
             if it is not None:
                 items.append(dict(base, **it))
         elif (p.daw == "ardour" and is_ace_reverb(d)) or (p.daw == "reaper" and ("reaverbate" in low or "reaverb" in low)):
@@ -273,7 +273,7 @@ def ardour_device(p, t, d, k, x, kind, f0, base, items, notes, known, eqs, lo_cu
             gr, m = DV.measure_comp(x, act, c)
             items.append(dict(base, kind="unknown", fkind="ace-parallel", problem=DV.parallel_text(label, c, m)))
             return x * (10 ** (gr / 20)) * makeup, known, eqs, lo_cut
-        gr, m, new, m2, problems, target = DV.judge_compressor(x, act, dict(c), kind, p.tempo, f0)
+        gr, m, new, m2, problems, target = DV.judge_compressor(x, act, dict(c), kind, getattr(p, "music_tempo", p.tempo), f0)
         items.append(dict(base, kind="compressor", cur=c, new=new, m=m, m2=m2, problems=problems, target=target,
                           route_id=t.route_id, plugin_id=d.native.get("id") if d.native is not None else None))
         return x * (10 ** (gr / 20)) * makeup, known, eqs, lo_cut
@@ -388,7 +388,7 @@ def review(p, R, role):
                                       f"level reaching '{label}' is unknown, so it isn't judged"))
                     continue
                 act, _, _ = DV.active(x)
-                gr, m, new, m2, problems, target = DV.judge_compressor(x, act, dict(c), kind, p.tempo, f0)
+                gr, m, new, m2, problems, target = DV.judge_compressor(x, act, dict(c), kind, getattr(p, "music_tempo", p.tempo), f0)
                 items.append(dict(base, kind="compressor", cur=c, new=new, m=m, m2=m2, problems=problems,
                                   target=target, vals=[float(v) for v in st.vals]))
                 x = x * (10 ** (gr / 20))

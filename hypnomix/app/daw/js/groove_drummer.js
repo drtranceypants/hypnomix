@@ -145,10 +145,23 @@
     return hdrs;
   }
 
+  /* A song with several tempos (a recording played without a click) keeps them all: one tempo of the drummer's own would
+     take the bars away from under the recording, so there the drums always follow the song. */
+  const manyTempos = () => !!(window.HX && window.HX.grid && window.HX.grid.many && window.HX.grid.many());
+  const synced = () => state.syncBpm || manyTempos();
+  function keepsTheSongsTempos() {
+    if (!manyTempos()) return false;
+    window.HX.toast('This song has more than one tempo. The drums follow them, bar by bar.');
+    renderModal();
+    return true;
+  }
+  /* how many beats of its notes a clip holds */
+  const clipBeats = (clip) => { const n = Number(clip && clip.len) || 4; return manyTempos() ? window.HX.noteLen(clip.start, n) : n; };
+
   function effectiveBpm() {
     const HX = window.HX;
-    if (state.syncBpm && HX && HX.S && HX.S.session && Number.isFinite(HX.S.session.tempo)) {
-      return clamp(Math.round(HX.S.session.tempo * 100) / 100, 50, 200);
+    if (synced() && HX && HX.S && HX.S.session && Number.isFinite(HX.S.session.tempo)) {
+      return clamp(Math.round((HX.grid && HX.grid.playedTempo ? HX.grid.playedTempo() : HX.S.session.tempo) * 100) / 100, 50, 200);
     }
     return clamp(Number(state.bpm) || 98, 50, 200);
   }
@@ -725,7 +738,7 @@
 
   function analyzeAudioPeaksClientSide(clip, track) {
     const bpm = effectiveBpm();
-    const lenBeats = Math.max(4, Number(clip && clip.len) || 4);
+    const lenBeats = Math.max(4, clipBeats(clip));
     const loopBars = lenBeats >= 8 ? 2 : 1;
     const totalSteps = loopBars * 16;
     const peaks = clip && clip.peaks && clip.peaks.length ? clip.peaks : null;
@@ -837,7 +850,7 @@
             try {
               const r = await HX.mcp.call('midi_note_list', { regionId: String(clip.id) }, { quiet: true });
               if (r && typeof HX.notesFromEngine === 'function') {
-                clip.notes = HX.notesFromEngine(r, clip.len || 4);
+                clip.notes = HX.notesFromEngine(r, clipBeats(clip));
               }
             } catch (_) {}
           }
@@ -858,7 +871,7 @@
               headers: authHeaders({ 'Content-Type': 'application/json' }),
               body: JSON.stringify({
                 midi_notes: notesPayload,
-                length_beats: clip.len || 4,
+                length_beats: clipBeats(clip),
                 bpm: effectiveBpm(),
                 name: clip.name || track.name || 'MIDI Clip',
               }),
@@ -873,7 +886,7 @@
             beat: n.start_time,
             vel: n.velocity,
           }));
-          dna = buildClientDnaFromEvents(evs, Math.max(1, Math.round((clip.len || 4) / 4)), effectiveBpm(), 'midi', clip.name || track.name || 'MIDI Clip');
+          dna = buildClientDnaFromEvents(evs, Math.max(1, Math.round(clipBeats(clip) / 4)), effectiveBpm(), 'midi', clip.name || track.name || 'MIDI Clip');
         }
         state.seed_dna = dna;
         state.seed_mode = 'midi_clip';
@@ -907,7 +920,7 @@
               headers: authHeaders({ 'Content-Type': 'application/json' }),
               body: JSON.stringify({
                 audio_path: fp,
-                bpm: state.syncBpm ? effectiveBpm() : null,
+                bpm: synced() ? effectiveBpm() : null,
                 start_sec: startSec,
                 end_sec: endSec,
                 name: clip.name || track.name || fp.split(/[\\/]/).pop(),
@@ -992,7 +1005,7 @@
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           audio_path: filePath,
-          bpm: state.syncBpm ? effectiveBpm() : null,
+          bpm: synced() ? effectiveBpm() : null,
           name: displayName || filePath.split(/[\\/]/).pop(),
           slice_kit: wantSlice,
           kit_preset: state.kit_preset,
@@ -1137,7 +1150,7 @@
         .filter((pl) => !newLocators.some((nl) => Math.abs(nl.beat - pl.beat) < 0.01))
         .concat(newLocators)
         .sort((a, b) => a.beat - b.beat);
-      if (!state.syncBpm && song.bpm) {
+      if (!synced() && song.bpm) {
         session.tempo = song.bpm;
         session._userSetTempo = true;
         const tEl = HX.$ && HX.$('#tempo');
@@ -1213,7 +1226,7 @@
           kit_preset: state.kit_preset,
           target_track_id: targetTid,
           apply_to_engine: engineLive,
-          sync_tempo: !state.syncBpm,
+          sync_tempo: !synced(),
         });
         const write = async () => {
           const res = await fetch('/api/daw/groove_drummer/generate', {
@@ -1700,9 +1713,10 @@
           ),
           el('div', { className: 'gd-sliders' },
             mkSlider(
-              state.syncBpm ? 'Tempo (Synced)' : 'Tempo (Custom)',
+              synced() ? 'Tempo (Synced)' : 'Tempo (Custom)',
               `${effectiveBpm()} BPM`, 50, 200, 1, effectiveBpm(),
               (v) => {
+                if (keepsTheSongsTempos()) return 'Tempo (Synced)';
                 state.syncBpm = false;
                 state.bpm = v;
                 const sb = overlayEl && overlayEl.querySelector('#gdSyncBpmBtn');
@@ -1723,8 +1737,8 @@
                   onClick: () => { state.seed = Math.floor(Math.random() * 9000) + 1; state.previewSong = null; renderModal(); },
                 }, '🎲 Reroll'),
                 el('button', {
-                  type: 'button', id: 'gdSyncBpmBtn', className: 'gd-chip' + (state.syncBpm ? ' on' : ''), style: { minHeight: '36px', padding: '6px 10px' },
-                  onClick: () => { state.syncBpm = !state.syncBpm; renderModal(); },
+                  type: 'button', id: 'gdSyncBpmBtn', className: 'gd-chip' + (synced() ? ' on' : ''), style: { minHeight: '36px', padding: '6px 10px' },
+                  onClick: () => { if (keepsTheSongsTempos()) return; state.syncBpm = !state.syncBpm; renderModal(); },
                 }, 'Sync BPM')
               )
             )

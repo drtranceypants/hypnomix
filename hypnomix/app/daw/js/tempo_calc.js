@@ -31,7 +31,7 @@
 
   function sessionBpm() {
     const S = HX.S || {};
-    const b = Number((S.session && (S.session.tempo || S.session.bpm)) || S.tempo || S.bpm);   /* NaN, 0 or out of range: 120 below */
+    const b = Number((S.session && ((HX.grid && HX.grid.playedTempo && HX.grid.playedTempo()) || S.session.tempo || S.session.bpm)) || S.tempo || S.bpm);   /* NaN, 0 or out of range: 120 below */
     return (Number.isFinite(b) && b >= 20 && b <= 320) ? b : 120;
   }
 

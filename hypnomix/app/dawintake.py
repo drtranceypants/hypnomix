@@ -286,7 +286,7 @@ def guess_genre(session):
                  "bass" if "bass" in n else
                  "keys/guitar/synth" if re.search(r"key|piano|gtr|guitar|synth|pad|organ", n) else "other")
             roles[r] = roles.get(r, 0) + 1
-        g = L.guess_genre(dict(tempo=float(proj.tempo or 120), roles=roles, instruments=[], plugins=[], samples={},
+        g = L.guess_genre(dict(tempo=float(proj.music_tempo or 120), roles=roles, instruments=[], plugins=[], samples={},
                                drum_racks=0))
         return g["guess"], g["why"]
     except Exception:
@@ -516,7 +516,7 @@ def taste_song_from_project(path):
     med = lambda xs: round(float(statistics.median(xs)), 2)
     lead_db = med([r["fader"] for r in lead])
     master = next((t for t in p.tracks if getattr(t, "kind", "") == "master"), None)
-    out = dict(song=Path(path).stem, tempo=round(float(p.tempo or 120), 1), parts={k: len(v) for k, v in by.items()},
+    out = dict(song=Path(path).stem, tempo=round(float(p.music_tempo or 120), 1), parts={k: len(v) for k, v in by.items()},
                returns=[], main_chain=[d.name for d in master.devices] if master else [], return_chains={})
     out["level_vs_lead"] = {k: round(med([r["fader"] for r in v]) - lead_db, 1) for k, v in by.items() if k != "lead"}
     out["pan_width"] = {k: round(med([abs(r["pan"]) for r in v]), 2) for k, v in by.items()}

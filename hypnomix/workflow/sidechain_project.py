@@ -268,7 +268,7 @@ def trigger_audio(p, srcs, length):
 def analyse(p, style="auto"):
     """[(sidechain, result or None, why)] for every ReaComp sidechain in the project."""
     from hypnomix.engineer.sidechain import to_sr
-    beat_ms = 60000.0 / p.tempo
+    beat_ms = 60000.0 / getattr(p, "music_tempo", p.tempo)
     L = p.end()
     out = []
     for s in find(p):

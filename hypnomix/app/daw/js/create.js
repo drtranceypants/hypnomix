@@ -103,8 +103,8 @@
       || (typeof k.scale === 'string' && SCALES.includes(k.scale) ? k.scale : 'Minor');
     return { root: rootName, scale: scaleName };
   }
-  /* the song's tempo where the playhead is: a song may have several */
-  const songBpm = () => (HX.tempo && HX.tempo.here ? HX.tempo.here() : S.session.tempo);
+  /* the song's tempo where the playhead is: a song may have several; in the lead-in it is that of the bars behind it */
+  const songBpm = () => (HX.grid && HX.grid.many && HX.grid.many() ? HX.grid.playedTempo() : HX.tempo && HX.tempo.here ? HX.tempo.here() : S.session.tempo);
   function effectiveBpm() {
     if (state.syncProject && S.session && S.session.tempo) return Math.round(songBpm() * 100) / 100;
     return state.customBpm || 96;

@@ -122,7 +122,7 @@
   }
 
   function sessionTempo() {
-    const t = HX.S && HX.S.session && Number(HX.S.session.tempo);
+    const t = HX.S && HX.S.session && Number((HX.grid && HX.grid.playedTempo ? HX.grid.playedTempo() : HX.S.session.tempo));
     return Number.isFinite(t) && t >= 40 && t <= 240 ? t : 128;
   }
 

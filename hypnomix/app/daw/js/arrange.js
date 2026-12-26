@@ -4420,7 +4420,7 @@
             if (ans == null) return;
             const beats = Number(ans);
             if (!isFinite(beats) || beats === 0) return;
-            HX.batchd.slipRegion(row.t, c, HX.batchd.slipDelta(beats));
+            HX.batchd.slipRegion(row.t, c, HX.batchd.slipDelta(beats, c));
           } });
         }
         if (HX.tuneAlign && HX.tuneAlign.menuItems) HX.tuneAlign.menuItems(row.t, c).slice(1).forEach((si) => items.push(si));

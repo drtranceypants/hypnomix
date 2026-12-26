@@ -185,9 +185,10 @@ def group(F, bounds):
     return out
 
 
-def analyse(path, bpm=None, vocal=None, audio=None):
+def analyse(path, bpm=None, vocal=None, audio=None, bar_times=None):
     """Sections and findings of a mix. audio: optional (y, sr) already in memory (y float (n, ch)), so a caller that
-    holds the song (compare) does not write it to disk for this to read back; `path` then only names it."""
+    holds the song (compare) does not write it to disk for this to read back; `path` then only names it. bar_times: where
+    the bars start, in seconds, when the song's own tempo map is known: they are used as they are."""
     if audio is not None:
         y, sr = np.asarray(audio[0]), int(audio[1])
         if y.ndim == 1:
@@ -204,7 +205,11 @@ def analyse(path, bpm=None, vocal=None, audio=None):
     if sr != FEAT_SR:
         mono = librosa.resample(mono, orig_sr=sr, target_sr=FEAT_SR)
     mono = mono.astype(np.float32)                      # librosa's own working precision: half the STFT memory
-    bars, bpm_used = bar_grid(mono, FEAT_SR, bpm)
+    if bar_times and bpm:
+        end = len(mono) / FEAT_SR - 0.25
+        bars, bpm_used = np.array([0.0] + [float(t) for t in bar_times[1:] if t < end]), float(bpm)
+    else:
+        bars, bpm_used = bar_grid(mono, FEAT_SR, bpm)
     F, R = bar_features(mono, FEAT_SR, bars, raw=True)
     del mono
     bounds, found = segment_found(F, raw=R)

@@ -132,8 +132,8 @@ def propose(proj_path, names_json=None, under=4.0, max_raise=6.0, lead_margin=1.
                 continue
             clips.append(dict(
                 clip=c,
-                a=c.start * p.tempo / 60.0,
-                b=c.end * p.tempo / 60.0,
+                a=p.beats_at(c.start) if getattr(p, "follows_a_map", False) else c.start * p.tempo / 60.0,
+                b=p.beats_at(c.end) if getattr(p, "follows_a_map", False) else c.end * p.tempo / 60.0,
                 start=c.start,
                 end=c.end,
                 level=lvl + tf,

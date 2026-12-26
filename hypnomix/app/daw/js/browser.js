@@ -654,7 +654,7 @@
     previewing = it; updatePreviewUI();
     try {
       wakePreviewContext();                 // inside the click, before anything is awaited
-      const r = await fetch('/api/daw/sounds/preview', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': window.HX_TOKEN || '' }, body: JSON.stringify({ id: it.id, bpm: S.session.tempo, warped: previewWarped }) });
+      const r = await fetch('/api/daw/sounds/preview', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': window.HX_TOKEN || '' }, body: JSON.stringify({ id: it.id, bpm: HX.tempoOf ? HX.tempoOf(HX.pos()) : S.session.tempo, warped: previewWarped }) });
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || r.statusText); }
       const raw = await r.arrayBuffer();
       if (my !== audSeq) return;
@@ -715,7 +715,7 @@
     placing = true; stopPreview();
     try {
       HX.toast('Adding ' + it.name + '…', 60000);
-      const p = await HX.api.post('/api/daw/sounds/place', { id: it.id, bpm: S.session.tempo, rate: S.session.sampleRate });
+      const p = await HX.api.post('/api/daw/sounds/place', { id: it.id, bpm: HX.tempoOf ? HX.tempoOf(where && Number.isFinite(where.beat) ? where.beat : HX.pos()) : S.session.tempo, rate: S.session.sampleRate });
       const t = where && where.trackId && HX.track(where.trackId);
       const importOpts = Object.assign({}, where || { beat: HX.pos() });
       if (it && (it.seconds || it.dur || it.duration)) {
