@@ -199,6 +199,8 @@ class Project:
     groups: list = field(default_factory=list)   # route groups: [Group]
     markers: list = field(default_factory=list)  # timeline markers: [Marker]
     warnings: list = field(default_factory=list) # non-fatal notes from the reader
+    clock: object = None           # the reader's own seconds <-> quarter notes (s_to_beats, beats_to_s) when the tempo changes
+    lead_in: float = 0             # quarter notes the first bar is short of a whole one (a recording that starts before bar 2)
 
     @property
     def meter_text(self):
@@ -223,12 +225,21 @@ class Project:
         return max(ends) if ends else 0.0
 
     def bar(self, seconds):
-        """1-based bar number at a time (constant tempo; see tempo_changes)."""
-        return 1 + seconds * self.tempo / 60.0 / self.beats_per_bar
+        """1-based bar number at a time (constant tempo without a clock; see tempo_changes)."""
+        return 1 + self.beats_at(seconds) / self.beats_per_bar
+
+    def beats_at(self, seconds):
+        """Quarter notes at a time, counted as if the first bar were a whole one: bar lines are at whole bars."""
+        return self.lead_in + (self.clock.s_to_beats(seconds) if self.clock else seconds * self.tempo / 60.0)
+
+    def seconds_at(self, beats):
+        """The time of beats_at()."""
+        q = beats - self.lead_in
+        return self.clock.beats_to_s(q) if self.clock else q * 60.0 / self.tempo
 
     def where(self, seconds):
         """'bar.beat.sixteenths' like the DAWs show, from seconds."""
-        beats = seconds * self.tempo / 60.0
+        beats = self.beats_at(seconds)
         b = int(beats // self.beats_per_bar)
         rem = beats - b * self.beats_per_bar
         return f"{b + 1}.{int(rem) + 1}.{int((rem % 1) * 4) + 1:02d}"

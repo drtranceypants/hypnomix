@@ -1,8 +1,14 @@
 """What went wrong for somebody who opens HypnoDAW for the first time, brings in a few recordings of their own and asks for
 drums. Found by walking that day with the real engine. The page's own scripts are run in node."""
 import re
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
+from hypnomix.app import dawreview as DR
+from hypnomix.project import ardour, model
+from hypnomix.workflow import timing_project as TP
 from tests import _pagejs
 from tests.test_daw_keys import TRACKS
 from tests.test_daw_transport_loop import ENGINE, run_js
@@ -135,6 +141,98 @@ run(async () => { out([page(36, []), page(36, [[]]), page(36, [[], [{}]]), page(
         self.assertLess(box.index("at the start of the song"), box.index("New tracks, at the playhead"))   # the first choice is the one taken
         self.assertIn("where.value === 'start' ? 0 : HX.pos()", box)
         self.assertEqual(box.count("beat: beatFor()"), 2)                       # chosen files and pasted paths
+
+
+def session(folder, bpms, first=(2, 8)):
+    """A session file whose bars follow a recording: a short first bar, then one tempo for every bar of 4/4."""
+    sclock, quarters, tempos = 0.0, 0.0, []
+    for i, bpm in enumerate(bpms):
+        long = first[0] * 4 / first[1] if i == 0 else 4
+        tempos.append(f'<Tempo npm="{bpm}" enpm="{bpm}" note-type="4" type="Constant" sclock="{round(sclock)}" quarters="{quarters:.0f}:0" bbt="{i + 1}|1|0" omega="0"/>')
+        if i == 1:
+            second = (round(sclock), quarters)
+        sclock += long * 60 / bpm * 282240000
+        quarters += long
+    meters = f'<Meter note-value="{first[1]}" divisions-per-bar="{first[0]}" sclock="0" quarters="0:0" bbt="1|1|0"/>'
+    if first != (4, 4):
+        meters += f'<Meter note-value="4" divisions-per-bar="4" sclock="{second[0]}" quarters="{second[1]:.0f}:0" bbt="2|1|0"/>'
+    f = Path(folder) / "Song.ardour"
+    f.write_text('<?xml version="1.0"?><Session version="7003" name="Song" sample-rate="48000"><TempoMap superclocks-per-second="282240000"><Tempos>'
+                 + "".join(tempos) + "</Tempos><Meters>" + meters + "</Meters></TempoMap></Session>", encoding="utf-8")
+    return f
+
+
+class WordsForAPersonWithoutAnAi(unittest.TestCase):
+    def test_nothing_is_promised_that_only_an_ai_does(self):
+        self.assertNotIn("listening agent", source("review_intake.js"))          # the measured checks do not listen
+
+    def test_the_example_of_the_first_line_is_in_the_line(self):
+        """In the bottom dock the examples below it are hidden, and the line ended with "for example:"."""
+        line = re.search(r"line: 'Now I can see .+", source("assistant.js")).group(0)
+        self.assertIn("for example “turn the ' + HX.esc(S.session.tracks[0].name.toLowerCase()) + ' down 2 dB”.'", line)
+
+    def test_a_long_path_stays_inside_its_hover_text(self):
+        css = (JS.parent / "css" / "app.css").read_text(encoding="utf-8")
+        self.assertIn("overflow-wrap: anywhere", re.search(r"\n\.hx-tooltip \{(.*?)\n\}", css, re.S).group(1))
+
+
+class ReviewOfASongThatFollowsItsPlaying(unittest.TestCase):
+    BPMS = [94, 94, 96, 97, 95, 92, 90, 91, 94, 97, 98, 96, 93, 91]
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory(prefix="hypnomix-first-day-")
+        self.addCleanup(td.cleanup)
+        self.folder = td.name
+
+    def test_bars_are_the_bars_of_the_song(self):
+        """Review counted every bar as long as the short first one, at the tempo of the first bar: bar 3 was called bar 6."""
+        p = ardour.read(session(self.folder, self.BPMS))
+        self.assertEqual((p.meter_text, p.beats_per_bar, p.lead_in, p.meter_changes), ("4/4", 4, 3, 0))
+        self.assertEqual(p.warnings, [])                                        # "bar numbers assume" is not true any more
+        at = 60 / 94                                                              # the first whole bar begins after one beat
+        for bar, bpm in enumerate(self.BPMS[1:], 2):
+            self.assertAlmostEqual(p.bar(at), bar, places=4)
+            self.assertAlmostEqual(p.seconds_at((bar - 1) * 4), at, places=4)
+            self.assertEqual(p.where(at + 0.01), f"{bar}.1.01")
+            at += 240 / bpm
+
+    def test_a_song_with_one_tempo_is_counted_as_before(self):
+        p = ardour.read(session(self.folder, [120], first=(4, 4)))
+        self.assertIsNone(p.clock)
+        self.assertEqual((p.lead_in, p.bar(8), p.where(2.5), p.seconds_at(8)), (0, 5, "2.2.01", 4))
+        other = model.Project(path=Path("x"), daw="reaper", tempo=90, beats_per_bar=3)
+        self.assertAlmostEqual(other.bar(10), 6)
+
+    def test_players_on_the_beat_are_not_called_late(self):
+        """The hits were laid on one steady tempo, so a player who was right on the song's own beat was "62 ms late"."""
+        p = ardour.read(session(self.folder, self.BPMS))
+        wav = Path(self.folder) / "Bass.wav"
+        wav.write_bytes(b"")
+        clip = model.Clip(name="Bass", start=0.0, length=40.0, takes=[model.Take(name="Bass", path=wav)])
+        p.tracks = [model.Track(name="Bass", index=0, clips=[clip])]
+        late = 20
+
+        def onsets(c):
+            hits = [p.seconds_at(3 + q) for q in range(4 * len(self.BPMS) - 6)]
+            hits[late] += 0.070                                                  # one that really is late
+            return [{"t": t, "src": t, "strength": 1.0} for t in hits]
+        with mock.patch.object(TP, "item_onsets", onsets):
+            tracks, issues, notes = TP.analyse(p, ["Bass"], bass=("Bass",))
+        self.assertLess(notes["looseness"], 0.002)
+        found = TP.findings(p, tracks, issues, notes)
+        self.assertEqual([f["where"].split(".")[0] for f in found], ["6"])       # quarter 3 + 20 is bar 6, beat 4
+        self.assertRegex(found[0]["problem"], r"\b(69|70) ms late")
+        self.assertAlmostEqual(DR.seconds_of(found[0], p.tempo, 4), p.seconds_at(23) + 0.070, places=3)
+
+    def test_a_tone_is_not_a_bar_and_a_bar_is_where_the_song_has_it(self):
+        """A finding at "887 Hz" was put at bar 887, half an hour after the end of a song of 82 seconds."""
+        for tone in ("887 Hz", "7071 Hz", "2.5 kHz", "224.5 Hz"):
+            self.assertIsNone(DR.seconds_of({"where": tone}, 94, 4), tone)
+        self.assertEqual(DR.seconds_of({"where": "3.1.01"}, 120, 4), 4.0)
+        source = session(self.folder, self.BPMS)
+        self.assertEqual(DR._grid(source)[:2], (94.0, 4))
+        there = DR._BAR_TIMES[str(source)]
+        self.assertAlmostEqual(DR.seconds_of({"where": "3.1.01"}, 94, 4, there), 5 * 60 / 94, places=4)
 
 
 if __name__ == "__main__":

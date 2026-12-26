@@ -278,10 +278,22 @@ def tempo_map(root, sr, version, warn):
         meters_ = tm.findall("Meter")
     clock = Clock(sr, scps, tempos or None)
     sig = meter_list(meters_)
+    if lead_in(meters_):                                 # a short first bar, then the song's own
+        sig = sig[1:]
     if len({m for m in sig}) > 1:
         warn.append(f"the session has meter changes ({', '.join(f'{a:g}/{b:g}' for a, b in dict.fromkeys(sig))}): bar "
                     f"numbers assume the first, {sig[0][0]:g}/{sig[0][1]:g}")
     return clock, clock.tempos[0][2], QB(*sig[0]), len(tempos)
+
+
+def lead_in(meters_):
+    """Quarter notes the first bar is short of a whole one, when the song begins with one short bar and then goes on in its
+    own meter (what following a recording's own tempo writes, when it starts before its first whole bar); else 0."""
+    if len(meters_) < 2:
+        return 0
+    first, main = (QB(*s) for s in meter_list(meters_)[:2])
+    b, _, k = str(meters_[1].get("quarters") or "").partition(":")
+    return main - first if b and first < main and abs(num(b) + num(k) / TICKS - first) < 1e-3 else 0
 
 
 def meter_list(meters_):
@@ -708,9 +720,15 @@ def read(path):
     by_name = {p.get("name"): p for p in pls}
 
     sig = meters(root, version)
+    tm = root.find("TempoMap")
+    short = lead_in(list(tm.iter("Meter"))) if tm is not None and version >= 7000 else 0
+    sig = sig[1:] if short else sig
     proj = Project(path=path, daw="ardour", tempo=bpm, beats_per_bar=bpb, sample_rate=sr,
                    tempo_changes=tpoints, native=root, meter=sig[0], meter_changes=sum(1 for a, b in zip(sig, sig[1:]) if a != b))
     proj.warnings = warn
+    proj.lead_in = short
+    if version >= 7000 and tpoints > 1:
+        proj.clock = clock
     routes = root.find("Routes")
     rts = list(routes) if routes is not None else []
     rts = sorted(enumerate(rts), key=lambda x: (route_kind(x[1]) == "master", route_order(x[1], x[0])))
@@ -775,6 +793,6 @@ def read(path):
     vcas = [v for v in root.iter("VCA")]
     if vcas:
         warn.append(f"{len(vcas)} VCA fader(s): their gain is not included in levels here")
-    if tpoints > 1:
+    if tpoints > 1 and proj.clock is None:
         warn.append(f"the session has a tempo map ({tpoints} points): bar numbers assume {bpm:g} BPM")
     return proj
