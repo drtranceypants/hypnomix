@@ -342,15 +342,22 @@
     }
   }
 
+  // The progress and the place of the finished file stand at the end of a dialog taller than most screens.
+  function showTheEnd() {
+    if (els && els.dialog) els.dialog.scrollTop = els.dialog.scrollHeight;
+  }
+
   function setProgress(pct, label, kind) {
     if (!els) return;
     const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    const first = els.progWrap.hidden;
     els.progWrap.hidden = false;
     els.progBar.style.width = clamped + '%';
     els.progBar.setAttribute('aria-valuenow', String(clamped));
     els.progText.textContent = label || (clamped + '%');
     els.progWrap.classList.toggle('err', kind === 'err');
     els.progWrap.classList.toggle('done', kind === 'done');
+    if (running && (first || kind)) showTheEnd();
   }
 
   function setBusy(on) {
@@ -387,6 +394,7 @@
     if (!els) return;
     els.summary.replaceChildren(...lines.map((line) => h('div.exp-sum-line', null, line)));
     els.summary.hidden = false;
+    showTheEnd();
   }
 
   async function runExport() {

@@ -166,6 +166,15 @@ class WordsForAPersonWithoutAnAi(unittest.TestCase):
     def test_nothing_is_promised_that_only_an_ai_does(self):
         self.assertNotIn("listening agent", source("review_intake.js"))          # the measured checks do not listen
 
+    def test_no_ai_is_said_to_have_found_what_the_measurements_found(self):
+        """Review said "Gemini 4 Carbon + ... flagged 14 mix adjustments" in an app without any AI: the names were the ticked ones."""
+        r = _pagejs.run(self, "const f = new Function('HX', " + repr(function_of("review.js", "buildListenerMixMasterSummary"))
+                        + " + 'return buildListenerMixMasterSummary;')(HX);" + """
+run(async () => out(f([{ severity: 'high', track: 'Bass', tool: 'timing', problem: 'late', fix: 'move it' }], [], [])));
+""")
+        self.assertTrue(r["shortSummary"].startswith("HypnoMix’s measurements flagged 1 mix adjustment"), r["shortSummary"])
+        self.assertIn("buildListenerMixMasterSummary(L, listened ? activeModels : [], extraListenerNotes)", source("review.js"))
+
     def test_the_example_of_the_first_line_is_in_the_line(self):
         """In the bottom dock the examples below it are hidden, and the line ended with "for example:"."""
         line = re.search(r"line: 'Now I can see .+", source("assistant.js")).group(0)
@@ -174,6 +183,54 @@ class WordsForAPersonWithoutAnAi(unittest.TestCase):
     def test_a_long_path_stays_inside_its_hover_text(self):
         css = (JS.parent / "css" / "app.css").read_text(encoding="utf-8")
         self.assertIn("overflow-wrap: anywhere", re.search(r"\n\.hx-tooltip \{(.*?)\n\}", css, re.S).group(1))
+
+
+class UnsavedChangesOfAnotherSong(unittest.TestCase):
+    def test_the_offer_goes_with_the_song_it_belongs_to(self):
+        """A new, empty song said "Crash autosave found newer unsaved changes for this session": they were the last song's."""
+        r = _pagejs.run(self, """
+const f = new Function('h', 'HX', 'log', """ + repr(
+            "let recoveryPromptKey = '', recoveryBannerActive = false;\n"
+            "const showEngineNotice = (t) => log.push(t ? 'offer' : 'gone'), clearEngineNotice = () => showEngineNotice('');\n"
+            + function_of("app.js", "showRecoveryBanner") + function_of("app.js", "endRecoveryOffer")
+            + "return { show: showRecoveryBanner, end: endRecoveryOffer, dismiss: () => { recoveryBannerActive = false; } };") + """);
+run(async () => {
+  const log = [], b = f(() => ({}), {}, log), mine = { recovery_path: '/x/Mine.autosave.ardour', recovery_mtime: 5 };
+  b.show(mine); b.show(mine);          // asked again and again: one offer
+  b.end(); b.end();                    // a new song has none
+  b.show(mine);                        // the first song is open again
+  b.dismiss(); b.end(); b.show(mine);  // put away by the person: it stays away
+  out({ log });
+});
+""")
+        self.assertEqual(r["log"], ["offer", "gone", "offer"])
+        self.assertRegex(source("app.js"), r"recovery_available\) showRecoveryBanner\(st\.autosave\);\n\s+else endRecoveryOffer\(\);")
+
+
+class ReviewStaysAsItWas(unittest.TestCase):
+    def test_a_fix_put_in_the_song_does_not_turn_a_beginner_into_an_earlier_user(self):
+        """Review began as a guided chat. After the first fix and a reload it was the Advanced page, for somebody in Simple."""
+        r = _pagejs.run(self, """
+const kept = {}, page = () => {
+  const window = { localStorage: { getItem: (k) => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = v; },
+    key: (i) => Object.keys(kept)[i], get length() { return Object.keys(kept).length; } } };
+  const G = { layout: null };
+  new Function('G', 'window', 'document', """ + repr(
+            "const PREF_LAYOUT_KEY = 'hx.review.layout', PREF_TRY_DISMISSED_KEY = 't', LEGACY_KEYS = ['hx.review.autoApply'];\n"
+            + "".join(function_of("guided_review.js", f) for f in ("lsGet", "lsSet", "hasLegacyLocalState", "layoutFromPage", "initLayoutLocal"))
+            + "initLayoutLocal();") + """)(G, window, { querySelector: () => null });
+  return G.layout;
+};
+run(async () => {
+  const seen = [page()];
+  kept['hx.review.userEdits.v1:/x/Song.ardour'] = '{}';                  // what the first fix leaves behind
+  seen.push(page());
+  delete kept['hx.review.layout'];                                       // somebody who used the page before the guided Review came
+  seen.push(page());
+  out({ seen });
+});
+""")
+        self.assertEqual(r["seen"], ["guided", "guided", "advanced"])
 
 
 class ReviewOfASongThatFollowsItsPlaying(unittest.TestCase):

@@ -377,18 +377,24 @@ class TestDawExportDialog(unittest.TestCase):
               HX.mcp.connected = true;
               HX.live.on = true;
               HX.exportDialog.open({ renderedTrack: 'master' });
+              // The progress and the place of the file are at the end of a dialog that is taller than the screen.
+              const dialog = HX.$('#expSummary').parentNode;
+              dialog.scrollHeight = 1018;
+              dialog.scrollTop = 0;
               await HX.exportDialog.run();
+              const scrolledTo = dialog.scrollTop;
               const liveSummaryVisible = !HX.$('#expSummary').hidden;
               const liveCalls = calls.map((c) => c.tool);
               HX.exportDialog.close();
 
-              console.log(JSON.stringify({ demoSummaryVisible, demoCalls, liveSummaryVisible, liveCalls }));
+              console.log(JSON.stringify({ demoSummaryVisible, demoCalls, liveSummaryVisible, liveCalls, scrolledTo }));
             })();
             """
         )
         self.assertTrue(res["demoSummaryVisible"])
         self.assertEqual(res["demoCalls"], 0)
         self.assertTrue(res["liveSummaryVisible"])
+        self.assertEqual(res["scrolledTo"], 1018)
         self.assertIn("session_export_mix", res["liveCalls"])
         self.assertIn("export_status", res["liveCalls"])
 
