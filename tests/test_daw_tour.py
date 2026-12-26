@@ -334,7 +334,7 @@ app.classList = { contains: function (c) { return !!app.closed[c]; } };
 var find = K.env.find;
 K.env.find = function (sel) { return sel === '#app' ? app : (sel === '#browser' && app.closed['browser-min']) || (/^#devices/.test(sel) && app.closed['bottom-min']) ? null : find(sel); };
 HX.toggleBrowser = function () { did.push('library'); delete app.closed['browser-min']; };
-HX.toggleBottom = function () { did.push('devices'); delete app.closed['bottom-min']; };
+HX.toggleBottom = function () { did.push('devices'); if (app.closed['bottom-min']) delete app.closed['bottom-min']; else app.closed['bottom-min'] = 1; };
 HX.toggleDock = function () { did.push('assistant'); };
 TR.start('first-look'); for (var i = 0; i < 5; i++) TR.next();
 out.devices = { kind: last().t.kind, note: last().m.note, view: HX.S.ui.view };
@@ -343,8 +343,10 @@ app.closed['browser-min'] = 1; K.refresh(true); out.closedAgain = last().t.kind;
 out.opened = did.slice();
 TR.next(); TR.next(); out.assistant = { view: HX.S.ui.view, note: last().m.note };      // it is open: nothing to open
 out.after = did.slice();
+TR.end('skipped'); out.ended = [did.slice(), app.closed];       // the panel the tour opened is closed again; the one the person closed is left alone
 print(JSON.stringify(out));
 """)
+        self.assertEqual(r["ended"], [["devices", "library", "devices"], {"browser-min": 1, "bottom-min": 1}])
         self.assertEqual(r["devices"], {"kind": "ok", "note": "Switched to the Arrange view for this step. Opened the device chain for this step.", "view": "arrange"})
         self.assertEqual(r["library"], {"kind": "ok", "note": "Opened the Library for this step."})
         self.assertEqual(r["closedAgain"], "missing")

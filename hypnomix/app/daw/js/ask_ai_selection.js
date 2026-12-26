@@ -767,16 +767,24 @@
     if (nuanceNote) info.contextPrefix += ' ' + nuanceNote;
     const chips = quickPromptsFor(info.scopeKind);
 
+    /* a real song and no AI set up: the request itself can go nowhere, but Regenerate Selection reads the same words without one */
+    const noAi = !!(HX.mcp && HX.mcp.connected && typeof HX.assistantHasAi === 'function' && !HX.assistantHasAi());
+
     const textarea = h('textarea.hx-aai-input#hxAskAiInput', {
       rows: '3',
-      placeholder: 'Describe what you want the AI to do to this selection (e.g. "add gentle pumping here", "build a reverb automation swell", "add a drum riser + breakdown", "layer a shaker")…',
+      placeholder: noAi ? 'Describe the new part in a few words (e.g. "busy and bright", "sparse, soft")…' : 'Describe what you want the AI to do to this selection (e.g. "add gentle pumping here", "build a reverb automation swell", "add a drum riser + breakdown", "layer a shaker")…',
       'aria-label': 'Ask AI instruction for selected area',
     });
 
     const sendBtn = h('button.btn.sm.primary#hxAskAiSend', {
       type: 'button',
-      onclick: () => dispatchToAssistant(info.contextPrefix, textarea.value),
-    }, '✦ Run in AI Assistant');
+      onclick: () => {
+        if (!noAi) { dispatchToAssistant(info.contextPrefix, textarea.value); return; }
+        closeModal();
+        if (HX.assistantAsk) HX.assistantAsk('Connect an AI');
+      },
+    }, noAi ? 'Connect an AI…' : '✦ Run in AI Assistant');
+    if (noAi) sendBtn.classList.remove('primary');
 
     const cancelBtn = h('button.btn.sm#hxAskAiCancel', {
       type: 'button',
@@ -786,7 +794,7 @@
     textarea.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
-        if (textarea.value.trim()) dispatchToAssistant(info.contextPrefix, textarea.value);
+        if (noAi) { if (!regenBtn.disabled) regenBtn.click(); } else if (textarea.value.trim()) dispatchToAssistant(info.contextPrefix, textarea.value);
       } else if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -912,11 +920,11 @@
         }, '×')),
       h('div.hx-aai-ctx', null,
         ...info.badges.map((b) => h('span.hx-aai-pill', null, b))),
-      nuanceNote ? h('div.hx-aai-hint#hxAskAiNuance', null, 'Sent with your request: ' + nuanceNote) : null,
+      nuanceNote && !noAi ? h('div.hx-aai-hint#hxAskAiNuance', null, 'Sent with your request: ' + nuanceNote) : null,
       textarea,
       mood.el,
-      h('div.hx-aai-chips-lbl', null, 'Quick ideas (click to run or edit):'),
-      h('div.hx-aai-chips', null,
+      noAi ? null : h('div.hx-aai-chips-lbl', null, 'Quick ideas (click to run or edit):'),
+      noAi ? null : h('div.hx-aai-chips', null,
         ...chips.map((txt) =>
           h('button.hx-aai-chip', {
             type: 'button',
@@ -928,7 +936,9 @@
           }, txt))),
       regenBox,
       h('div.hx-aai-foot', null,
-        h('span.hx-aai-hint', null, 'Enter to run · Shift+Enter for newline · runs in the bottom AI Assistant'),
+        h('span.hx-aai-hint', null, noAi
+          ? 'No AI is connected. Regenerate Selection makes a new part without one.'
+          : 'Enter to run · Shift+Enter for newline · runs in the AI Assistant'),
         h('div.hx-aai-acts', null, cancelBtn, sendBtn)));
 
     /* Tab stays inside the dialog (aria-modal): it never walks into the page behind the backdrop */

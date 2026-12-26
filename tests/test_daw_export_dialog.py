@@ -385,9 +385,16 @@ class TestDawExportDialog(unittest.TestCase):
               const scrolledTo = dialog.scrollTop;
               const liveSummaryVisible = !HX.$('#expSummary').hidden;
               const liveCalls = calls.map((c) => c.tool);
+              const said = {}, words = (n) => (n.children && n.children.length ? n.children.map(words).join(' | ') : String(n.textContent || n.nodeValue || ''));
+              for (const [name, format, depth] of [['wav', 'wav', '24'], ['float', 'wav', '32'], ['flac', 'flac', '32'], ['mp3', 'mp3', '24']]) {
+                HX.exportDialog.close();
+                HX.exportDialog.open({ renderedTrack: 'master', format, bitDepth: depth });
+                await HX.exportDialog.run();
+                said[name] = words(HX.$('#expSummary'));
+              }
               HX.exportDialog.close();
 
-              console.log(JSON.stringify({ demoSummaryVisible, demoCalls, liveSummaryVisible, liveCalls, scrolledTo }));
+              console.log(JSON.stringify({ demoSummaryVisible, demoCalls, liveSummaryVisible, liveCalls, scrolledTo, said }));
             })();
             """
         )
@@ -397,6 +404,16 @@ class TestDawExportDialog(unittest.TestCase):
         self.assertEqual(res["scrolledTo"], 1018)
         self.assertIn("session_export_mix", res["liveCalls"])
         self.assertIn("export_status", res["liveCalls"])
+        # what the file is, in words a person knows: an MP3 has no bit depth, a FLAC holds 24 bits, no name of an engine call
+        said = res["said"]
+        self.assertIn("WAV · 48000 Hz · 24-bit", said["wav"])
+        self.assertIn("32-bit float", said["float"])
+        self.assertIn("FLAC · 48000 Hz · 24-bit", said["flac"])
+        self.assertIn("MP3 · 48000 Hz · 320 kbps", said["mp3"])
+        self.assertNotIn("-bit", said["mp3"])
+        for text in said.values():
+            self.assertIn("the whole mix", text)
+            self.assertNotIn("session_export", text)
 
     def test_quick_export_double_click_does_not_close_overlay_via_backdrop(self):
         res = _run_node(
