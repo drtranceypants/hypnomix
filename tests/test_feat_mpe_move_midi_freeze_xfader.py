@@ -610,135 +610,38 @@ class TestPianoRollMpeMove(unittest.TestCase):
 
 
 class TestMidiTrackFreezeUnfreeze(unittest.TestCase):
-    def test_midi_freeze_unfreeze_engine_mode(self):
+    def test_with_the_engine_the_rendered_track_says_what_is_frozen(self):
+        """What the engine does is in tests/test_page_track_copy.py."""
         script = (MIXER_HARNESS % json.dumps(str(ROOT))) + r"""
 (async () => {
-  const calls = [];
+  const did = [];
+  const track = (id, name, kind) => ({ id, name, kind, color: '#56a6cf', real: true, faderDb: 0, pan: 0, mute: false, solo: false, arm: false, frozen: false,
+    clips: [], sends: [], devices: [], meter: { l: -60, r: -60, pk: -60 } });
   HX.mcp.connected = true;
-  HX.mcp.tools = ['track_bounce', 'tracks_add', 'session_import_audio', 'track_set_mute', 'plugin_set_enabled', 'track_remove', 'track_freeze', 'track_unfreeze'];
-  HX.mcp.has = (name) => HX.mcp.tools.includes(name);
-  HX.mcp.call = async (tool, args) => {
-    calls.push({ tool, args: JSON.parse(JSON.stringify(args || {})) });
-    if (tool === 'track_bounce') return { ok: true, path: args.path };
-    if (tool === 'tracks_add') return { ok: true, trackId: 'frz_audio_1' };
-    if (tool === 'session_import_audio') return { ok: true, trackIds: ['frz_audio_1'] };
-    return { ok: true };
-  };
-
-  HX.S.session = {
-    name: 'FreezeSong', tempo: 120, sampleRate: 48000, lengthBeats: 32, dir: '/sessions/FreezeSong',
-    crossfader: 0,
-    tracks: [
-      {
-        id: 'm1', name: 'Synth Lead', kind: 'midi', color: '#56a6cf', real: true,
-        faderDb: -3, pan: 0, mute: false, solo: false, arm: false, frozen: false,
-        clips: [{ id: 'mc1', name: 'Melody', kind: 'midi', start: 0, len: 8, notes: [] }],
-        sends: [],
-        devices: [
-          { id: 'p0:Synth', name: 'Poly Synth', kind: 'plugin', on: true, real: true, index: 0, params: [] },
-          { id: 'p1:Chorus', name: 'Chorus', kind: 'plugin', on: false, real: true, index: 1, params: [] },
-          { id: 'p2:Verb', name: 'Hall Reverb', kind: 'plugin', on: true, real: true, index: 2, params: [] },
-        ],
-        meter: { l: -60, r: -60, pk: -60 },
-      },
-      {
-        id: 'a1', name: 'Drums', kind: 'audio', color: '#e05a54', real: true,
-        faderDb: 0, pan: 0, mute: false, solo: false, arm: false, frozen: false,
-        clips: [], sends: [], devices: [], meter: { l: -60, r: -60, pk: -60 },
-      },
-    ],
-    returns: [],
-    master: { id: 'M', name: 'Master', isMaster: true, color: '#888', faderDb: 0, pan: 0, sends: [], devices: [], clips: [], meter: { l: -60, r: -60, pk: -60 } },
-  };
-  HX.mountMixer();
-
-  const m1 = HX.track('m1');
-  await HX.toggleFreeze(m1);
-  const freezeCalls = calls.slice();
-  const trackOrderAfterFreeze = HX.S.session.tracks.map((t) => ({ id: t.id, name: t.name, kind: t.kind }));
-  const frozenState = {
-    frozen: !!m1.frozen,
-    mute: !!m1.mute,
-    devOn: m1.devices.map((d) => !!d.on),
-    midiFreeze: JSON.parse(JSON.stringify(m1._midiFreeze || null)),
-    toast: toasts[toasts.length - 1] || '',
-  };
-
-  /* Unfreeze */
-  calls.length = 0;
-  await HX.toggleFreeze(m1);
-  const unfreezeCalls = calls.slice();
-  const trackOrderAfterUnfreeze = HX.S.session.tracks.map((t) => ({ id: t.id, name: t.name, kind: t.kind }));
-  const unfrozenState = {
-    frozen: !!m1.frozen,
-    mute: !!m1.mute,
-    devOn: m1.devices.map((d) => !!d.on),
-    midiFreeze: m1._midiFreeze || null,
-    toast: toasts[toasts.length - 1] || '',
-  };
-
-  console.log(JSON.stringify({
-    freezeCalls,
-    trackOrderAfterFreeze,
-    frozenState,
-    unfreezeCalls,
-    trackOrderAfterUnfreeze,
-    unfrozenState,
-  }));
+  HX.S.session = { name: 'Song', tempo: 120, sampleRate: 48000, lengthBeats: 32, dir: '/s/Song', crossfader: 0, returns: [],
+    tracks: [track('m1', 'Lead', 'midi'), track('m2', 'Bass', 'midi'), track('f1', 'Lead (Frozen)', 'audio')], master: Object.assign(track('M', 'Master', 'audio'), { isMaster: true }) };
+  HX.liveEngine = { meta: { midiFreeze: { m1: { bounceTrackId: 'f1' }, m2: { bounceTrackId: 'gone' } } } };
+  HX.trackCopy = { canRender: () => true, words: (l) => l.join(', '),
+    freeze: async (t) => { did.push('freeze ' + t.id); return { id: 'n', left: ['the pan'] }; }, unfreeze: async (t) => { did.push('unfreeze ' + t.id); }, bounce: async (t) => { did.push('bounce ' + t.id); return { id: 'n', left: [] }; } };
+  HX.restoreMidiFreezeMap();
+  const frozen = HX.S.session.tracks.map((t) => !!t.frozen);
+  await HX.toggleFreeze(HX.track('m1')); await HX.toggleFreeze(HX.track('m2'));
+  const said = toasts[toasts.length - 1];
+  await HX.bounceTrackInPlace(HX.track('f1'));
+  HX.trackCopy.freeze = async () => { throw new Error('it is silent'); };
+  await HX.toggleFreeze(HX.track('m2'));
+  console.log(JSON.stringify({ frozen, did, said, failed: toasts[toasts.length - 1] }));
 })();
 """
         r = _run_node(script)
-        f_tools = [c["tool"] for c in r["freezeCalls"]]
-        self.assertIn("track_bounce", f_tools)
-        self.assertIn("track_set_mute", f_tools)
-        self.assertIn("plugin_set_enabled", f_tools)
+        self.assertEqual(r["frozen"], [True, False, False])
+        self.assertEqual(r["did"], ["unfreeze m1", "freeze m2", "bounce f1"])
+        self.assertEqual(r["said"], "Frozen MIDI track Bass. Not carried over: the pan")
+        self.assertEqual(r["failed"], "Freeze failed: it is silent")
 
-        bounce_call = next(c for c in r["freezeCalls"] if c["tool"] == "track_bounce")
-        self.assertEqual(bounce_call["args"]["track_id"], "m1")
-        self.assertTrue(bounce_call["args"]["path"].startswith("/sessions/FreezeSong/export/"))
-
-        # Frozen audio track inserted right after m1
-        self.assertEqual([t["id"] for t in r["trackOrderAfterFreeze"]], ["m1", "frz_audio_1", "a1"])
-        self.assertEqual(r["trackOrderAfterFreeze"][1]["name"], "Synth Lead (Frozen)")
-        self.assertEqual(r["trackOrderAfterFreeze"][1]["kind"], "audio")
-
-        fs = r["frozenState"]
-        self.assertTrue(fs["frozen"])
-        self.assertTrue(fs["mute"])
-        self.assertEqual(fs["devOn"], [False, False, False])
-        self.assertEqual(fs["midiFreeze"]["bounceTrackId"], "frz_audio_1")
-        self.assertFalse(fs["midiFreeze"]["prevMute"])
-        self.assertEqual(len(fs["midiFreeze"]["prevBypassed"]), 2)
-        self.assertIn("Frozen MIDI track Synth Lead", fs["toast"])
-
-        # Unfreeze removes bounce track, restores prevMute and only previously-active devices (0 and 2, NOT 1)
-        u_tools = [c["tool"] for c in r["unfreezeCalls"]]
-        self.assertIn("track_remove", u_tools)
-        rm_call = next(c for c in r["unfreezeCalls"] if c["tool"] == "track_remove")
-        self.assertEqual(rm_call["args"], {"track_id": "frz_audio_1", "confirm": True})
-        self.assertEqual([t["id"] for t in r["trackOrderAfterUnfreeze"]], ["m1", "a1"])
-
-        us = r["unfrozenState"]
-        self.assertFalse(us["frozen"])
-        self.assertFalse(us["mute"])
-        self.assertEqual(us["devOn"], [True, False, True])
-        self.assertIsNone(us["midiFreeze"])
-
-    def test_midi_unfreeze_fallback_without_track_remove_and_demo_mode(self):
+    def test_midi_freeze_in_demo_mode(self):
         script = (MIXER_HARNESS % json.dumps(str(ROOT))) + r"""
 (async () => {
-  const calls = [];
-  /* 1. Engine mode without track_remove: unfreeze mutes bounce track instead */
-  HX.mcp.connected = true;
-  HX.mcp.tools = ['track_bounce', 'tracks_add', 'session_import_audio', 'track_set_mute', 'plugin_set_enabled'];
-  HX.mcp.has = (name) => HX.mcp.tools.includes(name);
-  HX.mcp.call = async (tool, args) => {
-    calls.push({ tool, args: JSON.parse(JSON.stringify(args || {})) });
-    if (tool === 'track_bounce') return { ok: true, path: args.path };
-    if (tool === 'tracks_add') return { ok: true, trackId: 'frz_b2' };
-    return { ok: true };
-  };
-
   HX.S.session = {
     name: 'FallbackSong', tempo: 120, sampleRate: 48000, lengthBeats: 16, dir: '/sessions/FallbackSong',
     crossfader: 0,
@@ -757,19 +660,6 @@ class TestMidiTrackFreezeUnfreeze(unittest.TestCase):
   };
   HX.mountMixer();
 
-  const m2 = HX.track('m2');
-  await HX.toggleFreeze(m2);
-  calls.length = 0;
-  await HX.toggleFreeze(m2);
-  const fallbackUnfreezeCalls = calls.slice();
-  const fallbackState = {
-    frozen: !!m2.frozen,
-    muteRestoredTrue: !!m2.mute,
-    devOn: m2.devices[0].on,
-    bounceMuted: !!(HX.track('frz_b2') && HX.track('frz_b2').mute),
-  };
-
-  /* 2. Demo / offline mode freeze + unfreeze */
   HX.mcp.connected = false;
   const demoTrack = {
     id: 'dm1', name: 'Bass MIDI', kind: 'midi', color: '#56a6cf', real: false,
@@ -795,18 +685,10 @@ class TestMidiTrackFreezeUnfreeze(unittest.TestCase):
     midiFreeze: demoTrack._midiFreeze || null,
   };
 
-  console.log(JSON.stringify({ fallbackUnfreezeCalls, fallbackState, demoFrozen, demoUnfrozen }));
+  console.log(JSON.stringify({ demoFrozen, demoUnfrozen }));
 })();
 """
         r = _run_node(script)
-        mute_calls = [c["args"] for c in r["fallbackUnfreezeCalls"] if c["tool"] == "track_set_mute"]
-        self.assertIn({"id": "frz_b2", "value": True}, mute_calls)
-        self.assertIn({"id": "m2", "value": True}, mute_calls)
-        self.assertFalse(r["fallbackState"]["frozen"])
-        self.assertTrue(r["fallbackState"]["muteRestoredTrue"])
-        self.assertTrue(r["fallbackState"]["devOn"])
-        self.assertTrue(r["fallbackState"]["bounceMuted"])
-
         self.assertTrue(r["demoFrozen"]["frozen"])
         self.assertTrue(r["demoFrozen"]["mute"])
         self.assertFalse(r["demoFrozen"]["devOn"])

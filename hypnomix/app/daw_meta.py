@@ -7,7 +7,8 @@ It is the *saved* state: a colour set since the last save is known to the page t
 Read only; cached by the file's modification time.
 
 The engine keeps no colour for a clip. HypnoDAW keeps those itself, in a small file in the song's folder
-(COLOURS_FILE), so that they are there on another computer and in another browser.
+(COLOURS_FILE), so that they are there on another computer and in another browser; and so it does with what a frozen
+MIDI track was like before (FROZEN_FILE).
 """
 import json
 import math
@@ -17,6 +18,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 COLOURS_FILE = ".hypnomix-clip-colors.json"        # {clip (region) id: "#rrggbb"}
+FROZEN_FILE = ".hypnomix-frozen-tracks.json"       # {track id: what js/track_copy.js needs to unfreeze it}
 _COLOURS_MAX = 20000
 _COLOURS_LOCK = threading.Lock()
 
@@ -113,20 +115,49 @@ def set_clip_colours(path, changes):
         return now
 
 
-def forget_unsaved_clip_colours(path):
-    """When a song is opened: drop the colours of clips that no saved version of it has. The engine gives the ids of clips
-    that were never saved to other clips later, and those must not take over a colour."""
+def frozen_tracks(path):
+    """The MIDI tracks of this song that were frozen: {track id: {bounceTrackId, prevMute, prevBypassed, …}}."""
+    try:
+        d = json.loads((_folder(path) / FROZEN_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in d.items() if isinstance(v, dict) and v.get("bounceTrackId")} if isinstance(d, dict) else {}
+
+
+def set_frozen_tracks(path, frozen):
+    from hypnomix.core import atomic
+    if not isinstance(frozen, dict) or len(json.dumps(frozen)) > 1_000_000:
+        raise ValueError("not a list of frozen tracks")
+    with _COLOURS_LOCK:
+        atomic.write_json(_folder(path) / FROZEN_FILE, frozen, indent=0, sort_keys=True)
+    return frozen_tracks(path)
+
+
+def with_own(answer, path):
+    """What read() says, and what HypnoDAW itself keeps of this song."""
+    out, frozen = dict(answer, clip_colors=clip_colours(path)), frozen_tracks(path)
+    return dict(out, midiFreeze=frozen) if frozen else out
+
+
+def forget_unsaved(path):
+    """When a song is opened: drop what is kept of clips and tracks that no saved version of it has. The engine gives the
+    ids of what was never saved to other clips and tracks later, and those must not take over a colour."""
     from hypnomix.core import atomic
     folder = _folder(path)
     with _COLOURS_LOCK:
-        have = clip_colours(path)
-        if not have:
+        have, frozen = clip_colours(path), frozen_tracks(path)
+        if not have and not frozen:
             return
-        ids = set()
+        clips, tracks = set(), set()
         try:
             for f in [*folder.glob("*.ardour"), *folder.glob("*.pending")]:
-                ids.update(re.findall(r'<Region [^>]*?\bid="([0-9]+)"', f.read_text(encoding="utf-8", errors="replace")))
-            if ids and set(have) - ids:
-                atomic.write_json(folder / COLOURS_FILE, {k: v for k, v in have.items() if k in ids}, indent=0, sort_keys=True)
+                text = f.read_text(encoding="utf-8", errors="replace")
+                clips.update(re.findall(r'<Region [^>]*?\bid="([0-9]+)"', text))
+                tracks.update(re.findall(r'<Route [^>]*?\bid="([0-9]+)"', text))
+            if clips and set(have) - clips:
+                atomic.write_json(folder / COLOURS_FILE, {k: v for k, v in have.items() if k in clips}, indent=0, sort_keys=True)
+            keep = {k: v for k, v in frozen.items() if k in tracks and str(v["bounceTrackId"]) in tracks}
+            if tracks and keep != frozen:
+                atomic.write_json(folder / FROZEN_FILE, keep, indent=0, sort_keys=True)
         except OSError:
             pass

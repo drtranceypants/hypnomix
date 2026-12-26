@@ -188,5 +188,75 @@ run(async () => {
         self.assertEqual(r, [True, ["Duplicating Lead…", "Duplicated Lead. Not copied: x"]])
 
 
+class Frozen(unittest.TestCase):
+    ENGINE = """
+R.m = { id: 'm', type: 'midi_track', in: 1, fader: -5, pan: 0.3, plugins: [plug('synth', [1]), plug('eq', [2], { enabled: false })], sends: [{ index: 0, targetRouteId: 'ret', db: -6, postFader: true }], lines: {} };
+chain = { sides: 2, chain: [['plugin', 0], ['plugin', 1], ['fader', 0], ['send', 0]] };
+let silent = false, n = 0;
+const kept = [];
+Object.assign(T, {
+  track_get_regions: () => ({ regions: [{ regionId: 'c1', startSample: 24000, endSample: 96000 }] }),
+  track_set_mute: (a) => { R[a.id].mute = a.value; },
+  stems_export: (a) => ({ jobId: 'j', state: 'done', stems: [{ state: 'done', path: a.folder + '/' + a.name_pattern + '.wav', analysis: { peakDb: silent ? null : -6 } }] }),
+  tracks_add: (a) => { const id = 'n' + (++n); R[id] = { id, name: a.name, type: 'audio_track', in: a.inputChannels, fader: 0, pan: 0.5, plugins: [], sends: [], lines: {} }; return { created: { routes: [{ id }] } }; },
+  session_import_audio: () => ({ imported: [{ regionId: 'r1' }] }), region_get_info: () => ({ startSample: 0, endSample: 1056000 }),
+  region_get_peaks: () => ({ samplesPerPixel: 1000, channels: [{ peaks: Array(1056).fill(0).map((v, i) => (i >= 24 && i < 120 ? [-0.5, 0.5] : [0, 0])) }] }),
+  region_resize_samples: () => null, region_set_fades: () => null, 'region/rename': () => null, track_set_color: () => null,
+  tracks_list: () => ({ tracks: Object.values(R).map((t) => ({ id: t.id, name: t.name })) }), track_remove: (a) => { delete R[a.track_id]; },
+});
+const info = T.track_get_info; T.track_get_info = (a) => Object.assign(info(a), { mute: !!R[a.id].mute });
+const post = HX.api.post; HX.api.post = async (url, body) => (url === '/api/daw/frozen-tracks' ? (kept.push(body.frozen), {}) : post(url, body));
+HX.resolveSessionExportPath = async (f) => '/s/Song/export/' + f;
+HX.liveEngine = {}; HX.reloadKeepingHistory = async () => {};
+HX.S = { history: [], future: [], session: { tracks: [] } };
+HX.engineJob = { able: () => true, begin: async () => { const made = [], backs = []; const job = { takeBack: (f) => backs.push(f),
+  call: async (t, a) => { const r = await call(t, a); if (t === 'tracks_add') made.push(r.created.routes[0].id); return r; },
+  drop: async () => { for (const f of backs.reverse()) await f(); made.forEach((id) => { delete R[id]; }); },
+  finish: async (label, o) => { HX.S.history.push({ label, undo: () => job.drop() }); } }; return job; } };
+HX.undo = async () => { await HX.S.history.pop().undo(); };
+const now = () => ({ ids: Object.keys(R), mute: !!R.m.mute, on: R.m.plugins.map((p) => p.enabled), fader: R.m.fader });
+"""
+
+    def test_a_frozen_midi_track_is_rendered_with_its_effects_beside_it_and_comes_back(self):
+        r = _pagejs.run(self, SETUP + self.ENGINE + """
+run(async () => {
+  const was = now(), got = await HX.trackCopy.freeze({ id: 'm', name: 'Lead' });
+  const f = R[got.id], frozen = { now: now(), strip: [f.name, f.fader, f.pan, f.sends.length, f.plugins.length], left: got.left, label: HX.S.history[0].label };
+  const render = calls.find((c) => c[0] === 'stems_export')[1], cut = calls.find((c) => c[0] === 'region_resize_samples')[1];
+  await HX.trackCopy.unfreeze({ id: 'm', name: 'Lead' });                             // nothing came after it: it is the Undo
+  const back = now();
+  await HX.trackCopy.freeze({ id: 'm', name: 'Lead' });
+  HX.S.history.push({ label: 'Fader' }); R.n2.fader = -9;                                   // the level is set while it is frozen
+  await HX.trackCopy.unfreeze({ id: 'm', name: 'Lead' });
+  const later = now();
+  silent = true; R.m.mute = true;
+  const no = await HX.trackCopy.freeze({ id: 'm', name: 'Lead' }).then(() => '', (e) => e.message);
+  out({ was, frozen, render, cut, back, later, no, end: now(), kept: kept[0] });
+});
+""")
+        self.assertEqual(r["frozen"]["now"], {"ids": ["a", "b", "s1", "m", "n1"], "mute": True, "on": [False, False], "fader": -5})
+        self.assertEqual(r["frozen"]["strip"], ["Lead (Frozen)", -5, 0.3, 1, 0])
+        self.assertEqual((r["frozen"]["left"], r["frozen"]["label"]), ([], "Freeze Lead"))
+        self.assertEqual((r["render"]["tap"], r["render"]["start_samples"], r["render"]["end_samples"], r["render"]["tail_seconds"]), ("pre_fader", 0, 96000, 20))
+        self.assertEqual((r["cut"]["startSample"], r["cut"]["endSample"]), (24000, 121000))        # what rings on is in it, the silence is not
+        self.assertEqual(r["back"], r["was"])
+        self.assertEqual(r["later"], dict(r["was"], fader=-9))
+        self.assertEqual(r["kept"]["m"]["bounceTrackId"], "n1")
+        self.assertIn("silent", r["no"])
+        self.assertEqual(r["end"], dict(r["was"], fader=-9, mute=True))
+
+    def test_a_bounce_in_place_keeps_the_original_and_calls_nothing_frozen(self):
+        r = _pagejs.run(self, SETUP + self.ENGINE + """
+run(async () => {
+  const got = await HX.trackCopy.bounce({ id: 'm', name: 'Lead' }), is = now(), name = R[got.id].name;
+  await HX.undo();
+  out({ is, name, back: now(), kept });
+});
+""")
+        self.assertEqual((r["name"], r["is"]["mute"], r["is"]["on"]), ("Lead (Bounced)", True, [False, False]))
+        self.assertEqual(r["back"], {"ids": ["a", "b", "s1", "m"], "mute": False, "on": [True, False], "fader": -5})
+        self.assertEqual(r["kept"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

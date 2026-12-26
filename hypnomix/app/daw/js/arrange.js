@@ -1613,6 +1613,7 @@
     if (!t || t.isMaster || t.isReturn) return false;
     const why = HX.editBlocked && HX.editBlocked();
     if (why) { HX.toast && HX.toast(why, 3600); return false; }
+    if (HX.mcp && HX.mcp.connected && t.real && HX.bounceTrackInPlace && HX.trackCopy && HX.trackCopy.canRender()) return HX.bounceTrackInPlace(t);
     const isHold = (c) => !!(HX.timeOps && HX.timeOps.isHoldingRegion && HX.timeOps.isHoldingRegion(c));
     const clips = (t.clips || []).filter((c) => c && c.len > 0 && !isHold(c));
     const startBeat = clips.length ? Math.min(...clips.map((c) => Math.max(0, c.start || 0))) : 0;
@@ -2121,7 +2122,7 @@
           run: () => (HX.toggleFreeze ? HX.toggleFreeze(t) : HX.edit({ trackId: t.id, param: 'frozen' }, !t.frozen, (t.frozen ? 'Unfreeze ' : 'Freeze ') + t.name)),
         },
         !t.isMaster && !t.isReturn && {
-          label: 'Flatten Track / Bounce in Place',
+          label: 'Bounce Track in Place',
           run: () => bounceTrack(t),
         },
         !t.isMaster && HX.trackOrganizer && {

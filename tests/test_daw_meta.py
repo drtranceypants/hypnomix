@@ -67,8 +67,17 @@ class ClipColours(unittest.TestCase):
 
     def test_an_id_that_was_never_saved_gives_its_colour_to_no_later_clip(self):
         daw_meta.set_clip_colours(self.song, {"70": "#aa0011", "99": "#00ff00"})
-        daw_meta.forget_unsaved_clip_colours(self.song)
+        daw_meta.forget_unsaved(self.song)
         self.assertEqual(daw_meta.clip_colours(self.song), {"70": "#aa0011"})
+
+    def test_what_a_frozen_track_was_like_is_kept_for_as_long_as_its_rendered_track_is_in_the_song(self):
+        self.song.write_text('<Session><Region name="A" id="70"/><Route version="7" id="5" name="M"/><Route id="6" name="M (Frozen)"/></Session>', encoding="utf-8")
+        kept = {"5": {"bounceTrackId": "6", "prevMute": False, "prevBypassed": [{"index": 0}]}}
+        daw_meta.set_frozen_tracks(self.song, dict(kept, **{"8": {"bounceTrackId": "9"}}))
+        daw_meta.forget_unsaved(self.song)
+        self.assertEqual(daw_meta.with_own({}, self.song), {"clip_colors": {}, "midiFreeze": kept})
+        with self.assertRaises(ValueError):
+            daw_meta.set_frozen_tracks(self.song, ["x"])
 
     def test_the_route_answers_for_the_open_song_only(self):
         old = DW.ENGINE.session

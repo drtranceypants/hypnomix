@@ -840,6 +840,10 @@
       /* the saved file names the first meter: a song that starts on a pickup has its own at bar 2 (js/tempogrid.js) */
       clipCols = { session: L.meta.session ? String((HX.engineState && HX.engineState.session) || '') : '', map: L.meta.clip_colors || {} };
       keepClipColours();
+      if (L.meta.midiFreeze && HX.restoreMidiFreezeMap) {
+        HX.restoreMidiFreezeMap();
+        HX.allTracks().filter((t) => t._midiFreeze).forEach((t) => HX.emit('param', { trackId: t.id, param: 'frozen', value: true }));
+      }
       if (L.meta.meter) S.session.meter = (HX.grid && HX.grid.pickup() && HX.grid.songMeter()) || L.meta.meter;
       showMeter();
       applyColours();

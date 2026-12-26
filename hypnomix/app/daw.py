@@ -4092,7 +4092,7 @@ class Engine:
                     threading.Thread(target=self.restore_click, daemon=True).start()
                     if self.session:
                         from hypnomix.app import daw_meta
-                        daw_meta.forget_unsaved_clip_colours(self.session)
+                        daw_meta.forget_unsaved(self.session)
                     threading.Thread(target=self.restore_record_format, daemon=True).start()
                     self._schedule_macos_au_scan(gen)
                     self._start_macos_output_watcher(gen)
@@ -7945,20 +7945,22 @@ def handle_post(path, body, headers=None, *, host_context=False, client_addr="")
         if not s:
             return 404, {"error": "no session file known (attached to a window, or no session open)"}
         try:
-            return 200, dict(daw_meta.read(s), clip_colors=daw_meta.clip_colours(s))
+            return 200, daw_meta.with_own(daw_meta.read(s), s)
         except (ValueError, OSError) as e:
             return 404, {"error": str(e)}
         except Exception as e:                        # a damaged file: say so, never break the page
             return 500, {"error": f"could not read the session file: {e}"}
-    if path == "/api/daw/clip-colors":                # colours chosen for clips, kept in the song's folder
+    if path in ("/api/daw/clip-colors", "/api/daw/frozen-tracks"):      # what HypnoDAW itself keeps in the song's folder
         from hypnomix.app import daw_meta
         s = ENGINE.session
         if not s or str(body.get("session") or "") != str(s):
             return 409, {"error": "another song is open now"}
         try:
+            if path == "/api/daw/frozen-tracks":
+                return 200, {"ok": True, "midiFreeze": daw_meta.set_frozen_tracks(s, body.get("frozen"))}
             return 200, {"ok": True, "clip_colors": daw_meta.set_clip_colours(s, body.get("colors"))}
         except (OSError, ValueError) as e:
-            return 500, {"error": f"the colour could not be kept with the song: {e}"}
+            return 500, {"error": f"it could not be kept with the song: {e}"}
     if path.startswith("/api/daw/sounds/"):           # the Browser's one list of sounds and files: list, hear, put on a track
         from hypnomix.app import daw_sounds
         return daw_sounds.handle_post(path, body, session_ref())

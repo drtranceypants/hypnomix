@@ -643,9 +643,6 @@
         localStorage.setItem(MIDI_FREEZE_STORE_KEY, JSON.stringify(all));
       }
     } catch (_) {}
-    if (HX.mcp && HX.mcp.connected && Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('session_set_metadata') && typeof HX.mcp.call === 'function') {
-      HX.mcp.call('session_set_metadata', { key: 'midiFreeze', value: JSON.stringify(map) }, { quiet: true }).catch(() => {});
-    }
   }
   function restoreMidiFreezeMap() {
     const s = S.session;
@@ -667,6 +664,8 @@
       if (!tr || tr.kind !== 'midi') continue;
       const entry = map[String(tr.id)];
       if (!entry) continue;
+      /* with the engine a track is frozen for as long as its rendered track is in the song */
+      if (HX.mcp && HX.mcp.connected && !s.tracks.some((x) => x && String(x.id) === String(entry.bounceTrackId))) continue;
       tr.frozen = true;
       tr._midiFreeze = Object.assign({}, entry);
       if (entry.bounceTrackId) {
@@ -697,135 +696,25 @@
     const connected = !!(HX.mcp && HX.mcp.connected);
     try {
       if (!t.frozen) {
+        if (connected) {
+          const why = HX.trackCopy && HX.trackCopy.canRender() ? '' : 'this engine can’t render one track';
+          if (!why) HX.toast && HX.toast('Freezing ' + t.name + '…', 60000);
+          try {
+            if (why) throw new Error(why);
+            const r = await HX.trackCopy.freeze(t);
+            HX.toast && HX.toast('Frozen MIDI track ' + t.name + (r.left.length ? '. Not carried over: ' + HX.trackCopy.words(r.left) : ''), r.left.length ? 7000 : 3200);
+            return { ok: true, frozen: true, trackId: t.id, bounceTrackId: r.id };
+          } catch (e) {
+            HX.toast && HX.toast('Freeze failed: ' + ((e && e.message) || e), 5000);
+            return null;
+          }
+        }
         const prevMute = !!t.mute;
         const activeDevs = (Array.isArray(t.devices) ? t.devices : [])
           .map((d, di) => ({ d, di }))
           .filter((x) => x.d && x.d.on);
         const frozenName = t.name + ' (Frozen)';
         const spec = computeTrackBounceSpec(t, { suffix: '_frozen_' });
-
-        if (connected) {
-          if (!hasTool('track_bounce')) {
-            HX.toast && HX.toast('This engine does not support track_bounce yet', 3200);
-            return null;
-          }
-          let outPath = await HX.resolveSessionExportPath(spec.fileName);
-          if (!outPath) {
-            if (t.real) {
-              const msg = 'Cannot resolve an absolute export path because the session folder is unknown';
-              HX.toast && HX.toast('Freeze failed: ' + msg, 4000);
-              return null;
-            }
-            const sess = S.session;
-            const fallbackBase = String((sess && sess.exportDir) || HX.songParts.folder() || '~/Music/HypnoMix Exports').replace(/[\\/]+$/, '');
-            outPath = fallbackBase + '/' + spec.fileName;
-          }
-          const bounceArgs = {
-            track_id: String(t.id),
-            path: outPath,
-            start_samples: spec.startSamples,
-            end_samples: spec.endSamples,
-            bit_depth: 24,
-            wait_ms: 60000,
-          };
-          let bounceRes;
-          try {
-            bounceRes = await HX.mcp.call('track_bounce', bounceArgs);
-          } catch (e) {
-            HX.toast && HX.toast('Freeze failed: ' + (e && e.message ? e.message : e), 4000);
-            return null;
-          }
-          const bouncePath = (bounceRes && bounceRes.path) || outPath;
-          let bounceTrackId = extractTrackIdFromResult(bounceRes, t.id);
-
-          if (!bounceTrackId && hasTool('tracks_add')) {
-            const addRes = await HX.mcp.call('tracks_add', {
-              type: 'audio',
-              count: 1,
-              name: frozenName,
-              insert: 'after',
-              relativeToId: String(t.id),
-            }).catch(() => null);
-            bounceTrackId = extractTrackIdFromResult(addRes, t.id);
-          }
-          if (hasTool('session_import_audio') && bouncePath) {
-            if (bounceTrackId) {
-              await HX.mcp.call('session_import_audio', {
-                paths: [bouncePath],
-                mode: 'to_track',
-                track_id: bounceTrackId,
-                position_samples: spec.startSamples,
-                names: [frozenName],
-              }).catch(() => null);
-            } else {
-              const impRes = await HX.mcp.call('session_import_audio', {
-                paths: [bouncePath],
-                mode: 'new_tracks',
-                position_samples: spec.startSamples,
-                names: [frozenName],
-              }).catch(() => null);
-              bounceTrackId = extractTrackIdFromResult(impRes, t.id);
-            }
-          }
-          if (!bounceTrackId) bounceTrackId = 'frozen_' + String(t.id) + '_' + Date.now();
-
-          if (S.session && Array.isArray(S.session.tracks) && !S.session.tracks.some((x) => x && String(x.id) === bounceTrackId)) {
-            const idx = S.session.tracks.indexOf(t);
-            const clipLen = spec.endBeats > spec.startBeats ? (spec.endBeats - spec.startBeats) : 8;
-            const frozenTrack = {
-              id: bounceTrackId,
-              name: frozenName,
-              role: t.role || 'keys',
-              kind: 'audio',
-              color: t.color || '#56a6cf',
-              faderDb: Number.isFinite(t.faderDb) ? t.faderDb : 0,
-              pan: Number.isFinite(t.pan) ? t.pan : 0,
-              mute: false,
-              solo: false,
-              arm: false,
-              clips: [{
-                id: 'frz_clip_' + bounceTrackId,
-                name: frozenName,
-                kind: 'audio',
-                start: spec.startBeats,
-                len: Math.max(0.25, clipLen),
-                gainDb: 0,
-                source: bouncePath,
-                real: !!t.real,
-                frozenBounce: true,
-              }],
-              sends: [],
-              devices: [],
-              meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false },
-              real: !!t.real,
-              _isFrozenBounce: true,
-              _frozenSourceId: String(t.id),
-            };
-            if (idx >= 0) S.session.tracks.splice(idx + 1, 0, frozenTrack);
-            else S.session.tracks.push(frozenTrack);
-          }
-
-          t.mute = true;
-          if (hasTool('track_set_mute')) {
-            await HX.mcp.call('track_set_mute', { id: String(t.id), value: true }).catch(() => null);
-          }
-          const prevBypassed = [];
-          for (let i = 0; i < activeDevs.length; i++) {
-            const { d, di } = activeDevs[i];
-            const pluginIndex = typeof d.index === 'number' ? d.index : di;
-            prevBypassed.push({ devIdx: di, index: pluginIndex, id: d.id, name: d.name });
-            d.on = false;
-            if (hasTool('plugin_set_enabled')) {
-              await HX.mcp.call('plugin_set_enabled', { id: String(t.id), pluginIndex, enabled: false }).catch(() => null);
-            }
-          }
-          t.frozen = true;
-          t._midiFreeze = { bounceTrackId, bouncePath, frozenName, prevMute, prevBypassed };
-          persistMidiFreezeMap();
-          emitMidiFreezeUi(t);
-          HX.toast && HX.toast('Frozen MIDI track ' + t.name, 3200);
-          return { ok: true, frozen: true, trackId: t.id, bounceTrackId, midiFreeze: t._midiFreeze };
-        }
 
         /* Demo / offline mode: create local frozen preview state and mute/bypass cleanly */
         t.mute = true;
@@ -859,46 +748,12 @@
       /* Unfreeze MIDI track: remove (or mute) frozen bounce track, restore mute & active devices */
       const mf = t._midiFreeze || {};
       if (connected) {
-        if (mf.bounceTrackId) {
-          let removed = false;
-          if (hasTool('track_remove')) {
-            try {
-              await HX.mcp.call('track_remove', { track_id: String(mf.bounceTrackId), confirm: true });
-              removed = true;
-            } catch (_) {
-              removed = false;
-            }
-          }
-          if (removed) {
-            if (S.session && Array.isArray(S.session.tracks)) {
-              S.session.tracks = S.session.tracks.filter((x) => !x || String(x.id) !== String(mf.bounceTrackId));
-            }
-          } else {
-            if (hasTool('track_set_mute')) {
-              await HX.mcp.call('track_set_mute', { id: String(mf.bounceTrackId), value: true }).catch(() => null);
-            }
-            const bt = HX.track && HX.track(mf.bounceTrackId);
-            if (bt) bt.mute = true;
-          }
+        try { await HX.trackCopy.unfreeze(t); } catch (e) {
+          HX.toast && HX.toast('Unfreeze failed: ' + ((e && e.message) || e), 5000);
+          return null;
         }
-        const restoreMute = !!mf.prevMute;
-        t.mute = restoreMute;
-        if (hasTool('track_set_mute')) {
-          await HX.mcp.call('track_set_mute', { id: String(t.id), value: restoreMute }).catch(() => null);
-        }
-        const bypassed = Array.isArray(mf.prevBypassed) ? mf.prevBypassed : [];
-        for (let i = 0; i < bypassed.length; i++) {
-          const ent = bypassed[i];
-          const devs = Array.isArray(t.devices) ? t.devices : [];
-          const d = devs.find((x) => x && ((ent.id != null && x.id === ent.id) || (typeof x.index === 'number' && x.index === ent.index)))
-            || devs[ent.devIdx];
-          if (!d) continue;
-          d.on = true;
-          const pluginIndex = typeof d.index === 'number' ? d.index : ent.index;
-          if (hasTool('plugin_set_enabled')) {
-            await HX.mcp.call('plugin_set_enabled', { id: String(t.id), pluginIndex, enabled: true }).catch(() => null);
-          }
-        }
+        HX.toast && HX.toast('Unfrozen MIDI track ' + t.name, 2600);
+        return { ok: true, frozen: false, trackId: t.id };
       } else {
         t.mute = !!mf.prevMute;
         const bypassed = Array.isArray(mf.prevBypassed) ? mf.prevBypassed : [];
@@ -979,6 +834,21 @@
   }
   HX.bounceTrackInPlace = async function (t, opts) {
     if (!t || t.isMaster || t.isReturn) return null;
+    /* in place: the sound of the track, with its effects, on a track beside it. The original stays, muted and with its
+       effects off, and one Undo has it all back (the engine's own track_flatten can't be undone and cuts off what rings on) */
+    if (HX.mcp && HX.mcp.connected && t.real && HX.trackCopy && HX.trackCopy.canRender()) {
+      try {
+        if (t.frozen && t.kind !== 'midi') await HX.toggleFreeze(t);
+        HX.toast && HX.toast('Bouncing ' + t.name + '…', 60000);
+        const r = await HX.trackCopy.bounce(t);
+        HX.toast && HX.toast('Bounced ' + t.name + ' to a track beside it. The original is kept, muted, with its effects off'
+          + (r.left.length ? '. Not carried over: ' + HX.trackCopy.words(r.left) : ''), 6000);
+        return { ok: true, trackId: r.id };
+      } catch (e) {
+        HX.toast && HX.toast('Bounce failed: ' + ((e && e.message) || e), 5000);
+        return null;
+      }
+    }
     const sess = S.session;
     const { startSamples, endSamples, fileName } = computeTrackBounceSpec(t, opts);
     let outPath = await HX.resolveSessionExportPath(fileName);
@@ -1865,7 +1735,7 @@
         !t.isMaster && { label: t.solo ? 'Unsolo' : 'Solo', kbd: 'S', checked: !!t.solo, run: () => HX.soloTrack && HX.soloTrack(t, false) },
         !t.isMaster && !t.isReturn && { sep: true },
         !t.isMaster && !t.isReturn && { label: t.frozen ? 'Unfreeze Track' : 'Freeze Track', checked: !!t.frozen, run: () => HX.toggleFreeze(t) },
-        !t.isMaster && !t.isReturn && t.frozen && { label: 'Flatten Frozen Track', run: () => HX.bounceTrackInPlace(t, { flatten: true }) },
+        !t.isMaster && !t.isReturn && t.frozen && t.kind !== 'midi' && { label: 'Flatten Frozen Track', run: () => HX.bounceTrackInPlace(t, { flatten: true }) },
         !t.isMaster && !t.isReturn && { label: 'Bounce Track in Place', run: () => HX.bounceTrackInPlace(t) },
         !t.isMaster && !t.isReturn && { sep: true },
         !t.isMaster && !t.isReturn && { header: 'Input Monitoring' },

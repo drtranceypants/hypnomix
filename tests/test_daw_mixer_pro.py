@@ -162,7 +162,7 @@ HX.toggleFreeze(t).then(function () {
   out.liveUnfreezeCall = HX._calls[1];
   /* master and return tracks cannot be frozen */
   out.masterIgnored = HX.toggleFreeze(HX.S.session.master) === undefined;
-  /* MIDI tracks now freeze in one click via track_bounce + mute/bypass and unfreeze cleanly */
+  /* a MIDI track is rendered beside itself (js/track_copy.js): where that can't be done, nothing is changed */
   HX._calls = [];
   var toasts = [];
   HX.toast = function (m) { toasts.push(m); };
@@ -171,10 +171,7 @@ HX.toggleFreeze(t).then(function () {
   return HX.toggleFreeze(t).then(function () {
     out.midiFreezeCalls = HX._calls.map(function (c) { return c[0]; });
     out.midiToast = toasts[0] || '';
-    out.midiFrozen = !!t.frozen;
-    return HX.toggleFreeze(t);
-  }).then(function () {
-    out.midiUnfrozen = !!t.frozen;
+    out.midiFrozen = !!t.frozen || !!t.mute;
     print(JSON.stringify(out));
   });
 });
@@ -186,10 +183,8 @@ HX.toggleFreeze(t).then(function () {
         self.assertEqual(r["liveFreezeCall"], ["track_freeze", {"track_id": "a"}])
         self.assertEqual(r["liveUnfreezeCall"], ["track_unfreeze", {"track_id": "a"}])
         self.assertTrue(r["masterIgnored"])
-        self.assertIn("track_bounce", r["midiFreezeCalls"])
-        self.assertTrue(r["midiFrozen"])
-        self.assertFalse(r["midiUnfrozen"])
-        self.assertIn("Frozen MIDI track", r["midiToast"])
+        self.assertEqual((r["midiFreezeCalls"], r["midiFrozen"]), ([], False))
+        self.assertIn("Freeze failed", r["midiToast"])
 
     def test_freeze_ui_and_badge_present(self):
         mx = read("js/mixer.js")

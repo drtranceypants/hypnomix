@@ -136,8 +136,10 @@
   }
 
   /* ---- the whole channel strip ----
-     stems: [{ id, db }] when `to` is the group these tracks play through, each at its own fader */
-  async function strip(call, from, to, stems) {
+     stems: [{ id, db }] when `to` is the group these tracks play through, each at its own fader
+     o.rendered: what `to` plays has the effects before the fader in it already */
+  async function strip(call, from, to, stems, o) {
+    const rendered = !!(o && o.rendered);
     from = String(from); to = String(to);
     const left = [], done = [];
     const a = await routeInfo(call, from), b = await routeInfo(call, to);
@@ -147,8 +149,12 @@
     const twin = /midi/.test(b.type || ''), low = twin ? 0 : await monoDb(call, to), narrow = sides === 1 && !low && !twin;
     const bal = narrow ? asBalance(at) : { position: at, db: sides === 1 ? 0 : low };
     let behind = false, pure = true;                   // behind the fader; nothing before the fader but level
-    for (const [kind, index] of chain) {
+    const inIt = rendered ? chain.findIndex((x) => x[0] === 'fader') : 0;
+    const early = (n) => !behind && rendered && chain.slice(n + 1, inIt).some((x) => x[0] === 'plugin');
+    for (let n = 0; n < chain.length; n++) {
+      const [kind, index] = chain[n];
       if (kind === 'fader') { behind = true; continue; }
+      if (rendered && !behind && kind === 'plugin') continue;
       if (!behind) pure = false;
       if (kind === 'plugin') {
         const p = (a.plugins || []).find((x) => x.index === index);
@@ -163,6 +169,7 @@
       const s = (a.sends || [])[index];
       if (!s || s.targetRouteId == null) continue;     // the feed of a sidechain: it stays with the original
       const db = s.db == null ? -193 : s.db + (behind ? 0 : bal.db);
+      if (early(n)) left.push('the place of the send to ' + (s.targetRouteName || s.name) + ' (it has all effects now)');
       await call('track_add_send', { id: to, targetId: String(s.targetRouteId), db, postFader: behind, enabled: s.active !== false }, Q)
         .catch(() => left.push('the send to ' + (s.targetRouteName || s.name)));
     }
@@ -171,7 +178,8 @@
       if (one.off) await call('plugin_set_enabled', { id: to, pluginIndex: one.to, enabled: false }, Q).catch(() => left.push('that ' + one.name + ' is off'));
     }
     const src = has('automation_list') ? await call('automation_list', { track_id: from, only_automated: true }, Q).catch(() => null) : null;
-    const lines = ((src && src.controls) || []).filter((c) => c.points > 0);
+    const lines = ((src && src.controls) || []).filter((c) => c.points > 0
+      && !(rendered && (c.kind === 'plugin' || /^plugin:/.test(c.control)) && !done.some((d) => d.from === c.pluginIndex)));
     /* the fader of a group is never automated (automation_rules.py): with nothing before the fader the line does the same
        on each stem */
     const spread = stems && pure && lines.some((c) => c.control === 'gain') ? stems : null;
@@ -317,5 +325,127 @@
     return typeof HX.serial === 'function' ? HX.serial(run) : run();
   }
 
-  HX.trackCopy = { strip, clip, duplicate, monoDb, words, asBalance, monoSides };
+  /* ---- a frozen MIDI track ----
+     The engine can't freeze one, so it is rendered (its instrument and the effects before the fader, with what still
+     sounds after the last note) onto an audio track beside it that has its fader, pan, sends and output. The MIDI track is
+     muted and its plug-ins are off. HX.liveEngine.meta.midiFreeze says how it was before; it is kept with the song, and
+     counts for as long as the rendered track is there. */
+  const TAIL = 20;                                     // seconds rendered after the last note; the silence is cut off again
+  const frozenMap = () => ((HX.liveEngine && HX.liveEngine.meta && HX.liveEngine.meta.midiFreeze) || {});
+  async function keepFrozen(id, entry) {
+    const L = HX.liveEngine;
+    if (!L) return;
+    if (!L.meta) L.meta = {};
+    const map = Object.assign({}, frozenMap());
+    map[id] = entry;
+    L.meta.midiFreeze = map;
+    if (HX.api && HX.api.inApp) await HX.api.post('/api/daw/frozen-tracks', { session: (HX.engineState && HX.engineState.session) || '', frozen: map });
+  }
+  const there = async (id) => (((await HX.mcp.call('tracks_list', {}, Q)) || {}).tracks || []).some((t) => String(t.id) === String(id));
+
+  async function render(track, name) {
+    const raw = HX.mcp.call.bind(HX.mcp), id = String(track.id);
+    const list = (((await raw('track_get_regions', { id }, Q)) || {}).regions || []).filter((c) => !c.muted);
+    if (!list.length) throw new Error('there is no clip on it that is heard');
+    const start = Math.min(...list.map((c) => c.startSample)), end = Math.max(...list.map((c) => c.endSample));
+    /* from the start of the song, as an export plays it: an oscillator that runs on stands where it stands there */
+    const path = await HX.resolveSessionExportPath(name.replace(/[^\p{L}\p{N}._-]+/gu, '_') + '_' + Date.now().toString(36));
+    const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+    if (cut <= 0) throw new Error('the folder of the song is not known');
+    let r = await raw('stems_export', { tracks: [id], tap: 'pre_fader', folder: path.slice(0, cut), name_pattern: path.slice(cut + 1), bit_depth: 32, start_samples: 0, end_samples: end, tail_seconds: TAIL, wait_ms: 60000 }, { timeoutMs: 120000 });
+    while (r && r.jobId && /^(running|queued|pending)$/.test(r.state)) {
+      await new Promise((ok) => setTimeout(ok, 500));
+      r = await raw('export_status', { job_id: r.jobId }, Q);
+    }
+    const one = ((r && r.stems) || [])[0];
+    if (!one || one.state !== 'done' || !one.path) throw new Error((one && one.error) || (r && r.error) || 'nothing was rendered');
+    if (one.analysis && one.analysis.peakDb == null) throw new Error('it is silent (is another track soloed?)');
+    return { path: one.path, start, end };
+  }
+
+  /* how much of a rendered clip is heard: everything after the last sound is silence */
+  async function heardUntil(call, rid, from) {
+    for (let tries = 0; tries < 40; tries++) {
+      const p = await call('region_get_peaks', { region_id: rid, width_px: 8000 }, Q).catch(() => null);
+      if (!p || !(p.channels || []).length) { await new Promise((ok) => setTimeout(ok, 250)); continue; }
+      let last = -1;
+      for (const c of p.channels) c.peaks.forEach((v, i) => { if (Math.max(Math.abs(v[0]), Math.abs(v[1])) > 1e-6) last = Math.max(last, i); });
+      return Math.max(from, Math.ceil((last + 2) * p.samplesPerPixel));
+    }
+    return Infinity;
+  }
+
+  /* o.bounce: the rendered track is there to be worked with, so nothing says that the original is frozen */
+  function freeze(track, o) {
+    const bounce = !!(o && o.bounce), id = String(track.id), M = HX.mcp, raw = M.call.bind(M), name = track.name + (bounce ? ' (Bounced)' : ' (Frozen)');
+    const run = async () => {
+      let left = [], entry = null;
+      const fill = async (job) => {
+        const info = await routeInfo(raw, id), was = !!info.mute;
+        if (was) await raw('track_set_mute', { id, value: false }, Q);            // a muted track renders silence
+        const f = await render(track, name).finally(() => (was ? raw('track_set_mute', { id, value: true }, Q) : null));
+        const { sides } = await chainOf(raw, id, info);
+        const r = await job.call('tracks_add', { type: 'audio', count: 1, name, insert: 'after', relativeToId: id, inputChannels: sides === 1 ? 1 : 2 }, Q);
+        const to = String((((r && r.created && r.created.routes) || [])[0] || {}).id || '');
+        if (!to) throw new Error('the engine made no track');
+        if (track.color) await raw('track_set_color', { track_id: to, color: track.color }, Q).catch(() => {});
+        const got = await job.call('session_import_audio', { paths: [f.path], mode: 'to_track', track_id: to, position_samples: 0 }, { timeoutMs: 120000, quiet: true });
+        const rid = String((((got && got.imported) || [])[0] || {}).regionId || '');
+        if (!rid) throw new Error('the rendered sound could not be read');
+        const is = await raw('region_get_info', { regionId: rid }, Q), until = Math.min(is.endSample, await heardUntil(raw, rid, f.end));
+        if (f.start > 0 || until < is.endSample) await job.call('region_resize_samples', { regionId: rid, startSample: f.start, endSample: until }, Q);
+        await job.call('region_set_fades', { region_id: rid, fade_in_samples: 0, fade_out_samples: 0 }, Q).catch(() => {});
+        if (has('region/rename')) await job.call('region/rename', { region_id: rid, name }, Q).catch(() => {});
+        left = await strip(raw, id, to, null, { rendered: true });
+        const now = await routeInfo(raw, to);
+        entry = { bounceTrackId: to, bouncePath: f.path, frozenName: name, prevMute: was, faderDb: now.fader && now.fader.db, pan: now.pan && now.pan.position,
+          prevBypassed: (info.plugins || []).filter((p) => p.enabled !== false).map((p) => ({ index: p.index, name: p.displayName || p.name })) };
+        job.takeBack(() => thawed(id, entry));
+        if (was) await raw('track_set_mute', { id: to, value: true }, Q);
+        await raw('track_set_mute', { id, value: true }, Q);
+        for (const p of entry.prevBypassed) await raw('plugin_set_enabled', { id, pluginIndex: p.index, enabled: false }, Q);
+        if (!bounce) await keepFrozen(id, entry);
+      };
+      const job = await HX.engineJob.begin();
+      if (!job) throw new Error('the engine is not ready');
+      try { await fill(job); } catch (e) { await job.drop(); throw e; }
+      await job.finish((bounce ? 'Bounce ' : 'Freeze ') + track.name, { redo: fill });
+      const top = HX.S.history[HX.S.history.length - 1];
+      if (top && !bounce) top.freezes = id;
+      return { id: entry.bounceTrackId, left };
+    };
+    return typeof HX.serial === 'function' ? HX.serial(run) : run();
+  }
+
+  /* the MIDI track plays by itself again; nothing to do when it does already */
+  async function thawed(id, entry) {
+    const raw = HX.mcp.call.bind(HX.mcp);
+    if (!(await there(entry.bounceTrackId))) return;
+    for (const p of entry.prevBypassed || []) await raw('plugin_set_enabled', { id, pluginIndex: p.index, enabled: true }, Q);
+    await raw('track_set_mute', { id, value: !!entry.prevMute }, Q);
+  }
+
+  function unfreeze(track) {
+    const id = String(track.id), entry = frozenMap()[id] || track._midiFreeze;
+    if (!entry) return Promise.reject(new Error('it is not known what was frozen'));
+    const top = HX.S.history[HX.S.history.length - 1];
+    if (top && top.freezes === id && typeof HX.undo === 'function') return Promise.resolve(HX.undo());      // nothing came after it
+    const raw = HX.mcp.call.bind(HX.mcp), to = String(entry.bounceTrackId);
+    const run = async () => {
+      if (await there(to)) {
+        /* the frozen track was the one in the mixer: what was set there since goes to the MIDI track */
+        const now = await routeInfo(raw, to), db = now.fader && now.fader.db, pan = now.pan && now.pan.position;
+        if (db != null && entry.faderDb != null && !near(db, entry.faderDb)) await raw('track_set_fader_db', { id, db }, Q);
+        if (pan != null && entry.pan != null && !near(pan, entry.pan)) await raw('track_set_pan', { id, position: pan }, Q);
+        await thawed(id, Object.assign({}, entry, { prevMute: !!now.mute }));
+        await raw('track_remove', { track_id: to, confirm: true }, Q);
+      }
+      if (HX.reloadKeepingHistory) await HX.reloadKeepingHistory();
+    };
+    return typeof HX.serial === 'function' ? HX.serial(run) : run();
+  }
+
+  HX.trackCopy = { strip, clip, duplicate, unfreeze,
+    freeze: (track) => freeze(track), bounce: (track) => freeze(track, { bounce: true }),
+    canRender: () => !!(HX.engineJob && HX.engineJob.able() && has('stems_export') && has('tracks_add')), monoDb, words, asBalance, monoSides };
 })();
