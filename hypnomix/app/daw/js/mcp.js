@@ -68,6 +68,16 @@
     track_set_send_level_db: ['send', 'db'], track_set_send_level_position: ['send', 'position'],
     plugin_set_parameter_by_index_value: ['param', 'value'], region_set_gain_db: ['clip', 'db'],
   };
+  /* Two tracks taken out at the same moment can bring the engine down: the second waits for the answer to the first,
+     whoever asks. */
+  let removing = Promise.resolve();
+  function oneRemovalAtATime(name, send) {
+    if (name !== 'track_remove') return send();
+    const mine = removing.then(send);
+    removing = mine.catch(() => {});
+    return mine;
+  }
+
   const out = new Map();
   function inOrder(name, args, send) {
     const v = VALUES[name];
@@ -188,7 +198,7 @@
             callArgs.end_samples = endS;
           }
         }
-        const r = await inOrder(name, callArgs, () => mcp.rpc('tools/call', { name, arguments: toEngineArgs(name, callArgs) }, false, (opts && opts.timeoutMs) || SLOW_MS[name] || SLOW_MS[String(name).replace(/\//g, '_')] || waitFor(String(name))));
+        const r = await inOrder(name, callArgs, () => oneRemovalAtATime(name, () => mcp.rpc('tools/call', { name, arguments: toEngineArgs(name, callArgs) }, false, (opts && opts.timeoutMs) || SLOW_MS[name] || SLOW_MS[String(name).replace(/\//g, '_')] || waitFor(String(name)))));
         if (!(opts && opts.quiet)) HX.log('mcp', name + ' ' + JSON.stringify(callArgs) + '  · ' + Math.round(performance.now() - t0) + ' ms');
         if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
         if (!READS.test(name) && HX.markDirty) HX.markDirty();   // a change reached the engine: the session has unsaved edits (the app keeps the true count)

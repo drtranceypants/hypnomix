@@ -2415,6 +2415,11 @@
 
   /* ── Local / Offline Omniscient Studio Guide & Direct Action Router ── */
   const STUDIO_GUIDE_INDEX = [
+    { id: 'metronome', name: 'Metronome (click)', where: 'Transport bar at the top -> metronome button. Click ▾ beside it sets how loud the click is, CI the bars it counts in before you record.', key: 'K', info: 'Clicks the beat while you play or record. It is never in your export.', kw: ['metronome', 'click', 'click track', 'count in', 'count-in'], chip: 'Toggle metronome' },
+    { id: 'tempo', name: 'Tempo & Time Signature', where: 'Transport bar at the top -> the BPM number (drag it, or click and type), the Tap button and the time signature beside it', key: 'T', info: 'How fast the song is. Tap the beat 4 to 8 times and the tempo follows your tapping.', kw: ['tempo', 'bpm', 'tap tempo', 'time signature', 'speed of the song'], chip: null },
+    { id: 'loop', name: 'Loop Playback', where: 'Transport bar at the top -> loop button', key: 'L', info: 'Plays one part of the song over and over.', kw: ['loop button', 'loop playback', 'repeat', 'cycle'], chip: 'Toggle loop' },
+    { id: 'undo_save', name: 'Undo & Save', where: 'Undo: the arrow buttons at the top. Save: Top bar -> File -> Save', key: '⌘Z / ⌘S', info: 'Undo takes back the last change, and the one before it, and so on. ⇧⌘Z puts it back.', kw: ['undo', 'redo', 'go back a step', 'save my song', 'how do i save'], chip: null },
+    { id: 'add_track', name: 'Add a Track', where: 'Arrange view -> + Track above the track list', key: '⌥⌘N', info: 'Adds an audio track, a MIDI track or a bus. You can also drag a song file onto the empty space.', kw: ['add a track', 'new track', 'add track', 'audio track', 'midi track'], chip: 'Open Arrange' },
     { id: 'simple_advanced', name: 'Simple & Advanced Mode', where: 'Top bar -> Simple / Advanced switcher', key: '', info: 'Simple Mode shows a clean, voice-first beginner layout; Advanced Mode reveals every pro view and rack.', kw: ['simple', 'advanced', 'beginner', 'pro mode', 'layout mode'], chip: 'Switch to Simple mode' },
     { id: 'emulators', name: 'DAW Emulator Layouts', where: 'Top bar -> Emulator ▾ (or View -> DAW Emulator Mode…)', key: '⇧⌘E', info: 'Switch complete look, track header side, and shortcuts between HypnoDAW Native, GB-style, Logic-style, PT-style, and Ableton Live.', kw: ['emulator', 'gb', 'gb-style', 'home studio', 'logic', 'logic-style', 'pt', 'pt-style', 'ableton', 'live 12', 'keymap'], chip: 'Switch to GB-style' },
     { id: 'voice', name: 'Voice Mode & Read Replies Aloud', where: 'Assistant dock -> Talk to AI / mic button & speaker icon (Menu ▾ -> Read Replies Aloud)', key: '⌥⇧V', info: 'Talk to the AI hands-free and optionally hear replies read aloud. Approvals still require a click.', kw: ['voice', 'mic', 'talk', 'speak', 'read aloud', 'tts', 'dictate'], chip: 'Turn on read aloud' },
@@ -3583,6 +3588,9 @@
     } catch (e) { HX.log('err', 'reading the mix again · ' + e.message); }
   }
   HX.refreshFromEngine = refreshFromEngine;
+
+  /* an AI provider is set up: a request in free words can be sent to it */
+  HX.assistantHasAi = () => !!R.on;
 
   HX.assistantAsk = function (text, opts) {
     if (!text.trim()) return;

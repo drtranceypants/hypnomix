@@ -293,6 +293,14 @@
     return perTrack * count;
   }
 
+  /* what the written file is: an MP3 has a bit rate and no bit depth, a FLAC holds at most 24 bits (_encode_cmd in daw.py) */
+  function formatLine(o) {
+    const start = o.format.toUpperCase() + ' · ' + o.sampleRate + ' Hz · ';
+    if (o.format === 'mp3') return start + '320 kbps';
+    const bits = o.format === 'flac' ? Math.min(24, o.bitDepth) : o.bitDepth;
+    return start + bits + '-bit' + (bits === 32 ? ' float' : '') + (o.dither && o.dither !== 'none' ? ' · Dither: ' + o.dither : '');
+  }
+
   function fmtSize(bytes) {
     if (!bytes || bytes <= 0) return '';
     if (bytes >= 1024 * 1024 * 1024) return '~' + (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
@@ -440,7 +448,7 @@
       showSummary([
         'Demo mode summary — no files were written to disk.',
         'Source: ' + targetLabel,
-        'Format: ' + opts.format.toUpperCase() + ' · ' + opts.sampleRate + ' Hz · ' + opts.bitDepth + '-bit · Dither: ' + opts.dither
+        'Format: ' + formatLine(opts)
           + (opts.targetLufs != null ? ' · Target ' + opts.targetLufs + ' LUFS (' + opts.truePeakDb + ' dBTP)' : (opts.normalize ? ' · Normalized' : ''))
           + (opts.convertMono ? ' · Mono' : '')
           + (opts.realtime ? ' · Real-Time' : '')
@@ -448,7 +456,6 @@
           + (opts.tailSeconds > 0 ? ' · Tail ' + opts.tailSeconds + 's' : '')
           + (Object.keys(opts.metadata || {}).length ? ' · Tagged (' + Object.keys(opts.metadata).join(', ') + ')' : ''),
         'Range: Bar ' + opts.startBar + ', length ' + opts.lengthBars + ' bars (' + fmtDur(beatsToSec(opts.lengthBeats)) + ')',
-        'RPC: ' + payload.tool,
       ].concat(demoLyricNote ? [demoLyricNote] : []));
       if (HX.toast) HX.toast('Demo export summary ready', 2400);
       setBusy(false);
@@ -456,7 +463,7 @@
     }
 
     /* Live engine mode */
-    setProgress(5, 'Starting ' + payload.tool + '…');
+    setProgress(5, 'Starting the export…');
     try {
       let rpcArgs = Object.assign({}, payload.args);
       let prep = null;
@@ -603,10 +610,11 @@
       }
       setProgress(100, 'Export complete', 'done');
 
+      const written = Math.max(0, opts.tracks.length - skipped.length);
       showSummary([
-        'Exported via ' + payload.tool,
+        'Exported: ' + (opts.renderedTrack === 'master' ? 'the whole mix' : written + (written === 1 ? ' track' : ' tracks')),
         'Destination: ' + finalDest,
-        'Format: ' + opts.format.toUpperCase() + ' · ' + opts.sampleRate + ' Hz · ' + opts.bitDepth + '-bit · Dither: ' + opts.dither
+        'Format: ' + formatLine(opts)
           + (opts.targetLufs != null ? ' · Target ' + opts.targetLufs + ' LUFS' : (opts.normalize ? ' · Normalized' : '')),
       ].concat(loudnessNote ? [loudnessNote] : [])
         .concat(lyricsNote ? [lyricsNote] : [])
@@ -994,7 +1002,7 @@
       { id: 'streaming', label: 'Streaming (-14 LUFS)', tip: 'Master · 48 kHz · 24-bit WAV · -14 LUFS · -1.0 dBTP', renderedTrack: 'master', sampleRate: '48000', bitDepth: '24', dither: 'none', format: 'wav', normalize: false, lufsTarget: '-14', truePeak: '-1.0', convertMono: false, includeMasterChain: false },
       { id: 'club', label: 'Club (-9 LUFS)', tip: 'Master · 48 kHz · 24-bit WAV · -9 LUFS · -0.5 dBTP', renderedTrack: 'master', sampleRate: '48000', bitDepth: '24', dither: 'none', format: 'wav', normalize: false, lufsTarget: '-9', truePeak: '-0.5', convertMono: false, includeMasterChain: false },
       { id: 'cd', label: 'CD Master', tip: 'Master · 44.1 kHz · 16-bit WAV · Shaped dither', renderedTrack: 'master', sampleRate: '44100', bitDepth: '16', dither: 'shaped', format: 'wav', normalize: false, lufsTarget: 'off', truePeak: '-1.0', convertMono: false, includeMasterChain: false },
-      { id: 'mp3', label: 'MP3 Demo', tip: 'Master · 44.1 kHz · 24-bit MP3 · -14 LUFS', renderedTrack: 'master', sampleRate: '44100', bitDepth: '24', dither: 'none', format: 'mp3', normalize: false, lufsTarget: '-14', truePeak: '-1.0', convertMono: false, includeMasterChain: false },
+      { id: 'mp3', label: 'MP3 Demo', tip: 'Master · 44.1 kHz · MP3 at 320 kbps · -14 LUFS', renderedTrack: 'master', sampleRate: '44100', bitDepth: '24', dither: 'none', format: 'mp3', normalize: false, lufsTarget: '-14', truePeak: '-1.0', convertMono: false, includeMasterChain: false },
       { id: 'stems', label: 'All Stems', tip: 'All Individual Tracks · 48 kHz · 24-bit WAV · 2s tail', renderedTrack: 'all', sampleRate: '48000', bitDepth: '24', dither: 'none', format: 'wav', normalize: false, lufsTarget: 'off', truePeak: '-1.0', convertMono: false, includeMasterChain: true, tailSeconds: '2' },
     ];
     const presetBtns = EXPORT_PRESETS.map((p) => h('button.btn.sm.exp-preset-btn', {

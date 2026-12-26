@@ -800,6 +800,19 @@ console.log(JSON.stringify({
         self.assertIn("Open DJ Mode", out["chips"])
         self.assertIn(["voice.start"], out["calls"])
 
+    def test_everyday_questions_are_answered_first(self):
+        """"Where is the metronome?" had no answer at all."""
+        out = self._run_assistant_node(r"""
+const A = HX._assistant, out = {};
+['Where is the metronome?', 'How do I turn on the click?', 'How do I change the tempo?', 'How do I add a track?', 'Where is undo?', 'How do I save my song?', 'Where is Export?',
+ 'How do I separate stems?'].forEach((q) => { out[q] = (A.brain(q) || {}).say; });
+console.log(JSON.stringify(out));
+""")
+        for q, name in (("Where is the metronome?", "Metronome"), ("How do I turn on the click?", "Metronome"), ("How do I change the tempo?", "Tempo"),
+                        ("How do I add a track?", "Add a Track"), ("Where is undo?", "Undo"), ("How do I save my song?", "Undo"),
+                        ("Where is Export?", "Export Audio"), ("How do I separate stems?", "AI Stem Separation")):
+            self.assertRegex(out[q] or "", "^<b>" + name, q)
+
     def test_inline_gemini_setup_card_save_error_scrub_and_cli_quick_activate(self):
         out = self._run_assistant_node(r"""
 const A = HX._assistant;
