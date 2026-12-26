@@ -244,6 +244,8 @@
     region_remove: 'remove region',
     'region/rename': 'rename region',
     region_rename: 'rename region',
+    region_set_fades: 'set region fades',
+    automation_write: 'write automation',
   };
   function hasTool(name) {
     if (!HX.mcp) return false;
@@ -379,6 +381,16 @@
     } catch (_) {}
     return out;
   }
+  /* the clips of a track as the engine has them now, in samples */
+  async function trackRegionList(trackId) {
+    const rg = (HX.mcp && typeof HX.mcp.trackRegions === 'function')
+      ? await HX.mcp.trackRegions(trackId)
+      : await HX.mcp.call('track_get_regions', { id: trackId }, { quiet: true });
+    return ((rg && (rg.regions || rg)) || []).map((g) => {
+      const from = Number(g.startSample != null ? g.startSample : (g.positionSamples != null ? g.positionSamples : g.position || 0));
+      return { id: g.regionId || g.region_id || g.id, from, to: from + Number(g.lengthSamples || 0), locked: !!(g.locked || g.positionLocked) };
+    }).filter((g) => g.id && g.to > g.from);
+  }
   async function findNewRegionId(trackId, excludeIds, targetSample, fallbackStartIds) {
     try {
       const rg = (HX.mcp && typeof HX.mcp.trackRegions === 'function')
@@ -395,6 +407,92 @@
       return best;
     } catch (_) { return null; }
   }
+  /* ---- the automation of copied bars ----
+     The engine moves the lines when bars go in or out, but a copy of bars has none: the lines of the bars are read
+     before, and written into the place of the copy. */
+  const quiet = { quiet: true };
+  const isLevelLine = (c) => c === 'gain' || c === 'trim' || /^send:/.test(c);
+  const lineAt = (pts, t) => {
+    const i = pts.findIndex((p) => p.time >= t);
+    if (i < 0) return pts[pts.length - 1].value;
+    if (!i) return pts[0].value;
+    const a = pts[i - 1], b = pts[i];
+    return a.value + (b.value - a.value) * (t - a.time) / Math.max(1e-9, b.time - a.time);
+  };
+  const sessionRate = () => Number(S.session && (S.session.sampleRate || S.session.sr)) || 48000;
+  async function readLines(startBeat, durBeats) {
+    const out = [];
+    if (!hasTool('automation_list') || !hasTool('automation_get') || !hasTool('automation_write')) return out;
+    const from = b2s(startBeat) / sessionRate(), dur = b2s(durBeats) / sessionRate();
+    for (const t of HX.allTracks().filter((x) => x.real && !x.isMaster)) {
+      const r = await HX.mcp.call('automation_list', { track_id: String(t.id), only_automated: true }, quiet).catch(() => null);
+      for (const c of (r && r.controls) || []) {
+        if (!c || !/^(play|touch|latch)$/.test(String(c.state))) continue;
+        const g = await HX.mcp.call('automation_get', { track_id: String(t.id), control: c.control }, quiet).catch(() => null);
+        const pts = ((g && g.pointList) || []).filter((p) => p && Number.isFinite(p.time));
+        if (!pts.length) continue;
+        out.push({
+          trackId: String(t.id), track: t.name, control: c.control, name: c.name || c.control, dur,
+          silent: pts.some((p) => p.value == null),
+          points: [{ time: 0, value: lineAt(pts, from) }]
+            .concat(pts.filter((p) => p.time > from + 1e-4 && p.time < from + dur - 1e-4).map((p) => ({ time: p.time - from, value: p.value })))
+            .concat([{ time: dur, value: lineAt(pts, from + dur) }]),
+        });
+      }
+    }
+    return out;
+  }
+  /* a level line as the rules for smooth automation want it: it leaves and meets the line around it (`rest`) in an
+     S-curve, and is written by the points it turns at; where it is no whole S-curve, by a point every tenth of a second */
+  function smoothLine(line, rest) {
+    const dur = line.dur, s01 = (x) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, x)));
+    const d0 = rest - line.points[0].value, d1 = rest - line.points[line.points.length - 1].value;
+    const over = (d) => Math.min(dur / 2, Math.max(1.2, Math.abs(d) * Math.PI / 2 / 3));
+    const near = (d) => Math.abs(d) < 0.02;
+    const at = (t) => rest + (lineAt(line.points, t) - rest) * (near(d0) ? 1 : s01(t / over(d0))) * (near(d1) ? 1 : s01((dur - t) / over(d1)));
+    const n = Math.max(2, Math.round(dur / 0.05)), all = [];
+    for (let i = 0; i <= n; i++) all.push({ time: dur * i / n, value: at(dur * i / n) });
+    const way = (i) => Math.sign(Math.round((all[i + 1].value - all[i].value) * 500));
+    const turn = all.map((p, i) => i).filter((i) => i === 0 || i === n || way(i - 1) !== way(i));
+    const out = [all[0]];
+    for (let k = 1; k < turn.length; k++) {
+      const i0 = turn[k - 1], i1 = turn[k], a = all[i0], b = all[i1];
+      const whole = all.slice(i0, i1 + 1).every((p) => Math.abs(a.value + (b.value - a.value) * s01((p.time - a.time) / (b.time - a.time)) - p.value) < 0.06);
+      if (!whole) for (let i = i0 + 2; i < i1 - 1; i += 2) out.push(all[i]);
+      out.push(b);
+    }
+    return out;
+  }
+  async function writeLines(lines, atBeat, step) {
+    const at = b2s(atBeat) / sessionRate(), left = [];
+    for (const l of lines || []) {
+      try {
+        const g = await HX.mcp.call('automation_get', { track_id: l.trackId, control: l.control }, quiet);
+        const now = ((g && g.pointList) || []).filter((p) => p && Number.isFinite(p.time));
+        const rest = now.length ? lineAt(now, at + l.dur / 2) : null;
+        if (rest != null && l.points.every((p) => p.value != null && Math.abs(p.value - rest) < 1e-4)) continue;   // the line is the same there
+        const level = isLevelLine(l.control);
+        if (level && (l.silent || rest == null)) throw new Error('the line goes to silence');
+        const pts = level ? smoothLine(l, rest) : l.points;
+        await step('automation_write', {
+          track_id: l.trackId, control: l.control, mode: 'replace-range', curve: level ? 's_curve' : 'linear', state: 'play',
+          points: pts.map((p) => ({ time: at + p.time, value: p.value })),
+        });
+      } catch (e) {
+        left.push(l.name + ' on ' + l.track);
+        if (HX.log) HX.log('warn', 'automation of copied bars · ' + l.track + ' · ' + l.name + ' · ' + ((e && e.message) || e));
+      }
+    }
+    return left;
+  }
+  /* the lines and the tempo the page shows are the engine's again after bars went in or out */
+  async function rereadLines() {
+    const A = HX.auto;
+    if (!A || !HX.mcp || !HX.mcp.connected) return;
+    if (hasTool('tempo_get_map') && A.loadTempo) await A.loadTempo().catch(() => {});
+    if (A.reloadShown) await A.reloadShown().catch(() => {});
+  }
+
   async function sendTimeOpLive(op, value) {
     if (!HX.mcp || !HX.mcp.connected) {
       HX.log && HX.log('mock', 'time_op ' + (op.key || 'edit'));
@@ -467,9 +565,27 @@
         }
       }
     };
+    /* The engine's delete-time takes out and cuts clips in a way that the Undo and Redo of any other edit of the same
+       clip no longer reaches (measured: a clip came back twice). So the range is cut free and emptied by the ordinary
+       clip edits first; delete-time then only closes the gap, and moves the automation, markers and tempo. */
+    const emptyRangeLive = async (from, to) => {
+      if (!hasTool('region_split') || !hasTool('region_remove')) return;
+      for (const t of nonMasterTracks().filter((x) => x.real && !x.isReturn)) {
+        const crosses = async (at) => (await trackRegionList(t.id)).filter((g) => g.from < at && g.to > at);
+        for (const at of [from, to]) {
+          for (const g of await crosses(at)) {
+            if (!g.locked && g.to > from && g.from < to) await step('region_split', { regionId: g.id, sample: at });
+          }
+        }
+        for (const g of await trackRegionList(t.id)) {
+          if (!g.locked && g.from >= from && g.to <= to) await step('region_remove', { region_id: g.id });
+        }
+      }
+    };
     const runDeleteLive = async (start, end) => {
       if (hasTool('session_delete_time') || hasTool('session/delete_time')) {
         const toolName = hasTool('session_delete_time') ? 'session_delete_time' : 'session/delete_time';
+        await emptyRangeLive(b2s(start), b2s(end));
         await step(toolName, { start_sample: b2s(start), end_sample: b2s(end) });
         return;
       }
@@ -519,7 +635,16 @@
         }
       }
     };
-    const copyPieceLive = async (tid, srcId, targetStart, trimLeft, keepLen, isSlice) => {
+    /* a piece from the middle of a clip begins and ends where it was cut, not with the fades of the whole clip */
+    const plainEdges = async (id, begin, end) => {
+      if ((!begin && !end) || !hasTool('region_set_fades') || !hasTool('region_get_info')) return;
+      const a = await HX.mcp.call('region_get_info', { regionId: id }, quiet).catch(() => null);
+      const args = { region_id: id };
+      if (a && begin && a.fadeInSamples > 64) args.fade_in_samples = 64;
+      if (a && end && a.fadeOutSamples > 64) args.fade_out_samples = 64;
+      if (Object.keys(args).length > 1) await step('region_set_fades', args);
+    };
+    const copyPieceLive = async (tid, srcId, targetStart, trimLeft, keepLen, isSlice, cutEnd) => {
       const knownIds = isSlice ? await trackRegionIds(tid) : null;
       const targetSample = b2s(targetStart);
       const rc = await step('region_copy_to_sample', { regionId: srcId, sample: targetSample, trackId: tid });
@@ -531,8 +656,10 @@
         if (trimLeft > bEps) {
           await step('region_move_to_sample', { regionId: newId, sample: targetSample });
         }
+        await plainEdges(newId, trimLeft > bEps, cutEnd);
       }
     };
+    let left = [];
     try {
       if (plan.kind === 'insert') {
         await runInsertLive(plan.at, plan.dur);
@@ -586,6 +713,7 @@
                 startSample: b2s(holdBeat + (p.trimLeft || 0)),
                 endSample: b2s(holdBeat + (p.trimLeft || 0) + p.len),
               });
+              await plainEdges(holdId, (p.trimLeft || 0) > bEps, (p.trimLeft || 0) + p.len < (p.srcLen || 0) - bEps);
             }
             let mutedIt = false;
             if (!p.origMuted) {
@@ -629,12 +757,15 @@
             });
           }
         }
+        if (plan.lines) plan.lines.splice(0, plan.lines.length, ...await readLines(plan.start, plan.dur));
         await runDeleteLive(plan.start, plan.end);
       } else if (plan.kind === 'duplicate') {
+        const lines = await readLines(plan.start, plan.dur);
         await runInsertLive(plan.end, plan.dur);
         const beforeTracks = (op.before && op.before.tracks) || {};
         for (const tid of Object.keys(beforeTracks)) {
           if (!isRealTrack(tid)) continue;
+          const used = new Set();
           for (const c of (beforeTracks[tid] || [])) {
             if (!c || !c.real) continue;
             const cEnd = c.start + c.len;
@@ -642,10 +773,20 @@
             const e = Math.min(cEnd, plan.end);
             if (e - s <= minLen) continue;
             const trimLeft = s - c.start;
-            const isSlice = trimLeft > bEps || e < cEnd - bEps;
-            await copyPieceLive(tid, c.id, plan.end + (s - plan.start), trimLeft, e - s, isSlice);
+            let isSlice = trimLeft > bEps || e < cEnd - bEps;
+            let src = c.id;
+            if (cEnd > plan.end + bEps) {      // the gap cut this clip in two: its first part has another id now
+              const now = await trackRegionList(tid);
+              const part = now.find((g) => g.id === c.id) || now.find((g) => !used.has(g.id) && Math.abs(g.from - b2s(c.start)) <= 2 && Math.abs(g.to - b2s(plan.end)) <= 2);
+              if (!part) throw new Error('the clip ' + (c.name || '') + ' could not be read');
+              src = part.id;
+              used.add(src);
+              isSlice = trimLeft > bEps;       // it ends where the bars end already
+            }
+            await copyPieceLive(tid, src, plan.end + (s - plan.start), trimLeft, e - s, isSlice, isSlice && e < cEnd - bEps);
           }
         }
+        left = await writeLines(lines, plan.end, step);
       } else if (plan.kind === 'paste') {
         const cbTracks = plan.clipSources || {};
         const beforeTracks = (op.before && op.before.tracks) || {};
@@ -716,10 +857,11 @@
             } else if (p.holdConsumed && p.pastedId) {
               await copyPieceLive(tid, p.pastedId, targetBeat, 0, p.len, false);
             } else if (p.srcId) {
-              await copyPieceLive(tid, p.srcId, targetBeat, p.trimLeft || 0, p.len, !!p.isSlice);
+              await copyPieceLive(tid, p.srcId, targetBeat, p.trimLeft || 0, p.len, !!p.isSlice, (p.trimLeft || 0) + p.len < (p.srcLen || 0) - bEps);
             }
           }
         }
+        left = await writeLines(plan.lines, plan.at, step);
       }
     } catch (err) {
       for (let i = rollbackFns.length - 1; i >= 0; i--) {
@@ -731,6 +873,8 @@
       op.engineSteps = [];
       throw err;
     }
+    await rereadLines();
+    if (left.length && HX.toast) HX.toast('Not copied with the bars: the automation of ' + left.join(', '), 6000);
     return null;
   }
 
@@ -776,6 +920,7 @@
       if (Array.isArray(op._tempHolds)) {
         for (const { holdId } of op._tempHolds) unregisterHolding(holdId);
       }
+      return rereadLines();
     },
   };
 
@@ -1117,10 +1262,11 @@
         if (HX.toast) HX.toast('Cut Time requires region_mute on the DAW engine (use Delete Time or update the engine)', 4200);
         return false;
       }
-      clipboardVal = { dur, tracks: extractRange(before.tracks, r.start, r.end), clipSources };
+      const lines = [];                 // filled by the engine's part of the edit, before the bars go
+      clipboardVal = { dur, tracks: extractRange(before.tracks, r.start, r.end), clipSources, lines };
       const next = rippleDeleteRange(before.tracks, r.start, r.end);
       const markers = rippleDeleteMarkers(before, r.start, r.end);
-      commitTime('Cut time (' + fmtRange(r) + ')', 'cutTime', before, next, { kind: 'cut', start: r.start, end: r.end, dur, clipSources }, markers);
+      commitTime('Cut time (' + fmtRange(r) + ')', 'cutTime', before, next, { kind: 'cut', start: r.start, end: r.end, dur, clipSources, lines }, markers);
       return true;
     },
 
@@ -1148,7 +1294,7 @@
         next[id].sort((a, b) => a.start - b.start);
       }
       const label = 'Paste time at ' + (HX.bbtStr ? HX.bbtStr(at) : at);
-      commitTime(label, 'pasteTime', before, next, { kind: 'paste', at, dur, clipSources: clipboardVal.clipSources || null }, markers);
+      commitTime(label, 'pasteTime', before, next, { kind: 'paste', at, dur, clipSources: clipboardVal.clipSources || null, lines: clipboardVal.lines || null }, markers);
       return true;
     },
   });
