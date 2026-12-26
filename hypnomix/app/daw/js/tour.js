@@ -6,7 +6,7 @@
 
    What it never does: change the session, send an engine command, or click for the person. The only things it moves by
    itself are the view (Arrange, Mixer, Review) and a closed panel a step is about (the Library, the devices, the
-   Assistant), and it says so on the card.
+   Assistant): it says so on the card, and closes that panel again when the tour ends.
 
    Progress (which tours are done, the step a tour was left at, the answer to the first offer) is kept in this browser
    (localStorage "hx.tour") and, inside the app, on its server (POST /api/teach/tour, with the page's token like every other
@@ -269,7 +269,7 @@
       const step = cur();
       if (step.view && S.ui.view !== step.view) { HX.setView(step.view); C.note = fill(D.ui.switched, { view: VIEWS[step.view] }); }
       const panel = step.panel && PANELS[step.panel];      // a closed panel the step is about, once, and only when nothing of the step shows
-      if (panel && resolve(pause).kind === 'missing' && isClosed(panel)) { panel.open(); C.note = (C.note ? C.note + ' ' : '') + fill(D.ui.opened, { panel: panel.name }); }
+      if (panel && resolve(pause).kind === 'missing' && isClosed(panel)) { panel.open(); C.opened = [...(C.opened || []).filter((p) => p !== panel), panel]; C.note = (C.note ? C.note + ' ' : '') + fill(D.ui.opened, { panel: panel.name }); }
     }
     let t = resolve(pause);
     if (t.kind === 'ok' && !C.scrolled) {                // a strip or a device out of sight is brought into view, once
@@ -340,6 +340,8 @@
     else if (why !== 'finished' && C.i >= t.steps.length - 1) { if (!P.done.includes(t.id)) P.done.push(t.id); delete P.at[t.id]; }   // left on the closing step: it was seen to the end
     persist(true);
     C.tour = null; C.sig = ''; C.target = null;
+    for (const panel of C.opened || []) if (!isClosed(panel)) panel.open();       // what the tour opened, it closes again (the same switch)
+    C.opened = [];
     const before = C.before; C.before = null;
     ui.close();
     try { if (before && before.focus && (!document.contains || document.contains(before))) before.focus({ preventScroll: true }); } catch (e) { /* the control is gone */ }

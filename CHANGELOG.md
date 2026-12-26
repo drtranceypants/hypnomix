@@ -189,7 +189,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **With no AI connected, the Assistant says so** and offers to connect one. It understands short wishes such as "the drums are
   too loud" by itself, and offers **Make a beat** in an empty song.
 - **Without an AI, a wish is still answered with the tool that needs none.** "Add drums", "make a remix" or "make it sound better"
-  opens the right place, with a button for each step.
+  opens the right place, with a button for each step. Questions such as
+  "Where is the metronome?" or "How do I add a track?" get their answer first, and Ask AI says which part works without one.
 - **The Assistant forgets or learns a note only when you click.** It shows a card, and a note it kept by itself has an Undo.
 - **One name for the last channel: Master.** Some labels said Main. Our own plug-ins read "HypnoMix …" in every list.
 - **The open song's name stands in the row of menus** and in the window's title, with a dot when something is not saved.
@@ -219,7 +220,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Record is off after Stop,** as it is in the engine, so the next press records again. With no track armed, Record says so.
 - **New parts fit songs that start with a pickup.** They were written in bars as short as the first one. The first files you bring
   into an empty song land at its start, not at the playhead.
-- **Export shows its progress and where the finished file is,** also on a small screen.
+- **Export shows its progress and where the finished file is,** also on a small screen. It says what the file
+  really is: an MP3 has a bit rate and no bit depth.
 - **Songs with several tempos stay right.** Tempo and time signature changes go with their bars when you insert, delete,
   duplicate or paste time, MIDI clips are shown where they play, the BPM field shows the tempo at the playhead, and Undo and
   Redo put everything back in its place.
