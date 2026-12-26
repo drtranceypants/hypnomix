@@ -3320,7 +3320,11 @@
   DK.silent = (t) => !!(t && t.real && t.kind === 'midi' && !t.devices.length);
   /* the engine names what it made trackId and instrument.processorId (older ones: track_id, processor_id) */
   const firstOf = (...ids) => { const id = ids.find((x) => x != null && x !== ''); return id == null ? undefined : String(id); };
-  const procId = (r) => { const i = (r && r.instrument) || {}; return firstOf(i.processorId, i.processor_id, r && r.processorId, r && r.processor_id); };
+  const procId = (r) => {
+    const i = (r && r.instrument) || {}, id = firstOf(i.processorId, i.processor_id, r && r.processorId, r && r.processor_id);
+    if (!id) throw new Error('the engine could not put the drum kit player on the track');
+    return id;
+  };
   const trackId = (r) => firstOf(r && r.trackId, r && r.track_id, r && r.track && r.track.id, r && r.id);
   /* the kit says { uri, name } of its player; the engine takes the uri alone */
   const playerOf = (k) => { const i = k.instrument; return String((i && typeof i === 'object' ? i.uri || i.pluginId || i.name : i) || ''); };
@@ -3357,10 +3361,12 @@
     if (HX.editBlocked && HX.editBlocked()) return HX.toast(HX.editBlocked(), 3200);
     try {
       const k = await HX.api.post('/api/daw/sounds/kit', { id: it.id });
-      await asOne('Add drum track ' + k.name, async () => {
+      await asOne('New drum track: ' + k.name, async () => {
         const r = await HX.mcp.call('track_add_midi', { name: k.name, instrument: playerOf(k) });
         await HX.mcp.call('sf2_load', { track_id: trackId(r), processor_id: procId(r), path: k.path });
       });
+      const t = HX.allTracks().filter((x) => x && x.kind === 'midi' && String(x.name).startsWith(k.name)).pop();
+      if (t && HX.select) HX.select(t.id);
       HX.toast('New drum track: ' + k.name + '. Draw notes on it and they play the kit.', 4600);
     } catch (e) { HX.log('err', 'drum kit · ' + e.message); HX.toast('No drum track: ' + e.message, 4200); }
   };

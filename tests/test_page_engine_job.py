@@ -230,7 +230,7 @@ run(async () => {
   out({ made, kit, undone, given, kit2, last: see(), toasts });
 });
 """)
-        self.assertEqual((r["made"]["tracks"], r["made"]["history"], r["kit"]), (["House Kit:urn:fluid"], ["Add drum track House Kit"], "/kits/house.sf2"), r["toasts"])
+        self.assertEqual((r["made"]["tracks"], r["made"]["history"], r["kit"]), (["House Kit:urn:fluid"], ["New drum track: House Kit"], "/kits/house.sf2"), r["toasts"])
         self.assertEqual(r["undone"]["tracks"], [])
         self.assertEqual((r["given"]["tracks"], r["given"]["history"], r["kit2"]), (["Drum:urn:fluid"], ["Drum kit on Drum"], "/kits/house.sf2"), r["toasts"])
         self.assertEqual(r["last"]["tracks"], ["Drum:"])

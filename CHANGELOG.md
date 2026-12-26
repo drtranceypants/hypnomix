@@ -196,6 +196,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   songs you open again and on cut clips.** Slicing never makes up notes, and lyrics appear where the voice is in the song.
   Chords are found, and sent to MIDI, on the bars of songs whose tempo changes or that are not in 4/4.
 - **A remix's bass, pads and chops are really heard,** and its sections, markers and scenes start on the right bar.
+- **A drum kit you double-click in the Library plays.** The new drum track, and an imported one without an instrument, stayed
+  silent. One Undo takes the new track away again.
 - **New beats hear your kick, snare and hats as they are.** Every eighth note could be taken for a snare.
 - **Reverb and Delay returns, the HypnoMix Synth and Looper buttons, and the Step Sequencer's "print to MIDI clip" work.** The
   Assistant can add a plug-in to several tracks at once.

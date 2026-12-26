@@ -374,12 +374,12 @@ console.log(JSON.stringify([
   remixGateNote({ran: true, verdict: 'review', failed_checks: [8], fader_db: {sub_bass: -6.0, pad: -8.0}, fader_start_db: {sub_bass: -8.5, pad: -6.5}}),
 ]));"""
         a, b, c, why, peaks, up, both = json.loads(self._node(script))
-        self.assertEqual(a, "Release Gate: all 9 checks passed.")
+        self.assertEqual(a, "Sound check: all 9 checks passed.")
         self.assertIn("the vocal sits low under the music", b)
         self.assertIn("turned down by up to 3.0 dB", b)
         self.assertEqual(c, "")
         # the HypnoDAW pass: a gate that didn't run said nothing, and +4.5 dBTP peaks read "close to clipping"
-        self.assertEqual(why, "Release Gate: not checked. The remix stems are empty or too short to judge.")
+        self.assertEqual(why, "Sound check: not checked. The remix stems are empty or too short to judge.")
         self.assertIn("over it", peaks)
         # review #6: a lift (thin low end, bare a cappella gaps) was announced as "turned down"
         self.assertIn("turned up by up to 2.5 dB", up)
@@ -399,7 +399,7 @@ console.log(JSON.stringify([
   GATE_NAMES,
 ]));"""
         song, mixed, remix, names = json.loads(self._node(script))
-        self.assertTrue(song.startswith("Release Gate: your song has this without the remix too: "), song)
+        self.assertTrue(song.startswith("Sound check: your song has this without the remix too: "), song)
         self.assertEqual(mixed.count("without the remix too"), 1)
         self.assertLess(mixed.index("the vocal sits low under the music"), mixed.index("Your song has this without the remix too"))
         self.assertNotIn("without the remix", remix)

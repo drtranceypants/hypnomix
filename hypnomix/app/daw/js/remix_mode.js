@@ -2055,7 +2055,7 @@
       /* say that the check didn't run, and why, instead of saying nothing */
       const why = String(g.reason || '').trim();
       if (!why) return '';
-      return 'Release Gate: not checked. ' + why.charAt(0).toUpperCase() + why.slice(1) + (/[.!?]$/.test(why) ? '' : '.');
+      return 'Sound check: not checked. ' + why.charAt(0).toUpperCase() + why.slice(1) + (/[.!?]$/.test(why) ? '' : '.');
     }
     const fd = g.fader_db || {};
     let cut = 0;
@@ -2070,14 +2070,14 @@
     if (cut >= 0.1 && lift >= 0.1) movedTxt = ' Remix track levels were adjusted by up to ' + Math.max(cut, lift).toFixed(1) + ' dB.';
     else if (cut >= 0.1) movedTxt = ' The remix tracks were turned down by up to ' + cut.toFixed(1) + ' dB to make room.';
     else if (lift >= 0.1) movedTxt = ' The remix tracks were turned up by up to ' + lift.toFixed(1) + ' dB.';
-    if (g.verdict === 'pass') return 'Release Gate: all ' + (g.checks_run || []).length + ' checks passed.' + movedTxt;
+    if (g.verdict === 'pass') return 'Sound check: all ' + (g.checks_run || []).length + ' checks passed.' + movedTxt;
     const songs = new Set((g.song_failed_checks || []).map((n) => GATE_NAMES.indexOf(n) + 1));
     const words = (list) => list.map((c) => GATE_PLAIN[c] || 'one check needs a listen').join('; ');
     const failed = g.failed_checks || [];
     const already = words(failed.filter((c) => songs.has(Number(c))));
     const added = words(failed.filter((c) => !songs.has(Number(c))));
     const what = [added && (added + '.'), already && ((added ? 'Y' : 'y') + 'our song has this without the remix too: ' + already + '.')].filter(Boolean).join(' ');
-    return 'Release Gate: ' + (what || 'something needs a listen.') + movedTxt
+    return 'Sound check: ' + (what || 'something needs a listen.') + movedTxt
       + ' Listen to this part and adjust your own tracks if needed.' + (g.reference_note ? ' ' + g.reference_note : '');
   }
 
