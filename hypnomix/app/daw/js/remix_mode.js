@@ -425,6 +425,7 @@
       substyle: 'psych_breakbeat',
       dubstep_style: '',
       dubstep_style_category: 'bass_only',
+      before_dubstep: null,
       drum_groove_mode: 'match_user_drums',
       structure_mode: 'keep_structure',
       length_mode: 'same',
@@ -675,12 +676,27 @@
     return dubstepStylesList().find((s) => s && s.key === norm) || null;
   }
 
+  /* What a Dubstep style switches (new bass, drums kept or replaced, buildups), as [object, key] pairs. */
+  function dubstepSwitches() {
+    const p = state.prefs;
+    return [[p, 'organic_only'], [p, 'add_new_drums'], [p, 'add_buildups'], [p.instrument_actions, 'drums'], [p.instrument_actions, 'bass'],
+      ...['drums', 'sub_bass', 'synth_bass', 'fx_risers'].map((k) => [p.allowed_new_instruments, k])];
+  }
+
+  /* Another genre is chosen: these switches go back to what they were, except the ones the person moved since. */
+  function leaveDubstep() {
+    const was = state.prefs.before_dubstep;
+    state.prefs.before_dubstep = null;
+    if (was) dubstepSwitches().forEach(([o, k], i) => { if (o[k] === was.set[i]) o[k] = was.values[i]; });
+  }
+
   function selectDubstepStyle(styleKey) {
     const style = findDubstepStyle(styleKey);
     if (!style) {
       state.prefs.dubstep_style = '';
       return;
     }
+    const values = state.prefs.before_dubstep ? state.prefs.before_dubstep.values : dubstepSwitches().map(([o, k]) => o[k]);
     state.prefs.genre = 'dubstep';
     state.prefs.organic_only = false;
     state.prefs.dubstep_style = style.key;
@@ -705,9 +721,11 @@
       state.prefs.allowed_new_instruments.synth_bass = true;
       state.prefs.allowed_new_instruments.fx_risers = true;
     }
+    state.prefs.before_dubstep = { values, set: dubstepSwitches().map(([o, k]) => o[k]) };
   }
 
   function enterGenre(genreId) {
+    if (genreId !== 'dubstep') leaveDubstep();
     state.prefs.genre = genreId;
     state.prefs.organic_only = genreId === 'organic_indie';
     const g = state.genres[genreId];
