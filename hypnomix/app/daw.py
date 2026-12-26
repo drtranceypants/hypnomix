@@ -57,7 +57,7 @@ import concurrent.futures, contextlib, errno, hashlib, http.client, io, json, ma
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from hypnomix.core import loopback, tools
+from hypnomix.core import loopback, netpath, tools
 _ORIG_LOOPBACK_URLOPEN = loopback.urlopen
 from . import daw_audio
 from . import daw_midi_clip_length as MCL
@@ -2437,6 +2437,13 @@ def snapshot(path):
     return p
 
 
+def _on_this_computer(session):
+    """The engine opens every sound a song names: one that leads to a computer nobody chose is not opened (ValueError)."""
+    hosts = netpath.song_hosts(session)
+    if hosts:
+        raise ValueError(netpath.song_question(session, hosts))
+
+
 def free_port():
     with socket.socket() as so:
         so.bind(("127.0.0.1", 0))
@@ -3262,7 +3269,7 @@ def find_missing_media(session_path, limit=MISSING_MEDIA_MAX):
             continue
         found = False
         for cand in (name, origin):
-            if not cand:
+            if not cand or netpath.elsewhere(cand, session_dir):     # another computer is never asked
                 continue
             norm = cand.replace("\\", "/")
             cp = Path(norm)
@@ -3277,7 +3284,7 @@ def find_missing_media(session_path, limit=MISSING_MEDIA_MAX):
                     break
             except OSError:
                 pass
-        if not found:
+        if not found and not netpath.elsewhere(name, session_dir):
             norm_name = name.replace("\\", "/")
             rel_name = Path(norm_name)
             if not rel_name.is_absolute():
@@ -3413,6 +3420,7 @@ class Engine:
         """Start our engine (on a session, a new one, or none). Without an engine program, attach instead."""
         if session:
             session = snapshot(session)                # a folder works too (`--session DIR`, /api/daw/start)
+            _on_this_computer(session)
         if _restart_gen is None:
             _clear_m4l_pause()
             self.hung_plugin, self.hung_at = False, 0.0   # a start the person asked for: the last hang is old news
@@ -3820,6 +3828,7 @@ class Engine:
     def open(self, path):
         """Open a session: start the engine on it (restarting ours if it runs another one)."""
         p = snapshot(path)
+        _on_this_computer(p)
         _clear_m4l_pause()
         kit_fixes = []
         if self.binary() is None:
@@ -7993,7 +8002,11 @@ def handle_post(path, body, headers=None, *, host_context=False, client_addr="")
         return 200, ENGINE.open(str(edm_path))
     if path == "/api/daw/open":
         target = _text(body, "path")
-        snapshot(target)                              # a path that is not a session is refused before anything is asked or saved
+        song = snapshot(target)                       # a path that is not a session is refused before anything is asked or saved
+        far = netpath.song_hosts(song)
+        if far and "?" not in far and body.get("known_computers") != far:
+            return 409, {"error": netpath.song_question(song, far), "other_computers": far}
+        _on_this_computer(song) if "?" in far else netpath.remember_hosts(far)
         return _unsaved(body) or (200, ENGINE.open(target))
     if path == "/api/daw/recovery-restore":
         raw_target = _text(body, "path")

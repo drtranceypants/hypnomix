@@ -32,6 +32,7 @@ Output is 32-bit float, so nothing clips. Write re-renders to a NEW folder: Live
 path and keeps playing the old audio if you overwrite a file it has loaded.
 """
 import argparse, collections, concurrent.futures, gzip, heapq, math, os, re, shutil, subprocess, sys, tempfile, threading, time
+from hypnomix.core import netpath
 from hypnomix.core.gz import read_gz
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -53,7 +54,9 @@ def clip_source(c, als, sources):
     fr = c.find("./SampleRef/FileRef")
     path = v(fr, "./Path") or ""
     rel = v(fr, "./RelativePath") or ""
-    cand = Path(path) if path and Path(path).exists() else (Path(als).parent / rel)
+    home = Path(als).parent
+    path, rel = str(netpath.local(path, home)), str(netpath.local(rel, home))       # another computer is never asked
+    cand = Path(path) if path and Path(path).exists() else (home / rel)
     if sources:
         alt = Path(sources) / (Path(path or rel).stem + ".wav")
         if alt.exists():

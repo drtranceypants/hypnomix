@@ -32,6 +32,7 @@ import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from hypnomix.core import netpath
 from hypnomix.project.model import Clip, Device, Group, Project, Take, TakeLane, Track
 from hypnomix.project.model import quarters_per_bar as QB
 
@@ -307,6 +308,7 @@ def audio_dirs(session_dir):
 def resolve(name, origin, session_dir, dirs):
     if not name:
         return None
+    name, origin = str(netpath.local(name, session_dir)), netpath.local(origin, session_dir)
     for cand in (name, origin):
         if cand and Path(cand).is_absolute() and Path(cand).exists():
             return Path(cand)

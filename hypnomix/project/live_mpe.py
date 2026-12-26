@@ -16,6 +16,8 @@ others and has only been checked with a made-up clip.
 """
 import math
 
+from hypnomix.core import netpath
+
 TICKS = 1920                     # ticks per beat, as the session's MIDI files use
 STEP = 48                        # a point every 1/40 beat along a moving line (12.5 ms at 120 BPM)
 MEMBERS = tuple(range(1, 16))    # the lower zone's member channels, 0-based
@@ -367,6 +369,8 @@ def resolve_sample_path(abs_p, rel_p, als_dir=None):
     seen = set()
     first_existing = None
     for cand in cands:
+        if netpath.elsewhere(cand, als_dir):                     # another computer is never asked
+            continue
         try:
             key = str(cand)
             if key in seen:

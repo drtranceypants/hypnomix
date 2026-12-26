@@ -23,6 +23,8 @@ import xml.etree.ElementTree as ET
 from fractions import Fraction
 from pathlib import Path
 
+from hypnomix.core import netpath
+
 DEFAULT_KIT_ID = "gen:kit:clean"
 DEFAULT_KIT_REL = "externals/default-drum-kit.sf2"
 DEFAULT_KIT_LABEL = "Default kit (the original kit could not be loaded)"
@@ -833,6 +835,8 @@ def _resolve_pad_path(abs_p, rel_p, als_dir=None):
                 cands.append(root / "Samples" / norm_rel[len("Samples/"):])
     encrypted_fallback = None
     for c in cands:
+        if netpath.elsewhere(c, als_dir):                        # another computer is never asked
+            continue
         try:
             if c.is_file():
                 if not _is_encrypted_aifc(c):
@@ -1846,7 +1850,7 @@ def repair_missing_kits(session_path, apply=True):
         if val is None:
             continue
         old = str(val.get("value") or "")
-        if not old or Path(old).is_absolute() or (sdir / old).exists():
+        if not old or Path(old).is_absolute() or netpath.elsewhere(old, sdir) or (sdir / old).exists():
             continue
         new = _existing_kit_rel(sdir, old)
         if new == old or not new.lower().endswith(".sfz"):

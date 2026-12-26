@@ -5,6 +5,7 @@ Path first, then RelativePath against the set's folder). Reports missing files p
 Usage: hypnomix refs SET.als [...]   (exit code 1 if anything is missing)
 """
 import gzip, sys, os, xml.etree.ElementTree as ET
+from hypnomix.core import netpath
 from hypnomix.core.gz import read_gz
 from pathlib import Path
 
@@ -44,6 +45,8 @@ def check(als, root=None):
                 continue
             seen += 1
             if (path, rel) not in found:
+                was = path, rel
+                path, rel = str(netpath.local(path, home)), str(netpath.local(rel, home))   # another computer is never asked
                 try:
                     ok = bool((path and Path(path).exists()) or (rel and (als.parent / rel).exists()))
                     away = None
@@ -51,6 +54,7 @@ def check(als, root=None):
                         away = str(Path(path).parent)
                 except (OSError, RuntimeError, ValueError):      # a name the system refuses, a link that loops
                     ok, away = False, None
+                path, rel = was
                 found[(path, rel)] = (ok, away)
             ok, away = found[(path, rel)]
             if not ok:

@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 
+from hypnomix.core import netpath
 from hypnomix.session.render import clip_source, v
 
 LANE = "./DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"
@@ -76,6 +77,8 @@ def repoint_moved_als(tree, orig_dir, new_dir):
         path_el = fr.find("./Path")
         rel_val = (rel_el.get("Value") or "").strip() if rel_el is not None else ""
         abs_val = (path_el.get("Value") or "").strip() if path_el is not None else ""
+        if netpath.elsewhere(abs_val, orig_dir) or netpath.elsewhere(rel_val, orig_dir):
+            continue                              # on another computer: never asked, and its text stays as it is
         target = None
         if abs_val and Path(abs_val).exists():   # the file the clip plays (as clip_source reads it): a tuned take
             target = Path(abs_val).resolve()      # written beside the new set must not be swapped for a same-named one

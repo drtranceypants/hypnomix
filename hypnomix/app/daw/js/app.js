@@ -3683,6 +3683,19 @@
         opts.after && opts.after(st);
         return st;
       } catch (e) {
+        const far = e.status === 409 && e.body && e.body.other_computers;
+        if (Array.isArray(far) && !body.known_computers) {   /* the song uses files on a computer nobody chose here: nothing was touched yet */
+          HX.hideProjectLoading && HX.hideProjectLoading();
+          const yes = await HX.dialog({
+            title: 'Open files on another computer?', cancel: null,
+            body: ['This song uses files on: ' + far.join(', ') + '.',
+              'Windows signs in there with your account to read them. Open the song only if you know that computer.'],
+            buttons: [{ label: 'Open the song', value: true, kind: 'danger' }, { label: 'Cancel', value: null, focus: true }],
+          });
+          if (!yes) return null;
+          body = Object.assign({}, body, { known_computers: far }); tries--;
+          continue;
+        }
         if (e.status !== 409 || !e.body || e.body.error !== 'unsaved' || tries > 0) throw e;
         HX.dirty = true; dirtyAt = performance.now(); syncSave();
         g = await HX.askUnsaved(what, true);
