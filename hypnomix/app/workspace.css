@@ -100,7 +100,7 @@ body:not(.ws-on) #ws-bar{position:fixed;left:0;right:0;bottom:0}
 .ws-code{border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .ws-code-h{display:flex;justify-content:space-between;align-items:center;padding:0 4px 0 12px;background:var(--bg2,var(--card));color:var(--mute);font-size:.86em}
 .ws-code pre{margin:0;border:0;border-radius:0;max-height:46vh;font-size:.9em;white-space:pre;overflow-wrap:normal}
-.ws-tbl{overflow-x:auto}.ws-tbl table{width:auto;min-width:50%}.ws-tbl th{text-align:left;padding:.35em .7em;border-bottom:1px solid var(--line2,var(--line))}.ws-tbl td{padding:.35em .7em}.ws-tbl .num{text-align:right;font-variant-numeric:tabular-nums}.ws-tbl .mid{text-align:center}
+.ws-tbl{overflow-x:auto;overflow-wrap:normal}.ws-tbl table{width:auto;min-width:50%}.ws-tbl th{text-align:left;padding:.35em .7em;border-bottom:1px solid var(--line2,var(--line))}.ws-tbl td{padding:.35em .7em}.ws-tbl .num{text-align:right;font-variant-numeric:tabular-nums}.ws-tbl .mid{text-align:center}
 .ws-edit textarea{width:100%;min-width:0;resize:none;line-height:1.5}
 .ws-edit .ws-acts{gap:8px;margin-top:6px}
 
@@ -139,6 +139,8 @@ body:not(.ws-on) #ws-bar{position:fixed;left:0;right:0;bottom:0}
 #ws-tray .ws-chips{justify-content:flex-start;margin:0 0 8px}
 #ws{--ai:var(--accent);--ai-ink:var(--accent-ink)}   /* the cards are HypnoDAW's: here they wear this app's colour */
 #ws .hx-choice-rec,#ws .hx-card-badge.st-busy{color:var(--tx0)}#ws .note{font-size:.92em}
+#ws-log a{color:inherit;text-decoration:underline;text-decoration-color:var(--acc);text-underline-offset:.2em}      /* readable in every theme with every accent */
+[data-theme=session-classic] #ws-chat{--mute:#262626}
 #ws .hx-card-file .hx-file-name{display:none}#ws .hx-card-file .hx-wave-play{order:-1}      /* the name is the card's title already */
 @media(max-width:700px){#ws-tray .ws-chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-10px;padding-right:10px}#ws-tray .ws-chip{flex:none;white-space:nowrap}}
 .ws-chip{border-radius:99px;padding:.35em 1em;min-height:2.1em;text-align:left;font-size:.94em}
@@ -209,3 +211,11 @@ body:not(.ws-on) #ws-bar{position:fixed;left:0;right:0;bottom:0}
   .ws-ai{max-width:none;flex:0 1 auto}#ws-panel{left:8px;width:calc(100% - 16px)}
 }
 @media(prefers-reduced-motion:reduce){.ws-spin,.ws-pulse,.ws-text.live>div:last-child>:last-child::after{animation:none}}
+/* a low window, or a page made large: the page itself scrolls, so there is room to read and to write above the player */
+@media(max-height:560px){
+body.ws-on{height:auto;min-height:100vh;overflow:auto}
+body.ws-on header{position:relative}
+#ws{flex:none;height:calc(100vh - 100px);min-height:18em}
+body.ws-on #ws-bar{position:sticky;bottom:0}
+#ws-tray .ws-chips{display:none}
+}

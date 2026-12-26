@@ -447,6 +447,31 @@ class WorkspaceBrowserTests(unittest.TestCase):
         self.assertEqual(page.evaluate("[...document.querySelectorAll('#ws-rows td')].map(x => getComputedStyle(x).textAlign)")[1:], ["right", "center"])
         self.assertIn("Thought for a moment", page.inner_text("#ws-rows"))
 
+    def test_on_a_phone_a_table_breaks_no_word_and_a_link_is_readable_in_the_gray_theme(self):
+        self.ready()
+        self.CH.add_item(dict(kind="assistant", text="| Part | Now | After | What you hear |\n|---|---:|---:|---|\n| Piano | -14.0 dB | -14.5 dB | Less mud under the voice |\n\nSee https://example.org/a"))
+        page = self.open((390, 844))
+        page.evaluate("document.documentElement.dataset.theme = 'session-classic'")
+        page.wait_for_selector(".ws-tbl td")
+        lines = page.evaluate("() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.ws-tbl td')); return r.getClientRects().length; }")
+        self.assertEqual(lines, 1)                                     # it said "Pia" and "no" below it
+        link, words = (page.evaluate(f"getComputedStyle(document.querySelector('{s}')).color") for s in (".ws-text a", ".ws-text"))
+        self.assertEqual(link, words)
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth <= innerWidth"), True)
+        self.assertEqual(self.errors, [])
+
+    def test_at_twice_the_size_there_is_room_to_read_and_to_write(self):
+        self.ready()
+        self.CH.add_item(dict(kind="assistant", text="The bass is a little loud.\n\n" * 12))
+        page = self.open((720, 450))                                   # a window of 1440 x 900, enlarged to 200 %
+        page.click("#ctext")
+        page.wait_for_function("() => document.activeElement.id === 'ctext'")
+        log, box, bar = (page.evaluate(f"(() => {{ const r = document.querySelector('{s}').getBoundingClientRect(); return [r.top, r.bottom, r.height]; }})()") for s in ("#ws-log", "#ws-comp", "#ws-bar"))
+        self.assertGreater(log[2], 100)
+        self.assertLessEqual(box[1], bar[0] + 1)
+        self.assertLessEqual(bar[1], 451)
+        self.assertEqual(self.errors, [])
+
     def test_the_keyboard_goes_through_in_order(self):
         self.ready()
         page = self.open()

@@ -703,6 +703,7 @@ font-size:max(.8rem,13.5px);line-height:1.45;color:var(--ls-ink);text-align:left
 .ls-vol{display:flex;align-items:center;gap:.2em;width:8.5em}
 .ls-bar.ls-mid{grid-template-columns:auto minmax(0,1fr) auto auto auto;padding-top:.3em}
 .ls-bar.ls-mid .ls-seek{grid-column:1/-1;grid-row:1}
+.ls-bar.ls-slim .ls-vol{width:auto}.ls-bar.ls-slim .ls-vol input{display:none}
 .ls-bar.ls-thin{grid-template-columns:minmax(0,1fr) auto;gap:.1em .6em;padding:.4em .7em}
 .ls-bar.ls-thin .ls-seek{grid-column:1/-1;grid-row:2}.ls-bar.ls-thin .ls-what{grid-row:1;grid-column:1}.ls-bar.ls-thin .ls-tr{grid-row:1;grid-column:2}
 .ls-bar.ls-thin .ls-stars{grid-row:3;grid-column:1}.ls-bar.ls-thin .ls-fix{grid-row:3;grid-column:2;justify-self:end}.ls-bar.ls-thin .ls-vol{display:none}
@@ -1037,7 +1038,7 @@ document.addEventListener('keydown', e => {
 const sizes = window.ResizeObserver ? new ResizeObserver(all => requestAnimationFrame(() => all.forEach(x => fit(x.target)))) : null;
 function fit(n) {
   const em = n.clientWidth / (parseFloat(getComputedStyle(n).fontSize) || 16); if (!em) return;
-  if (n === Z.bar) { n.classList.toggle('ls-thin', em < 40); n.classList.toggle('ls-mid', em >= 40 && em < 62); }
+  if (n === Z.bar) { n.classList.toggle('ls-thin', em < 40); n.classList.toggle('ls-mid', em >= 40 && em < 84); n.classList.toggle('ls-slim', em >= 40 && em < 60); }
   else { n.classList.toggle('ls-wide', em >= 56); n.classList.toggle('ls-thin', em < 30); }
 }
 function mount(el, o) {
