@@ -492,6 +492,33 @@ class ChatCoreBrowserTests(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_hypnodaw_keeps_its_own_chat_and_its_first_page_beside_the_new_workspace(self):
+        """The workspace belongs to the app without HypnoDAW: with it, / has no workspace, its Assistant tab still opens, and the
+        dock shows a tool row as before, whatever the row now also carries."""
+        from hypnomix.app import chat as CH, daw as DW
+        with mock.patch.dict(DW.STATE, {"daw": True}):
+            ctx, page = self._open_daw((1440, 900))
+            try:
+                CH.add_item(dict(kind="user", text="What songs are there?"))
+                CH.add_item(dict(kind="tool", name="list_songs", text="Looks up your songs", label="Looked up your songs", state="ok", ms=12,
+                                 detail="2 songs", progress="", input='{"q": "RAWINPUT"}', output="RAWOUTPUT"))
+                CH.add_item(dict(kind="assistant", text="Two songs."))
+                page.wait_for_function("() => /Two songs/.test(document.getElementById('assistant').textContent)", timeout=15000)
+                text = page.evaluate("() => document.getElementById('assistant').textContent")
+                self.assertNotIn("RAWINPUT", text)
+                self.assertNotIn("RAWOUTPUT", text)
+                self.assertFalse(page.evaluate("() => !!document.getElementById('ws') || document.documentElement.classList.contains('ws')"))
+
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(self.base + "/#chat", wait_until="domcontentloaded", timeout=30000)
+                page.wait_for_function("() => /Two songs/.test(document.body.innerText)", timeout=15000)
+                self.assertIsNone(page.evaluate("() => (typeof WS === 'undefined' ? null : WS)"))
+                self.assertFalse(page.evaluate("() => !!document.getElementById('ws') || document.documentElement.classList.contains('ws')"))
+                self.assertEqual(errors, [])
+            finally:
+                ctx.close()
+
     def test_1000_items_virtualization_single_token_speed_and_visual_screenshots(self):
         shots_dir = os.environ.get("HX_CHAT_SHOTS_DIR", "")
         if shots_dir:
