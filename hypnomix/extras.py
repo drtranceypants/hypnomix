@@ -71,12 +71,13 @@ MRT_CPP_MODELS = (
 
 EXTRAS = {
     "stems_native": dict(
-        title="Fast stem separation (native, zero Python)",
+        title="Fast stem separation",
         modules=[],
         license="MIT (stems.cpp, HTDemucs v4, Kim Mel-Band RoFormer)",
         size="about 615 MB (8 MB binary + 3 MIT F16 models)",
         commands=["separate"],
-        what="Native GPU/CPU stem separation (4-stem, 6-stem, Vocals/Instrumental) — 3x faster and 6x lighter on RAM than PyTorch.",
+        what="Splits a finished song into 4 or 6 stems, or into vocals and instrumental. About 3 times faster than the other splitter, with less memory. "
+             "Splitting drums or vocals further needs the other one.",
         no_pip=True,
     ),
     "hypnojam_ggml": dict(
@@ -97,8 +98,9 @@ EXTRAS = {
                     what="Renders tracks through their real VST3 / AU plug-in chains, offline, so a scan and the A/B players hear the plug-ins too."),
     "ml": dict(title="Stem separation and audio to MIDI", modules=["audio_separator", "basic_pitch"],
                license="MIT (audio-separator, basic-pitch); brings PyTorch (BSD) and ONNX Runtime (MIT)",
-               size="about 1 GB, plus a 320 MB model fetched the first time stem separation runs", commands=["separate", "midi"],
-               what="Splits a finished song into stems (vocals, drums, bass, other), and turns a recorded part into MIDI notes."),
+               size="about 1 GB, plus a model of 70 to 910 MB the first time you use each kind of split", commands=["separate", "midi"],
+               what="Splits a finished song into stems, drums into kick, snare, toms and cymbals, and a vocal into lead and backing or without its room. "
+                    "Turns a recorded part into MIDI notes."),
     "ace_flash": dict(title="ACE Music V1 Flash (Optional Generative AI)", modules=["huggingface_hub", "transformers", "torch"],
                       license="Apache-2.0 (ACE-Music / ACE-Step); brings PyTorch (BSD) and Transformers (Apache-2.0)",
                       size="about 2 GB runtime, plus ACE-Music-V1-Flash weights fetched on first run",

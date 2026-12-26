@@ -1623,13 +1623,17 @@ __BODY__
                         "path": str(src), "session_dir": str(sess), "mode": mode, "sync": True,
                         "source_offset_s": 0.02, "length_s": 0.05})
                     self.assertEqual(code, 200)
-                    self.assertEqual(reply["error"], (
-                        "Deep stem splits need the free Stem Separation extra. "
-                        "Open Setup → Extras to install it — no files were changed."))
+                    extra, size = (("“Stem separation and audio to MIDI”", "about 1 GB, plus a 440 MB model") if mode == "drum_explode"
+                                   else ("“Fast stem separation”", "about 615 MB"))
+                    for part in (extra, size, "Setup → Extras", "Your song was not changed"):
+                        self.assertIn(part, reply["error"])
                     self.assertTrue(reply["missing_ml"])
                     out = self._live_split(self.REOPENED + r"""
   const reply = __REPLY__;
   HX.api.post = async (u, b) => { urls.push(u); jobs.push(b); return reply; };
+  window.openSetup = (step) => { out.opened = step; };
+  const said = HX.toast;
+  HX.toast = (m, ms, o) => { said(m); if (o && o.action) o.action.onClick(); };
   out.made = await split('__MODE__');
   out.asked = asked; out.urls = urls; out.toasts = toasts;
   out.ids = ids(); out.mutes = srcMutes(); out.history = HX.S.history.length;
@@ -1637,7 +1641,7 @@ __BODY__
                     self.assertIsNone(out["made"])
                     self.assertEqual(out["asked"], ["region-77"])
                     self.assertEqual(out["urls"], ["/api/daw/separate-stems"])
-                    self.assertEqual(out["toasts"][-1], reply["error"])
+                    self.assertEqual([out["toasts"][-1], out["opened"]], [reply["error"], "extras"])
                     self.assertFalse(any(t.startswith("Separated") for t in out["toasts"]), out["toasts"])
                     self.assertEqual(out["ids"], [["src"], ["src"]])
                     self.assertEqual([out["mutes"], out["history"]], [[False, False], 0])

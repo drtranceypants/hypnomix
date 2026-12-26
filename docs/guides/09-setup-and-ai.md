@@ -314,7 +314,7 @@ The setup's **Extras** step (after your DAW's step) installs any of them on a cl
 |---|---|---|---|
 | Reference matching | `reference`: what it would take to sound like a reference song | GPL-3.0 (matchering) | about 150 MB |
 | Your own plug-ins | `plugrender`, `ab --plugins`: render through your real VST3 / AU chains | GPL-3.0 (pedalboard) | about 10 MB |
-| Stem separation and audio to MIDI | `separate`, `midi` | MIT, with PyTorch (BSD) | about 1 GB, plus a 320 MB model the first time stem separation runs |
+| Stem separation and audio to MIDI | `separate`, `midi` | MIT, with PyTorch (BSD) | about 1 GB, plus a model of 70 to 910 MB the first time you use each kind of split |
 
 They download from PyPI into `~/.hypnomix/extras` (on Windows, `C:\Users\<you>\.hypnomix\extras`), outside
 the app. An update to the app keeps them, and deleting that folder removes them. Libraries the app already

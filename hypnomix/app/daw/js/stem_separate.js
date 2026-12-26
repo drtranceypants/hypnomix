@@ -573,8 +573,8 @@
     return !!j && j.status === 'done' && !j.error && !(Array.isArray(j.stems) && j.stems.length);
   }
 
-  function stemFail(msg, ms) {
-    if (typeof HX.toast === 'function') HX.toast(msg, ms || 5500);
+  function stemFail(msg, ms, opts) {
+    if (typeof HX.toast === 'function') HX.toast(msg, ms || 5500, opts);
     if (typeof HX.log === 'function') HX.log('err', 'separate_stems · ' + msg);
     return null;
   }
@@ -761,15 +761,20 @@
       job = next;
       if (isPendingJob(job) && typeof HX.toast === 'function') {
         const pct = Math.max(0, Math.min(100, Math.round((Number(job.progress) || 0) * 100)));
-        if (pct !== lastPct) {
+        /* a step can take minutes (the first time it downloads its model): the message stays until the next one,
+           unless another message is on the screen */
+        const box = typeof document !== 'undefined' && document.getElementById ? document.getElementById('toast') : null;
+        if (pct !== lastPct || !box || box.hidden || /^Separating stems/.test(box.textContent)) {
           lastPct = pct;
-          HX.toast('Separating stems (' + modeSpec.label + ') · ' + pct + '%', 2500);
+          HX.toast('Separating stems (' + modeSpec.label + ') · ' + pct + '%. The first time takes longer, and you can keep working.', pollIntervalMs + 4000);
         }
       }
     }
 
     if (!job || typeof job !== 'object' || job.status === 'error' || (job.error && job.status !== 'done')) {
-      return stemFail((job && job.error) || 'Stem separation failed', 6000);
+      const extra = job && job.missing_ml && typeof window.openSetup === 'function';
+      return stemFail((job && job.error) || 'Stem separation failed', extra ? 12000 : 6000,
+        extra ? { action: { label: 'Open Extras', onClick: function () { window.openSetup('extras'); } } } : null);
     }
 
     if (job.status !== 'done') {

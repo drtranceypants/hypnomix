@@ -584,10 +584,20 @@ def _normalize_role(raw_name: str, mode: str | None = None) -> str:
     return key.replace(" ", "_") or "other"
 
 
-MISSING_EXTRA_MESSAGE = (
-    "Deep stem splits need the free Stem Separation extra. "
-    "Open Setup → Extras to install it — no files were changed."
-)
+# What the second step downloads the first time it runs (MODELS in hypnomix.ears.separate)
+_STAGE2_DOWNLOAD = {"drum_explode": "440 MB", "vocal_split": "910 MB", "de_reverb": "70 MB"}
+
+
+def missing_extra_message(mode: str) -> str:
+    """Which free extra a split needs, by the name it has in Setup, and how big it is."""
+    from hypnomix import extras
+
+    deep = mode in _STAGE2_DOWNLOAD
+    name = "ml" if deep or not extras._extra_support("stems_native")[0] else "stems_native"
+    size = extras.EXTRAS[name]["size"].split(" (")[0].split(",")[0]
+    first = f", plus a {_STAGE2_DOWNLOAD[mode]} model the first time" if deep else ""
+    return (f"This split needs a free extra: “{extras.EXTRAS[name]['title']}” ({size}{first}). "
+            "You find it in Setup → Extras. Your song was not changed.")
 
 
 # The Studio page asks which splitter is installed on every status poll. The answer is kept for
@@ -854,7 +864,7 @@ def _stage2_unavailable_reason(mode: str) -> str | None:
             f"{STEM_MODES[mode]['label']} is switched off on this computer: a setting (HYPNOMIX_STEMS_BACKEND) allows "
             "only the built-in splitter. Remove that setting, or set it to auto, and try again — no files were changed."
         )
-    return MISSING_EXTRA_MESSAGE
+    return missing_extra_message(mode)
 
 
 def _run_stage2_audio_separator(
@@ -1056,7 +1066,7 @@ def run_separation(
             "source_path": str(resolved_src),
             "output_dir": str(out_dir),
             "stems": [],
-            "error": MISSING_EXTRA_MESSAGE,
+            "error": missing_extra_message(mode),
             "missing_ml": True,
         }
 
@@ -1213,7 +1223,7 @@ def run_separation(
             "source_path": str(resolved_src),
             "output_dir": str(out_dir),
             "stems": [],
-            "error": MISSING_EXTRA_MESSAGE,
+            "error": missing_extra_message(mode),
             "missing_ml": True,
         }
     except Exception as exc:
