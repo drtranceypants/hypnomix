@@ -160,6 +160,37 @@ int main(void) {
     pl->deactivate(pl);
   }
 
+  {
+    int cc; char txt[64]; static const double odd[] = {INFINITY, -INFINITY, NAN, 1e30, -1e30};
+    clap_event_transport_t tr; clap_process_t pr; clap_input_events_t ie = {NULL, ev_size, ev_get};
+    float *op[2] = {oL, oR}; clap_audio_buffer_t ob = {op, NULL, 2, 0, 0};
+    printf("odd values from a host\n");
+    assert(pl->activate(pl, 48000.0, 32, 256));
+    for (cc = 20; cc < 28; cc++) {
+      uint8_t m3[3] = {0xB0, (uint8_t)cc, 0xFF}; int i;
+      hb_midi_event(h->dsp, m3, 3);
+      for (i = 0; i < HB_NUM_PARAMS; i++)
+        CHECK(h->dsp->p[i] <= hb_param_table[i].max, "a controller byte over 127 put %s at %g", hb_param_table[i].name, (double)h->dsp->p[i]);
+    }
+    memset(&pr, 0, sizeof pr); memset(&tr, 0, sizeof tr);
+    pr.frames_count = 256; pr.audio_outputs = &ob; pr.audio_outputs_count = 1; pr.in_events = &ie; pr.transport = &tr;
+    tr.flags = CLAP_TRANSPORT_HAS_TEMPO; tr.tempo = 87.0;
+    pl->process(pl, &pr);
+    CHECK(h->bpm == 87.0f, "tempo not taken (%g)", (double)h->bpm);
+    tr.tempo = NAN; pl->process(pl, &pr);
+    tr.tempo = 0.0; pl->process(pl, &pr);
+    CHECK(h->bpm == 87.0f, "an odd tempo did not keep the last one (%g)", (double)h->bpm);
+    for (cc = 0; cc < HB_NUM_PARAMS; cc++) {
+      size_t k;
+      for (k = 0; k < sizeof odd / sizeof odd[0]; k++) {
+        CHECK(ext_params.value_to_text(pl, (clap_id)cc, odd[k], txt, sizeof txt), "value_to_text refused %d", cc);
+        CHECK(!strstr(txt, "nan") && !strstr(txt, "inf"), "value_to_text says %s", txt);
+      }
+    }
+    CHECK(!ext_params.value_to_text(pl, HB_NUM_PARAMS, 0.0, txt, sizeof txt), "text for a parameter that is not there");
+    pl->deactivate(pl);
+  }
+
   pl->destroy(pl);
   pl2->destroy(pl2);
   printf("%d checks, %d failed\n", checks, fails);

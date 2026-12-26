@@ -559,8 +559,10 @@ static inline void hb_note_off(hb_synth *s, int ch, int key, float rel_vel, int 
   }
 }
 
-static inline void hb_midi_event(hb_synth *s, const uint8_t *m, uint32_t len) {
+static inline void hb_midi_event(hb_synth *s, const uint8_t *msg, uint32_t len) {
   if (len < 2) return;
+  /* data bytes have 7 bits; a stray 8th must not push a macro over its end */
+  const uint8_t m[3] = {msg[0], (uint8_t)(msg[1] & 0x7F), (uint8_t)(len >= 3 ? msg[2] & 0x7F : 0)};
   int st = m[0] & 0xF0, ch = m[0] & 0x0F, i;
   int prof = (int)(s->p[HB_P_MPE_PROFILE] + 0.5f);
   if (st == 0x90 && len >= 3) {

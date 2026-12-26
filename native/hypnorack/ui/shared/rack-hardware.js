@@ -164,6 +164,64 @@ window.HypnoRack = (function () {
     };
   }
 
+  /* Click a knob's number to type a value. What is typed is read the way the knob shows it ("-3.5", "1.2k", "40 %", "HP 20").
+   * The same text stands in the windows of HypnoBass, The Hypnotizer and the rack plug-ins. */
+  function valueFromText(text, min, max, fmt) {
+    const typed = String(text).trim().toLowerCase().replace('\u2212', '-');
+    const num = (t) => {
+      const m = /(-?\d+(?:[.,]\d+)?)\s*(k?)/.exec(t);
+      return m ? parseFloat(m[1].replace(',', '.')) * (m[2] ? 1000 : 1) : NaN;
+    };
+    const word = (/^[a-z]+/.exec(typed) || [''])[0], want = num(typed), N = 4000;
+    let same = [], close = [], err = Infinity;
+    for (let i = 0; i <= N; i++) {
+      const v = min + (max - min) * i / N, shown = String(fmt(v)).toLowerCase();
+      if (shown === typed) same.push(v);
+      if (typed.includes('/') || !Number.isFinite(want) || (word && !shown.startsWith(word))) continue;
+      let n = num(shown);
+      if (!Number.isFinite(n)) continue;
+      if (!word && v < 0 && n > 0) n = -n;
+      const e = Math.abs(n - want);
+      if (e < err - 1e-9) { err = e; close = [v]; } else if (e <= err + 1e-9) close.push(v);
+    }
+    const hit = same.length ? same : close;
+    if (!hit.length) return null;
+    if (!word && !typed.includes('/') && want >= min && want <= max && Math.abs(num(String(fmt(want))) - want) <= err + 1e-9) return want;
+    if (hit[0] <= min) return min;
+    return hit[hit.length - 1] >= max ? max : hit[hit.length >> 1];
+  }
+  function typeableValue(el, label, min, max, fmt, commit) {
+    el.title = 'Click to type a value';
+    el.style.cursor = 'text';
+    el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    el.addEventListener('dblclick', (e) => e.stopPropagation());
+    el.addEventListener('click', () => {
+      if (el.style.display === 'none') return;
+      const box = document.createElement('input');
+      box.type = 'text'; box.className = 'knob-type'; box.value = el.textContent; box.maxLength = 16; box.spellcheck = false;
+      box.setAttribute('aria-label', label);
+      const before = box.value;
+      let done = false;
+      const close = (keep) => {
+        if (done) return;
+        done = true;
+        const v = keep && box.value !== before ? valueFromText(box.value, min, max, fmt) : null;
+        box.remove();
+        el.style.display = '';
+        if (v !== null) commit(v);
+      };
+      ['pointerdown', 'dblclick', 'click', 'keyup'].forEach((t) => box.addEventListener(t, (e) => e.stopPropagation()));
+      box.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') close(true); else if (e.key === 'Escape') close(false);
+      });
+      box.addEventListener('blur', () => close(true));
+      el.style.display = 'none';
+      el.after(box);
+      box.focus(); box.select();
+    });
+  }
+
   function createKnob(cfg, state, onChange, onBegin, onEnd, onCommit) {
     const wrap = document.createElement('div');
     wrap.className = 'knob-wrap' + (cfg.lg ? ' lg' : '');
@@ -297,6 +355,16 @@ window.HypnoRack = (function () {
       state[cfg.id] = nv;
       render(nv);
       onChange(cfg.id, nv);
+      if (onEnd) onEnd(cfg.id);
+      if (onCommit) onCommit();
+    });
+
+    typeableValue(valEl, cfg.label, cfg.min, cfg.max, fmt, (v) => {
+      if (cfg.step) v = Math.round(v / cfg.step) * cfg.step;
+      if (onBegin) onBegin(cfg.id);
+      state[cfg.id] = v;
+      render(v);
+      onChange(cfg.id, v);
       if (onEnd) onEnd(cfg.id);
       if (onCommit) onCommit();
     });

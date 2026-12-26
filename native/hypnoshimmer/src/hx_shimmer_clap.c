@@ -73,7 +73,7 @@ static const clap_plugin_descriptor_t s_desc = {
 	.url          = "https://hypnodaw.bradfieldenterprises.org",
 	.manual_url   = "https://hypnodaw.bradfieldenterprises.org",
 	.support_url  = "https://hypnodaw.bradfieldenterprises.org",
-	.version      = "1.0.0",
+	.version      = "1.1.0",
 	.description  = "Octave-up spectral shimmer hall reverb with 8-line Hadamard FDN & lossless Freeze",
 	.features     = s_features,
 };

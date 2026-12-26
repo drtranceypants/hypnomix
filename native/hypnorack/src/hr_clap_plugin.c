@@ -110,7 +110,8 @@ static bool params_value_to_text(const clap_plugin_t *p, clap_id id, double v, c
   (void)p;
   if (id >= HR_NUM_PARAMS) return false;
   const char *u = HR_PARAM_TABLE[id].unit;
-  if (HR_PARAM_TABLE[id].stepped) snprintf(out, n, "%d", (int)(v + 0.5));
+  v = isfinite(v) ? v : HR_PARAM_TABLE[id].def;
+  if (HR_PARAM_TABLE[id].stepped) snprintf(out, n, "%d", (int)floor((v < HR_PARAM_TABLE[id].min ? HR_PARAM_TABLE[id].min : v > HR_PARAM_TABLE[id].max ? HR_PARAM_TABLE[id].max : v) + 0.5));
   else if (u && u[0]) snprintf(out, n, "%.1f %s", v, u);
   else snprintf(out, n, "%.2f", v);
   return true;

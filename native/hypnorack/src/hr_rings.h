@@ -71,6 +71,9 @@ enum {
 #define HR_RF_MIN_FRAMES 30     /* enough when the sound stops early */
 #define HR_RF_WAIT_S 20.0f      /* give up waiting for sound */
 #define HR_RF_MAX_PEAKS 96
+#ifndef HR_RF_WORK
+#define HR_RF_WORK(n)           /* the tests count the searches of each step here */
+#endif
 #ifndef HR_RF_T_ODD
 #define HR_RF_T_ODD 0.55f       /* a tone: there in this share of the frames without being a harmonic of a note */
 #endif
@@ -101,6 +104,7 @@ enum {
 #endif
 
 typedef struct { float f, excess; } hr_ring_hit;
+typedef struct { float f, excess, steady, odd, up; int note; } hr_rf_peak;
 
 typedef struct {
   float sr, dsr;                /* host rate, rate after decimation (44.1 or 48 kHz) */
@@ -121,7 +125,7 @@ typedef struct {
   float waited;                 /* seconds listened so far */
   float loud;                   /* power of the loudest frame */
 
-  int stage, pos;               /* the frame in work: 0 none, 1 copy, 2 fft, 3 power, 4 bands, 5 peaks */
+  int stage, pos;               /* the work in hand: 0 none, 1..7 a frame, 8..11 the verdict (see hr_rf_step) */
   unsigned start;
   int fft_stage, fft_k;
   float band_db[HR_RF_NB], band_f[HR_RF_NB], prom[HR_RF_NB];
@@ -145,6 +149,12 @@ typedef struct {
   float moving;                 /* share of peaks that do not stay (for tests and tuning) */
   float notes;                  /* share of peaks that are harmonics of a note: high for a melody, low for drums and noise */
   hr_ring_hit hit[HR_RING_BANDS];
+
+  /* the verdict in work */
+  hr_rf_peak vp[HR_RF_MAX_PEAKS], vq[HR_RF_MAX_PEAKS]; /* the places that stand out; those that can be part of a held note */
+  int vq_of[HR_RF_MAX_PEAKS];   /* place of each vq in vp */
+  int nvp, nvq, v_h, v_round;
+  float v_best, v_f0;           /* the best held note of this round */
 } hr_ring_finder;
 
 static inline float hr_rf_band_hz(float b) {
@@ -210,6 +220,7 @@ static inline void hr_rf_start(hr_ring_finder *d) {
 
 /* The sound jumped (loop, seek): forget the window in work, keep what was learned so far. */
 static inline void hr_rf_seek(hr_ring_finder *d) {
+  if (d->stage >= 8) return; /* heard enough: the verdict needs no more sound */
   for (int i = 0; i < 4; i++) { hr_bq_reset(&d->lp_l[i]); hr_bq_reset(&d->lp_r[i]); }
   d->dec_n = 0; d->wp = 0; d->since_hop = 0; d->stage = 0; d->pos = 0;
 }
@@ -245,8 +256,6 @@ static inline float hr_rf_local_median(const float *v, int b) {
   return n ? ((n & 1) ? t[n / 2] : 0.5f * (t[n / 2] + t[n / 2 - 1])) : 0.0f;
 }
 
-typedef struct { float f, excess, steady, odd, up; int note; } hr_rf_peak;
-
 /* Two frequencies are the same line when they are closer than the analysis can tell apart */
 static inline int hr_rf_same(float a, float b, float hz_bin) {
   return fabsf(a - b) <= HR_RF_SAME_BIN * hz_bin + HR_RF_SAME_REL * b;
@@ -254,6 +263,7 @@ static inline int hr_rf_same(float a, float b, float hz_bin) {
 
 /* The peak (sorted list) nearest to harmonic k of f0, or -1. Real strings are a little sharp high up: both are tried. */
 static inline int hr_rf_line(const hr_rf_peak *pk, int n, float f0, int k, float hz_bin) {
+  HR_RF_WORK(1);
   float want = f0 * (float)k;
   for (int sharp = 0; sharp < 2; sharp++) {
     if (sharp) want *= 1.0f + 0.0001f * (float)(k * k);
@@ -265,46 +275,30 @@ static inline int hr_rf_line(const hr_rf_peak *pk, int n, float f0, int k, float
   return -1;
 }
 
-/* Marks steady peaks that form a harmonic series: a held note, a drone, a bass pedal. Returns 1 when one was found. */
-static inline int hr_rf_mark_note(hr_rf_peak *pk, int n, float hz_bin) {
-  float best = 0.0f, best_f0 = 0.0f;
-  for (int i = 0; i < n && pk[i].f < 1500.0f; i++) {
-    if (pk[i].note) continue;
-    for (int h = 1; h <= 4; h++) {
-      float f0 = pk[i].f / (float)h;
-      if (f0 < 38.0f) break;
-      int hits = 0, fresh = 0, last = 0, slots = 0, low = 0;
-      for (int k = 1; k <= HR_RF_SERIES; k++) {
-        float want = f0 * (float)k;
-        if (want > 12000.0f) break;
-        if (want < HR_RING_FMIN) continue;
-        slots++;
-        int j = hr_rf_line(pk, n, f0, k, hz_bin);
-        if (j < 0) continue;
-        hits++;
-        if (!pk[j].note) fresh++;
-        if (k <= 4) low++;
-        last = slots;
-      }
-      if (hits < 3 || !fresh || low < (h == 1 ? 2 : 1)) continue;
-      float cover = (float)hits / (float)last;
-      if (cover < 0.5f) continue;
-      float score = (float)hits * cover;
-      if (score > best) { best = score; best_f0 = f0; }
-    }
+/* Is f0 the note behind the steady peaks? A held note, a drone, a bass pedal: they form a harmonic series.
+ * h: which harmonic the peak is that led here. Returns how well it fits, 0 = no. */
+static inline float hr_rf_note_score(const hr_rf_peak *pk, int n, float f0, int h, float hz_bin) {
+  int hits = 0, fresh = 0, last = 0, slots = 0, low = 0;
+  for (int k = 1; k <= HR_RF_SERIES; k++) {
+    float want = f0 * (float)k;
+    if (want > 12000.0f) break;
+    if (want < HR_RING_FMIN) continue;
+    slots++;
+    int j = hr_rf_line(pk, n, f0, k, hz_bin);
+    if (j < 0) continue;
+    hits++;
+    if (!pk[j].note) fresh++;
+    if (k <= 4) low++;
+    last = slots;
   }
-  if (best <= 0.0f) return 0;
-  for (int k = 1; k <= 40; k++) {
-    int j = hr_rf_line(pk, n, best_f0, k, hz_bin);
-    /* high up almost every frequency is near some harmonic: a peak that never belonged to a note, or is far
-     * too loud for it, stays a ring */
-    if (j >= 0 && pk[j].up < 9.0f && (k <= HR_RF_SERIES_SURE || pk[j].odd < 0.9f)) pk[j].note = 1;
-  }
-  return 1;
+  if (hits < 3 || !fresh || low < (h == 1 ? 2 : 1)) return 0.0f;
+  float cover = (float)hits / (float)last;
+  return cover < 0.5f ? 0.0f : (float)hits * cover;
 }
 
 /* Level of the loudest peak of this frame within tol of f, or -200 */
 static inline float hr_rf_level_at(const hr_ring_finder *d, float f, float tol) {
+  HR_RF_WORK(1);
   float lv = -200.0f;
   int lo = 0, hi = d->np;
   while (lo < hi) {
@@ -342,15 +336,12 @@ static inline int hr_rf_harmonic(const hr_ring_finder *d, int i, float *note, fl
   return 0;
 }
 
-/* The verdict, once, after the last frame. Bounded work: at most 96 peaks. */
+/* The verdict, once, after the last frame: stages 8 to 11 of hr_rf_step, in small steps like everything else.
+ * It takes less than 3000 samples (60 ms). */
 static inline void hr_rf_decide(hr_ring_finder *d) {
-  hr_rf_peak pk[HR_RF_MAX_PEAKS];
-  int n = 0;
-  float hz_bin = d->dsr / (float)HR_RF_N;
-  float inv = 1.0f / (float)(d->frames > 0 ? d->frames : 1);
-  d->active = 0;
   d->found = 0;
-
+  d->nvp = d->nvq = 0;
+  float inv = 1.0f / (float)(d->frames > 0 ? d->frames : 1);
   float steady_pk = 0.0f, all_pk = 0.0f, odd_pk = 0.0f;
   for (int b = 1; b < HR_RF_NB - 1; b++) {
     all_pk += (float)d->cnt_pk[b];
@@ -360,81 +351,99 @@ static inline void hr_rf_decide(hr_ring_finder *d) {
   d->moving = all_pk > 0.0f ? 1.0f - steady_pk / all_pk : 1.0f;
   d->notes = all_pk > 0.0f ? 1.0f - odd_pk / all_pk : 0.0f;
 
-  for (int b = 1; b < HR_RF_NB - 1 && n < HR_RF_MAX_PEAKS; b++) {
-    int c = d->cnt_pk[b - 1] + d->cnt_pk[b] + d->cnt_pk[b + 1];
-    if (!d->cnt_pk[b] || d->cnt_pk[b] < d->cnt_pk[b - 1] || d->cnt_pk[b] <= d->cnt_pk[b + 1] || c < 6) continue;
-    float w = d->acc_w[b - 1] + d->acc_w[b] + d->acc_w[b + 1];
-    float f = (d->acc_f[b - 1] + d->acc_f[b] + d->acc_f[b + 1]) / (w > 0.0f ? w : 1.0f);
-    float odd = (float)(d->cnt_odd[b - 1] + d->cnt_odd[b] + d->cnt_odd[b + 1]) / (float)c;
-    float steady = (float)d->cnt_on[b] * inv;
-    float m1 = 0.0f, m2 = 0.0f;
-    for (int j = b - 1; j <= b + 1; j++) {
-      float s = d->band_hz[j] - d->band_hz[b], cj = (float)d->cnt_pk[j];
-      m1 += d->dev1[j] + cj * s;
-      m2 += d->dev2[j] + 2.0f * s * d->dev1[j] + cj * s * s;
-    }
-    m1 /= (float)c;
-    float wander = sqrtf(fmaxf(0.0f, m2 / (float)c - m1 * m1)) / (0.35f * hz_bin + 0.002f * f);
+  d->stage = 8;
+  d->pos = 1;
+}
 
-    /* 1. A tone that is there all the time and belongs to none of the notes that come and go.
-     *    How far it sticks out of the long-term spectrum around it: */
-    float e = 0.0f; int m = 0;
-    for (int k = -HR_RF_REF; k <= HR_RF_REF; k++) {
-      int j = b + k;
-      if (j < 0 || j >= HR_RF_NB || (k >= -2 && k <= 2)) continue;
-      e += d->acc_pw[j]; m++;
-    }
-    float top = d->acc_pw[b];
-    if (d->acc_pw[b - 1] > top) top = d->acc_pw[b - 1];
-    if (d->acc_pw[b + 1] > top) top = d->acc_pw[b + 1];
-    float out = 10.0f * log10f((top + 1e-20f) / (e / (float)(m > 0 ? m : 1) + 1e-20f));
-    /* Between notes it has to stand still and be there without a break, above all where the notes themselves are
-     * (a soft key that chords have in common comes and goes); in drums, breath and noise it may flicker. */
-    int stays = d->notes < 0.3f ? steady >= HR_RF_N_STEADY && wander <= HR_RF_N_WANDER
-                                : steady >= (f < 1500.0f ? HR_RF_T_STEADY : HR_RF_T_STEADY_HI) && wander <= HR_RF_T_WANDER;
-    float tone = stays && steady * odd >= HR_RF_T_ODD ? out : 0.0f;
-
-    /* 2. A place where every note that passes gets louder: harmonics of different notes stick out right here. */
-    int cu = d->cnt_up[b - 1] + d->cnt_up[b] + d->cnt_up[b + 1];
-    float up = cu ? (d->acc_up[b - 1] + d->acc_up[b] + d->acc_up[b + 1]) / (float)cu : 0.0f;
-    float s_lo = fminf(d->step_lo[b], fminf(d->step_lo[b - 1], d->step_lo[b + 1]));
-    float s_hi = fmaxf(d->step_hi[b], fmaxf(d->step_hi[b - 1], d->step_hi[b + 1]));
-    if (cu < HR_RF_B_COUNT || s_hi < s_lo * 1.05f || up < HR_RF_B_UP) up = 0.0f;
-
-    hr_rf_peak *p = &pk[n++];
-    p->f = f;
-    p->excess = tone > up ? tone : up;
-    p->steady = steady;
-    p->odd = odd;
-    p->up = up;
-    p->note = 0;
+/* Stage 8, one band: does this place stand out? */
+static inline void hr_rf_judge(hr_ring_finder *d, int b) {
+  float hz_bin = d->dsr / (float)HR_RF_N;
+  float inv = 1.0f / (float)(d->frames > 0 ? d->frames : 1);
+  int c = d->cnt_pk[b - 1] + d->cnt_pk[b] + d->cnt_pk[b + 1];
+  if (!d->cnt_pk[b] || d->cnt_pk[b] < d->cnt_pk[b - 1] || d->cnt_pk[b] <= d->cnt_pk[b + 1] || c < 6) return;
+  float w = d->acc_w[b - 1] + d->acc_w[b] + d->acc_w[b + 1];
+  float f = (d->acc_f[b - 1] + d->acc_f[b] + d->acc_f[b + 1]) / (w > 0.0f ? w : 1.0f);
+  float odd = (float)(d->cnt_odd[b - 1] + d->cnt_odd[b] + d->cnt_odd[b + 1]) / (float)c;
+  float steady = (float)d->cnt_on[b] * inv;
+  float m1 = 0.0f, m2 = 0.0f;
+  for (int j = b - 1; j <= b + 1; j++) {
+    float s = d->band_hz[j] - d->band_hz[b], cj = (float)d->cnt_pk[j];
+    m1 += d->dev1[j] + cj * s;
+    m2 += d->dev2[j] + 2.0f * s * d->dev1[j] + cj * s * s;
   }
+  m1 /= (float)c;
+  float wander = sqrtf(fmaxf(0.0f, m2 / (float)c - m1 * m1)) / (0.35f * hz_bin + 0.002f * f);
 
-  /* a note that is accented or held stands out at all its harmonics: that is music, not a ring */
-  {
-    hr_rf_peak q[HR_RF_MAX_PEAKS];
-    int idx[HR_RF_MAX_PEAKS], nq = 0;
-    for (int i = 0; i < n; i++) if (pk[i].excess >= 3.0f || pk[i].steady >= 0.5f) { idx[nq] = i; q[nq++] = pk[i]; }
-    for (int i = 0; i < 6; i++) if (!hr_rf_mark_note(q, nq, hz_bin)) break;
-    for (int i = 0; i < nq; i++) pk[idx[i]].note = q[i].note;
+  /* 1. A tone that is there all the time and belongs to none of the notes that come and go.
+   *    How far it sticks out of the long-term spectrum around it: */
+  float e = 0.0f; int m = 0;
+  for (int k = -HR_RF_REF; k <= HR_RF_REF; k++) {
+    int j = b + k;
+    if (j < 0 || j >= HR_RF_NB || (k >= -2 && k <= 2)) continue;
+    e += d->acc_pw[j]; m++;
   }
+  float top = d->acc_pw[b];
+  if (d->acc_pw[b - 1] > top) top = d->acc_pw[b - 1];
+  if (d->acc_pw[b + 1] > top) top = d->acc_pw[b + 1];
+  float out = 10.0f * log10f((top + 1e-20f) / (e / (float)(m > 0 ? m : 1) + 1e-20f));
+  /* Between notes it has to stand still and be there without a break, above all where the notes themselves are
+   * (a soft key that chords have in common comes and goes); in drums, breath and noise it may flicker. */
+  int stays = d->notes < 0.3f ? steady >= HR_RF_N_STEADY && wander <= HR_RF_N_WANDER
+                              : steady >= (f < 1500.0f ? HR_RF_T_STEADY : HR_RF_T_STEADY_HI) && wander <= HR_RF_T_WANDER;
+  float tone = stays && steady * odd >= HR_RF_T_ODD ? out : 0.0f;
 
-  if (d->moving < 0.12f) { d->status = n ? HR_RING_HELD : HR_RING_NONE; return; }
-  while (d->found < HR_RING_BANDS) {
-    int bi = -1;
-    for (int i = 0; i < n; i++) {
-      if (pk[i].note || pk[i].excess < 6.0f || pk[i].f < 140.0f || pk[i].f > 12000.0f) continue;
-      if (bi < 0 || pk[i].excess > pk[bi].excess) bi = i;
-    }
-    if (bi < 0) break;
-    pk[bi].note = 1;
-    int near_one = 0; /* one ring, one cut */
-    for (int i = 0; i < d->found; i++) if (fabsf(log2f(d->hit[i].f / pk[bi].f)) < 1.0f / 12.0f) near_one = 1;
-    if (near_one) continue;
-    d->hit[d->found].f = pk[bi].f;
-    d->hit[d->found].excess = pk[bi].excess;
-    d->found++;
+  /* 2. A place where every note that passes gets louder: harmonics of different notes stick out right here. */
+  int cu = d->cnt_up[b - 1] + d->cnt_up[b] + d->cnt_up[b + 1];
+  float up = cu ? (d->acc_up[b - 1] + d->acc_up[b] + d->acc_up[b + 1]) / (float)cu : 0.0f;
+  float s_lo = fminf(d->step_lo[b], fminf(d->step_lo[b - 1], d->step_lo[b + 1]));
+  float s_hi = fmaxf(d->step_hi[b], fmaxf(d->step_hi[b - 1], d->step_hi[b + 1]));
+  if (cu < HR_RF_B_COUNT || s_hi < s_lo * 1.05f || up < HR_RF_B_UP) up = 0.0f;
+
+  hr_rf_peak *p = &d->vp[d->nvp++];
+  p->f = f;
+  p->excess = tone > up ? tone : up;
+  p->steady = steady;
+  p->odd = odd;
+  p->up = up;
+  p->note = 0;
+  if (p->excess >= 3.0f || p->steady >= 0.5f) { d->vq_of[d->nvq] = d->nvp - 1; d->vq[d->nvq++] = *p; }
+}
+
+/* Stage 9, one candidate: a note that is accented or held stands out at all its harmonics: that is music, not a ring. */
+static inline void hr_rf_held_note(hr_ring_finder *d) {
+  while (d->pos < d->nvq && d->vq[d->pos].f < 1500.0f) {
+    if (d->v_h > 4 || d->vq[d->pos].note || d->vq[d->pos].f / (float)d->v_h < 38.0f) { d->pos++; d->v_h = 1; continue; }
+    float f0 = d->vq[d->pos].f / (float)d->v_h;
+    float score = hr_rf_note_score(d->vq, d->nvq, f0, d->v_h, d->dsr / (float)HR_RF_N);
+    if (score > d->v_best) { d->v_best = score; d->v_f0 = f0; }
+    d->v_h++;
+    return;
   }
+  d->pos = 1;
+  d->stage = 10;
+}
+
+/* Stage 11, one ring, the strongest that is left. Returns 0 when there is none. */
+static inline int hr_rf_take_ring(hr_ring_finder *d) {
+  int bi = -1;
+  if (d->found >= HR_RING_BANDS) return 0;
+  for (int i = 0; i < d->nvp; i++) {
+    if (d->vp[i].note || d->vp[i].excess < 6.0f || d->vp[i].f < 140.0f || d->vp[i].f > 12000.0f) continue;
+    if (bi < 0 || d->vp[i].excess > d->vp[bi].excess) bi = i;
+  }
+  if (bi < 0) return 0;
+  d->vp[bi].note = 1;
+  for (int i = 0; i < d->found; i++) if (fabsf(log2f(d->hit[i].f / d->vp[bi].f)) < 1.0f / 12.0f) return 1; /* one ring, one cut */
+  d->hit[d->found].f = d->vp[bi].f;
+  d->hit[d->found].excess = d->vp[bi].excess;
+  d->found++;
+  return 1;
+}
+
+static inline void hr_rf_finish(hr_ring_finder *d) {
+  d->active = 0;
+  d->stage = 0;
+  if (d->moving < 0.12f) { d->status = d->nvp ? HR_RING_HELD : HR_RING_NONE; d->found = 0; return; }
   if (!d->found) { d->status = HR_RING_NONE; return; }
   /* low to high, the way they are shown */
   for (int i = 1; i < d->found; i++) {
@@ -543,6 +552,26 @@ static inline void hr_rf_step(hr_ring_finder *d) {
       d->stage = 0;
       if (++d->frames >= HR_RF_FRAMES) hr_rf_decide(d);
     }
+  } else if (d->stage == 8) { /* the verdict: which places stand out: 350 steps */
+    if (d->pos < HR_RF_NB - 1 && d->nvp < HR_RF_MAX_PEAKS) hr_rf_judge(d, d->pos++);
+    else { d->stage = 9; d->pos = 0; d->v_h = 1; d->v_round = 0; d->v_best = 0.0f; }
+  } else if (d->stage == 9) { /* the held note that explains most of them: at most 4 steps each, up to 6 times */
+    hr_rf_held_note(d);
+  } else if (d->stage == 10) { /* its harmonics are no rings: 5 steps */
+    if (d->v_best > 0.0f) {
+      for (int c = 0; c < 8; c++, d->pos++) {
+        int j = hr_rf_line(d->vq, d->nvq, d->v_f0, d->pos, d->dsr / (float)HR_RF_N);
+        /* high up almost every frequency is near some harmonic: a peak that never belonged to a note, or is far
+         * too loud for it, stays a ring */
+        if (j >= 0 && d->vq[j].up < 9.0f && (d->pos <= HR_RF_SERIES_SURE || d->vq[j].odd < 0.9f)) d->vq[j].note = 1;
+      }
+      if (d->pos <= 40) return;
+      if (++d->v_round < 6) { d->stage = 9; d->pos = 0; d->v_h = 1; d->v_best = 0.0f; return; }
+    }
+    for (int i = 0; i < d->nvq; i++) d->vp[d->vq_of[i]].note = d->vq[i].note;
+    d->stage = 11;
+  } else if (d->stage == 11) { /* the strongest first, up to 8 */
+    if (!hr_rf_take_ring(d)) hr_rf_finish(d);
   }
 }
 
@@ -563,10 +592,9 @@ static inline int hr_rf_push(hr_ring_finder *d, float l, float r) {
     d->since_hop = 0;
     d->waited += (float)HR_RF_HOP / d->dsr;
     if (d->wp >= HR_RF_N && !d->stage) { d->stage = 1; d->pos = 0; d->start = d->wp - HR_RF_N; }
-    if (d->waited > HR_RF_WAIT_S) {
+    if (d->waited > HR_RF_WAIT_S && d->stage < 8) {
       if (d->frames >= HR_RF_MIN_FRAMES) hr_rf_decide(d);
-      else { d->active = 0; d->stage = 0; d->status = HR_RING_QUIET; }
-      return 1;
+      else { d->active = 0; d->stage = 0; d->status = HR_RING_QUIET; return 1; }
     }
   }
   return 0;

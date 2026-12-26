@@ -82,7 +82,8 @@ target_link_libraries(HypnoSampler_vst3 PRIVATE clap)
 if(NOT WIN32)
   target_link_libraries(HypnoSampler_vst3 PRIVATE m)
 endif()
-target_add_vst3_wrapper(TARGET HypnoSampler_vst3 OUTPUT_NAME "HypnoSampler")
+target_add_vst3_wrapper(TARGET HypnoSampler_vst3 OUTPUT_NAME "HypnoSampler"
+  BUNDLE_IDENTIFIER "org.hypnomix.sampler.vst3" BUNDLE_VERSION "${PROJECT_VERSION}")
 set_target_properties(HypnoSampler_vst3 PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${HX_ART}")
 hx_finalize_bundle(HypnoSampler_vst3 "${HX_ART}/HypnoSampler.vst3")
 

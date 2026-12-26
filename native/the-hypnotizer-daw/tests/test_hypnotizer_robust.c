@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 #include "hx_hypnotizer_core.h"
 
 static int fails = 0;
@@ -144,12 +147,34 @@ static void test_wash_gain_cache(void) {
   printf("  cached Wash gains follow Decay exactly\n");
 }
 
+/* The host saves a song on its own thread while the audio thread resets the plug-in: the settings must be there all the time */
+#ifndef _WIN32
+static volatile int stop_reading; static long wrong_reads;
+static void *read_params(void *u) {
+  const volatile float *p = g->p; (void)u;
+  while (!stop_reading) { int i; for (i = 0; i < HX_NUM_PARAMS; i++) wrong_reads += p[i] != 0.625f; }
+  return NULL;
+}
+static void test_settings_stay_during_a_reset(void) {
+  pthread_t t; int i;
+  hx_hypnotizer_init(g, 48000.f);
+  for (i = 0; i < HX_NUM_PARAMS; i++) g->p[i] = 0.625f;
+  CHECK(pthread_create(&t, NULL, read_params, NULL) == 0, "no thread");
+  for (i = 0; i < 500; i++) hx_hypnotizer_clear_state(g);
+  stop_reading = 1; pthread_join(t, NULL);
+  CHECK(wrong_reads == 0, "%ld times a setting was gone while the plug-in was reset", wrong_reads);
+}
+#else
+static void test_settings_stay_during_a_reset(void) {}
+#endif
+
 int main(void) {
   g = calloc(1, sizeof *g);
   printf("sample-rate scaling:\n"); test_sr_scaling();
   printf("denormals:\n"); test_denormals();
   printf("bad host values:\n"); test_bad_host_values();
   printf("wash gain cache:\n"); test_wash_gain_cache();
+  printf("settings during a reset:\n"); test_settings_stay_during_a_reset();
   free(g);
   if (fails) { printf("HYPNOTIZER ROBUST: %d FAIL\n", fails); return 1; }
   printf("HYPNOTIZER ROBUST PASSED.\n");

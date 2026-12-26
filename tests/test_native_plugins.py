@@ -324,10 +324,14 @@ class SourceVersionTests(unittest.TestCase):
     ROOT = Path(__file__).resolve().parents[1] / "native"
 
     def test_the_plugins_that_changed_in_2_3_0_have_a_new_number_everywhere(self):
-        for folder, source, released in (("hypnorack", "hr_clap_plugin.c", "1.0.0"), ("hypnobass", "hb_clap.c", "2.0.0")):
+        for folder, source, released in (("hypnorack", "hr_clap_plugin.c", "1.0.0"), ("hypnobass", "hb_clap.c", "2.0.0"),
+                                         ("hypnoharmony", "hh_clap.c", "1.0.0"), ("hypnoshimmer", "hx_shimmer_clap.c", "1.0.0"),
+                                         ("the-hypnotizer-daw", "hx_hypnotizer_clap.c", "1.0.0")):
             cmake = (self.ROOT / folder / "CMakeLists.txt").read_text(encoding="utf-8")
             version = re.search(r"project\(\w+ VERSION ([\d.]+)", cmake).group(1)
             self.assertEqual(NP.status_of(version, released), "outdated", folder)       # released = what 2.2.0 installed
+            # the Audio Unit wrapper drops the third number, so macOS only sees a new version in the first two
+            self.assertNotEqual(version.split(".")[:2], released.split(".")[:2], folder)
             for said in re.findall(r'(?:BUNDLE_VERSION|SHORT_VERSION_STRING) "([\d.]+)"', cmake):
                 self.assertEqual(said, version, folder)
             c = (self.ROOT / folder / "src" / source).read_text(encoding="utf-8")
@@ -633,6 +637,17 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual([p["id"] for p in m["plugins"]], [p["id"] for p in cat["plugins"]])
         self.assertTrue(all(re.fullmatch(r"\d+\.\d+\.\d+", p["version"]) for p in m["plugins"]))
         self.assertEqual({p["id"] for p in m["plugins"] if p.get("needs_optional")}, {"hypnojam"})
+
+    def test_every_vst3_bundle_is_given_its_version(self):
+        """Without BUNDLE_VERSION clap-wrapper leaves the text MACOSX_BUNDLE_SHORT_VERSION_STRING in Info.plist."""
+        spec = json.loads((ROOT / "native" / "plugins.json").read_text(encoding="utf-8"))
+        for d in sorted({p["dir"] for p in spec["plugins"]}):
+            text = (ROOT / "native" / d / "CMakeLists.txt").read_text(encoding="utf-8")
+            calls = re.findall(r"target_add_vst3_wrapper\(([^)]*)\)", text)
+            self.assertTrue(calls, d)
+            for c in calls:
+                self.assertIn('BUNDLE_VERSION "${PROJECT_VERSION}"', c, d)
+                self.assertRegex(c, r'BUNDLE_IDENTIFIER "[\w.${}]+\.vst3"', d)
 
     def test_manifest_can_leave_out_what_windows_could_not_build(self):
         sys.path.insert(0, str(ROOT / "tools"))

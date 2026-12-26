@@ -107,7 +107,8 @@ if(NOT WIN32)
   target_link_libraries(HypnoJam_vst3 PRIVATE m)
 endif()
 hj_configure_macos_gui(HypnoJam_vst3 Vst3)
-target_add_vst3_wrapper(TARGET HypnoJam_vst3 OUTPUT_NAME "HypnoJam")
+target_add_vst3_wrapper(TARGET HypnoJam_vst3 OUTPUT_NAME "HypnoJam"
+  BUNDLE_IDENTIFIER "org.hypnomix.hypnojam.vst3" BUNDLE_VERSION "${PROJECT_VERSION}")
 set_target_properties(HypnoJam_vst3 PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${HX_ART}")
 hx_finalize_bundle(HypnoJam_vst3 "${HX_ART}/HypnoJam.vst3")
 

@@ -274,12 +274,43 @@ static void test_v14_upgrades(void) {
          dc_out, min_s1, min_s1_ft, max_pk, an.ai_crest_db);
 }
 
+/* A smoothed control arrives at its target: bypass is then bit-identical to the input, and a settled gain exact. */
+static void test_smoothers_arrive(void) {
+  static const float rates[4] = {44100.0f, 48000.0f, 96000.0f, 192000.0f};
+  static const float targets[5] = {1.0f, 0.0f, 0.5f, 3.9810717f, 0.0631f};
+  for (int r = 0; r < 4; r++) {
+    float cb = hr_onepole_coeff(HR_SM_BYP_TIME_S, rates[r]), cg = hr_onepole_coeff(HR_SM_TIME_S, rates[r]);
+    for (int t = 0; t < 5; t++) {
+      float a = targets[t] > 0.7f ? 0.0f : 1.0f, b = a;
+      for (int i = 0; i < (int)(0.5f * rates[r]); i++) { hr_sm_step(&a, targets[t], cb, 0); hr_sm_step(&b, targets[t], cg, 0); }
+      assert(a == targets[t] && b == targets[t]);
+    }
+    hc_dsp *c = (hc_dsp *)calloc(1, sizeof(hc_dsp));
+    hv_dsp *v = (hv_dsp *)calloc(1, sizeof(hv_dsp));
+    assert(c && v);
+    hc_init(c, rates[r]); hv_init(v, rates[r]);
+    c->p[HC_P_CMP_MIX] = 50.0f; c->p[HC_P_OUT_GAIN] = 3.0f; v->p[HV_P_OUT_GAIN] = 3.0f;
+    int n = (int)(0.5f * rates[r]);
+    float in[64], cl[64], cr[64], vl[64], vr[64];
+    for (int at = 0; at < 2 * n; at += 64) {
+      for (int i = 0; i < 64; i++) in[i] = 0.3f * sinf((float)HR_TWO_PI * 440.0f * (float)(at + i) / rates[r]);
+      if (at >= n) { c->p[HC_P_BYPASS] = 1.0f; v->p[HV_P_BYPASS] = 1.0f; }
+      hc_process(c, in, in, cl, cr, 64); hv_process(v, in, in, vl, vr, 64);
+    }
+    assert(!memcmp(cl, in, sizeof in) && !memcmp(cr, in, sizeof in));
+    assert(!memcmp(vl, in, sizeof in) && !memcmp(vr, in, sizeof in));
+    free(c); free(v);
+  }
+  printf("[PASS] Smoothed controls arrive; bypass is the input itself\n");
+}
+
 int main(void) {
   test_hypnomaster();
   test_hypnochannel();
   test_hypnovocal();
   test_hypnobalance();
   test_v14_upgrades();
+  test_smoothers_arrive();
   printf("ALL HYPNORACK DSP TESTS PASSED.\n");
   return 0;
 }

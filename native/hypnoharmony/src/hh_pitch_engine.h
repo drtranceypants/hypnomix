@@ -148,6 +148,7 @@ typedef struct {
   int   hop_size;                 /* 64 decimated samples (~2.67ms at all SRs) */
 
   float cmnd[HH_YIN_HALF];
+  float lin[2 * HH_YIN_HALF];     /* scratch of hh_pt_analyze */
   float raw_period;               /* detected pitch period in input samples */
   float smooth_period;            /* glitch-free continuous period in input samples */
   float hist_period[3];
@@ -197,11 +198,11 @@ static inline void hh_pt_analyze(hh_pitch_tracker *pt) {
   if (max_tau >= HH_YIN_HALF) max_tau = HH_YIN_HALF - 1;
 
   int W = HH_YIN_HALF;
+  /* The part of the ring that is looked at, in one piece: x[0..W) is the newest window, x[-tau] lies before it */
+  for (int i = 0; i < W + max_tau; i++) pt->lin[i] = pt->yin_ring[(end - W - max_tau + i) & HH_YIN_MASK];
+  const float *x = pt->lin + max_tau;
   float energy = 0.0f;
-  for (int i = 0; i < W; i++) {
-    float s = pt->yin_ring[(end - W + i) & HH_YIN_MASK];
-    energy += s * s;
-  }
+  for (int i = 0; i < W; i++) energy += x[i] * x[i];
   float rms = sqrtf(energy / (float)W);
   if (rms < 0.0018f) {
     pt->voicing *= 0.75f;
@@ -212,13 +213,12 @@ static inline void hh_pt_analyze(hh_pitch_tracker *pt) {
   pt->cmnd[0] = 1.0f;
   float running_sum = 0.0f;
   for (int tau = 1; tau <= max_tau; tau++) {
-    float diff = 0.0f;
-    for (int i = 0; i < W; i += 2) {
-      float a = pt->yin_ring[(end - W + i) & HH_YIN_MASK];
-      float b = pt->yin_ring[(end - W + i - tau) & HH_YIN_MASK];
-      float d = a - b;
-      diff += d * d;
-    }
+    /* eight sums side by side: one sum has to wait for every addition, and this loop runs inside one audio block */
+    const float *y = x - tau;
+    float q[8] = {0.0f};
+    for (int i = 0; i < W; i += 16)
+      for (int k = 0; k < 8; k++) { float d = x[i + 2 * k] - y[i + 2 * k]; q[k] += d * d; }
+    float diff = (q[0] + q[4]) + (q[1] + q[5]) + ((q[2] + q[6]) + (q[3] + q[7]));
     running_sum += diff;
     pt->cmnd[tau] = (running_sum > 1e-12f) ? (diff * (float)tau / running_sum) : 1.0f;
   }

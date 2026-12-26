@@ -9,6 +9,7 @@
 #define HX_HYPNOTIZER_CORE_H
 
 #include <math.h>
+#include <stddef.h>
 #include <string.h>
 
 #define HX_PI 3.14159265358979323846f
@@ -227,13 +228,15 @@ static inline float hx_dub_mseg(int shape, float ph, float amt) {
   }
 }
 
-static inline void hx_hypnotizer_init(hx_hypnotizer *s, float sr) {
+/* Everything but the parameters: the host may read those (to save the song) while the audio thread clears. */
+static inline void hx_hypnotizer_clear(hx_hypnotizer *s, float sr) {
   static const int L[4] = {1087, 1283, 1511, 1699};
+  const size_t p0 = offsetof(hx_hypnotizer, p), p1 = p0 + sizeof s->p;
   int i;
-  memset(s, 0, sizeof(*s));
+  memset(s, 0, p0);
+  memset((char *)s + p1, 0, sizeof(*s) - p1);
   /* 8 kHz .. 768 kHz; anything else (0, negative, NaN, Inf, absurd) falls back to 44.1 kHz */
   s->sr = (sr > 8000.f && sr <= 768000.f) ? sr : 44100.f;
-  for (i = 0; i < HX_NUM_PARAMS; i++) s->p[i] = hx_param_table[i].def;
   for (i = 0; i < 4; i++) { s->ps_ph[i] = 0.25f * (float)i; s->fdn_len[i] = (int)(L[i] * s->sr / 44100.f); if (s->fdn_len[i] >= HX_FDN_N) s->fdn_len[i] = HX_FDN_N - 1; }
   s->ap_len[0] = (int)(142 * s->sr / 44100.f); s->ap_len[1] = (int)(107 * s->sr / 44100.f);
   for (i = 0; i < 2; i++) { if (s->ap_len[i] >= HX_AP_N) s->ap_len[i] = HX_AP_N - 1; if (s->ap_len[i] < 1) s->ap_len[i] = 1; }
@@ -263,13 +266,14 @@ static inline void hx_hypnotizer_init(hx_hypnotizer *s, float sr) {
   hx_bq_set(&s->dub_ott_ap2, HX_HP, s->sr, 88.3f, 0.7071f, 0.f);
 }
 
-/* Clear every DSP buffer/state but keep the user's parameters (CLAP reset(), transport jumps). */
-static inline void hx_hypnotizer_clear_state(hx_hypnotizer *s) {
-  float keep[HX_NUM_PARAMS];
-  memcpy(keep, s->p, sizeof keep);
-  hx_hypnotizer_init(s, s->sr);
-  memcpy(s->p, keep, sizeof keep);
+static inline void hx_hypnotizer_init(hx_hypnotizer *s, float sr) {
+  int i;
+  for (i = 0; i < HX_NUM_PARAMS; i++) s->p[i] = hx_param_table[i].def;
+  hx_hypnotizer_clear(s, sr);
 }
+
+/* Clear every DSP buffer/state but keep the user's parameters (CLAP reset(), transport jumps). */
+static inline void hx_hypnotizer_clear_state(hx_hypnotizer *s) { hx_hypnotizer_clear(s, s->sr); }
 
 /* NaN-safe: a NaN (e.g. from a corrupt automation value) clamps to the low end instead of passing through */
 static inline float hx_clampf(float x, float a, float b) { return x != x ? a : (x < a ? a : (x > b ? b : x)); }

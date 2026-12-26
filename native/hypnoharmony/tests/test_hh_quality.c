@@ -95,7 +95,7 @@ int main(void) {
       hh_note_on(d, arp[(step + 2) % 8], 0.85f);
       hh_note_on(d, arp[(step + 4) % 8], 0.85f);
     }
-    hh_process_block(d, voc + off, voc + off, NULL, NULL, rl + off, rr + off, 256);
+    hh_process_block(d, voc + off, voc + off, NULL, NULL, rl + off, rr + off, off + 256 <= 48000 ? 256 : 48000 - off); /* the last one is shorter */
   }
   float max_d2 = 0.0f, peak = 0.0f;
   for (int i = 2; i < 48000; i++) {

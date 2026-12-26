@@ -226,6 +226,19 @@ int main(void) {
 		CHECK(memcmp(iL, oL, sizeof(iL)) == 0 && memcmp(iR, oR, sizeof(iR)) == 0, "0%% mix not bit-exact");
 	}
 
+	printf("1b. A broken input sample stays out of the dry part too\n");
+	{
+		float iL[512], iR[512], oL[512], oR[512];
+		pl->reset(pl);
+		g_nev = 0;
+		push_param(0, HXSH_P_MIX, 35.0);
+		for (int i = 0; i < 512; ++i) { iL[i] = i % 50 == 7 ? NAN : 0.25f; iR[i] = i % 60 == 9 ? INFINITY : 0.25f; }
+		run_blk(pl, iL, iR, oL, oR, 512);
+		int bad = 0;
+		for (int i = 0; i < 512; ++i) bad += !isfinite(oL[i]) || !isfinite(oR[i]);
+		CHECK(bad == 0, "%d samples not finite", bad);
+	}
+
 	printf("2. Spectral Shimmer octave-up sparkle & reverb tail\n");
 	{
 		float iL[512], iR[512], oL[512], oR[512];

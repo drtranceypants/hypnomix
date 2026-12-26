@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
   set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal macOS build (Apple Silicon + Intel 12.7.6+)" FORCE)
 endif()
-project(HypnoHarmony VERSION 1.0.0 LANGUAGES C CXX)
+project(HypnoHarmony VERSION 1.1.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJC)
   enable_language(OBJCXX)
@@ -96,8 +96,8 @@ if(APPLE)
   target_link_libraries(HypnoHarmony_clap PRIVATE "-framework Cocoa" "-framework WebKit")
   set_target_properties(HypnoHarmony_clap PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION clap
     OUTPUT_NAME "HypnoHarmony" MACOSX_BUNDLE_GUI_IDENTIFIER org.hypnomix.hypnoharmony
-    MACOSX_BUNDLE_BUNDLE_NAME "HypnoHarmony" MACOSX_BUNDLE_BUNDLE_VERSION "1.0.0"
-    MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0.0" LIBRARY_OUTPUT_DIRECTORY "${HH_ART}")
+    MACOSX_BUNDLE_BUNDLE_NAME "HypnoHarmony" MACOSX_BUNDLE_BUNDLE_VERSION "1.1.0"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "1.1.0" LIBRARY_OUTPUT_DIRECTORY "${HH_ART}")
   hh_bundle_ui(HypnoHarmony_clap "${HH_ART}/HypnoHarmony.clap")
 else()
   set_target_properties(HypnoHarmony_clap PROPERTIES OUTPUT_NAME "HypnoHarmony" SUFFIX ".clap" PREFIX ""
@@ -115,7 +115,8 @@ endif()
 if(APPLE)
   target_link_libraries(HypnoHarmony_vst3 PRIVATE "-framework Cocoa" "-framework WebKit")
 endif()
-target_add_vst3_wrapper(TARGET HypnoHarmony_vst3 OUTPUT_NAME "HypnoHarmony")
+target_add_vst3_wrapper(TARGET HypnoHarmony_vst3 OUTPUT_NAME "HypnoHarmony"
+  BUNDLE_IDENTIFIER "org.hypnomix.hypnoharmony.vst3" BUNDLE_VERSION "${PROJECT_VERSION}")
 set_target_properties(HypnoHarmony_vst3 PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${HH_ART}")
 hh_bundle_ui(HypnoHarmony_vst3 "${HH_ART}/HypnoHarmony.vst3")
 

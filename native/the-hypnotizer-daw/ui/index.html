@@ -84,6 +84,10 @@ button.auto-on {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11.5px; font-weight: 700; color: var(--acc);
 }
+.knob-type {
+  width: 58px; height: 15px; box-sizing: border-box; padding: 0 3px; text-align: center; font: inherit; font-size: 10px;
+  color: #ffffff; background: #05070c; border: 1px solid currentColor; border-radius: 3px; outline: none;
+}
 .sub {
   width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 5px;
 }
@@ -106,8 +110,8 @@ button.auto-on {
 }
 .dub-bar-lbl { font-weight: 800; letter-spacing: 0.08em; color: var(--rose); white-space: nowrap; }
 .dub-bar select { height: 22px; font-size: 10px; padding: 0 5px; }
-.dub-mini { display: inline-flex; align-items: center; gap: 4px; color: var(--tx2); white-space: nowrap; }
-.dub-mini input[type="range"] { width: 52px; accent-color: var(--rose); }
+.dub-mini { flex: 1 1 60px; min-width: 0; display: inline-flex; align-items: center; gap: 4px; color: var(--tx2); white-space: nowrap; }
+.dub-mini input[type="range"] { width: 52px; min-width: 0; flex: 1 1 52px; accent-color: var(--rose); }
 </style>
 </head>
 <body>
@@ -258,6 +262,64 @@ button.auto-on {
     { name: 'Nuclear Drop', vals: { [P.DRIVE]: 0.65, [P.DRIVE_MIX]: 0.6, [P.K4_MODE]: 1, [P.K4_AMOUNT]: 0.9, [P.DUB_DIV]: 4, [P.DUB_GRIT]: 0.7, [P.DUB_MIX]: 0.85, [P.WASH_MIX]: 0.25 } },
   ];
 
+  /* Click a knob's number to type a value. What is typed is read the way the knob shows it ("-3.5", "1.2k", "40 %", "HP 20").
+   * The same text stands in the windows of HypnoBass, The Hypnotizer and the rack plug-ins. */
+  function valueFromText(text, min, max, fmt) {
+    const typed = String(text).trim().toLowerCase().replace('\u2212', '-');
+    const num = (t) => {
+      const m = /(-?\d+(?:[.,]\d+)?)\s*(k?)/.exec(t);
+      return m ? parseFloat(m[1].replace(',', '.')) * (m[2] ? 1000 : 1) : NaN;
+    };
+    const word = (/^[a-z]+/.exec(typed) || [''])[0], want = num(typed), N = 4000;
+    let same = [], close = [], err = Infinity;
+    for (let i = 0; i <= N; i++) {
+      const v = min + (max - min) * i / N, shown = String(fmt(v)).toLowerCase();
+      if (shown === typed) same.push(v);
+      if (typed.includes('/') || !Number.isFinite(want) || (word && !shown.startsWith(word))) continue;
+      let n = num(shown);
+      if (!Number.isFinite(n)) continue;
+      if (!word && v < 0 && n > 0) n = -n;
+      const e = Math.abs(n - want);
+      if (e < err - 1e-9) { err = e; close = [v]; } else if (e <= err + 1e-9) close.push(v);
+    }
+    const hit = same.length ? same : close;
+    if (!hit.length) return null;
+    if (!word && !typed.includes('/') && want >= min && want <= max && Math.abs(num(String(fmt(want))) - want) <= err + 1e-9) return want;
+    if (hit[0] <= min) return min;
+    return hit[hit.length - 1] >= max ? max : hit[hit.length >> 1];
+  }
+  function typeableValue(el, label, min, max, fmt, commit) {
+    el.title = 'Click to type a value';
+    el.style.cursor = 'text';
+    el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    el.addEventListener('dblclick', (e) => e.stopPropagation());
+    el.addEventListener('click', () => {
+      if (el.style.display === 'none') return;
+      const box = document.createElement('input');
+      box.type = 'text'; box.className = 'knob-type'; box.value = el.textContent; box.maxLength = 16; box.spellcheck = false;
+      box.setAttribute('aria-label', label);
+      const before = box.value;
+      let done = false;
+      const close = (keep) => {
+        if (done) return;
+        done = true;
+        const v = keep && box.value !== before ? valueFromText(box.value, min, max, fmt) : null;
+        box.remove();
+        el.style.display = '';
+        if (v !== null) commit(v);
+      };
+      ['pointerdown', 'dblclick', 'click', 'keyup'].forEach((t) => box.addEventListener(t, (e) => e.stopPropagation()));
+      box.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') close(true); else if (e.key === 'Escape') close(false);
+      });
+      box.addEventListener('blur', () => close(true));
+      el.style.display = 'none';
+      el.after(box);
+      box.focus(); box.select();
+    });
+  }
+
   function sendParam(id, val) {
     state[id] = val;
     if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hypnotizer) {
@@ -406,6 +468,7 @@ button.auto-on {
       const valEl = document.createElement('div');
       valEl.className = 'knob-val';
       card.appendChild(valEl);
+      typeableValue(valEl, s.name, s.min, s.max, s.fmt, (v) => { sendParam(s.id, s.step >= 1 ? Math.round(v) : v); syncUI(); pushUndo(); });
 
       const sub = document.createElement('div');
       sub.className = 'sub';
