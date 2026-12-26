@@ -166,9 +166,15 @@ def propose(p, tg_list, mix=None, style=None):
     if not (math.isfinite(tempo) and tempo > 0) or bpb < 1:
         raise ValueError("this session has no usable tempo or time signature")
     clock, *_ = AR.tempo_map(p.native, p.sample_rate, AR.session_version(p.native), [])
-    nbars = max(1, int(math.ceil(clock.s_to_beats(p.end()) / bpb)))
-    secs, how = MO.sections_from(mix, tempo, nbars)
-    at = lambda bar: clock.beats_to_s((bar - 1) * bpb)
+    if getattr(p, "follows_a_map", False):     # the song's own bars, a short first bar counted as one
+        tempo, bars = p.music_tempo, p.bar_times()
+        nbars = len(bars)
+        secs, how = MO.sections_from(mix, tempo, nbars, bars)
+        at = lambda bar: max(0.0, p.seconds_at((bar - 1) * bpb))
+    else:
+        nbars = max(1, int(math.ceil(clock.s_to_beats(p.end()) / bpb)))
+        secs, how = MO.sections_from(mix, tempo, nbars)
+        at = lambda bar: clock.beats_to_s((bar - 1) * bpb)
     bar_s = lambda bar: at(bar + 1) - at(bar)
     tg_list, skipped = allowed(tg_list)
     if not tg_list:

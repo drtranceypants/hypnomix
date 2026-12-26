@@ -54,18 +54,23 @@ def _grid(p):
 
 def _bar_to_s(p, bar_num):
     tempo, bpb = _grid(p)
+    if getattr(p, "follows_a_map", False):
+        return max(0.0, p.seconds_at((float(bar_num) - 1.0) * bpb))
     return (float(bar_num) - 1.0) * bpb * 60.0 / tempo
 
 
 def _s_to_bar(p, sec):
     try:
+        if getattr(p, "follows_a_map", False):
+            return p.bar(float(sec))
         return float(sec) * p.tempo / (60.0 * p.beats_per_bar) + 1.0
     except (TypeError, ValueError, ZeroDivisionError):
         return float("nan")                 # list and show still print the points of a project with no usable grid
 
 
 def _beats_to_s(p, beats):
-    return float(beats) * 60.0 / _grid(p)[0]
+    tempo = _grid(p)[0]
+    return float(beats) * 60.0 / (p.music_tempo if getattr(p, "follows_a_map", False) else tempo)
 
 
 def _find_track(p, name):

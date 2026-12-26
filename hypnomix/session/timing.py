@@ -355,7 +355,8 @@ def judge(tracks, spb, notes, to_grid=False, melodic=(), bass=(), drums=(), seco
             snapped, key = g.snap(h["beat"])
             h["slot"] = key
             h["grid_err"] = h["t"] - seconds(snapped) if seconds else (h["beat"] - snapped) * spb
-        kept.append((tname, t, [h for h in hs if abs(h["grid_err"]) <= SEARCH]))
+        reach = SEARCH + (1e-6 if seconds else 0.0)        # a hit exactly that far off is still looked at
+        kept.append((tname, t, [h for h in hs if abs(h["grid_err"]) <= reach]))
     tracks = kept
 
     by_slot = {}

@@ -7098,6 +7098,11 @@ def _scan_studio_session(tracks_in, *, bars, per_track, rows, tempo, bpb, seed, 
         warnings.append(f"could not read Studio session ({e}); showing preview windows")
         return None, warnings
 
+    if proj.follows_a_map:
+        warnings.append("This song has a tempo map. The Arranger cuts its loops at one steady tempo, so it can't cut them on "
+                        "the bars of this song yet; showing preview windows")
+        return None, warnings
+
     same_as_engine = session_path is None
     if not same_as_engine and ENGINE.session:
         try:

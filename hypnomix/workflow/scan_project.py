@@ -894,7 +894,12 @@ def g_vocals(p, R, od, a, role):
     if not a.key and ref:
         j = od / "raw" / "key.json"
         j.unlink(missing_ok=True)              # a failed check must not be read from an earlier scan's file
-        code, out = SC.hx("key", "--audio", ref, "--sections", "--bpm", p.tempo, "--json", j)
+        bars = p.bar_times() if hasattr(p, "bar_times") else None
+        more = []
+        if bars:                               # the song's own bars: its tempo map
+            (od / "raw" / "bars.json").write_text(json.dumps(bars), encoding="utf-8")
+            more = ["--bar-times", od / "raw" / "bars.json"]
+        code, out = SC.hx("key", "--audio", ref, "--sections", "--bpm", getattr(p, "music_tempo", p.tempo), *more, "--json", j)
         SC.save(od / "raw" / "key.txt", SC.strip_warnings(out))
         if not j.exists():
             notes.append(SC.check_failed(od, "key map", out, "so pitch tuning uses one key for the whole song",
@@ -1284,7 +1289,8 @@ def g_intent(p, R, od, a):
 
 
 def g_mix(p, R, od, a):
-    return SC.g_mix(p.path, od, a, tempo=p.tempo)
+    return SC.g_mix(p.path, od, a, tempo=getattr(p, "music_tempo", p.tempo),
+                    bar_times=p.bar_times() if hasattr(p, "bar_times") else None)
 
 
 def g_mpe(p, R, od, a):
@@ -1495,7 +1501,7 @@ def run(a, path, od, groups):
     p = PJ.load(path)
     W.clear()
     W.update(WORDS.get(p.daw, WORDS["reaper"]))
-    print(f"  {W['daw']} project: {len(p.tracks)} tracks, {p.tempo:g} BPM, {p.end():.0f} s")
+    print(f"  {W['daw']} project: {len(p.tracks)} tracks, {p.music_tempo:g} BPM, {p.end():.0f} s")
     R = Renders(p, od)
     for old in ("renders-error.txt", "roles-error.txt"):
         (od / "raw" / old).unlink(missing_ok=True)

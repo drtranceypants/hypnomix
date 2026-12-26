@@ -551,14 +551,18 @@ def read_style(path):
 
 
 # ---------------------------------------------------------------- sections
-def sections_from(mix, tempo, nbars):
+def sections_from(mix, tempo, nbars, bar_times=None):
     if mix:
         from hypnomix.ears import sections as S
-        r = S.analyse(mix, bpm=tempo)
+        r = S.analyse(mix, bpm=tempo, bar_times=bar_times)
         bar_s = BPB * 60 / tempo
         out = []
         for s in r["sections"]:
-            a, b = int(round(s["start"] / bar_s)) + 1, int(round(s["end"] / bar_s)) + 1
+            if bar_times:
+                a, b = (min(range(len(bar_times)), key=lambda i: abs(bar_times[i] - t)) + 1 for t in (s["start"], s["end"]))
+                b = nbars + 1 if s is r["sections"][-1] else b
+            else:
+                a, b = int(round(s["start"] / bar_s)) + 1, int(round(s["end"] / bar_s)) + 1
             if b - a >= 4:
                 out.append(dict(a=a, b=b, label=s["label"], repeat=s["repeat"], role=s.get("role", ""), lufs=s.get("lufs")))
         return out, "from the mix"

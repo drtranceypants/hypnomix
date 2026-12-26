@@ -908,7 +908,7 @@ def _prepare_scan_audio(path, od, sub="source"):
     return p
 
 
-def g_mix(als, od, a, tempo=None, mix_path=None):
+def g_mix(als, od, a, tempo=None, mix_path=None, bar_times=None):
     mix = mix_path or a.mix
     if not mix:
         return [], ["mix: skipped (give --mix MIX.wav for loudness, true peak, qc and translation)"]
@@ -932,7 +932,7 @@ def g_mix(als, od, a, tempo=None, mix_path=None):
             t = float(aa.load(als).getroot().find(".//Tempo/Manual").get("Value"))
         if not t:
             return None
-        return SE.analyse(mix_str, bpm=t)
+        return SE.analyse(mix_str, bpm=t, bar_times=bar_times)
 
     _TOOL_LABELS = {"measure": "loudness & key", "qc": "release QC", "translate": "speaker translation"}
     workers = min(len(tools) + 1, max(2, os.cpu_count() or 2))

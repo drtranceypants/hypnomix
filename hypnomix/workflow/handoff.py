@@ -184,8 +184,9 @@ BARBEAT = re.compile(r"\b(\d+)\.(\d+)(?:\.(\d+))?\b")
 BARS = re.compile(r"\bbars?\s+(\d+(?:\s*[,-]\s*\d+)*)", re.I)
 
 
-def positions(where, tempo=None, bpb=4):
-    """Every place a `where` text names, as seconds (None when it can't be placed). -> [seconds, ...]"""
+def positions(where, tempo=None, bpb=4, song=None):
+    """Every place a `where` text names, as seconds (None when it can't be placed). -> [seconds, ...]
+    `song`: the project, when it has a tempo map of its own to count its bars by (song_with_a_map)."""
     where = where or ""
     m = PAREN.search(where)
     if m:                                                    # "2.1.00 (5.40 s)": the project readers' form
@@ -198,9 +199,11 @@ def positions(where, tempo=None, bpb=4):
         if m and not SECS.search(where):
             bar, beat, frac = int(m.group(1)), int(m.group(2)), m.group(3)
             beats = (bar - 1) * bpb + (beat - 1) + (int(frac) / 100.0 if frac else 0.0)
-            return [beats * 60.0 / tempo]
+            return [max(0.0, song.seconds_at(beats)) if song else beats * 60.0 / tempo]
         m = BARS.search(where)
         if m:
+            if song:
+                return [max(0.0, song.seconds_at((int(b) - 1) * bpb)) for b in re.findall(r"\d+", m.group(1))]
             return [(int(b) - 1) * bpb * 60.0 / tempo for b in re.findall(r"\d+", m.group(1))]
     m = SECS.search(where)
     if m:
@@ -211,10 +214,10 @@ def positions(where, tempo=None, bpb=4):
 FIRST_AT = re.compile(r"\bfirst at (\d+):(\d\d(?:\.\d+)?)\b")
 
 
-def finding_positions(f, tempo=None, bpb=4):
+def finding_positions(f, tempo=None, bpb=4, song=None):
     """Where a finding is: its `where`, else the time its own problem text states ("first at 0:15.0": a stems-folder
     scan keeps the time of the first clipped peak there and leaves `where` empty)."""
-    ps = positions(f.get("where"), tempo, bpb)
+    ps = positions(f.get("where"), tempo, bpb, song)
     if not ps:
         m = FIRST_AT.search(str(f.get("problem") or ""))
         if m:
@@ -226,10 +229,10 @@ def mmss(t):
     return f"{int(t // 60)}:{t % 60:04.1f}"
 
 
-def barbeat(t, tempo, bpb):
+def barbeat(t, tempo, bpb, song=None):
     if not tempo:
         return ""
-    beats = t * tempo / 60.0
+    beats = song.beats_at(t) + 1e-6 if song else t * tempo / 60.0
     b = int(beats // bpb)
     rem = beats - b * bpb
     return f"{b + 1}.{int(rem) + 1}"
@@ -274,11 +277,23 @@ def context(sd, data, bpm=None, bpb=None):
     return path, kind, tempo, bar_len
 
 
-def build(items, tempo, bpb):
+def song_with_a_map(path, kind, bpm=None):
+    """The HypnoDAW session at `path` when its bars follow a tempo map, else None (one tempo places everything)."""
+    if path is None or kind != "ardour" or bpm:
+        return None
+    from hypnomix import project as PJ
+    try:
+        p = PJ.load(path)
+    except SystemExit:
+        return None
+    return p if p.follows_a_map else None
+
+
+def build(items, tempo, bpb, song=None):
     rows = []
     for it in items:
         f = it["f"]
-        ps = finding_positions(f, tempo, bpb)
+        ps = finding_positions(f, tempo, bpb, song)
         for t in (ps or [None]):
             rows.append(dict(item=it, t=t))
     rows.sort(key=lambda r: (r["t"] is None, r["t"] or 0, r["item"]["f"].get("track") or ""))
@@ -286,7 +301,7 @@ def build(items, tempo, bpb):
 
 
 # ---------------------------------------------------------------- checklist
-def checklist(song, rows, daw, tempo, bpb):
+def checklist(song, rows, daw, tempo, bpb, proj=None):
     job_name = NAME[daw]
     L = [f"# Hand-off: {song}", "",
          f"What HypnoMix could not do itself, in {job_name}'s words, in song order. Tick each as you go. "
@@ -299,7 +314,7 @@ def checklist(song, rows, daw, tempo, bpb):
         job = job_for(f)
         trk = f.get("track") or "the mix"
         pos = "no position (whole part)" if t is None else (
-            (f"bar {barbeat(t, tempo, bpb)} · " if tempo else "") + f"{mmss(t)}")
+            (f"bar {barbeat(t, tempo, bpb, proj)} · " if tempo else "") + f"{mmss(t)}")
         L += [f"## {n}. {trk} · {pos}", "",
               f"- [ ] **To do ({job_name}):** {job[2][daw].format(t=trk)}",
               f"  - what was found: {f.get('problem') or f.get('kind')}",
@@ -322,7 +337,7 @@ def marker_names(rows):
     return out
 
 
-def write_csv(path, rows, names, tempo, bpb):
+def write_csv(path, rows, names, tempo, bpb, song=None):
     with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["name", "seconds", "bar.beat", "m:ss", "track", "finding", "to do"])
@@ -330,7 +345,7 @@ def write_csv(path, rows, names, tempo, bpb):
             if r["t"] is None:
                 continue
             f = r["item"]["f"]
-            w.writerow([nm, f"{r['t']:.3f}", barbeat(r["t"], tempo, bpb), mmss(r["t"]), f.get("track") or "", f["id"],
+            w.writerow([nm, f"{r['t']:.3f}", barbeat(r["t"], tempo, bpb, song), mmss(r["t"]), f.get("track") or "", f["id"],
                         str(f.get("fix") or "")[:200]])
 
 
@@ -458,7 +473,8 @@ def handoff(sd, daw=None, bpm=None, bpb=None, undecided=False, markers=True, out
         except Exception:
             daw = None
         daw = daw or {"live": "live", "reaper": "reaper", "ardour": "ardour"}.get(kind or "", "generic")
-    rows = build(items, tempo, bar_len)
+    proj = song_with_a_map(path, kind, bpm)
+    rows = build(items, tempo, bar_len, proj)
     od = Path(out) if out else sd / "handoff"
     od.mkdir(parents=True, exist_ok=True)
     song = (path.stem if path else Path(data.get("set") or sd).stem) or sd.name
@@ -467,7 +483,7 @@ def handoff(sd, daw=None, bpm=None, bpb=None, undecided=False, markers=True, out
     while md.exists():
         k += 1
         md = od / f"HANDOFF {k}.md"
-    md.write_text(checklist(song, rows, daw, tempo, bar_len), encoding="utf-8")
+    md.write_text(checklist(song, rows, daw, tempo, bar_len, proj), encoding="utf-8")
     written = [md]
     placed = [r for r in rows if r["t"] is not None]
     redirected = None
@@ -475,7 +491,7 @@ def handoff(sd, daw=None, bpm=None, bpb=None, undecided=False, markers=True, out
         names = marker_names(rows)
         csvp = od / md.name.replace("HANDOFF", "markers").replace(".md", ".csv")
         midp = csvp.with_suffix(".mid")
-        write_csv(csvp, rows, names, tempo, bar_len)
+        write_csv(csvp, rows, names, tempo, bar_len, proj)
         midp.write_bytes(midi_bytes(rows, names, tempo))
         written += [csvp, midp]
         if path is not None and kind in ("live", "reaper"):

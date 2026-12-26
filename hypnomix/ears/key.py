@@ -298,6 +298,7 @@ def main():
     ap.add_argument("--sure", type=float, default=0.12, help="min winner margin (0-1 scale) to call it sure")
     ap.add_argument("--sections", action="store_true", help="also map the scale section by section (key changes, borrowed chords)")
     ap.add_argument("--bars", type=A.whole(1), default=8); ap.add_argument("--bpm", type=A.number(20, 400))
+    ap.add_argument("--bar-times", metavar="BARS.json", help="with --bpm: where each bar starts, in seconds (a JSON list), for a song whose tempo changes")
     a = ap.parse_args()
     if not a.set and not a.audio: sys.exit("give --set and/or --audio")
     if a.sections and not a.set and not a.bpm:
@@ -330,7 +331,12 @@ def main():
     if not sure:
         print(f"UNSURE: {kname(best)} vs {kname(second)}: ask the person to confirm the key before tuning.")
     if a.sections:
-        secs, tempo = section_map(a.set, a.audio, bars=a.bars, hop_bars=max(1, a.bars // 2), bpm=a.bpm)
+        bar_times = None
+        if a.bar_times:
+            with open(a.bar_times, encoding="utf-8") as fh:
+                bar_times = json.load(fh)
+        secs, tempo = section_map(a.set, a.audio, bars=a.bars, hop_bars=max(1, a.bars // 2), bpm=a.bpm,
+                                  bar_times=bar_times)
         res["sections"] = secs; res["tempo"] = tempo; res["questions"] = questions(secs); print_sections(secs)
     if a.json:
         with open(a.json, "w", encoding="utf-8") as fh:     # closed at once (Windows keeps an open file locked)
@@ -384,12 +390,14 @@ def midi_notes(als):
     return out, tempo
 
 
-def section_map(als=None, audio=None, bars=8, hop_bars=4, bpm=None, sure_cov=0.85, sure_gap=0.03):
+def section_map(als=None, audio=None, bars=8, hop_bars=4, bpm=None, sure_cov=0.85, sure_gap=0.03, bar_times=None):
     import librosa
     notes, tempo = (midi_notes(als) if als else ([], bpm))
     tempo = tempo or bpm
     if not tempo: raise SystemExit("need --set or --bpm for the bar grid")
     bar_s = 4 * 60 / tempo
+    # where bar b (from 0) starts: at one tempo, or where the song's own tempo map has it
+    at = lambda b: b * bar_s if not bar_times else (float(bar_times[b]) if b < len(bar_times) else bar_times[-1] + (b - len(bar_times) + 1) * bar_s)
     C = None
     if audio:
         sr = 22050; y = _load_mono(audio, sr); h = harmonic(y, margin=3)
@@ -401,13 +409,13 @@ def section_map(als=None, audio=None, bars=8, hop_bars=4, bpm=None, sure_cov=0.8
         raise SystemExit("no key evidence for the section map: the set's arrangement has no MIDI notes on unmuted, non-drum "
                          "tracks and no --audio was given; give --audio MIX.wav (or the instrumental, or the vocals)")
     sets = scale_sets(); rows = []
-    nbars = int(np.ceil(dur / bar_s))
+    nbars = int(np.ceil(dur / bar_s)) if not bar_times else max(1, sum(1 for t in bar_times if t < dur))
     if notes:                                          # every note once as arrays: the windows below are array sums
         N = np.asarray([(s, e, k, w) for s, e, k, w in notes], dtype=float)
         n_ss, n_ee, n_k, n_w = N[:, 0] * 60 / tempo, N[:, 1] * 60 / tempo, N[:, 2].astype(int), N[:, 3]
         n_pc, n_low = n_k % 12, n_k < 52
     for b0 in range(0, max(1, nbars - bars + hop_bars), hop_bars):
-        t0, t1 = b0 * bar_s, min(dur, (b0 + bars) * bar_s)
+        t0, t1 = at(b0), min(dur, at(b0 + bars))
         pc, bass = np.zeros(12), np.zeros(12)
         if notes:
             ov = np.maximum(0.0, np.minimum(n_ee, t1) - np.maximum(n_ss, t0))
@@ -452,8 +460,8 @@ def section_map(als=None, audio=None, bars=8, hop_bars=4, bpm=None, sure_cov=0.8
             secs.append(dict(r))
     for i, s_ in enumerate(secs):
         b0 = int(s_["bars"].split("-")[0])
-        s_["t0"] = round((b0 - 1) * bar_s, 3)
-        s_["t1"] = round((int(secs[i + 1]["bars"].split("-")[0]) - 1) * bar_s, 3) if i + 1 < len(secs) else round(dur, 3)
+        s_["t0"] = round(at(b0 - 1), 3)
+        s_["t1"] = round(at(int(secs[i + 1]["bars"].split("-")[0]) - 1), 3) if i + 1 < len(secs) else round(dur, 3)
         d = disputed(s_)
         s_["disputed"] = list(d) if (d and s_["unsure"]) else None
     return secs, tempo
