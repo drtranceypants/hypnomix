@@ -146,6 +146,23 @@ run(async () => {
         self.assertEqual(r["ctl"], [[4, 2], [18, 3], [19, 36]])
         self.assertEqual((r["plan"], r["history"], r["tracks"], r["afterUndo"], r["local"]), (3, 1, 1, 0, 1))
 
+    def test_a_long_clip_says_where_its_64_slices_end(self):
+        r = _pagejs.run(self, SETUP + """
+const said = [];
+HX.toast = (m) => { said.push(String(m)); };
+EVENTS = Array.from({ length: 64 }, (_, i) => ({ note: 36 + i, startBeats: i * 0.5, lengthBeats: 0.5, velocity: 100 }));
+run(async () => {
+  await HX.sliceMidi.sliceClip(SRC, Object.assign({}, SRC.clips[0], { start: 0, len: 80 }), 'transients');
+  await HX.sliceMidi.sliceClip(SRC, Object.assign({}, SRC.clips[0], { start: 0, len: 32 }), 'transients');
+  await HX.sliceMidi.convertClip(SRC, Object.assign({}, SRC.clips[0], { start: 0, len: 80 }), 'drums');
+  out({ said });
+});
+""")
+        self.assertEqual(len(r["said"]), 3)
+        self.assertIn("the first 64 hits, up to bar 9.", r["said"][0])
+        self.assertNotIn("first 64", r["said"][1])     # every hit has its slice: nothing to say
+        self.assertNotIn("first 64", r["said"][2])     # notes are not slices
+
     def test_slice_to_drum_rack_has_at_most_64_zones_one_per_pad_and_one_undo_step(self):
         r = _pagejs.run(self, SETUP + """
 EVENTS = Array.from({ length: 80 }, (_, i) => ({ note: 36 + (i % 16), startBeats: i * 0.05, lengthBeats: 0.05, velocity: 100 }));
