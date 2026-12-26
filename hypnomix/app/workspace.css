@@ -100,7 +100,7 @@ body:not(.ws-on) #ws-bar{position:fixed;left:0;right:0;bottom:0}
 .ws-code{border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .ws-code-h{display:flex;justify-content:space-between;align-items:center;padding:0 4px 0 12px;background:var(--bg2,var(--card));color:var(--mute);font-size:.86em}
 .ws-code pre{margin:0;border:0;border-radius:0;max-height:46vh;font-size:.9em;white-space:pre;overflow-wrap:normal}
-.ws-tbl{overflow-x:auto}.ws-tbl table{width:auto;min-width:50%}.ws-tbl th{text-align:left;padding:.35em .7em;border-bottom:1px solid var(--line2,var(--line))}.ws-tbl td{padding:.35em .7em}
+.ws-tbl{overflow-x:auto}.ws-tbl table{width:auto;min-width:50%}.ws-tbl th{text-align:left;padding:.35em .7em;border-bottom:1px solid var(--line2,var(--line))}.ws-tbl td{padding:.35em .7em}.ws-tbl .num{text-align:right;font-variant-numeric:tabular-nums}.ws-tbl .mid{text-align:center}
 .ws-edit textarea{width:100%;min-width:0;resize:none;line-height:1.5}
 .ws-edit .ws-acts{gap:8px;margin-top:6px}
 
@@ -111,7 +111,7 @@ body:not(.ws-on) #ws-bar{position:fixed;left:0;right:0;bottom:0}
 .ws-think summary::after,.ws-tool summary::after{content:"";flex:none;width:.42em;height:.42em;border:solid var(--mute);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin-left:.1em}
 .ws-think[open] summary::after,.ws-tool[open] summary::after{transform:rotate(45deg)}
 .ws-line{min-width:0;overflow-wrap:anywhere}
-.ws-think .ws-line{color:var(--mute)}div.ws-think{padding:.18em 0}
+.ws-think .ws-line{color:var(--mute);flex:none}.ws-peek{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute);font-style:italic}[open]>summary .ws-peek{display:none}div.ws-think{padding:.18em 0}
 .ws-pulse{width:.6em;height:.6em;border-radius:50%;background:var(--acc);flex:none;animation:ws-pulse 1.4s ease-in-out infinite}
 @keyframes ws-pulse{50%{opacity:.25}}
 .ws-ic{display:inline-flex;width:1.1em;justify-content:center;flex:none;color:var(--mute)}
@@ -146,13 +146,15 @@ body:not(.ws-on) #ws-bar{position:fixed;left:0;right:0;bottom:0}
 .ws-trt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ws-tr input{min-width:0}
 #ws-ctx{display:flex;gap:6px;align-items:center;margin:0 0 7px}
-#ws .ws-ctxb{border-radius:99px;min-height:2.1em;padding:.25em .9em;font-size:.9em;border-style:dashed;color:var(--mute);background:none;text-align:left;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ws .ws-ctxb{border-radius:99px;min-height:2.1em;padding:.25em .9em;font-size:.9em;border-style:dashed;color:var(--mute);background:none;text-align:left;max-width:100%;min-width:0;display:inline-flex;align-items:center;gap:.35em;overflow:hidden;white-space:nowrap}
+#ws-ctxt{display:flex;min-width:0}#ws-ctxt>:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}#ws-ctxt>:last-child{flex:none;white-space:pre;font-variant-numeric:tabular-nums}
 #ws .ws-ctxb[aria-pressed=true]{border-style:solid;border-color:var(--acc);color:var(--ink);background:var(--acc-bg)}
 .ws-ctxb small{color:var(--mute);font-size:.9em}#ws-ctxs{color:var(--acc);letter-spacing:.05em}
 #ws-comp{position:relative}
 .ws-box{border:1px solid var(--line2,var(--line));border-radius:14px;background:var(--bg1,var(--card));padding:4px 6px 6px}
 .ws-box:focus-within{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc-bg)}
 #ws #ctext{display:block;width:100%;min-width:0;border:0;background:none;box-shadow:none;resize:none;padding:.6em .7em;line-height:1.5;outline:0}
+#ws #ctext::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ws-boxbar{display:flex;align-items:center;gap:6px}
 .ws-boxbar .ws-b:not(.primary):not(#cstop){border-color:transparent;background:none;box-shadow:none;color:var(--ink2,var(--ink))}
 .ws-boxbar .ws-b:not(.primary):hover{background:var(--bg3,var(--bg2))}
@@ -195,6 +197,8 @@ body:not(.ws-on) #ws-bar{position:fixed;left:0;right:0;bottom:0}
 .wg-ok{color:var(--ok)}
 .wg-done summary{cursor:pointer;color:var(--mute);font-size:.92em}
 
+/* the welcome is one look in a small window too: what each thing means is behind "What HypnoMix can do" */
+@media(max-width:1300px),(max-height:820px){.wg-can span{display:none}.wg-can{gap:.25em 1.4em}}
 @media(max-width:1099px){.ws-long{display:none}.ws-short{display:inline}}
 @media(max-width:700px){
   .ws header{padding:6px 10px;gap:6px}.ws header .brand{font-size:0;gap:0;margin:0}

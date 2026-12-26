@@ -175,6 +175,7 @@ class Together(Library, unittest.TestCase):
             p.set_viewport_size({"width": size[0], "height": size[1]})
             p.evaluate("Listening.openSendJob({kind: 'fix', note: 'Again', t: 1})")
             p.click("#ls-box >> text=Send >> nth=-1")
+            self.until(p, "!document.querySelector('#ls-box button')")      # the order is in, not only an older message on the screen
             p.wait_for_selector("#ls-toast", state="visible")
             covered = p.evaluate("""() => { const a = document.querySelector('#ls-toast').getBoundingClientRect(), t = document.querySelector('#ctext');
               if (!t.getClientRects().length) return false; const b = t.getBoundingClientRect();

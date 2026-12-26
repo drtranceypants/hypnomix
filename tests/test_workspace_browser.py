@@ -409,7 +409,7 @@ class WorkspaceBrowserTests(unittest.TestCase):
         page = self.open()
         self.assertTrue(page.is_hidden("#ws-ctx"))
         page.evaluate("n => Listening.set(n)", NOW)
-        self.assertIn("Listening: Demo Song · Remix A · v2 @ 1:24", page.inner_text("#ws-ctx"))
+        self.assertIn("Listening: Demo Song · Remix A · v2 @ 1:24", page.text_content("#ws-ctxt"))
         page.click("[data-ws-act=moment]")
         self.assertIn("1:24", page.input_value("#ctext"))
         page.press("#ctext", "Enter")
@@ -425,6 +425,27 @@ class WorkspaceBrowserTests(unittest.TestCase):
                          [i["text"] for i in self.CH.CHAT["items"] if i["kind"] == "user"][-1], "Without it")
         page.click("[data-ws-act=fix]")
         self.assertEqual(page.evaluate("Listening.said.filter(x => x[0] === 'job')[0][1]"), {"kind": "fix", "note": "", "t": 84})
+
+    def test_a_long_song_name_never_hides_the_time_that_goes_along(self):
+        self.ready()
+        page = self.open()
+        for width in (1440, 1024, 390):
+            page.set_viewport_size({"width": width, "height": 844})
+            page.evaluate("n => Listening.set(n)", dict(NOW, song="A very long name of a song that goes on and on " * 3))
+            page.wait_for_selector("#ws-ctx", state="visible")
+            seen = page.evaluate("""() => { const t = document.querySelector('#ws-ctxt').lastElementChild, r = t.getBoundingClientRect(), b = document.querySelector('#ws-ctxb').getBoundingClientRect();
+              return [t.textContent, r.width >= t.scrollWidth - 1 && r.left >= b.left && r.right <= b.right && r.right <= innerWidth]; }""")
+            self.assertEqual(seen, [" · v2 @ 1:24", True], width)
+
+    def test_a_table_keeps_the_side_its_columns_ask_for_and_a_short_thought_is_no_zero_seconds(self):
+        self.ready()
+        self.ai([("think", "Quick look. "), "| Part | Now | Word |\n|---|---:|:-:|\n| Bass | -8.2 dB | ok |\n"])
+        page = self.open()
+        self.say(page, "Levels?")
+        page.wait_for_selector("#ws-rows td >> text=-8.2 dB")
+        self.idle(page)
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('#ws-rows td')].map(x => getComputedStyle(x).textAlign)")[1:], ["right", "center"])
+        self.assertIn("Thought for a moment", page.inner_text("#ws-rows"))
 
     def test_the_keyboard_goes_through_in_order(self):
         self.ready()
