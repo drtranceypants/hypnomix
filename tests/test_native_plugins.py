@@ -326,7 +326,8 @@ class SourceVersionTests(unittest.TestCase):
     def test_the_plugins_that_changed_in_2_3_0_have_a_new_number_everywhere(self):
         for folder, source, released in (("hypnorack", "hr_clap_plugin.c", "1.0.0"), ("hypnobass", "hb_clap.c", "2.0.0"),
                                          ("hypnoharmony", "hh_clap.c", "1.0.0"), ("hypnoshimmer", "hx_shimmer_clap.c", "1.0.0"),
-                                         ("the-hypnotizer-daw", "hx_hypnotizer_clap.c", "1.0.0")):
+                                         ("the-hypnotizer-daw", "hx_hypnotizer_clap.c", "1.0.0"),
+                                         ("ableton-sampler", "hx_sampler_clap.c", "1.0.0")):
             cmake = (self.ROOT / folder / "CMakeLists.txt").read_text(encoding="utf-8")
             version = re.search(r"project\(\w+ VERSION ([\d.]+)", cmake).group(1)
             self.assertEqual(NP.status_of(version, released), "outdated", folder)       # released = what 2.2.0 installed

@@ -215,7 +215,7 @@ static const clap_plugin_descriptor_t s_desc = {
 	.url          = "https://hypnodaw.bradfieldenterprises.org",
 	.manual_url   = "https://hypnodaw.bradfieldenterprises.org",
 	.support_url  = "https://hypnodaw.bradfieldenterprises.org",
-	.version      = "1.0.0",
+	.version      = "1.1.0",
 	.description  = "64-pad Push 3 MPE Sampler with choke groups, per-voice SVF filter, multi-mode drive & Space FX",
 	.features     = s_features,
 };
@@ -691,10 +691,11 @@ static HxZoneBank* load_kit_from_json_file(const char* json_path, const char* ba
 				} else {
 					z->choke_group = infer_choke_from_name(wpath);
 				}
-				z->gain_lin = json_get_number(ob, oe, "gain_db", &val) ? hx_db_to_lin((float)val) : 1.0f;
+				/* A kit is a file anybody can pass on: a pad gets no louder and no further out of tune than the editor allows. */
+				z->gain_lin = json_get_number(ob, oe, "gain_db", &val) ? hx_db_to_lin((float)hx_clampd(val, -60.0, 24.0)) : 1.0f;
 				z->pan      = json_get_number(ob, oe, "pan", &val) ? hx_clampf((float)val, -1.0f, 1.0f) : 0.0f;
-				z->tune_st  = json_get_number(ob, oe, "tune_st", &val) ? (float)val :
-				              (json_get_number(ob, oe, "tune_cents", &val) ? (float)(val * 0.01) : 0.0f);
+				z->tune_st  = json_get_number(ob, oe, "tune_st", &val) ? (float)hx_clampd(val, -96.0, 96.0) :
+				              (json_get_number(ob, oe, "tune_cents", &val) ? (float)hx_clampd(val * 0.01, -96.0, 96.0) : 0.0f);
 				z->start    = json_get_number(ob, oe, "start", &val) ? hx_clampf((float)val, 0.0f, 0.99f) : 0.0f;
 				z->end      = json_get_number(ob, oe, "end", &val) ? hx_clampf((float)val, 0.01f, 1.0f) : 1.0f;
 				if (z->end <= z->start) z->end = 1.0f;

@@ -381,6 +381,21 @@ int main(void) {
 	CHECK(s->bank && s->bank->count == 1, "external kit bank lost");
 	free(m.buf);
 
+	/* A kit from somebody else: absurd numbers end at the limits of the editor */
+	jf = fopen(json_path, "wb");
+	assert(jf != NULL);
+	fprintf(jf, "{\"zones\": [{\"note\": 36, \"file\": \"36_kick.wav\", \"gain_db\": 600.0, \"tune_st\": 9000.0},"
+	            " {\"note\": 37, \"file\": \"36_kick.wav\", \"gain_db\": -900.0, \"tune_cents\": -1e9}]}\n");
+	fclose(jf);
+	HxZoneBank* wild = load_kit_from_path(tmp_dir);
+	CHECK(wild != NULL && wild->count == 2, "kit with absurd numbers did not load");
+	if (wild) {
+		CHECK(fabsf(wild->zones[0].gain_lin - 15.8489f) < 0.01f, "gain not limited to +24 dB: %f", wild->zones[0].gain_lin);
+		CHECK(fabsf(wild->zones[1].gain_lin - 0.001f) < 1e-5f, "gain not limited to -60 dB: %f", wild->zones[1].gain_lin);
+		CHECK(wild->zones[0].tune_st == 96.0f && wild->zones[1].tune_st == -96.0f, "tuning not limited");
+		free_zone_bank(wild);
+	}
+
 	unlink(wav_path);
 	unlink(json_path);
 	rmdir(tmp_dir);

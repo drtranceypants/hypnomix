@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
   set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal macOS build (Apple Silicon + Intel 12.7.6+)" FORCE)
 endif()
-project(HypnoSampler VERSION 1.0.0 LANGUAGES C CXX)
+project(HypnoSampler VERSION 1.1.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJC)
   enable_language(OBJCXX)
@@ -67,8 +67,8 @@ endif()
 if(APPLE)
   set_target_properties(HypnoSampler_clap PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION clap
     OUTPUT_NAME "HypnoSampler" MACOSX_BUNDLE_GUI_IDENTIFIER org.hypnomix.sampler
-    MACOSX_BUNDLE_BUNDLE_NAME "HypnoSampler" MACOSX_BUNDLE_BUNDLE_VERSION "1.0.0"
-    MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0.0" LIBRARY_OUTPUT_DIRECTORY "${HX_ART}")
+    MACOSX_BUNDLE_BUNDLE_NAME "HypnoSampler" MACOSX_BUNDLE_BUNDLE_VERSION "1.1.0"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "1.1.0" LIBRARY_OUTPUT_DIRECTORY "${HX_ART}")
   hx_finalize_bundle(HypnoSampler_clap "${HX_ART}/HypnoSampler.clap")
 else()
   set_target_properties(HypnoSampler_clap PROPERTIES OUTPUT_NAME "HypnoSampler" SUFFIX ".clap" PREFIX ""
