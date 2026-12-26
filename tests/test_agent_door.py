@@ -208,6 +208,22 @@ class CommandLine(Door):
         self.assertFalse(json.loads(self.cli("forget", found[0]["id"], "--json", code=1))["ok"])
         self.assertIn("Nothing found", self.cli("search", "dry"))
 
+    def test_a_suggestion_that_still_waits_is_listed_as_waiting(self):
+        """'memory add' said it waits for a yes, and 'memory list' then said there is nothing."""
+        self.cli("add", "Dry", "vocals")
+        found = json.loads(self.cli("list", "--json"))["found"]
+        self.assertEqual([r["type"] for r in found], ["waiting"])
+        self.assertIn("waits for the person's yes", self.cli("search", "dry"))
+        self.assertIn("waits for the person's yes", self.one("memory_search", query="dry")[0])
+
+    def test_a_file_that_is_no_sound_is_a_tool_error_not_a_crash(self):
+        f = Path(self.env["HYPNOMIX_APP_HOME"]) / "notes.wav"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("this is no sound", encoding="utf-8")
+        text, bad = self.one("slice_sampler_plan", path=str(f))
+        self.assertTrue(bad)
+        self.assertIn("as audio", text)
+
 
 if __name__ == "__main__":
     unittest.main()

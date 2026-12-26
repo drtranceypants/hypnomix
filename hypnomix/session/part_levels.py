@@ -22,6 +22,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import sys
 
 UNDER_LU = 2.0                    # where a part starts under yours when nobody said otherwise
 UNDER_RANGE = (0.0, 3.0)          # level with yours .. about 3 dB under
@@ -283,16 +285,23 @@ def main(argv=None):
     ap.add_argument("--beside", required=True, action="append", metavar="FILE", help="your own part it belongs beside (more than one: their sum)")
     ap.add_argument("--lead", metavar="FILE", help="the lead voice: the added part is kept clear of it")
     ap.add_argument("--under", type=float, default=UNDER_LU, help="how many dB under yours, 0 to 3 (default 2)")
-    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--json", action="store_true", help="print one JSON document")
     a = ap.parse_args(argv)
+    if not 0 <= a.under <= 3:
+        ap.error("--under is a number from 0 (level with your part) to 3 (3 dB under it)")
+
+    def failed(why):
+        print(json.dumps({"ok": False, "error": why}, ensure_ascii=False) if a.json else why, file=sys.stdout if a.json else sys.stderr)
+        return 1
     import soundfile as sf
     got = {}
     for f in [a.new, *a.beside, *([a.lead] if a.lead else [])]:
+        if not os.path.isfile(f):
+            return failed(f"There is no file {f}")
         try:
             got[f] = sf.read(f, always_2d=True)
-        except (OSError, RuntimeError) as e:
-            print(f"Can't read {f}: {e}")
-            return 1
+        except (OSError, RuntimeError):
+            return failed(f"Can't read {f} as audio. WAV, AIFF, FLAC, MP3 and OGG files work.")
     bar_s = 2.0                                          # without a tempo: two-second steps
     bars = max(1, max(int(math.ceil(len(y) / sr / bar_s)) for y, sr in got.values()))
     prof = {f: profile(y[:, :2], sr, bar_s, bars) for f, (y, sr) in got.items()}
@@ -301,8 +310,7 @@ def main(argv=None):
         parts.append({"role": "vocals", "name": "your voice", "profile": prof[a.lead]})
     r = place({"guitar": prof[a.new]}, parts, under=a.under).get("guitar")
     if r is None:
-        print("The two never play together, so there is nothing to compare.")
-        return 1
+        return failed("The two never play together, so there is nothing to compare.")
     turn = round(r["gain_db"] + r["sections"][0]["db"], 1)
     if a.json:
         print(json.dumps({"ok": True, "gain_db": turn, "under_db": r["under_lu"], "held_for_voice_db": r["held_for_voice_db"]}))

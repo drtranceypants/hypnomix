@@ -62,6 +62,12 @@ def _event_row(e):
             "project": e["project"], "t": e["t"]}
 
 
+def _waiting_rows(project: str = "") -> list[dict]:
+    """What another program suggested and the person has not answered yet: shown as that, so nobody suggests it twice."""
+    return [{"id": p["id"], "type": "waiting", "text": f"{p['text']} (waits for the person's yes)", "project": p.get("project", "")}
+            for p in AM.list_proposals() if p.get("source") == "agent" and (not project or p.get("project", "") in ("", project))]
+
+
 def digest(project: str = "") -> str:
     """What an AI program reads before it starts."""
     from hypnomix.store import human_first as HF
@@ -86,10 +92,11 @@ def lessons(project: str = "") -> list[dict]:
 
 
 def rows(words: str = "", project: str = "") -> list[dict]:
-    """Notes and events, newest last; with words, only those that hold every one of them."""
+    """Notes, events and suggestions still waiting, newest last; with words, only those that hold every one of them."""
     _open()
     got = [_note_row(e) for e in _notes(project)]
     got += [_event_row(e) for e in TM.events() if not project or e["project"] in ("", project)]
+    got += _waiting_rows(project)
     want = words.lower().split()
     return [r for r in got if all(w in (r["text"] + " " + r["project"]).lower() for w in want)][-MAX_FOUND:]
 
