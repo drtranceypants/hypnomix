@@ -284,7 +284,8 @@ STUDIO_FEATURES = (
         ),
         summary=(
             "1-click in-timeline AI stem separation splits any audio clip into color-coded Drums, Bass, "
-            "Vocals, Guitar, Piano, and Other tracks aligned on the timeline in one undo step."
+            "Vocals, Guitar, Piano, and Other tracks aligned on the timeline in one undo step. "
+            "Select several clips first to split them all, one after another in the background."
         ),
         ui_action=None,
     ),

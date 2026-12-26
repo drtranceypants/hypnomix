@@ -306,6 +306,9 @@
         if (HX.studioTools && typeof HX.studioTools[id] === 'function') HX.studioTools[id]();
       });
     });
+    add('act:stemBatch', 'AI', 'Split Stems of Many Clips or Files', 'The selected audio clips, or files and folders you choose, one after another in the background', '', 'batch stems split separate many clips files folder queue unmix', () => {
+      if (HX.studioTools && typeof HX.studioTools.stemBatch === 'function') HX.studioTools.stemBatch();
+    });
     add('act:automixGenres', 'AI', 'Auto-Mix & Master Genres', '20 gentle genre starting points for Main (tone & gentle compression), with a slider for your dynamics', '', 'auto mix automix master mastering genre genres preset human dynamics loudness lufs glue chain', () => {
       if (HX.studioTools && typeof HX.studioTools.automixGenres === 'function') HX.studioTools.automixGenres();
     });

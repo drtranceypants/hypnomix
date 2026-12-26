@@ -9,6 +9,7 @@ to the page: it goes on through a reload, and what was finished is kept through 
   GET  /api/daw/separate-stems/batch[?id=]      the batches that are not settled yet, or one of them
   POST /api/daw/separate-stems/batch/<action>   {id, item?}: pause, resume, cancel, retry, dismiss,
                                                 claim (this page puts the finished stems into the song) and placed
+                                                (more: true while it goes on with the next clip)
 
 An item: {path, paths?, name?, clip_id?, track_id?, source_offset_s?, length_s?, start_beat?, clip_role?, mode?}. A path that is a
 folder stands for the audio files in it. The page puts the stems on tracks (js/stem_batch.js), as one Undo.
@@ -96,7 +97,7 @@ def _load():
             for it in b["items"]:
                 if it["state"] == "running":
                     it.update(state="waiting", pct=0)
-            b["claim"] = None
+            b.update(claim=None, earlier=True)
             _BATCHES[b["id"]] = b
             if b.get("session_dir"):
                 DS.sweep_unfinished(Path(b["session_dir"]) / "stems")
@@ -205,7 +206,7 @@ def _items(body, sdir, engine):
     for raw in raws:
         p = Path(str(raw.get("path") or "")).expanduser()
         if p.is_absolute() and ".." not in p.parts and p.is_dir():
-            out += [_item({"path": str(f)}, mode, sdir, engine) for f in _folder_files(p)]
+            out += [_item({"path": str(f), "start_beat": raw.get("start_beat")}, mode, sdir, engine) for f in _folder_files(p)]
         else:
             out.append(_item(raw, mode, sdir, engine))
         if len(out) > MAX_ITEMS:
@@ -216,6 +217,10 @@ def _items(body, sdir, engine):
 def _plain(e, it):
     s = str(e).strip() or type(e).__name__
     s = re.sub(r"^Stem separation (?:failed|error): ", "", s)
+    said = re.match(r"stems-split failed \((.*)\)$", s, re.S)     # the splitter's last lines: its progress says nothing here
+    if said:
+        lines = [x for x in said[1].split(" | ") if not re.match(r"\s*segment\s+\d+", x)]
+        s = "the splitter stopped: " + re.sub(r"^error: ", "", " · ".join(lines)) if lines else "the splitter stopped before it was done"
     if isinstance(e, DS.AudioNotFoundError):
         s = "its audio file is not there any more"
     return s[:1].upper() + s[1:300]
@@ -282,7 +287,7 @@ def view(b):
     out.update(ok=True, state=state, pct=_pct(b), left=b.get("left"), total=len(b["items"]),
                done=_count(b, "done"), failed=_count(b, "failed"), waiting=_count(b, "waiting"),
                stopping=bool(j is not None and j.cancelled and b["state"] in OPEN),
-               missing_ml=bool(b.get("missing_ml")),
+               missing_ml=bool(b.get("missing_ml")), earlier=bool(b.get("earlier")),
                to_place=sum(1 for it in b["items"] if it["state"] == "done" and not it["placed"]),
                items=[{k: it[k] for k in ("id", "name", "clip_id", "track_id", "start_beat", "clip_role", "mode", "path",
                                           "offset_s", "length_s", "seconds", "state", "pct", "error", "stems", "placed")} for it in b["items"]])
@@ -433,7 +438,7 @@ def _go(b):
         ready.wait(10)                                   # `b` knows its job before the first line of it runs
         return _run(b, job)
 
-    b.update(state="run", error="", missing_ml=False, claim=None)
+    b.update(state="run", error="", missing_ml=False, claim=None, earlier=False)
     try:
         j = J.start("Splitting stems", run, pausable=True)
     except Exception:                                    # no chat to put a card in (a folder that cannot be written): split anyway
@@ -498,6 +503,8 @@ def act(action, body):
     from hypnomix.app import chat_jobs as J
     with _LOCK:
         b = _BATCHES.get(str(body.get("id") or ""))
+        if b is None and action == "placed":                 # its last clip came in: nothing was left to remember
+            return 200, dict(ok=True)
         if b is None:
             return 404, dict(ok=False, error="That list of splits is gone.")
         ids = [str(x) for x in body["items"]] if isinstance(body.get("items"), list) else None
@@ -539,7 +546,10 @@ def act(action, body):
             for it in b["items"]:
                 if it["state"] == "done" and (ids is None or it["id"] in ids):
                     it["placed"] = True
-            b["claim"] = None
+            if not body.get("more"):
+                b["claim"] = None
+            elif b.get("claim"):                             # this page goes on with the next clip
+                b["claim"][1] = time.time()
             if _settled(b):
                 _forget(b)
             else:

@@ -389,6 +389,7 @@
 
   if (typeof HX.openStemSeparate !== 'function') {
     HX.openStemSeparate = function (mode) {
+      if (!mode && HX.stemBatch && HX.stemBatch.count() > 1) return HX.stemBatch.open();
       const target = findTargetAudioClip();
       if (!target) {
         if (typeof HX.toast === 'function') HX.toast('Select or add an audio clip first to run AI Stem Separation', 3400);

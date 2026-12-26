@@ -20,6 +20,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Deep Stem Splits:** split drums into kick, snare, toms, hi-hat, crash and ride, split a vocal into lead and backing,
   or take the room sound off a vocal. Your original stays in the song, muted, and one Undo puts everything back. The
   splitting models are an optional extra (Setup → Extras).
+- **Split the stems of many clips at once:** select several audio clips, right-click and choose **Split Stems for N Clips**,
+  or give it files or a whole folder. They are split one after another in the background while you work, with Pause, Cancel
+  (what is finished stays) and Try again for one that failed. The stems of each clip come in their own folded group at the
+  clip's place, the clips stay in the song, muted, and one Undo takes the whole batch back. It tells you the disk space it
+  needs before it starts. If you close the app in the middle, it offers to go on next time you open the song.
 - **Time Travel:** save a milestone before you try something bold, then restore it or turn it into a second version of the
   song. Restoring always saves a backup of your current mix first. If the song isn't saved yet, Time Travel asks you to
   save it first, and shows a Practice Preview timeline where you can try branching and restoring without touching any

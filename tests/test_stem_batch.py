@@ -126,6 +126,10 @@ class Queue(Case):
         for f in (self.song / "stems").iterdir():
             self.assertFalse((f / DS.UNFINISHED_MARKER).exists())
 
+    def test_a_failure_is_told_without_the_progress_of_the_splitter(self):
+        self.assertEqual(B._plain(RuntimeError("stems-split failed (segment 7/8 | segment 8/8 | error: out of memory)"), {}), "The splitter stopped: out of memory")
+        self.assertEqual(B._plain(RuntimeError("stems-split failed (segment 8/8)"), {}), "The splitter stopped before it was done")
+
     def test_the_chat_shows_the_same_job(self):
         self.split.gate = threading.Event()
         v = self.start(wav(self.tmp / "a.wav"))
@@ -159,8 +163,9 @@ class Queue(Case):
         d = self.tmp / "takes"
         wav(d / "b.wav", 2), wav(d / "A.wav", 1), wav(d / ".hidden.wav"), wav(d / "deeper" / "c.wav")
         (d / "notes.txt").write_text("x", encoding="utf-8")
-        v = self.start({"path": str(d)})
+        v = self.start({"path": str(d), "start_beat": 8})
         self.assertEqual([it["name"] for it in v["items"]], ["A", "b"])
+        self.assertEqual({it["start_beat"] for it in v["items"]}, {8})          # they come where the folder was dropped
         self.until(v["id"], "done")
         empty = self.tmp / "empty"
         empty.mkdir()
@@ -235,6 +240,17 @@ class Hands(Case):
         self.assertEqual(DS.handle_get(BATCH)[1]["batches"], [])
         self.assertEqual(list((self.tmp / "app" / "stem-batches").glob("*.json")), [])
 
+    def test_a_page_that_goes_on_with_the_next_clip_keeps_its_claim(self):
+        v = self.until(self.start(wav(self.tmp / "a.wav", 1), wav(self.tmp / "b.wav", 2))["id"], "done")
+        self.post("claim", id=v["id"], page="one")
+        r = self.post("placed", id=v["id"], items=[v["items"][0]["id"]], more=True)[1]
+        self.assertEqual(r["to_place"], 1)
+        self.assertFalse(self.post("claim", id=v["id"], page="two")[1]["mine"])
+        self.assertTrue(self.post("claim", id=v["id"], page="one")[1]["mine"])
+        self.post("placed", id=v["id"], items=[v["items"][1]["id"]], more=True)
+        self.assertEqual(DS.handle_get(BATCH)[1]["batches"], [])
+        self.assertEqual(self.post("placed", id=v["id"], items=[])[0], 200)       # the page says it is through
+
     def test_a_batch_with_a_failure_stays_until_it_is_dismissed(self):
         v = self.until(self.start(wav(self.tmp / "a.wav", 1), wav(self.tmp / "bad.wav", 2))["id"], "done")
         self.post("placed", id=v["id"])
@@ -302,7 +318,8 @@ class Closing(Case):
         self.assertEqual((found[v["id"]]["state"], found[v["id"]]["to_place"]), ("done", 1))
         self.assertEqual((found[w["id"]]["state"], found[w["id"]]["waiting"]), ("stopped", 2))
         self.assertEqual(self.split.seen, ["a.wav", "b.wav"])    # nothing starts by itself
-        self.post("resume", id=w["id"])
+        self.assertEqual((v["earlier"], found[v["id"]]["earlier"], found[w["id"]]["earlier"]), (False, True, True))   # so the page asks before it adds these
+        self.assertFalse(self.post("resume", id=w["id"])[1]["earlier"])
         self.assertEqual(self.until(w["id"], "done")["done"], 2)
 
     def test_half_files_of_an_app_that_was_killed_are_removed(self):

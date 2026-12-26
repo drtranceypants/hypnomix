@@ -6336,7 +6336,9 @@
     collab: () => (HX.collab ? HX.collab.open() : missing('Share & Mobile Collab')),
     humanFeel: () => (HX.humanFeel ? HX.humanFeel.open() : missing('Human Feel Profile')),
     voiceConvert: () => HX.openVoiceConvert(),
+    stemBatch: () => (HX.stemBatch ? HX.stemBatch.open() : missing('Stem separation')),
     deepStems: (role) => {
+      if (!role && HX.stemBatch && HX.stemBatch.count() > 1) return HX.stemBatch.open();   // several clips are selected: all of them
       if (!HX.stemSeparate || !HX.stemSeparate.openModeSelector) return missing('Stem separation');
       if (HX.noEngineScreen && HX.noEngineScreen()) {
         HX.toast('Open a song and select an audio clip first to split stems.', 4000);

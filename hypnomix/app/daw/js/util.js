@@ -229,6 +229,7 @@
           e.stopPropagation();
           const t = document.activeElement;
           if (btns.includes(document.activeElement)) return;
+          if (t && ov.contains(t) && t.matches && t.matches('button')) return;                  // a button in the body of the dialog, too
           if (e.key === 'Enter' && !e.isComposing && t && ov.contains(t) && isTextBox(t)) {
             e.preventDefault();
             const bs = o.buttons || [];
