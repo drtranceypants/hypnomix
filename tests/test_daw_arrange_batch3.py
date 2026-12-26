@@ -339,7 +339,7 @@ await HX.bounceTrack(HX.S.session.tracks[0]);
 HX.S.session.dir = null; HX.S.session.path = null;
 await HX.bounceTrackInPlace(HX.S.session.tracks[0]);
 console.log(JSON.stringify({ bounceCalls: calls.filter((c) => c.tool === 'track_bounce').map((c) => c.args.path) }));
-""", "util.js", "timemap.js", "store.js", "arrange.js", "mixer.js"))
+""", "util.js", "timemap.js", "store.js", "tempogrid.js", "arrange.js", "mixer.js"))
         self.assertEqual(len(out["bounceCalls"]), 2)
         self.assertTrue(out["bounceCalls"][0].startswith("/sessions/MySong/export/Lead_Vox"))
         self.assertTrue(out["bounceCalls"][0].endswith(".wav"))
@@ -472,7 +472,7 @@ HX.mcp.connected = false;
 await HX.undo();
 const afterUndo = HX.findClip('m1').clip.notes.slice();
 console.log(JSON.stringify({ histLen: HX.S.history.length, calls, afterCrop, afterUndo }));
-""", "util.js", "timemap.js", "store.js", "arrange.js"))
+""", "util.js", "timemap.js", "store.js", "tempogrid.js", "arrange.js"))
         self.assertEqual(len(out["calls"]), 1)
         self.assertEqual(out["calls"][0]["tool"], "midi_note_edit")
         self.assertEqual(len(out["afterCrop"]), 1)
@@ -634,7 +634,7 @@ document.querySelector('#importBtn').click();
 const pop = document.body.querySelector('.connect-pop');
 const ta = pop.querySelector('textarea');
 const errEl = pop.querySelector('.err');
-const goBtn = pop.querySelector('.btn.primary');
+const goBtn = pop.querySelector('.btn.imp-go');
 ta.value = 'relative\\track.wav';
 await goBtn.click();
 const relErr = errEl.textContent;
@@ -650,15 +650,15 @@ HX.S.session.path = 'C:\\Sessions\\WinSong\\WinSong.ardour';
 HX.api = { get: async () => ({}) };
 HX.mountGenSidebar = HX.genSidebar && HX.genSidebar.getSessionContext ? null : true;
 console.log(JSON.stringify({ importLabel, winBouncePath: bWin.path, uncBouncePath: bUnc.path, relErr, importedPaths, uncAllowedErr }));
-""", "util.js", "timemap.js", "store.js", "regions.js", "trackview.js", "arrange.js", "mixer.js"))
+""", "util.js", "timemap.js", "store.js", "tempogrid.js", "regions.js", "trackview.js", "arrange.js", "mixer.js"))
         self.assertEqual(out["importLabel"], "Import LeadVox.wav")
         self.assertTrue(out["winBouncePath"].startswith("C:\\Sessions\\WinSong\\export\\Vox"))
         self.assertTrue(out["uncBouncePath"].startswith("\\\\nas\\Studio\\UncSong\\export\\Vox"))
         self.assertIn("Use full paths", out["relErr"])
         self.assertEqual(out["importedPaths"], ["\\\\server\\share\\audio\\stem.wav", "C:\\Audio\\Kick.wav"])
-        # Verify gen_sidebar.js regex preserves backslash stripping cleanly
-        gs_js = (JS / "gen_sidebar.js").read_text(encoding="utf-8")
-        self.assertIn(".replace(/[\\\\/][^\\\\/]+\\.ardour$/i, '')", gs_js)
+        # the song's folder is found in one place, and a Windows path keeps its backslashes
+        parts_js = (JS / "song_parts.js").read_text(encoding="utf-8")
+        self.assertIn(".replace(/[\\\\/][^\\\\/]+\\.ardour$/i, '')", parts_js)
 
     def test_r_b3_5_loop_redo_and_unloop_undo_reabsorb_engine_copies(self):
         out = run_node(self, node_harness(r"""

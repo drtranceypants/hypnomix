@@ -2140,18 +2140,14 @@
         t = updated.slice().reverse().find((tr) => tr && tr.kind === 'midi') || null;
       }
       if (!t) {
-        if (HX.toast) HX.toast('Add or select a MIDI track first to load native hx-synth');
+        if (HX.toast) HX.toast('Add or select a MIDI track first: the HypnoMix Synth plug-in goes on a MIDI track');
         return false;
       }
-      const pluginDesc = { name: 'hx-synth', pluginId: 'hx-synth', uniqueId: 'hx-synth', type: 'CLAP', format: 'CLAP', isInstrument: true };
-      if (typeof HX.insertPlugin === 'function') {
-        await HX.insertPlugin(t, pluginDesc);
-      } else if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-        await HX.mcp.call('plugin_add', { id: t.id, pluginId: 'hx-synth', uniqueId: 'hx-synth', type: 'CLAP' });
-      }
+      const ok = !!(HX.insertPlugin && HX.ENGINE_PLUGINS && await HX.insertPlugin(t, HX.ENGINE_PLUGINS.synth));   /* it says itself what went wrong */
+      if (!ok) return false;
       forwardToDawTrack = true;
       emit('state', getState());
-      if (HX.toast) HX.toast('Loaded Native Engine hx-synth on ' + t.name + ' & enabled live MIDI bridge');
+      if (HX.toast) HX.toast('HypnoMix Synth is on ' + t.name + '. What you play here goes to it.');
       return true;
     }
 

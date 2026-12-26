@@ -37,6 +37,7 @@ import soundfile as sf
 
 from hypnomix.session import tempo_evidence as TE
 from hypnomix.session import tempo_follow as TF
+from hypnomix.session import tempo_grid as TG
 from hypnomix.session import tempo_solve as TS
 
 AUDIO_EXTS = frozenset({
@@ -89,18 +90,33 @@ def _resolve_audio_path(raw, session_dir=None) -> Path:
     return p.resolve()
 
 
+_CLIPS = ":clips"                                      # a key of clips where they sit: the first one's file alone is not that song
+
+
+def _entry_of(body: dict) -> tuple[str, dict]:
+    """The analysed audio a request goes on with: by its key, or read again from its one file."""
+    key = str(body.get("key") or "").strip()
+    entry = _cache_get(key) if key else None
+    if entry is None:
+        if not body.get("path") or key.endswith(_CLIPS):
+            raise ValueError("analyze the audio first so the tempo map can re-solve quickly")
+        p = _resolve_audio_path(body.get("path"), session_dir=body.get("session_dir") or body.get("session"))
+        key, entry = _ensure_single_evidence(p)
+    return key, entry
+
+
 def _file_sig(p: Path) -> str:
     st = p.stat()
     raw = f"file:{p}:{st.st_mtime_ns}:{st.st_size}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
-def _tracks_sig(track_specs: list[tuple[str, Path, float]], guide: str | None) -> str:
+def _tracks_sig(specs: list[dict], guide: str | None) -> str:
     parts = [f"tracks:{guide or ''}"]
-    for name, p, start in track_specs:
-        st = p.stat()
-        parts.append(f"{name}:{p}:{st.st_mtime_ns}:{st.st_size}:{round(start, 4)}")
-    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:16]
+    for c in specs:
+        files = ",".join(f"{p}:{p.stat().st_mtime_ns}:{p.stat().st_size}" for p in c["paths"])
+        parts.append(f"{c['row']}:{c['name']}:{files}:{c['start']:.4f}:{c['offset']:.4f}:{c['length']:.4f}")
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:16] + _CLIPS
 
 
 def _cache_put(key: str, entry: dict) -> None:
@@ -137,72 +153,38 @@ def _audio_meta(p: Path) -> dict:
         return {"sample_rate": 0, "duration_s": 0.0, "channels": 0}
 
 
-def _to_engine_points_and_meters(res: dict) -> tuple[list[dict], list[dict]]:
-    """Convert tempo_solve result into engine-ready tempo_set_points & tempo_set_meter payloads."""
-    daw_pts = list(res.get("daw_points") or [])
-    real_bars = [b for b in (res.get("bars") or []) if b.get("kind") == "bar"]
-    steady = TS.is_steady(res)
-    bpm = float(res.get("bpm") or 120.0)
-    meters_in = list(res.get("meters") or [])
+def _solve(entry: dict, fixes: list, ev=None) -> dict:
+    """tempo_solve on an entry, counted from 0:00 when its audio starts there exactly on a beat (tempo_grid.on_bar_one)."""
+    res = TS.solve(ev if ev is not None else entry["ev"], fixes=fixes)
+    return res if entry.get("late") else TG.on_bar_one(res)
 
-    engine_meters: list[dict] = []
-    for m in meters_in:
-        bar_i = max(1, int(m.get("bar") or 1))
-        num = max(1, min(99, int(m.get("num") or 4)))
-        den = int(m.get("den") or 4)
-        if den not in (1, 2, 4, 8, 16):
-            den = 4
-        if not engine_meters or (engine_meters[-1]["divisions_per_bar"], engine_meters[-1]["note_value"]) != (num, den):
-            engine_meters.append({"bar": bar_i, "divisions_per_bar": num, "note_value": den})
-    if not engine_meters:
-        if real_bars:
-            engine_meters = [{
-                "bar": 1,
-                "divisions_per_bar": max(1, int(real_bars[0].get("num") or 4)),
-                "note_value": int(real_bars[0].get("den") or 4),
-            }]
-        else:
-            engine_meters = [{"bar": 1, "divisions_per_bar": 4, "note_value": 4}]
 
-    if steady and len(engine_meters) <= 1:
-        return [{"bar": 1, "beat": 1, "bpm": round(max(20.0, min(400.0, bpm)), 2)}], engine_meters
-
-    engine_points: list[dict] = []
-    seen_pos: set[tuple[int, int]] = set()
-    for pt in daw_pts:
-        bar_i = max(1, int(pt.get("bar") or 1))
-        beat_i = max(1, int(pt.get("beat") or 1))
-        val = round(max(20.0, min(400.0, float(pt.get("bpm") or bpm))), 2)
-        if (bar_i, beat_i) in seen_pos:
-            continue
-        seen_pos.add((bar_i, beat_i))
-        item = {"bar": bar_i, "beat": beat_i, "bpm": val, "time": round(float(pt.get("t") or 0.0), 4)}
-        if pt.get("ramp"):
-            item["ramped"] = True
-        engine_points.append(item)
-
-    if not engine_points:
-        engine_points = [{"bar": 1, "beat": 1, "bpm": round(max(20.0, min(400.0, bpm)), 2)}]
-    elif engine_points[0]["bar"] > 1 or engine_points[0]["beat"] > 1:
-        engine_points.insert(0, {"bar": 1, "beat": 1, "bpm": engine_points[0]["bpm"], "time": 0.0})
-
-    # Fill bpm_end on ramped segments for smooth DAW playback
-    for i in range(len(engine_points) - 1):
-        if engine_points[i].get("ramped"):
-            engine_points[i]["bpm_end"] = engine_points[i + 1]["bpm"]
-    if engine_points:
-        engine_points[-1].pop("ramped", None)
-        engine_points[-1].pop("bpm_end", None)
-
-    return engine_points, engine_meters
+def _on_session(res: dict) -> dict:
+    """The solved map with what puts it on a session (engine_points for tempo_set_points, engine_meters for
+    tempo_set_meter) and with the bar numbers the session then has: a pickup or an intro before the first downbeat takes
+    bars of its own, and so does a free passage."""
+    grid = TG.build(res)
+    real = [b for b in (res.get("bars") or []) if b.get("kind") == "bar"]
+    new = {b.get("index"): n for b, n in zip(real, grid["numbers"])}
+    pickup = max(1, grid["first_bar"] - 1)
+    num = lambda i: new.get(i, pickup if i else i)
+    renumber = lambda rows, key="bar": [dict(x, **{key: num(x[key])}) if key in x else dict(x) for x in rows or []]
+    out = dict(res)
+    out["bars"] = renumber(res.get("bars"), "index")
+    for key in ("beats", "meters", "alternatives", "daw_points"):
+        out[key] = renumber(res.get(key))
+    conf = dict(res.get("confidence") or {})
+    conf["unsure_bars"] = [num(i) for i in conf.get("unsure_bars") or []]
+    out["confidence"] = conf
+    out["engine_points"], out["engine_meters"] = grid["points"], grid["meters"]
+    return out
 
 
 def _pack_solution(key: str, entry: dict, res: dict, fixes: list, solve_ms: float) -> dict:
-    engine_points, engine_meters = _to_engine_points_and_meters(res)
-    real_bars = [b for b in (res.get("bars") or []) if b.get("kind") == "bar"]
+    out = _on_session(res)
+    real_bars = [b for b in out["bars"] if b.get("kind") == "bar"]
     bar1_s = real_bars[0]["start"] if real_bars else (res["beats"][0]["t"] if res.get("beats") else 0.0)
     meter = [real_bars[0]["num"], real_bars[0]["den"]] if real_bars else [4, 4]
-    out = dict(res)
     out.update({
         "key": key,
         "path": entry.get("path") or "",
@@ -212,8 +194,6 @@ def _pack_solution(key: str, entry: dict, res: dict, fixes: list, solve_ms: floa
         "mode": "steady" if TS.is_steady(res) else "follow",
         "fixes": fixes,
         "solve_ms": round(float(solve_ms), 1),
-        "engine_points": engine_points,
-        "engine_meters": engine_meters,
     })
     return out
 
@@ -235,13 +215,74 @@ def _ensure_single_evidence(path: Path, separate: bool = False) -> tuple[str, di
     return sig, entry
 
 
-def _choose_best_first_file(paths: list[Path]) -> tuple[Path, str, dict]:
-    """For multiple files dropped into an empty set, choose the longest / most rhythmic file."""
+def _seconds_of(item: dict, name: str, lo: float = 0.0) -> float:
+    try:
+        v = float(item.get(name) or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        v = math.nan
+    if not (-36000.0 <= v <= 360000.0):                  # NaN and infinity fail this too
+        raise ValueError(f"{name} must be a number of seconds")
+    return max(lo, v)
+
+
+def _ensure_clips_evidence(items: list, sess, guide=None) -> tuple[str, dict]:
+    """Evidence for clips where they sit in the session: [{path, name, start, offset, length, track}], in seconds. The clips
+    of one track make one row; `offset` is where in its file a clip begins, `length` 0 is all that follows. `paths` are the
+    files of a clip whose channels are kept in a file each, as the engine keeps an imported stereo file."""
+    specs = []
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise ValueError("each track entry must be an object")
+        files = item.get("paths")
+        files = files[:2] if isinstance(files, list) and files else [item.get("path")]
+        files = [_resolve_audio_path(f, session_dir=sess) for f in files]
+        name = str(item.get("name") or files[0].stem or f"Track {idx + 1}")
+        start, offset = _seconds_of(item, "start", lo=-36000.0), _seconds_of(item, "offset")
+        length = _seconds_of(item, "length")
+        if start < 0:                                    # what would play before 0:00 is not heard
+            offset, start, length = offset - start, 0.0, (max(0.01, length + start) if length else 0.0)
+        specs.append(dict(paths=files, name=name, start=start, offset=offset, length=length, row=str(item.get("track") or f"#{idx}")))
+    key = _tracks_sig(specs, guide)
+    entry = _cache_get(key)
+    if entry is None:
+        rows: dict[str, list] = {}
+        for c in specs:
+            chans = [TE.read_mono(str(p), start=c["offset"], seconds=c["length"] or None)[0] for p in c["paths"]]
+            y = chans[0] if len(chans) == 1 else np.mean([z[:min(map(len, chans))] for z in chans], axis=0, dtype=np.float32)
+            rows.setdefault(c["row"], []).append((c["name"], y, c["start"]))
+        loaded = []
+        for clips in rows.values():
+            name, y, at = clips[0]
+            if len(clips) > 1:
+                at = min(c[2] for c in clips)
+                whole = np.zeros(max(int(round((c[2] - at) * TE.SR)) + len(c[1]) for c in clips), dtype=np.float32)
+                for _, z, t in clips:
+                    a = int(round((t - at) * TE.SR))
+                    whole[a:a + len(z)] += z
+                y = whole
+            loaded.append((name, y, at))
+        ev = TE.from_tracks(loaded, guide=guide)
+        entry = {
+            "ev": ev,
+            "path": str(specs[0]["paths"][0]),
+            "name": loaded[0][0] if len(loaded) == 1 else f"{len(loaded)} tracks",
+            "tracks": loaded,
+            "late": min(at for _, _, at in loaded) > 0.001,
+            "meta": {"sample_rate": TE.SR, "duration_s": round(ev.dur, 4), "channels": 1},
+        }
+        _cache_put(key, entry)
+    return key, entry
+
+
+def _choose_best_first_file(paths: list[Path], rank: list | None = None) -> tuple[Path, str, dict]:
+    """For multiple files dropped into an empty set, choose the longest / most rhythmic file. rank: gets the others,
+    the most rhythmic one first."""
     if len(paths) == 1:
         key, entry = _ensure_single_evidence(paths[0])
         return paths[0], key, entry
 
     best = None
+    scores: list[tuple[float, Path]] = []
     best_score = -1.0
     errors = []
     for p in paths:
@@ -253,6 +294,7 @@ def _choose_best_first_file(paths: list[Path]) -> tuple[Path, str, dict]:
             full_dur = meta["duration_s"] or dur
             # Weight both rhythm clarity and length so drums/rhythm tracks beat a short pad or tiny one-shot
             score = max(0.5, full_dur) * (0.20 + r_share)
+            scores.append((score, p))
             if score > best_score:
                 best_score = score
                 best = p
@@ -265,8 +307,23 @@ def _choose_best_first_file(paths: list[Path]) -> tuple[Path, str, dict]:
                 best = p
     if best is None:
         raise ValueError(errors[0] if errors else "could not read any dropped audio file")
+    if rank is not None:
+        rank += [p for _, p in sorted(scores, key=lambda x: -x[0]) if p != best]
     key, entry = _ensure_single_evidence(best)
     return best, key, entry
+
+
+def _click_of(others: list[Path]) -> tuple[float, float] | None:
+    """The one tempo another part of the song keeps, and where one of its beats is; None: people played without a click, or
+    nobody can tell."""
+    for p in others[:3]:
+        try:
+            res = _solve(_ensure_single_evidence(p)[1], [])
+        except Exception:                                  # not a part to count by
+            continue
+        if res.get("steady") and len(res.get("beats") or []) >= 16:
+            return float(res["bpm"]), float(res["beats"][0]["t"])
+    return None
 
 
 # ------------------------------------------------------------------ route handlers
@@ -280,16 +337,26 @@ def handle_first_file(body: dict) -> dict:
         paths = [_resolve_audio_path(body.get("path"), session_dir=sess)]
 
     quick = bool(body.get("quick", False))
-    chosen, key, entry = _choose_best_first_file(paths)
+    others: list[Path] = []
+    chosen, key, entry = _choose_best_first_file(paths, others)
+    meta = entry.get("meta") or _audio_meta(chosen)
+    starts = body.get("starts")                          # where each file was dropped, in seconds
+    at = {"start": starts[paths.index(chosen)]} if isinstance(starts, list) and len(starts) == len(paths) else body
+    start = _seconds_of(at, "start")
+    if start > 0.001:
+        quick = False
+        key, entry = _ensure_clips_evidence([{"path": str(chosen), "name": chosen.name, "start": start}], sess)
     t0 = time.perf_counter()
     if quick and entry["ev"].dur > 50.0:
-        ev_q = TE.evidence(str(chosen), start=0.0, seconds=45.0)
-        res = TS.solve(ev_q)
+        res = _solve(entry, [], ev=TE.evidence(str(chosen), start=0.0, seconds=45.0))
     else:
-        res = TS.solve(entry["ev"])
+        res = _solve(entry, [])
+    if others and not res.get("steady"):
+        click = _click_of(others)
+        if click:
+            res = TG.on_click(res, *click)
     solve_ms = (time.perf_counter() - t0) * 1000.0
     packed = _pack_solution(key, entry, res, [], solve_ms)
-    meta = entry.get("meta") or _audio_meta(chosen)
     return {
         "version": TS.SCHEMA_VERSION,
         "key": key,
@@ -352,54 +419,23 @@ def handle_analyze(body: dict) -> dict:
 
     raw_tracks = body.get("tracks")
     if isinstance(raw_tracks, list) and raw_tracks:
-        specs = []
-        for idx, item in enumerate(raw_tracks):
-            if not isinstance(item, dict):
-                raise ValueError("each track entry must be an object")
-            tp = _resolve_audio_path(item.get("path"), session_dir=sess)
-            tname = str(item.get("name") or tp.stem or f"Track {idx + 1}")
-            tstart = max(0.0, float(item.get("start") or 0.0))
-            specs.append((tname, tp, tstart))
-        key = _tracks_sig(specs, guide)
-        entry = _cache_get(key)
-        if entry is None:
-            loaded = []
-            for tname, tp, tstart in specs:
-                y, _ = TE.read_mono(str(tp))
-                loaded.append((tname, y, tstart))
-            ev = TE.from_tracks(loaded, guide=guide)
-            entry = {
-                "ev": ev,
-                "path": str(specs[0][1]),
-                "name": specs[0][0] if len(specs) == 1 else f"{len(specs)} tracks",
-                "tracks": loaded,
-                "meta": {"sample_rate": TE.SR, "duration_s": round(ev.dur, 4), "channels": 1},
-            }
-            _cache_put(key, entry)
+        key, entry = _ensure_clips_evidence(raw_tracks, sess, guide)
     else:
         p = _resolve_audio_path(body.get("path"), session_dir=sess)
         key, entry = _ensure_single_evidence(p, separate=separate)
 
     t0 = time.perf_counter()
-    res = TS.solve(entry["ev"], fixes=fixes)
+    res = _solve(entry, fixes)
     solve_ms = (time.perf_counter() - t0) * 1000.0
     return _pack_solution(key, entry, res, fixes, solve_ms)
 
 
 def handle_solve(body: dict) -> dict:
     """POST /api/daw/tempo-map/solve -> fast sub-second re-solve using cached Evidence + user fixes."""
-    key = str(body.get("key") or "").strip()
-    entry = _cache_get(key) if key else None
-    if entry is None:
-        if body.get("path"):
-            sess = body.get("session_dir") or body.get("session")
-            p = _resolve_audio_path(body.get("path"), session_dir=sess)
-            key, entry = _ensure_single_evidence(p)
-        else:
-            raise ValueError("analyze the audio first so the tempo map can re-solve quickly")
+    key, entry = _entry_of(body)
     fixes = TS._norm_fixes(body.get("fixes"))
     t0 = time.perf_counter()
-    res = TS.solve(entry["ev"], fixes=fixes)
+    res = _solve(entry, fixes)
     solve_ms = (time.perf_counter() - t0) * 1000.0
     return _pack_solution(key, entry, res, fixes, solve_ms)
 
@@ -552,16 +588,9 @@ def _fallback_click_and_unsure(y: np.ndarray, sr: int, res: dict, level: float =
 
 def handle_click_preview(body: dict) -> dict:
     """POST /api/daw/tempo-map/click-preview -> render dry, --click, and --unsure-click WAVs + optional chat A/B card."""
-    key = str(body.get("key") or "").strip()
-    entry = _cache_get(key) if key else None
-    if entry is None:
-        sess = body.get("session_dir") or body.get("session")
-        p = _resolve_audio_path(body.get("path"), session_dir=sess)
-        key, entry = _ensure_single_evidence(p)
-
+    key, entry = _entry_of(body)
     fixes = TS._norm_fixes(body.get("fixes"))
-    res = TS.solve(entry["ev"], fixes=fixes)
-    engine_points, engine_meters = _to_engine_points_and_meters(res)
+    res = _on_session(_solve(entry, fixes))
 
     if entry.get("tracks"):
         tracks = entry["tracks"]
@@ -631,8 +660,8 @@ def handle_click_preview(body: dict) -> dict:
                 "steady": steady,
                 "unsure_url": unsure_url,
                 "unsure_spots": spots,
-                "engine_points": engine_points,
-                "engine_meters": engine_meters,
+                "engine_points": res["engine_points"],
+                "engine_meters": res["engine_meters"],
             }
             if rng:
                 card_data["range"] = rng
@@ -669,8 +698,8 @@ def handle_click_preview(body: dict) -> dict:
         "unsure_url": unsure_url,
         "unsure_spots": spots,
         "card_id": card_id,
-        "engine_points": engine_points,
-        "engine_meters": engine_meters,
+        "engine_points": res["engine_points"],
+        "engine_meters": res["engine_meters"],
     }
 
 
@@ -778,10 +807,7 @@ def _recorded_to_tempo_map(curve: list[list[float]], beats: list[float]) -> dict
         "alternatives": [],
         "reasons": [f"Recorded from Follow Live ({_LIVE['feel']}): median {med_bpm:.1f} BPM, {len(bars_out)} bars."],
     }
-    ep, em = _to_engine_points_and_meters(res_like)
-    res_like["engine_points"] = ep
-    res_like["engine_meters"] = em
-    return res_like
+    return _on_session(res_like)
 
 
 def _live_number(body: dict, name: str, default: float, lo: float, hi: float) -> float:

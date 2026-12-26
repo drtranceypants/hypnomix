@@ -343,7 +343,7 @@ class PluginsTheEngineLeftOut(unittest.TestCase):
 
 class TheWarningIsInPlainWords(unittest.TestCase):
     """Beginners read these in a render's report: no engine words (audio thread, blocklist, watchdog, placeholder)."""
-    JARGON = ("audio thread", "blocklist", "watchdog", "placeholder", "HypnoDAW", "engine version")
+    JARGON = ("audio thread", "blocklist", "watchdog", "placeholder", "engine version")
 
     def test_every_reason_and_note_is_plain(self):
         texts = [RS._why(r, b) for r in ("Hung audio thread past watchdog limit", "Crashed engine during previous load",

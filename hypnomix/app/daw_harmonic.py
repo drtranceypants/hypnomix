@@ -7,10 +7,11 @@ are installed in the active environment.
 Public API:
   - ``extract_beat_grid(y, sr, bpm_hint=None) -> dict``
   - ``extract_bassline(y_bass, sr, beat_times, bpm, bars, downbeat_offset_sec=None) -> dict``
-  - ``analyze_harmony_subbar(y_harm, y_bass, sr, bpm=None, bars=None, cap_bars=False) -> dict``
+  - ``analyze_harmony_subbar(y_harm, y_bass, sr, bpm=None, bars=None, cap_bars=False, song_beats=None) -> dict``
 """
 from __future__ import annotations
 
+import bisect
 import math
 from typing import Any
 
@@ -109,8 +110,7 @@ def _upper_halfbar_chroma(
     sr: int,
     hop: int,
     tuning: float,
-    downbeat_offset_sec: float,
-    half_bar_sec: float,
+    edges: list[float],
     n_half_bars: int,
     dur_sec: float,
 ) -> list[np.ndarray | None]:
@@ -134,8 +134,7 @@ def _upper_halfbar_chroma(
     n_frames = chroma_u.shape[1]
     out: list[np.ndarray | None] = []
     for h in range(n_half_bars):
-        t0 = downbeat_offset_sec + h * half_bar_sec
-        t1 = t0 + half_bar_sec
+        t0, t1 = edges[h], edges[h + 1]
         f0 = max(0, int(librosa.time_to_frames(t0, sr=sr, hop_length=hop)))
         f1 = min(n_frames, int(librosa.time_to_frames(t1, sr=sr, hop_length=hop)))
         if f1 <= f0 or t0 >= dur_sec:
@@ -482,12 +481,14 @@ def extract_bassline(
     bpm: float,
     bars: int,
     downbeat_offset_sec: float | None = None,
+    half_bar_edges: list[float] | None = None,
 ) -> dict[str, Any]:
     """Extract half-bar bass pitch classes, MIDI pitches, and mono bass MIDI notes.
 
     Low-passes ``y_bass`` below 210 Hz (4th-order Butterworth), tracks pitch with
     ``torchcrepe`` (if installed) or ``librosa.pyin`` with RMS gating, and aggregates
-    median confident pitch per half-bar (2 beats) anchored to ``downbeat_offset_sec``.
+    median confident pitch per half-bar (2 beats) anchored to ``downbeat_offset_sec``, or between the given
+    ``half_bar_edges`` (seconds, one more than there are half bars).
     """
     n_bars = max(1, _valid_bars(bars) or 1)
     n_half_bars = n_bars * 2
@@ -501,6 +502,7 @@ def extract_bassline(
 
     safe_bpm = _clamp(_valid_bpm(bpm) or 120.0, 40.0, 240.0)
     half_bar_sec = 2.0 * 60.0 / safe_bpm
+    edges = half_bar_edges or [anchor_sec + h * half_bar_sec for h in range(n_half_bars + 1)]
 
     if y_mono.size == 0 or sr <= 0 or float(np.max(np.abs(y_mono))) < 1e-6:
         return {
@@ -564,8 +566,7 @@ def extract_bassline(
     half_bar_rms: list[float] = []
 
     for h in range(n_half_bars):
-        t0 = anchor_sec + h * half_bar_sec
-        t1 = anchor_sec + (h + 1) * half_bar_sec
+        t0, t1 = edges[h], edges[h + 1]
         if t0 >= dur_sec:
             half_bar_bass_pc.append(None)
             half_bar_bass_midi.append(None)
@@ -740,8 +741,13 @@ def analyze_harmony_subbar(
     bars: int | None = None,
     cap_bars: bool = False,
     strict_key_lock: bool = True,
+    song_beats: list[float] | None = None,
 ) -> dict[str, Any]:
-    """Run full V4 beat-aligned half-bar harmonic analysis and direct bassline extraction."""
+    """Run full V4 beat-aligned half-bar harmonic analysis and direct bassline extraction.
+
+    ``song_beats``: where the song's beats are, in seconds, from the first beat of its first bar, when that is known (the
+    open session's own bars). Nothing is guessed from the sound then: a downbeat taken two beats off reads every chord
+    half over the bar line."""
     try:
         sr = int(sr)
     except (TypeError, ValueError, OverflowError):
@@ -759,7 +765,13 @@ def analyze_harmony_subbar(
     else:
         y_grid = y_harm_mono
 
-    grid = extract_beat_grid(y_grid, sr, bpm_hint=bpm)
+    known = [float(t) for t in song_beats] if song_beats is not None and len(song_beats) >= 2 else None
+    if known is not None:
+        pace = (known[-1] - known[0]) / (len(known) - 1)
+        grid: dict[str, Any] = {"bpm": bpm or _clamp(60.0 / max(1e-6, pace), 40.0, 240.0),
+                                "downbeat_offset_sec": known[0], "beat_times": known, "method": "song_bars"}
+    else:
+        grid = extract_beat_grid(y_grid, sr, bpm_hint=bpm)
     locked_bpm = float(grid["bpm"])
     downbeat_offset_sec = float(grid["downbeat_offset_sec"])
     beat_times = list(grid["beat_times"])
@@ -769,6 +781,8 @@ def analyze_harmony_subbar(
     half_bar_sec = 0.5 * bar_sec
     active_dur = max(0.0, dur_sec - downbeat_offset_sec)
     audio_bars = max(1, int(math.ceil(max(0.0, active_dur / max(1e-6, bar_sec) - 1e-3))))
+    if known is not None and dur_sec <= known[-1]:
+        audio_bars = max(1, int(math.ceil((bisect.bisect_left(known, dur_sec) - 0.25) / 4.0)))
 
     if bars is None:
         n_bars = max(1, min(256, audio_bars))
@@ -778,6 +792,11 @@ def analyze_harmony_subbar(
         n_bars = max(int(bars), min(256, audio_bars))
 
     n_half_bars = n_bars * 2
+    edges = [downbeat_offset_sec + h * half_bar_sec for h in range(n_half_bars + 1)]
+    if known is not None:
+        for h in range(n_half_bars + 1):                 # past the last known beat the song keeps its tempo
+            i = 2 * h
+            edges[h] = known[i] if i < len(known) else known[-1] + (i - len(known) + 1) * 60.0 / locked_bpm
     hop = 512
 
     # Pad very short harmonic audio so HPSS and CQT never fail
@@ -821,6 +840,7 @@ def analyze_harmony_subbar(
         locked_bpm,
         n_bars,
         downbeat_offset_sec=downbeat_offset_sec,
+        half_bar_edges=edges,
     )
     half_bar_bass_pc: list[int | None] = bass_res["half_bar_bass_pc"]
     bass_midi_notes: list[dict[str, Any]] = bass_res["bass_midi_notes"]
@@ -858,8 +878,7 @@ def analyze_harmony_subbar(
     hb_chroma_units: list[np.ndarray | None] = []
 
     for h in range(n_half_bars):
-        t0 = downbeat_offset_sec + h * half_bar_sec
-        t1 = downbeat_offset_sec + (h + 1) * half_bar_sec
+        t0, t1 = edges[h], edges[h + 1]
         f0 = max(0, int(librosa.time_to_frames(t0, sr=sr, hop_length=hop)))
         f1 = min(n_frames, int(librosa.time_to_frames(t1, sr=sr, hop_length=hop)))
         if f1 <= f0 or t0 >= dur_sec:
@@ -929,7 +948,7 @@ def analyze_harmony_subbar(
         upper_units: list[np.ndarray | None] = []
         if cand or off_key_bass:
             upper_units = _upper_halfbar_chroma(
-                y_harm_mono, y_bass_mono, sr, hop, tuning, downbeat_offset_sec, half_bar_sec, n_half_bars, dur_sec)
+                y_harm_mono, y_bass_mono, sr, hop, tuning, edges, n_half_bars, dur_sec)
             for h in cand:
                 borrowed_hb[h] = False
                 u = upper_units[h] if h < len(upper_units) else None

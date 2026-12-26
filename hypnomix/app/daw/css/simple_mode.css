@@ -415,6 +415,23 @@
   }
 }
 
+/* With an open song the engine adds the loudness number (LUFS) to this one row. Next to the master meter it needs about
+   1550 px: on the usual laptop widths it pushed Tour and Help out of the window. The number stays, and the meter, which the
+   mixer shows as well, waits for a wider window. */
+@media (min-width: 1360px) and (max-width: 1599px) {
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #topbarLeft #topMasterMeter {
+    display: none;
+  }
+}
+
+/* A small interface size (70 or 80%) brings the logo back into this row, although the menu bar above already shows it:
+   the same widths have no room for it. */
+@media (min-width: 1120px) and (max-width: 1599px) {
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #topbarLeft > .brand {
+    display: none;
+  }
+}
+
 /* Keep Bars.Beats.Sixteenths LCD visible in Simple Mode on 721px-1119px (2-row fallback) so .tr-island-lcd never collapses to an empty dash */
 @media (min-width: 721px) and (max-width: 1119px) {
   :root[data-layout-mode="simple"][data-emulator="default"] .topbar .tr-island-lcd .field.pos-bbt {

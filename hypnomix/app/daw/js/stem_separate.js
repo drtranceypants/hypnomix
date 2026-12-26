@@ -639,6 +639,27 @@
     return out;
   }
 
+  /* One audio file with exactly what the clip plays: the recording itself when all of it is played, else a copy of
+     that part (both sides of a stereo recording), written by the app into the song's folder. Tools that listen to a clip
+     (slices, notes, lyrics, a new voice…) read this file, so a cut clip gives its own part and nothing of the rest.
+     Resolves to clipSource's answer with { path, whole, separated, folder }: path is '' when the clip's file is not known,
+     `separated` says why when the audio is a separated stem, `folder` is the song's place for files made from clips. Rejects with the app's sentence when the file can't be read. */
+  async function clipFile(clip) {
+    const out = Object.assign(await clipSource(clip), { whole: true, separated: '', folder: '' });
+    if (!out.path || out.offsetS == null || !HX.api || !HX.api.inApp || typeof HX.api.post !== 'function') return out;
+    const r = await HX.api.post('/api/daw/clip-file', { paths: out.paths, offset_s: out.offsetS, length_s: out.lengthS });
+    if (r && typeof r.path === 'string' && r.path) {
+      out.path = r.path;
+      out.whole = r.whole !== false;
+      out.separated = typeof r.separated === 'string' ? r.separated : '';
+      out.folder = typeof r.folder === 'string' ? r.folder : '';
+    } else if (r && r.error) {
+      throw new Error(String(r.error));
+    }
+    return out;
+  }
+  const NO_CLIP_FILE = 'The audio file of this clip was not found. Save the song and open it again, then try once more.';
+
   async function runLiveSeparation(track, clip, mode, opts) {
     const startedInSession = sessionKey();
     const flightKey = (clip.id != null ? 'clip:' + clip.id : cachedNames(clip)[0] || '') + '|' + mode;
@@ -1039,6 +1060,8 @@
   HX.stemSeparate = {
     separateClip: separateClip,
     clipSource: clipSource,
+    clipFile: clipFile,
+    NO_CLIP_FILE: NO_CLIP_FILE,
     addCompanionTrack: addCompanionTrack,
     menuItems: menuItems,
     deepMenuItems: deepMenuItems,

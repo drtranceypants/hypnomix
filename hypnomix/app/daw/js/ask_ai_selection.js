@@ -39,10 +39,11 @@
     return (num * 4) / den;
   }
 
-  function beatToBar(beat) {
-    const bpb = beatsPerBar();
-    return Math.max(1, Math.floor((Number(beat) || 0) / bpb) + 1);
-  }
+  /* bars as the ruler counts them (js/tempogrid.js): in a song that follows a player they are not all equally long */
+  const barPos = (beat) => (typeof HX.barOf === 'function' ? HX.barOf(beat) : (Number(beat) || 0) / beatsPerBar() + 1);
+  const beatToBar = (beat) => Math.max(1, Math.floor(barPos(beat) + 1e-6));
+  /* the last bar something that ends at this beat reaches into */
+  const beatToLastBar = (beat) => Math.ceil(barPos(beat) - 1 - 1e-6);
 
   function safeLabel(s) {
     return String(s || '').replace(/[\r\n\[\]]+/g, ' ').trim().slice(0, 80);
@@ -73,7 +74,7 @@
       }
     } else if (ctx && ctx.kind === 'section' && Number.isFinite(ctx.startBeat) && Number.isFinite(ctx.endBeat)) {
       const sb = beatToBar(ctx.startBeat);
-      const eb = Math.max(sb, Math.ceil(ctx.endBeat / beatsPerBar()));
+      const eb = Math.max(sb, beatToLastBar(ctx.endBeat));
       title = ctx.sectionName
         ? ('Ask AI · ' + safeLabel(ctx.sectionName) + ' (Bars ' + sb + '–' + eb + ')')
         : ('Ask AI · Bars ' + sb + '–' + eb);
@@ -103,7 +104,7 @@
         }
       });
       const sb = Number.isFinite(minB) ? beatToBar(minB) : 1;
-      const eb = Number.isFinite(maxB) ? Math.max(sb, Math.ceil(maxB / beatsPerBar())) : sb;
+      const eb = Number.isFinite(maxB) ? Math.max(sb, beatToLastBar(maxB)) : sb;
       title = 'Ask AI · ' + ctx.clips.length + ' Selected Clips';
       badges.push(ctx.clips.length + ' clips');
       badges.push(uniqueTracks.length + ' track' + (uniqueTracks.length === 1 ? '' : 's'));
@@ -114,7 +115,7 @@
       const c = ctx.clip;
       const tr = ctx.track || {};
       const sb = beatToBar(c.start);
-      const eb = Math.max(sb, Math.ceil(((Number(c.start) || 0) + Math.max(0.25, Number(c.len) || 4)) / beatsPerBar()));
+      const eb = Math.max(sb, beatToLastBar((Number(c.start) || 0) + Math.max(0.25, Number(c.len) || 4)));
       title = 'Ask AI · Clip "' + (c.name || 'Clip') + '"';
       badges.push(c.kind === 'midi' ? 'MIDI Clip' : 'Audio Clip');
       if (tr.name) badges.push(tr.name);
@@ -163,10 +164,10 @@
   function resolvedEndBar(ctx) {
     const sb = resolvedStartBar(ctx);
     const bpb = beatsPerBar();
-    if (ctx && Number.isFinite(ctx.endBeat)) return Math.max(sb, Math.ceil(ctx.endBeat / bpb));
+    if (ctx && Number.isFinite(ctx.endBeat)) return Math.max(sb, beatToLastBar(ctx.endBeat));
     if (ctx && ctx.clip) {
       const en = (Number(ctx.clip.start) || 0) + Math.max(0.25, Number(ctx.clip.len) || bpb);
-      return Math.max(sb, Math.ceil(en / bpb));
+      return Math.max(sb, beatToLastBar(en));
     }
     if (ctx && Array.isArray(ctx.clips) && ctx.clips.length) {
       let maxB = -Infinity;
@@ -176,7 +177,7 @@
           if (en > maxB) maxB = en;
         }
       });
-      if (Number.isFinite(maxB)) return Math.max(sb, Math.ceil(maxB / bpb));
+      if (Number.isFinite(maxB)) return Math.max(sb, beatToLastBar(maxB));
     }
     return sb + 3;
   }
@@ -251,6 +252,10 @@
     const role = tr.role || 'ai';
     const color = tr.color || '#7b8fd6';
     const start = Number(lane.start_beat) || 0;
+    /* the take was written for bars of one length; in a song with a tempo map it goes where those bars are */
+    const mapped = !!(HX.grid && HX.grid.map) && Number(lane.start_bar) >= 1 && Number(lane.end_bar) >= Number(lane.start_bar);
+    const clipStart = mapped ? HX.barStart(Number(lane.start_bar)) : start;
+    const clipLen = mapped ? HX.barStart(Number(lane.end_bar) + 1) - clipStart : (Number(lane.end_beat) || start + 4) - start;
     const drums = role === 'drums' || role === 'percussion';
     const notes = (Array.isArray(tr.notes) ? tr.notes : []).map((n, i) => {
       const t = Math.max(0, n.local_start != null ? Number(n.local_start) : (Number(n.start) || 0) - start);
@@ -284,8 +289,8 @@
         name: lane.label || name,
         kind: 'midi',
         role,
-        start,
-        len: Math.max(1, (Number(lane.end_beat) || start + 4) - start),
+        start: clipStart,
+        len: Math.max(1, clipLen),
         gainDb: 0,
         color,
         notes,
@@ -315,7 +320,7 @@
   const logErr = (what, e) => { if (HX.log) HX.log('err', 'take lane · ' + what + ' · ' + errText(e)); };
   const firstId = (...ids) => { const id = ids.find((x) => x != null && x !== ''); return id == null ? null : String(id); };
 
-  const LANE_SYNTHS = [/surge\s*xt/i, /vital/i, /ob-?xd/i, /dexed/i, /reasonable\s*synth/i, /fluid\s*synth/i];
+  const LANE_SYNTHS = [/surge\s*xt/i, /vital/i, /ob-?xd/i, /dexed/i, /hypnomix\s*synth/i, /reasonable\s*synth/i, /fluid\s*synth/i];
   const LANE_DRUMS = [/roli\s*studio\s*drums/i, /fluid\s*synth/i, /bloom\s*drum/i];
 
   /* what the lane plays through: { instrument, kitPath } (instrument null when nothing suitable is installed) */
@@ -399,6 +404,8 @@
           if (!pid) throw new Error('no instrument to load the kit into');
           await HX.mcp.call('sf2_load', { track_id: id, processor_id: pid, path: pick.kitPath });
         } catch (e) { audible = false; logErr('drum kit', e); }
+      } else if (HX.synthSound && HX.synthSound.is(String(pick.instrument || ''))) {
+        try { await HX.synthSound(HX.mcp, id, 0, [lane.track.role, track.name].filter(Boolean).join(' '), HX.S.session.tempo); } catch (e) { logErr('the synth’s sound', e); }
       }
       const drums = !!track.drumRack;
       const midi = laneMidiJson(clip, drums);

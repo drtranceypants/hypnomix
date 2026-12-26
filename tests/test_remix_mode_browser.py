@@ -347,7 +347,8 @@ class TestRemixModeSourceAndFocus(unittest.TestCase):
         scan = self.js[self.js.index("async function scanSong()"):self.js.index("async function previewPlanOnly()")]
         self.assertNotIn("root: 'A#'", scan)
         self.assertNotIn("scale: 'minor',", scan)
-        self.assertIn("estimated = true", scan)
+        self.assertIn("estimated: true", scan)
+        self.assertIn("root: '',", scan)
         self.assertIn("Audio scan unavailable", scan)
 
     def test_scan_and_preview_do_not_start_over_a_running_job(self):
@@ -471,7 +472,9 @@ class TestRemixModeTimeSignatures(unittest.TestCase):
         helpers = _between(self.js, "  function getSession() {", "  function isGeneratedTrack(tr) {")
         out = _run_node(r"""
 var HX = { S: { session: { tempo: 120, tracks: [], markers: [], meter: [4, 4] } } };
-""" + helpers + r"""
+var window = { HX: HX };
+function computeSongEndBeat() { return 0; }
+""" + (DAW_DIR / "js" / "song_parts.js").read_text(encoding="utf-8") + helpers + r"""
 var out = {};
 [[4, 4], [3, 4], [6, 8], [7, 8], [12, 8], [5, 4], [2, 2]].forEach(function (m) {
   HX.S.session.meter = m;
@@ -517,7 +520,7 @@ console.log(JSON.stringify(out));
         for fn in ("function appendMockArrangementAndScenes(", "async function applyLiveEngineStemsAndScenes("):
             body = self.js[self.js.index(fn):][:2600]
             self.assertIn("sessionBarToBeat(startBar)", body, fn)
-        self.assertIn("const endBar = sessionBarsForBeats(maxBeat);", self.js)
+        self.assertIn("const endBar = sessionBarsForBeats(Math.max(maxBeat - TAIL_BEATS, maxBeat / 2));", self.js)
         self.assertNotIn("Math.ceil(maxBeat / 4)", self.js)
 
 

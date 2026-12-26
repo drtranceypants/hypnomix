@@ -523,14 +523,18 @@
     const found = ids.length && HX.findClip ? HX.findClip(ids[0]) : null;
     const clip = found && found.clip;
     if (!clip || clip.kind === 'midi') { HX.toast && HX.toast('Select an audio clip in the Arrangement first, then choose Detect.', 3800); return; }
-    const path = clip.path || clip.sourcePath || clip.source;
+    let path = clip.path || clip.sourcePath || clip.source, fromClip = false;
+    if (HX.api && HX.api.inApp && HX.stemSeparate && HX.stemSeparate.clipFile) {
+      try { const f = await HX.stemSeparate.clipFile(clip); if (f.path && f.offsetS != null) { path = f.path; fromClip = true; } }   // exactly what the clip plays: beat 0 is the file's start
+      catch (e) { HX.toast && HX.toast('Could not read chords from that clip: ' + plain(e), 4800); return; }
+    }
     if (!path || !(HX.api && HX.api.inApp)) { HX.toast && HX.toast('Chord detection needs the audio file of that clip. Open a saved session in the HypnoMix app.', 4200); return; }
     const bpm = tempo();
     const k = songKey();
     CT.busy = true; rerender();
     HX.toast && HX.toast('Listening for chords…', 2400);
     try {
-      const r = await api('POST', '/api/daw/chord-track/detect', { path, bpm, beats_per_chord: 2, offset_s: (Number(clip.offs) || 0) * 60 / bpm, key: k.tonic + (k.mode === 'minor' ? ' minor' : ' major') });
+      const r = await api('POST', '/api/daw/chord-track/detect', { path, bpm, beats_per_chord: 2, offset_s: fromClip ? 0 : (Number(clip.offs) || 0) * 60 / bpm, key: k.tonic + (k.mode === 'minor' ? ' minor' : ' major') });
       const spanEnd = clip.start + clip.len;
       const found2 = ((r && r.chords) || []).map((c) => Object.assign({}, c, { start_beat: clip.start + c.start_beat })).filter((c) => c.start_beat < spanEnd - 1e-6);
       found2.forEach((c) => { if (c.start_beat + c.duration_beats > spanEnd) c.duration_beats = spanEnd - c.start_beat; delete c.confidence; delete c.numeral; });

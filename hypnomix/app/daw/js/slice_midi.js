@@ -9,14 +9,15 @@
   const h = HX.h;
 
   const BASE_SLICE_NOTE = 36; // C1
-  const MAX_SLICES = 16;      // C1 (36) .. D#2 (51)
+  const MAX_SLICES = 16;      // the playable pads: C1 (36) .. D#2 (51)
+  const MOST_SLICES = 64;     // what Simpler, the Sampler and a pad controller hold: a few bars of drums, hit by hit
   const PAD_FLAVORS = [
-    { id: 'op1-varispeed',   name: 'OP-1 Varispeed Chops',     short: 'OP-1 Varispeed',  accent: '#e0895d' },
-    { id: 'messina-harmony', name: '715 Messina Harmony Pads', short: 'Messina Pads',    accent: '#5cc8d8' },
-    { id: 'cavern-delay',    name: '33 GOD Delay & Cavern',    short: 'Cavern Delay',    accent: '#b69bf5' },
-    { id: 'broken-tape',     name: '10 dEAThbREasT Broken Tape', short: 'Broken Tape',   accent: '#e87898' },
-    { id: 'micro-stutter',   name: 'iMi Micro-Stutter Pads',   short: 'Micro-Stutter',   accent: '#f0c365' },
-    { id: 'clean-chops',     name: 'Pure 1-Beat Chops',        short: 'Clean Chops',     accent: '#8ad27a' },
+    { id: 'op1-varispeed',   name: 'Varispeed Chops',      short: 'Varispeed',     accent: '#e0895d' },
+    { id: 'messina-harmony', name: 'Choir Harmony Pads',   short: 'Choir Pads',    accent: '#5cc8d8' },
+    { id: 'cavern-delay',    name: 'Cavern Delay Pads',    short: 'Cavern Delay',  accent: '#b69bf5' },
+    { id: 'broken-tape',     name: 'Broken Tape Pads',     short: 'Broken Tape',   accent: '#e87898' },
+    { id: 'micro-stutter',   name: 'Micro-Stutter Pads',   short: 'Micro-Stutter', accent: '#f0c365' },
+    { id: 'clean-chops',     name: 'Pure 1-Beat Chops',    short: 'Clean Chops',   accent: '#8ad27a' },
   ];
   let seq = 0;
 
@@ -28,11 +29,15 @@
     return Number.isFinite(n) ? n : def;
   }
 
-  function toClipNotes(events) {
+  /* The hits come in beats of one tempo, counted from the start of the clip, which is time; a clip's notes are beats
+     of the music. In a song with a tempo map these differ, and a slice has to play where its hit was. */
+  function toClipNotes(events, clipStart) {
+    const at = Number(clipStart) || 0, mapped = !!(HX.grid && HX.grid.map && HX.viewToNote);
+    const music = (b) => (mapped ? Math.round(HX.viewToNote(at, b) * 1e6) / 1e6 : b);
     return (Array.isArray(events) ? events : []).filter((ev) => ev && typeof ev === 'object').map((ev, i) => ({
       noteId: 'sm-' + (++seq) + '-' + i,
-      t: Math.max(0, finiteOr(ev.startBeats, 0)),
-      len: Math.max(0.0625, finiteOr(ev.lengthBeats, 0.25) || 0.25),
+      t: Math.max(0, music(finiteOr(ev.startBeats, 0))),
+      len: Math.max(0.0625, music(finiteOr(ev.startBeats, 0) + (finiteOr(ev.lengthBeats, 0.25) || 0.25)) - music(finiteOr(ev.startBeats, 0))),
       pitch: Math.max(0, Math.min(127, Math.round(finiteOr(ev.note, 60)))),
       vel: Math.max(1, Math.min(127, Math.round(finiteOr(ev.velocity, 100) || 100))),
       channel: 1,
@@ -53,6 +58,19 @@
     job.then(done, done);
     return job;
   }
+
+  /* Example notes for the page outside the app only. In the app a clip's notes come from its own recording, or there are none. */
+  const inApp = () => !!(HX.api && HX.api.inApp && typeof HX.api.post === 'function');
+  /* the file with exactly what this clip plays (stem_separate.js); its page note where that module is not loaded */
+  async function clipAudio(clip) {
+    if (HX.stemSeparate && typeof HX.stemSeparate.clipFile === 'function') return HX.stemSeparate.clipFile(clip);
+    return { path: String((clip && (clip.path || clip.sourcePath || clip.source)) || ''), whole: true, separated: '' };
+  }
+  const noFileText = () => (HX.stemSeparate && HX.stemSeparate.NO_CLIP_FILE) || 'The audio file of this clip was not found.';
+  const plain = (e) => {
+    const m = String((e && e.message) || e || '').trim();
+    return (HX.cleanEngineError ? HX.cleanEngineError(m) : m) || 'the clip could not be read';
+  };
 
   function demoSliceNotes(clip, mode) {
     const len = Math.max(0.5, Number(clip && clip.len) || 4);
@@ -183,30 +201,26 @@
   async function requestEvents(action, mode, clip) {
     const apiAction = action === 'slice_drum_rack' ? 'slice' : action;
     const bpm = (S && S.session && Number(S.session.tempo || S.session.bpm)) || 120;
-    const clipPath = clip && (clip.path || clip.sourcePath || clip.source);
     const sessionDir = resolveSessionDir();
-    const canLive = !!(HX.api && HX.api.inApp && typeof HX.api.post === 'function' && clipPath);
-    if (canLive) {
-      try {
-        const payload = {
-          action: apiAction,
-          mode,
-          bpm,
-          max_slices: MAX_SLICES,
-          path: clipPath,
-        };
-        if (sessionDir) payload.session_dir = sessionDir;
-        const res = await HX.api.post('/api/daw/audio-to-midi', payload);
-        if (res && res.ok && Array.isArray(res.notes) && res.notes.length) {
-          const engine = (typeof res.engine === 'string' && res.engine) ? res.engine : 'builtin';
-          return { notes: res.notes, engine };
-        }
-      } catch (_) {
-        /* fall back to local clip-based synthesis */
-      }
+    if (inApp()) {
+      const audio = await clipAudio(clip);
+      if (!audio.path) throw new Error(noFileText());
+      const payload = {
+        action: apiAction,
+        mode,
+        bpm,
+        max_slices: MOST_SLICES,
+        path: audio.path,
+      };
+      if (sessionDir) payload.session_dir = sessionDir;
+      const res = await HX.api.post('/api/daw/audio-to-midi', payload);
+      if (res && res.error) throw new Error(String(res.error));
+      const notes = res && Array.isArray(res.notes) ? res.notes : [];
+      const engine = (res && typeof res.engine === 'string' && res.engine) ? res.engine : 'builtin';
+      return { notes, engine, path: audio.path };
     }
     const notes = apiAction === 'slice' ? demoSliceNotes(clip, mode) : demoConvertNotes(clip, mode);
-    return { notes, engine: 'demo' };
+    return { notes, engine: 'demo', path: String((clip && (clip.path || clip.sourcePath || clip.source)) || '') };
   }
 
   const SIMPLER_UID = 'urn:hypnomix:simpler';
@@ -222,8 +236,8 @@
     const seen = new Set();
     (events || []).forEach((ev) => {
       const sb = Math.max(0, Number(ev && ev.startBeats) || 0);
-      const f = Math.max(0, Math.min(0.999, Math.round((sb / total) * 10000) / 10000));
-      const k = f.toFixed(4);
+      const f = Math.max(0, Math.min(0.999, Math.round((sb / total) * 1e6) / 1e6));
+      const k = f.toFixed(6);
       if (!seen.has(k) && fracs.length < 64) {
         seen.add(k);
         fracs.push(f);
@@ -276,7 +290,7 @@
     const bn = Math.max(0, Math.min(127, Math.round(baseNote != null ? baseNote : BASE_SLICE_NOTE)));
     const zones = sliceFractions.slice(0, 64).map((startFrac, idx) => {
       const nextFrac = idx + 1 < sliceFractions.length ? sliceFractions[idx + 1] : 1;
-      const endFrac = Math.max(Math.min(1, startFrac + 0.005), Math.min(1, nextFrac));
+      const endFrac = Math.max(Math.min(1, startFrac + 1e-5), Math.min(1, nextFrac));
       const note = Math.min(127, bn + idx);
       return {
         path: clipPath || '',
@@ -290,8 +304,8 @@
         gainDb: 0,
         pan: 0,
         tuneCents: 0,
-        start: Math.round(startFrac * 10000) / 10000,
-        end: Math.round(endFrac * 10000) / 10000,
+        start: Math.round(startFrac * 1e6) / 1e6,
+        end: Math.round(endFrac * 1e6) / 1e6,
         loop: 0,
       };
     });
@@ -317,12 +331,14 @@
   function buildMidiTrackSpec(srcTrack, clip, labelSuffix, events, opts) {
     const id = 'slice-midi-track-' + (++seq);
     const clipId = 'slice-midi-clip-' + seq;
-    const notes = toClipNotes(events);
     const start = Number(clip && clip.start) || 0;
+    let notes = toClipNotes(events, start);
+    /* a slice already is as loud as it was played: at full velocity the notes play back the recording itself */
+    if (/^slice/.test((opts && opts.action) || '')) notes = notes.map((n) => Object.assign(n, { vel: 127 }));
     const len = Math.max(0.5, Number(clip && clip.len) || 4);
     const baseName = (clip && clip.name) || (srcTrack && srcTrack.name) || 'Audio';
-    const clipPath = String((clip && (clip.path || clip.sourcePath || clip.source)) || '');
     const action = (opts && opts.action) || '';
+    const clipPath = String((opts && opts.path != null ? opts.path : (clip && (clip.path || clip.sourcePath || clip.source))) || '');
     const sliceFractions = computeSliceFractions(events, len);
     const devices = [];
     let slicePlan = null;
@@ -360,6 +376,15 @@
         sliceCount,
         sliceFractions,
       };
+    }
+
+    /* a converted part needs something to play it, or its track is silent */
+    let soundPlan = null;
+    if (action === 'convert') {
+      const drums = (opts && opts.mode) === 'drums';
+      soundPlan = drums ? { kit: DRUM_KITS } : { synth: opts.mode === 'harmony' ? 'comping' : partOf(srcTrack, notes) };
+      if (drums) role = 'drums';
+      devices.push({ name: drums ? 'Drum kit' : 'HypnoMix Synth', kind: 'instrument', isInstrument: true, on: true, real: false, index: 0, params: [] });
     }
 
     const midiClip = {
@@ -400,7 +425,48 @@
     if (role) track.role = role;
     if (drumRack) track.drumRack = drumRack;
     if (slicePlan) track.slicePlan = slicePlan;
+    if (soundPlan) track.soundPlan = soundPlan;
     return track;
+  }
+
+  const SYNTH_ID = 'lv2:urn:hypnomix:synth';
+  const DRUM_KITS = ['gen:drums:played-studio', 'gen:kit:clean'];
+  /* a line that lies low, or comes from a bass track, gets a bass sound */
+  function partOf(srcTrack, notes) {
+    const mid = (notes || []).map((n) => Number(n.pitch)).filter(Number.isFinite).sort((a, b) => a - b)[Math.floor((notes || []).length / 2)];
+    return /bass/i.test(String((srcTrack && (srcTrack.role || srcTrack.name)) || '')) || mid < 45 ? 'bass' : 'lead';
+  }
+
+  /* Makes the engine track of a converted part with its instrument on it: a drum kit for drums, the app's own synth with a
+     fitting sound for a melody or chords. Resolves the engine's answer, or null when that instrument is not to be had. */
+  async function makeSoundingTrack(v, engine) {
+    const E = engine || HX.mcp;
+    const plan = v && v.soundPlan;
+    if (!plan || !hasTool('track_add_midi')) return null;
+    let kit = null;
+    for (const id of (plan.kit || [])) {
+      try { kit = kit || await HX.api.post('/api/daw/sounds/kit', { id }); } catch (_) { /* the next kit */ }
+    }
+    const kitPlayer = kit && kit.path && (typeof kit.instrument === 'object' && kit.instrument ? (kit.instrument.uri || kit.instrument.pluginId || kit.instrument.name) : kit.instrument);
+    if (plan.kit && !kitPlayer) { if (HX.log) HX.log('err', 'audio_to_midi · no drum kit for the new track'); return null; }
+    try {
+      const r = await E.call('track_add_midi', { name: v.name, instrument: String(kitPlayer || SYNTH_ID) });
+      const id = r && (r.trackId || r.track_id || r.id);
+      if (!id) return null;
+      const dev = v.devices && v.devices[0];
+      if (kitPlayer) {
+        const inst = r.instrument || {};
+        await E.call('sf2_load', { track_id: String(id), processor_id: String(r.processorId || r.processor_id || inst.processorId || inst.processor_id || ''), path: String(kit.path) });
+        if (dev) dev.name = String(kit.name || dev.name);
+      } else if (HX.synthSound) {
+        await HX.synthSound(E, String(id), 0, plan.synth, S && S.session && S.session.tempo);
+      }
+      if (dev) dev.real = true;
+      return Object.assign({}, r, { id: String(id) });
+    } catch (e) {
+      if (HX.log) HX.log('err', 'audio_to_midi · the instrument of the new track · ' + plain(e));
+      return null;
+    }
   }
 
   async function attachSliceInstrumentToEngineTrack(track) {
@@ -446,18 +512,18 @@
           });
         }
       } else {
-        if (hasTool('plugin_set_parameter')) {
+        if (hasTool('plugin_set_parameter_by_control_value')) {
           /* Set hx-simpler control ports: 4=mode (2=Slice), 18=slice_count, 19=slice_base */
-          await HX.mcp.call('plugin_set_parameter', { id: String(track.id), pluginIndex, controlId: 4, value: 2 });
-          await HX.mcp.call('plugin_set_parameter', { id: String(track.id), pluginIndex, controlId: 18, value: plan.sliceCount });
-          await HX.mcp.call('plugin_set_parameter', { id: String(track.id), pluginIndex, controlId: 19, value: plan.baseNote });
+          await HX.mcp.call('plugin_set_parameter_by_control_value', { id: String(track.id), pluginIndex, controlId: 4, value: 2 });
+          await HX.mcp.call('plugin_set_parameter_by_control_value', { id: String(track.id), pluginIndex, controlId: 18, value: plan.sliceCount });
+          await HX.mcp.call('plugin_set_parameter_by_control_value', { id: String(track.id), pluginIndex, controlId: 19, value: plan.baseNote });
         }
         if (plan.sliceFractions && plan.sliceFractions.length && hasTool('plugin_set_property')) {
           await HX.mcp.call('plugin_set_property', {
             id: String(track.id),
             pluginIndex,
             propertyUri: SIMPLER_SLICES_URI,
-            value: plan.sliceFractions.map((f) => Number(f).toFixed(4)).join(','),
+            value: plan.sliceFractions.map((f) => Number(f).toFixed(6)).join(','),
             valueType: 'string',
           });
         }
@@ -495,7 +561,7 @@
         if (v) {
           const addArgs = { type: 'midi', count: 1 };
           if (v.name) addArgs.name = v.name;
-          const res = await HX.mcp.call('tracks_add', addArgs);
+          const res = (await makeSoundingTrack(v)) || await HX.mcp.call('tracks_add', addArgs);
           const made = res && (
             (res.created && res.created.routes && res.created.routes[0])
             || (res.created && res.created.route)
@@ -529,7 +595,7 @@
           const clip = v.clips && v.clips[0];
           if (v.id && clip) {
             const isDrum = !!(op && op.key === 'convert:drums');
-            const midiJson = buildMidiImportJson(clip.notes || [], isDrum);
+            const midiJson = buildMidiImportJson(isDrum ? (clip.notes || []).map((n) => Object.assign({}, n, { channel: 10 })) : (clip.notes || []), isDrum);
             const startBeat = Number(clip.start) || 0;
             const lenBeats = Math.max(0.25, Number(clip.len) || 4);
             const startSample = beatsToSamples(startBeat);
@@ -591,6 +657,8 @@
               v.real = true;
               if (v.slicePlan) {
                 await attachSliceInstrumentToEngineTrack(v);
+              } else if (v.soundPlan && v.devices[0] && v.devices[0].real) {
+                await sitUnderItsClip(v, op);
               }
               if (v.arm && hasTool('track_set_rec_enable')) {
                 try { await HX.mcp.call('track_set_rec_enable', { id: String(v.id), value: true }, { quiet: true }); } catch (_) {}
@@ -618,10 +686,21 @@
   }
 
   async function runWorkflowNow(action, mode, srcTrack, clip, labelSuffix) {
-    const result = await requestEvents(action, mode, clip);
-    const events = Array.isArray(result) ? result : ((result && result.notes) || []);
+    let result = null;
+    try {
+      result = await requestEvents(action, mode, clip);
+    } catch (e) {
+      if (HX.toast) HX.toast(labelSuffix + ' was not possible: ' + plain(e), 5500);
+      if (HX.log) HX.log('err', 'audio_to_midi · ' + plain(e));
+      return null;
+    }
+    const events = (result && result.notes) || [];
+    if (!events.length) {
+      if (HX.toast) HX.toast(action === 'convert' ? 'No clear notes were found in this clip, so no track was made.' : 'No place to cut was found in this clip, so no track was made.', 4500);
+      return null;
+    }
     const engine = (result && typeof result.engine === 'string' && result.engine) ? result.engine : 'builtin';
-    const trackSpec = buildMidiTrackSpec(srcTrack, clip, labelSuffix, events, { action, mode });
+    const trackSpec = buildMidiTrackSpec(srcTrack, clip, labelSuffix, events, { action, mode, path: result.path });
     trackSpec.engine = engine;
     if (trackSpec.clips && trackSpec.clips[0]) trackSpec.clips[0].engine = engine;
     const commitLabel = labelSuffix + ': ' + (clip.name || 'clip');
@@ -634,9 +713,28 @@
       before: null,
       after: trackSpec,
     }]);
-    const engineLabel = engine === 'basic_pitch' ? 'Basic Pitch' : (engine === 'builtin' ? 'built-in' : 'demo');
+    const engineLabel = engine === 'basic_pitch' ? 'Basic Pitch' : engine === 'muscriptor' ? 'MuScriptor' : (engine === 'builtin' ? 'built-in' : 'demo');
     if (HX.toast) HX.toast(commitLabel + ' (' + events.length + ' notes · ' + engineLabel + ')');
     return trackSpec;
+  }
+
+  /* A new part sits a little under the clip it was made from: a few bars of both are played and measured. While the song
+     plays, that would stop it, so then the instrument's usual distance is taken. */
+  const USUAL_DB = { kit: 5, comping: -7, lead: 4, bass: 4 };
+  async function sitUnderItsClip(v, op) {
+    const plan = v && v.soundPlan;
+    if (!plan || !v.id || !hasTool('track_set_fader_db')) return;
+    const src = ((S && S.session && S.session.tracks) || []).find((t) => String(t.id) === String(op.srcTrackId));
+    const clip = src && (src.clips || []).find((c) => String(c.id) === String(op.srcClipId));
+    const own = Number(src && src.faderDb) || 0;
+    let db = own + (plan.kit ? USUAL_DB.kit : USUAL_DB[plan.synth] || 0);
+    if (!(HX.T && HX.T.playing) && clip && !src.mute && HX.songParts && HX.songParts.loudness) {
+      const m = await HX.songParts.loudness(HX.mcp, [Object.assign({}, src, { clips: [clip], solo: false }), { id: v.id, clips: v.clips }]);
+      const a = m && m.loudness[src.id], b = m && m.loudness[v.id];
+      if (a != null && b != null) db = own + a - b - 1;
+    }
+    v.faderDb = Math.round(Math.max(-24, Math.min(6, db)) * 10) / 10;
+    try { await HX.mcp.call('track_set_fader_db', { id: String(v.id), db: v.faderDb }); } catch (_) { v.faderDb = 0; }
   }
 
   function buildPadInstrumentTrackSpec(srcTrack, clip, manifest, flavorMeta) {
@@ -768,7 +866,16 @@
     const o = opts || {};
     const rawBpm = Number((S && S.session && (S.session.tempo || S.session.bpm)) || o.bpm || 120);
     const bpm = Number.isFinite(rawBpm) && rawBpm > 0 ? rawBpm : 120;
-    const clipPath = String(o.path || (clip && (clip.path || clip.sourcePath || clip.source)) || '');
+    let clipPath = String(o.path || (clip && (clip.path || clip.sourcePath || clip.source)) || '');
+    if (inApp() && !o.path && !o.samples_b64 && !o.samples && clip && clip.kind === 'audio') {
+      try {
+        clipPath = (await clipAudio(clip)).path;
+        if (!clipPath) throw new Error(noFileText());
+      } catch (e) {
+        if (HX.toast) HX.toast('Could not slice this clip to pads: ' + plain(e), 5500);
+        return null;
+      }
+    }
     const clipName = String(o.clipName || (clip && clip.name) || (srcTrack && srcTrack.name) || 'Live Clip');
     let manifest = null;
 
@@ -805,14 +912,14 @@
         lastErr = e && e.message ? e.message : String(e);
         if (HX.log) HX.log('warn', 'slice_pad_instrument · ' + lastErr);
       }
-      if (!manifest && !clipPath) {
-        if (HX.toast) HX.toast('Could not slice audio to pads: ' + (lastErr || 'server rejected audio buffer'));
+      if (!manifest && (!clipPath || inApp())) {
+        if (HX.toast) HX.toast('Could not slice audio to pads: ' + (lastErr ? plain(lastErr) : 'the audio could not be read'));
         return null;
       }
     }
 
     const trackSpec = buildPadInstrumentTrackSpec(srcTrack, clip, manifest, flavorMeta);
-    const commitLabel = 'Bon Iver Pad Instrument (' + flavorMeta.short + '): ' + clipName;
+    const commitLabel = 'Playable pads (' + flavorMeta.short + '): ' + clipName;
     await HX.commit(commitLabel, [{
       trackId: '',
       param: 'sliceMidiTrack',
@@ -828,7 +935,7 @@
       try { HX.push3.setMode('drummer'); } catch (_) {}
     }
     if (HX.toast) {
-      HX.toast('Armed ' + trackSpec.name + ' (16 pads C1–D#2 ready for Push 3 & recording)');
+      HX.toast('Armed ' + trackSpec.name + ': 16 pads (C1–D#2), ready to play and record');
     }
     return trackSpec;
   }
@@ -843,6 +950,9 @@
       const title = m === 'drums' ? 'Audio → Drums' : m === 'harmony' ? 'Audio → Harmony' : 'Audio → Melody';
       return runWorkflow('convert', m, t, c, title);
     },
+    toClipNotes,
+    soundingTrack: makeSoundingTrack,
+    DRUM_KITS,
     computeSliceFractions,
     buildSimplerSliceDevice,
     buildSamplerDrumRackDevice,
@@ -852,12 +962,12 @@
         { label: 'Slice to MIDI Track', run: () => HX.sliceMidi.sliceClip(t, c, 'transients') },
         { label: 'Slice to Drum Rack', run: () => HX.sliceMidi.sliceToDrumRack(t, c, 'transients') },
         { sep: true },
-        { label: 'Bon Iver Pads · OP-1 Varispeed', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'op1-varispeed') },
-        { label: 'Bon Iver Pads · 715 Messina Harmony', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'messina-harmony') },
-        { label: 'Bon Iver Pads · 33 GOD Cavern Delay', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'cavern-delay') },
-        { label: 'Bon Iver Pads · 10 dEAThbREasT Broken Tape', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'broken-tape') },
-        { label: 'Bon Iver Pads · iMi Micro-Stutter', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'micro-stutter') },
-        { label: 'Bon Iver Pads · Pure 1-Beat Chops', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'clean-chops') },
+        { label: 'Playable pads · Varispeed', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'op1-varispeed') },
+        { label: 'Playable pads · Choir harmony', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'messina-harmony') },
+        { label: 'Playable pads · Cavern delay', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'cavern-delay') },
+        { label: 'Playable pads · Broken tape', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'broken-tape') },
+        { label: 'Playable pads · Micro-stutter', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'micro-stutter') },
+        { label: 'Playable pads · Clean 1-beat chops', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'clean-chops') },
         { sep: true },
         { label: 'Audio → Drums', run: () => HX.sliceMidi.convertClip(t, c, 'drums') },
         { label: 'Audio → Melody', run: () => HX.sliceMidi.convertClip(t, c, 'melody') },
@@ -888,8 +998,8 @@
         h('span.clip-actions', null,
           mkBtn('clipSliceMidiBtn', 'Slice to MIDI Track', 'Slice audio transients into HypnoMix Simpler (Slice mode) on a new MIDI track · one undo step', () => HX.sliceMidi.sliceClip(t, c, 'transients')),
           mkBtn('clipSliceDrumRackBtn', 'Slice to Drum Rack', 'Slice audio transients into a 128-pad Drum Rack (HypnoMix Sampler zones) on a new MIDI track · one undo step', () => HX.sliceMidi.sliceToDrumRack(t, c, 'transients')),
-          mkBtn('clipBonIverPadsBtn', 'Bon Iver Pads (OP-1)', 'Slice best 1-beat chops into a record-armed 16-pad Bon Iver OP-1 Varispeed Sampler Instrument ready for Push 3', () => HX.sliceMidi.sliceToPadInstrument(t, c, 'op1-varispeed')),
-          mkBtn('clipBonIverMessinaBtn', 'Messina Pads', 'Slice best 1-beat chops into a 16-pad 715 Messina Harmony Sampler Instrument ready for Push 3', () => HX.sliceMidi.sliceToPadInstrument(t, c, 'messina-harmony')),
+          mkBtn('clipPadsBtn', 'Playable Pads', 'Cut the best 1-beat chops of this clip onto 16 playable pads on a new track, ready to record', () => HX.sliceMidi.sliceToPadInstrument(t, c, 'op1-varispeed')),
+          mkBtn('clipChoirPadsBtn', 'Choir Pads', 'Cut the best 1-beat chops of this clip onto 16 pads that play them as harmonies', () => HX.sliceMidi.sliceToPadInstrument(t, c, 'messina-harmony')),
           mkBtn('clipToDrumsBtn', 'Audio → Drums', 'Convert percussive hits to Drum MIDI notes on a new MIDI track · one undo step', () => HX.sliceMidi.convertClip(t, c, 'drums')),
           mkBtn('clipToMelodyBtn', 'Audio → Melody', 'Convert monophonic pitch to MIDI notes on a new MIDI track · one undo step', () => HX.sliceMidi.convertClip(t, c, 'melody')),
           mkBtn('clipToHarmonyBtn', 'Audio → Harmony', 'Convert polyphonic chords to MIDI notes on a new MIDI track · one undo step', () => HX.sliceMidi.convertClip(t, c, 'harmony'))),

@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hypnomix.session.part_levels import section_bars
+
 CATEGORY_BASS_ONLY = "bass_only"
 CATEGORY_FULL_DROP = "full_drop"
 CATEGORY_ORDER: tuple[str, str] = (CATEGORY_BASS_ONLY, CATEGORY_FULL_DROP)
@@ -618,7 +620,7 @@ def _find_drop_bar(sections: list[dict[str, Any]] | None, total_bars: int) -> in
     """Return 0-based bar index where the first drop begins (default min(4, bars // 2))."""
     for sec in sections or []:
         if isinstance(sec, dict) and str(sec.get("role") or "").lower() == "drop":
-            sb = int(sec.get("start_bar") or 1) - 1
+            sb = section_bars(sec)[0]
             if 1 <= sb < total_bars:
                 return sb
     return min(4, max(1, int(total_bars) // 2))

@@ -20,6 +20,7 @@ NODE = shutil.which("node")
 def _run_node_harness(scenario_js: str) -> dict:
     """Execute gen_sidebar.js inside a lightweight Node DOM harness and return JSON result."""
     js_path = json.dumps(str(GEN_JS))
+    parts_path = json.dumps(str(GEN_JS.with_name("song_parts.js")))
     script = f"""
 const fs = require('fs');
 const vm = require('vm');
@@ -162,6 +163,7 @@ const fetchLog = [];
 {scenario_js}
 
 const ctx = vm.createContext({{ window, document, fetch, console, setTimeout, clearTimeout }});
+vm.runInContext(fs.readFileSync({parts_path}, 'utf8'), ctx);
 vm.runInContext(fs.readFileSync({js_path}, 'utf8'), ctx);
 
 (async () => {{
@@ -416,7 +418,7 @@ async function runScenario() {
         self.assertEqual(res["defaultPreserve"], 80)
         self.assertEqual(res["defaultBpm"], 140)
         self.assertFalse(res["defaultConformTempo"])
-        self.assertEqual(res["defaultDrumGrooveMode"], "ai_sets_groove")
+        self.assertEqual(res["defaultDrumGrooveMode"], "match_user_drums")      # the app's starting taste (store/human_first)
         self.assertEqual(res["defaultWobble"], "Dynamic")
         self.assertEqual(res["stemBtns"], ["vocals", "other", "bass", "drums"])
 
@@ -569,7 +571,7 @@ async function fetch(url, opts) {
     };
   }
   if (url === '/api/daw/sounds/kit') {
-    if (!body || !/^gen:kit:[a-z]+$/.test(body.id || '')) {
+    if (!body || !/^gen:(kit:[a-z]+|drums:[a-z-]+)$/.test(body.id || '')) {
       return { ok: false, status: 400, json: async () => ({ error: 'unknown kit' }) };
     }
     return {
@@ -593,7 +595,7 @@ async function fetch(url, opts) {
         blueprint: { bars: 8 },
         palette_report: paletteReport,
         tracks: [
-          { name: 'Dubstep Drums', role: 'drums', notes: [{ pitch: 38, start: 6, dur: 0.5, vel: 120 }, { pitch: 36, start: 0, dur: 0.5, vel: 118 }] },
+          { name: 'Dubstep Drums', role: 'drums', drum_kit: 'dub', notes: [{ pitch: 38, start: 6, dur: 0.5, vel: 120 }, { pitch: 36, start: 0, dur: 0.5, vel: 118 }] },
           { name: 'Mono Sub-Bass', role: 'sub', notes: [{ pitch: 33, start: 0, dur: 4, vel: 110 }] },
           { name: 'Melodic Wobble Bass', role: 'wobble', notes: [{ pitch: 45, start: 32, dur: 2, vel: 105 }, { pitch: 45, start: 4, dur: 1, vel: 100 }] },
           { name: 'Atmospheric Pad', role: 'pad', notes: [{ pitch: 57, start: 0, dur: 4, vel: 90 }] },
@@ -654,8 +656,8 @@ async function runScenario() {
         self.assertEqual(res["createdCount"], 4)
         self.assertEqual(res["loadFromEngineCalled"], 1)
 
-        # 1. Valid drum kit id used (gen:kit:dub, never 'clean') and sf2_load called
-        self.assertEqual(res["kitRequests"], [{"id": "gen:kit:dub"}])
+        # 1. The kit the plan chose is asked for (never 'clean') and sf2_load called
+        self.assertEqual(res["kitRequests"], [{"id": "gen:drums:dub"}])
         sf2_calls = [c for c in res["mcpCalls"] if c["tool"] == "sf2_load"]
         self.assertEqual(len(sf2_calls), 1)
         self.assertEqual(sf2_calls[0]["args"]["track_id"], "tr-drums-1")
@@ -903,7 +905,11 @@ async function runScenario() {
         res = _run_node_harness(scenario)
 
         # 1. region_get_info queried for clip missing path
-        self.assertEqual(res["mcpCalls"], [{"tool": "region_get_info", "args": {"regionId": "reg-piano-1"}}])
+        # every clip that is heard is asked about once: the engine knows its files and its trim
+        self.assertEqual([c["tool"] for c in res["mcpCalls"]], ["region_get_info"] * 4)
+        self.assertEqual(sorted(c["args"]["regionId"] for c in res["mcpCalls"]), ["reg-drm-1", "reg-gtr-1", "reg-piano-1", "reg-vox-1"])
+        self.assertEqual([c["path"] for c in res["analyzeBody"]["host_mix"]],
+                         ["/audio/guitar_r.wav", "/audio/piano.wav", "/audio/drums.wav", "/audio/vox.wav"])
 
         # 2. analyze receives real session BPM (106), conform_tempo: false, classified paths, excluding generated & midi tracks
         ab = res["analyzeBody"]
@@ -927,9 +933,32 @@ async function runScenario() {
         self.assertEqual(bb["scale"], "Minor")
         self.assertEqual(bb["bars"], 16)
         self.assertFalse(bb["conform_tempo"])
-        self.assertEqual(bb["drum_groove_mode"], "ai_sets_groove")
+        self.assertEqual(bb["drum_groove_mode"], "match_user_drums")
+        self.assertEqual(bb["keep_stems"], {"vocals": True, "other": True, "bass": True, "drums": True})
         self.assertEqual(len(bb["bar_chords"]), 5)
         self.assertTrue(bb["drum_groove"]["has_user_drums"])
+
+    def test_it_opens_with_the_starting_taste_and_honours_a_line_that_is_off(self):
+        """hypnomix/store/human_first.py is the one table: the first preset says the same, and a line switched off under
+        Memory & Tastes (its settings come with /api/daw/remix/status) is off here as well."""
+        from hypnomix.store import human_first as HF
+
+        def opens_with(settings):
+            return _run_node_harness("""
+async function fetch(url) {
+  if (url === '/api/daw/remix/status') return { ok: true, status: 200, json: async () => ({ ok: true, allowed: true, active_daw: 'ardour', start: { settings: %s } }) };
+  return { ok: false, status: 404, json: async () => ({ error: 'not found' }) };
+}
+async function runScenario() {
+  await window.HX.genSidebar.init();
+  const st = window.HX.genSidebar.getState();
+  console.log(JSON.stringify({ preset: st.activePresetId, groove: st.prefs.drum_groove_mode, keep: st.prefs.keep_stems }));
+}
+""" % json.dumps(settings))
+        start = HF.settings(all_on=True)
+        self.assertEqual(opens_with(start), {"preset": "around_you", "groove": start["drum_groove_mode"], "keep": start["keep_stems"]})
+        off = {k: v for line in HF.LINES for k, v in line["off"].items()}
+        self.assertEqual(opens_with(off), {"preset": "", "groove": "ai_sets_groove", "keep": off["keep_stems"]})
 
     def test_drum_groove_mode_selector_and_ai_groove_align_drop_carving(self):
         scenario = """
@@ -947,7 +976,7 @@ window.HX.S.session = {
 window.HX.loadFromEngine = async () => {};
 window.HX.mcp = {
   connected: true,
-  tools: ['plugin_list_available', 'track_add_midi', 'midi_note_import_json_to_new_region_bbt', 'plugin_add_by_plugin_id', 'automation_list', 'automation_write'],
+  tools: ['plugin_list_available', 'track_add_midi', 'midi_note_import_json_to_new_region_bbt', 'plugin_add_by_plugin_id', 'automation_list', 'automation_get', 'automation_write'],
   call: async (tool, args) => {
     mcpCalls.push({ tool, args });
     if (tool === 'plugin_list_available') {
@@ -993,8 +1022,7 @@ async function fetch(url, opts) {
         user_drum_align_plan: {
           mode: 'ai_sets_groove',
           target_bpm: 106,
-          action: 'align_and_carve_user_drums',
-          hpf_hz_during_drop: 180,
+          action: 'duck_user_drums',
           duck_db_during_drop: -6.0,
         },
         tracks: [
@@ -1030,22 +1058,28 @@ async function runScenario() {
 }
 """
         res = _run_node_harness(scenario)
-        self.assertIn("carves your drum tracks", res["initialHint"])
-        self.assertIn("carves your drum tracks", res["updatedHint"])
+        self.assertIn("Nothing you played is moved", res["initialHint"])
+        self.assertIn("Your drum tracks stay as you played them", res["updatedHint"])
         self.assertEqual(res["modeAfterClick"], "ai_sets_groove")
         self.assertEqual(res["buildMode"], "ai_sets_groove")
-        self.assertIn("carved 1 user drum track", res["noticeText"])
+        self.assertIn("1 of your drum tracks steps back in the drops", res["noticeText"])
 
-        # Verify drop ducking automation_write (-6 dB) and HypnoMix Filter added on user drum track only
+        # the drums that are in the song step back in the drop, by the rules every level line is held to (the plan's -6 dB
+        # in straight steps was refused by the app each time), and get no plug-in
         user_auto = [c for c in res["mcpCalls"] if c["tool"] == "automation_write" and c["args"]["track_id"] == "tr-user-drums"]
         self.assertEqual(len(user_auto), 1)
-        self.assertEqual(user_auto[0]["args"]["control"], "gain")
-        vals = [p["value"] for p in user_auto[0]["args"]["points"]]
-        self.assertIn(-6, vals)
-
-        user_fx = [c for c in res["mcpCalls"] if c["tool"] == "plugin_add_by_plugin_id" and c["args"]["id"] == "tr-user-drums"]
-        self.assertEqual(len(user_fx), 1)
-        self.assertEqual(user_fx[0]["args"]["pluginId"], "lv2:hx_filter")
+        args = user_auto[0]["args"]
+        self.assertEqual((args["control"], args["curve"], args["mode"], args["state"]), ("gain", "s_curve", "replace-all", "play"))
+        self.assertEqual(set(args) & {"force", "guard"}, set())
+        pts = [(p["time"], p["value"]) for p in args["points"]]
+        beat = 60 / 106
+        for got, want in zip(pts, [(16 * beat - 1.2, 0), (16 * beat, -3), (36 * beat, -3), (36 * beat + 1.2, 0)], strict=True):
+            self.assertAlmostEqual(got[0], want[0], places=2)
+            self.assertAlmostEqual(got[1], want[1], places=2)
+        from hypnomix.engineer import automation_rules as AR
+        facts = {"id": "tr-user-drums", "type": "audio_track", "fader": {"db": 0.0}}
+        self.assertEqual(AR.check(args, facts, line=AR.flat(0.0), original=AR.flat(0.0)), [])
+        self.assertEqual([c for c in res["mcpCalls"] if c["tool"].startswith("plugin_add") and c["args"]["id"] == "tr-user-drums"], [])
 
         # Non-drum user track should not be touched
         gtr_calls = [c for c in res["mcpCalls"] if c["args"].get("track_id") == "tr-user-gtr" or c["args"].get("id") == "tr-user-gtr"]
@@ -1200,10 +1234,10 @@ async function runScenario() {
         # session_import_audio called with all 5 WAVs in new_tracks mode
         self.assertEqual(res["importedCount"], 5)
         self.assertEqual(res["loadFromEngineCalled"], 1)
-        self.assertEqual(len(res["mcpCalls"]), 1)
-        self.assertEqual(res["mcpCalls"][0]["tool"], "session_import_audio")
-        self.assertEqual(res["mcpCalls"][0]["args"]["mode"], "new_tracks")
-        self.assertEqual(len(res["mcpCalls"][0]["args"]["paths"]), 5)
+        imports = [c for c in res["mcpCalls"] if c["tool"] not in ("region_get_info", "tracks_list")]
+        self.assertEqual([c["tool"] for c in imports], ["session_import_audio"])
+        self.assertEqual(imports[0]["args"]["mode"], "new_tracks")
+        self.assertEqual(len(imports[0]["args"]["paths"]), 5)
         self.assertIn("-18.0 LUFS", res["noticeText"])
         self.assertIn("-24.5 LUFS", res["noticeText"])
         self.assertIn("-32.5 LUFS", res["noticeText"])

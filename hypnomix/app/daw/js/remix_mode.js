@@ -575,11 +575,38 @@
     remixTrackStarts: {},
     userMovedFaders: new Set(),
     faderListenerBound: false,
+    songListenerBound: false,
+    songPath: '',
   };
 
   function currentProjectName() {
     const sess = getSession();
     return String(sess.name || sess.title || '').trim();
+  }
+
+  /* What this panel remembers belongs to one song: the remixes made here, the clips they copied, the choices per track.
+     With another song open none of it is true any more. */
+  function forgetOtherSong() {
+    let now = String(getSession().path || '').replace(/[\\/]+$/, '');
+    if (now && !/\.ardour$/i.test(now)) now += '/' + now.split(/[\\/]/).pop() + '.ardour';   /* a song's folder or its file: the same song */
+    if (!now || now === state.songPath) return;
+    const first = !state.songPath;
+    state.songPath = now;
+    if (first) return;
+    state.history = [];
+    state.nextVersion = 1;
+    state.remixCopies = [];
+    state.remixTrackStarts = {};
+    state.userMovedFaders = new Set();
+    state.abCompare = null;
+    state.lastRemix = null;
+    state.analysis = null;
+    state.lastSamplePads = [];
+    state.lastRenderLevels = [];
+    state.prefs.track_overrides = {};
+    state.prefs.untouched_track_ids = [];
+    if (!state.busy) { state.notice = ''; state.noticeKind = ''; }
+    if (state.mounted) loadRemixVersionsAndClipboard();
   }
 
   function detectSongContext() {
@@ -850,7 +877,7 @@
         } catch (_) {}
       }
     } else {
-      const targetBar = nextMode === 'A' ? 1 : item.startBar;
+      const targetBar = nextMode === 'A' ? songGrid().bar : item.startBar;
       const targetBeat = Math.max(0, sessionBarToBeat(targetBar));
       if (typeof HX.locate === 'function') {
         HX.locate(targetBeat);
@@ -860,7 +887,7 @@
     }
     if (HX.toast) {
       HX.toast(nextMode === 'A'
-        ? ('A/B: Auditioning Original (Bar 1)')
+        ? ('A/B: Auditioning Original (Bar ' + songGrid().bar + ')')
         : ('A/B: Auditioning Remix #' + item.version + ' (Bar ' + item.startBar + ')'), 2200);
     }
     render();
@@ -963,10 +990,29 @@
     const at = sessionBeatToBBT(n);
     return at.beat > 1.0005 ? at.bar : at.bar - 1;
   }
+  /* the song's own bars and beats (HX.songParts.grid): what a remix is written to */
+  function songGrid() {
+    return HX.songParts.grid(computeSongEndBeat(), { minBars: 16 });
+  }
+  const viewBeats = (sec) => (HX.secToBeats ? HX.secToBeats(sec) : (sec * (Number(getSession().tempo) || 120)) / 60);
+  /* the bar the next remix begins at: over the song it is the song's first whole bar */
+  function nextStartBarOf() {
+    return state.prefs.placement_mode === 'append_after' ? computeNextAppendStartBar() : songGrid().bar;
+  }
+  /* the start of a bar when the beat is as good as there (a remix counts in its own rounded tempo), else where it is */
+  const NEAR_BAR = 0.05;
+  function sessionBarNear(beat) {
+    const at = sessionBeatToBBT(beat + NEAR_BAR);
+    return at.beat <= 1 + 4 * NEAR_BAR ? { bar: at.bar, beat: 1 } : sessionBeatToBBT(beat);
+  }
   /* the last bar of the song a remix of this many (4-beat) bars reaches when it starts at startBar */
   function remixEndBar(startBar, remixBars) {
-    const endBeat = sessionBarToBeat(startBar) + Math.max(1, Number(remixBars) || 1) * REMIX_BAR_BEATS;
-    return Math.max(Number(startBar) || 1, sessionBarsForBeats(endBeat));
+    const beats = Math.max(1, Number(remixBars) || 1) * REMIX_BAR_BEATS;
+    const g = songGrid();
+    /* laid over the song it ends where the song's own beats say; behind it, at the song's tempo */
+    const len = startBar === g.bar && g.beats && beats < g.beats.length ? viewBeats(g.beats[beats]) : viewBeats((beats * 60) / g.bpm);
+    const endBeat = sessionBarToBeat(startBar) + len;
+    return Math.max(Number(startBar) || 1, sessionBarsForBeats(endBeat - NEAR_BAR));
   }
 
   function isGeneratedTrack(tr) {
@@ -979,10 +1025,10 @@
      "Keep original tracks editable" copies the song's clips onto their own tracks at the remix's first bar. Read
      back from the engine a copy looks like any other clip (no flag, and its track keeps its name), so it is told
      apart by where it sits: exactly as far after an earlier remix's first bar as a clip of the same length sits
-     after bar 1 on the same track. An earlier remix's first bar is known from this page's own list, and after a
+     after its first whole bar on the same track. An earlier remix's first bar is known from this page's own list, and after a
      reload from the "R2 · …" section markers and tracks that every remix adds. */
   const REMIX_NAME_RX = /^R(\d+)\s*[·\-]/i;
-  const COPY_TOL = 0.06;   // beats: a copy is placed by bar and beat to 1/100 of a beat
+  const COPY_TOL = 0.06;   // beats: a copy is placed by bar and beat to 1/1000 of a beat, older ones to 1/100
   function remixVersionOf(name) {
     const m = REMIX_NAME_RX.exec(String(name || ''));
     return m ? Number(m[1]) : 0;
@@ -1031,6 +1077,7 @@
   const clipSourceOf = (cl) => String((cl && (cl.sourcePath || cl.filePath || cl.source)) || '').trim();
   /* → (track, clip) => true when the clip is a copy an earlier remix pass placed (or a generated clip) */
   function remixCopyTest() {
+    const lead = viewBeats(HX.songParts.grid(0).origin);        /* the pickup before the song's first whole bar */
     const starts = previousRemixStartBeats();
     const placed = Array.isArray(state.remixCopies) ? state.remixCopies : [];
     return function (tr, cl) {
@@ -1046,7 +1093,7 @@
       const src = clipSourceOf(cl);
       const clips = Array.isArray(tr && tr.clips) ? tr.clips : [];
       for (let si = 0; si < starts.length; si++) {
-        const want = at - starts[si];
+        const want = at - starts[si] + lead;
         if (want < -COPY_TOL) break;
         for (let oi = 0; oi < clips.length; oi++) {
           const o = clips[oi];
@@ -1079,15 +1126,15 @@
     }
     return maxBeat;
   }
+  const TAIL_BEATS = 0.25;   /* a recording that runs a moment past its last bar line has no bar more for it */
   /* the song's length in the remix engine's 4-beat bars: what a remix needs to run as long as the song */
   function computeSongBars() {
-    const bars = Math.ceil(computeSongEndBeat() / REMIX_BAR_BEATS);
-    return Math.max(16, bars || 32);
+    return computeSongEndBeat() > 0 ? songGrid().bars : 32;
   }
   /* the song's length in its own bars (a 96-beat song is 32 bars of 3/4), for what the page shows */
   function computeSongSessionBars() {
     const end = computeSongEndBeat();
-    return end > 0 ? Math.max(1, sessionBarsForBeats(end)) : computeSongBars();
+    return end > 0 ? Math.max(1, sessionBarsForBeats(end - Math.min(TAIL_BEATS, end / 2))) : computeSongBars();
   }
 
   function computeNextAppendStartBar() {
@@ -1105,10 +1152,10 @@
       }
     }
     if (maxBeat <= 0) return 1;
-    const endBar = sessionBarsForBeats(maxBeat);
-    // Snap to next clean 4-bar boundary and leave a 4-bar breathing gap
-    const snapped = Math.ceil(endBar / 4) * 4;
-    return snapped + 5;
+    const endBar = sessionBarsForBeats(Math.max(maxBeat - TAIL_BEATS, maxBeat / 2));
+    // Snap to next clean 4-bar boundary (counted from the song's first whole bar) and leave a 4-bar breathing gap
+    const first = songGrid().bar;
+    return first + Math.ceil(Math.max(1, endBar + 1 - first) / 4) * 4 + 4;
   }
 
   function activeTechniqueIds() {
@@ -1141,133 +1188,37 @@
     return count;
   }
 
-  /* the most clips of the song the Release Gate judge is sent (it reads only each clip's span of its file) */
-  const HOST_MIX_MAX = 96;
-  const regionFiles = (info) => {
-    if (!info) return [];
-    const files = Array.isArray(info.sourceFiles) ? info.sourceFiles.filter(Boolean).map(String) : [];
-    if (files.length) return files;
-    const one = info.sourcePath || info.filePath || (info.audio && (info.audio.sourcePath || info.audio.filePath)) || '';
-    return one ? [String(one).trim()] : [];
-  };
-  /* The song as the session plays it, for the remix's Release Gate judge: every unmuted clip of every audio track that
-     is heard (a solo leaves the others out), at its place, from its trim, for its length, at its track fader plus clip
-     gain and its pan. The engine knows a clip's files and front trim (region_get_info: sourceFiles, one mono file per
-     channel for an imported stereo file, and sourceStartSamples); asked in small batches, once per clip. Effects,
-     sends, buses, fades and automation are not part of it. */
-  async function collectHostMix(tracks, isCopy, canQuery, sr, bpm) {
-    const spb = 60 / bpm;
-    const heard = tracks.filter((tr) => {
-      if (!tr || tr.isMaster || tr.isReturn || isGeneratedTrack(tr)) return false;
-      const tType = String(tr.type || tr.kind || '').toLowerCase();
-      return !(tType === 'midi' || tType === 'bus' || tType === 'master' || tType === 'return');
-    });
-    const soloed = heard.some((tr) => tr.solo);
-    const want = [];
-    for (let ti = 0; ti < heard.length && want.length < HOST_MIX_MAX; ti++) {
-      const tr = heard[ti];
-      if (tr.mute || (soloed && !tr.solo)) continue;
-      const fader = Number(tr.faderDb);
-      const faderDb = Number.isFinite(fader) ? fader : 0;
-      if (faderDb <= -120) continue;
-      const isVocal = VOCAL_RX.test(String(tr.name || ''));
-      const pan = Number(tr.pan);
-      const clips = Array.isArray(tr.clips) ? tr.clips : [];
-      for (let ci = 0; ci < clips.length && want.length < HOST_MIX_MAX; ci++) {
-        const cl = clips[ci];
-        if (!cl || cl.muted || cl.kind === 'midi' || isCopy(tr, cl)) continue;
-        want.push({ cl, faderDb, isVocal, pan: Number.isFinite(pan) ? Math.max(-1, Math.min(1, pan)) : 0 });
-      }
-    }
-    const out = [];
-    for (let i = 0; i < want.length; i += 8) {
-      const batch = want.slice(i, i + 8);
-      const infos = await Promise.all(batch.map((w) => (canQuery && w.cl.id != null && w.cl.real !== false
-        ? Promise.resolve().then(() => HX.mcp.call('region_get_info', { regionId: String(w.cl.id) }, { quiet: true })).catch(() => null)
-        : Promise.resolve(null))));
-      batch.forEach((w, k) => {
-        const cl = w.cl, info = infos[k];
-        let files = regionFiles(info);
-        if (!files.length) {
-          const p = String(cl.sourcePath || cl.filePath || cl.source || '').trim();
-          if (p && /[\\/]/.test(p)) files = [p];
-        }
-        if (!files.length) return;
-        const offSamples = info && Number.isFinite(Number(info.sourceStartSamples)) ? Number(info.sourceStartSamples) : Number(cl.offS) || 0;
-        const num = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
-        const pos = num(info && info.startSample) ?? num(cl.pos);
-        const lenS = num(info && info.lengthSamples) ?? num(cl.lenS);
-        const start_s = pos != null ? pos / sr : (Number(cl.start) || 0) * spb;
-        const length_s = lenS != null && lenS > 0 ? lenS / sr : (Number(cl.len) || 0) * spb;
-        if (!(length_s > 0)) return;
-        const e = { path: files[0], start_s, offset_s: Math.max(0, offSamples) / sr, length_s,
-          gain_db: w.faderDb + (Number.isFinite(Number(cl.gainDb)) ? Number(cl.gainDb) : 0), pan: w.pan, vocal: w.isVocal };
-        if (files.length > 1) e.paths = files.slice(0, 2);
-        out.push(e);
-      });
-    }
-    return out;
-  }
-
+  /* What the song plays, for the scan, the render and the Release Gate's judge: `host_mix` is every clip that is heard, at
+     its place, from its trim, at its fader (HX.songParts); the three lists name its files by what the track is, and leave out
+     the tracks that are not to be touched. A copy an earlier remix placed is not a source again. */
   async function collectAllSessionAudioSources() {
     const sess = getSession();
     const tracks = getSessionTracks();
     const bpm = Number.isFinite(Number(sess.tempo)) && Number(sess.tempo) > 0 ? Number(sess.tempo) : 120;
-    const sr = Number(sess.sampleRate || sess.sr) || 48000;
-    const harmonic_paths = [];
-    const drum_paths = [];
-    const vocal_paths = [];
-    const seen = new Set();
     const locked = new Set(state.prefs.untouched_track_ids.map(String));
-    const canQuery = !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
-    const isCopy = remixCopyTest();
-    let regionQueries = 0;
-    let host_mix = [];
-    try { host_mix = await collectHostMix(tracks, isCopy, canQuery, sr, bpm); } catch (_) { host_mix = []; }
-
-    for (let ti = 0; ti < tracks.length; ti++) {
-      const tr = tracks[ti];
-      if (!tr || tr.isMaster || tr.isReturn || tr.mute) continue;
-      if (locked.has(String(tr.id))) continue;
-      const tType = String(tr.type || tr.kind || '').toLowerCase();   // a track read from the engine says its kind
-      if (tType === 'midi' || tType === 'bus' || tType === 'master' || tType === 'return') continue;
-      const name = String(tr.name || '');
-      if (isGeneratedTrack(tr)) continue;
-
-      const isVocal = VOCAL_RX.test(name);
-      const isDrum = !isVocal && DRUM_RX.test(name);
-      const bucket = isVocal ? vocal_paths : (isDrum ? drum_paths : harmonic_paths);
-      const clips = Array.isArray(tr.clips) ? tr.clips : [];
-
-      /* the song's own first two clips of the track: a copy an earlier remix placed is not a source again */
-      const own = clips.filter((cl) => cl && !isCopy(tr, cl));
-      for (let ci = 0; ci < own.length && ci < 2; ci++) {
-        const cl = own[ci];
-        let path = String(cl.sourcePath || cl.filePath || cl.source || '').trim();
-        if ((!path || !/[\\/]/.test(path)) && canQuery && cl.id != null && regionQueries < 28) {
-          regionQueries += 1;
-          try {
-            const info = await HX.mcp.call('region_get_info', { regionId: String(cl.id) }, { quiet: true });
-            if (info) {
-              const found = info.sourcePath || info.filePath || (info.audio && (info.audio.sourcePath || info.audio.filePath)) || '';
-              if (found) path = String(found).trim();
-            }
-          } catch (_) {}
-        }
-        if (!path || seen.has(path)) continue;
-        seen.add(path);
-        bucket.push(path);
-      }
-    }
-
-    return {
-      bpm,
-      harmonic_paths,
-      drum_paths,
-      vocal_paths,
-      host_mix,
-      session_dir: sess.path || sess.dir || '',
-    };
+    const grid = songGrid();
+    const own = { skip: isGeneratedTrack, isCopy: remixCopyTest(), grid };
+    const host_mix = await HX.songParts.clips(tracks, Object.assign({
+      sr: Number(sess.sampleRate || sess.sr) || 48000, bpm, keep: (tr) => locked.has(String(tr.id)),
+    }, own));
+    const lists = { harmonic_paths: [], drum_paths: [], vocal_paths: [] };
+    const seen = new Set();
+    host_mix.forEach((e) => {
+      if (e.keep || seen.has(e.path)) return;
+      seen.add(e.path);
+      lists[e.vocal ? 'vocal_paths' : (DRUM_RX.test(e.name) ? 'drum_paths' : 'harmonic_paths')].push(e.path);
+    });
+    const notes = await HX.songParts.notes(tracks, Object.assign({
+      bucket: (tr) => (DRUM_RX.test(String(tr.name || '')) ? 'drums' : 'harmonic'),
+    }, own));
+    return Object.assign(lists, { bpm: grid.bpm, song_beats: grid.beats, host_mix, harmonic_midi_notes: notes.harmonic || [], drum_midi_notes: notes.drums || [],
+      session_dir: HX.songParts.folder() });
+  }
+  /* the part of a request that says what the song plays */
+  function songSources(sources) {
+    const some = (list) => (Array.isArray(list) && list.length ? list : undefined);
+    return { host_mix: some(sources.host_mix), song_beats: some(sources.song_beats), harmonic_midi_notes: some(sources.harmonic_midi_notes),
+      drum_midi_notes: some(sources.drum_midi_notes), session_dir: sources.session_dir || undefined };
   }
 
   function buildLocalFallbackRemix(startBar, version) {
@@ -1413,7 +1364,7 @@
       harmonic_paths: sources.harmonic_paths,
       drum_paths: sources.drum_paths,
       vocal_paths: sources.vocal_paths,
-      session_dir: sources.session_dir || undefined,
+      ...songSources(sources),
       drum_groove_mode: state.prefs.drum_groove_mode,
       structure_mode: state.prefs.structure_mode,
       length_mode: state.prefs.length_mode,
@@ -1456,7 +1407,7 @@
       song_parts: detectSongContext().has,
       project_name: currentProjectName() || undefined,
       reference_track_path: (state.prefs.reference_track_path || '').trim() || undefined,
-      conform_tempo: state.prefs.drum_groove_mode === 'ai_sets_groove',
+      conform_tempo: false,      /* a remix plays with the song's own recordings: always at the song's tempo */
       daw_target: 'studio',
     };
   }
@@ -1496,21 +1447,21 @@
     try {
       const sources = await collectAllSessionAudioSources();
       let res = null;
-      let estimated = false;
+      let estimated = '';
       try {
         res = await apiPost('/api/daw/remix/analyze', {
           bpm: sources.bpm,
           bars: computeSongBars(),
           harmonic_paths: sources.harmonic_paths,
           drum_paths: sources.drum_paths,
-          session_dir: sources.session_dir || undefined,
+          ...songSources(sources),
           genre: state.prefs.genre,
           substyle: state.prefs.substyle,
         });
       } catch (_) {
         /* the scan could not run (offline page, or the app refused it): plan from what the session itself says.
            No key is made up here: an invented one used to be reported as if the song had been listened to. */
-        estimated = true;
+        estimated = 'Audio scan unavailable, using the session\'s own settings: ';
         res = {
           ok: true,
           blueprint: {
@@ -1525,11 +1476,15 @@
         };
       }
       state.analysis = (res && res.blueprint ? res.blueprint : res) || {};
+      if (res && res.source === 'metadata' && !estimated) {   /* no chords in the song to listen to: its key is not known */
+        estimated = 'No chords found to listen to, using the session\'s own settings: ';
+        state.analysis = Object.assign({}, state.analysis, { root: '', scale: '' });
+      }
       const vCount = sources.vocal_paths.length || countVocalAndHarmonyTracks();
       const keyStr = state.analysis.root
         ? (state.analysis.root + ' ' + (state.analysis.scale || 'minor'))
         : ((getSession().key && String(getSession().key)) || 'key not set');
-      state.notice = (estimated ? 'Audio scan unavailable, using the session\'s own settings: ' : 'Scanned session: ')
+      state.notice = (estimated || 'Scanned session: ')
         + Math.round(state.analysis.bpm || sources.bpm) + ' BPM · '
         + keyStr + ' · '
         + (state.analysis.bars || computeSongBars()) + ' bars'
@@ -1552,7 +1507,7 @@
     state.notice = '';
     render();
     try {
-      const startBar = state.prefs.placement_mode === 'append_after' ? computeNextAppendStartBar() : 1;
+      const startBar = nextStartBarOf();
       const version = state.nextVersion;
       const sources = await collectAllSessionAudioSources();
       const payload = buildRequestPayload(sources, startBar, version);
@@ -1591,11 +1546,11 @@
       const item = activeItems[i];
       const tid = 'rmx_v' + version + '_' + i + '_' + (item.id || 'stem');
       const secClips = (Array.isArray(remix.sections) && remix.sections.length)
-        ? remix.sections.map((sec, si) => ({
+        ? remix.sections.map((s, si) => HX.songParts.section(s, si)).map((sec, si) => ({
             id: tid + '_c' + si,
-            name: prefix + (sec.name || ('Part ' + (si + 1))),
-            start: startBeat + ((Number(sec.start_bar) || 1) - 1) * REMIX_BAR_BEATS,
-            len: Math.max(4, (Number(sec.bars) || 4) * REMIX_BAR_BEATS),
+            name: prefix + sec.name,
+            start: startBeat + sec.from,
+            len: sec.to - sec.from,
             color: item.color || '#d4845a',
             generated: true,
             sourcePath: item.path || '',
@@ -1631,13 +1586,13 @@
       createdTrackIds.push(tid);
     }
 
-    const secs = Array.isArray(remix.sections) ? remix.sections : [];
+    const secs = (Array.isArray(remix.sections) ? remix.sections : []).map((s, si) => HX.songParts.section(s, si));
     for (let s = 0; s < secs.length; s++) {
       const sec = secs[s];
-      const secBeat = startBeat + ((Number(sec.start_bar) || 1) - 1) * REMIX_BAR_BEATS;
+      const secBeat = startBeat + sec.from;
       sess.markers.push({
         id: 'rmx_m_' + version + '_' + s,
-        name: prefix + (sec.name || ('Section ' + (s + 1))),
+        name: prefix + sec.name,
         bar: sessionBeatToBBT(secBeat).bar,
         beat: secBeat,
         isSection: true,
@@ -1653,17 +1608,17 @@
         const slots = sess.tracks.map((tr) => {
           if (!tr || !createdSet.has(tr.id)) return null;
           return {
-            name: prefix + (sec.name || ('Scene ' + (s + 1))),
-            bars: Number(sec.bars) || 4,
+            name: prefix + sec.name,
+            bars: sec.bars,
             color: tr.color || '#d4845a',
             generated: true,
           };
         });
         HX.S.scenes.push({
           id: 'rmx_scene_v' + version + '_' + s,
-          name: prefix + (sec.name || ('Scene ' + (s + 1))),
+          name: prefix + sec.name,
           tempo: Number(remix.target_bpm) || Number(sess.tempo) || 120,
-          bars: Number(sec.bars) || 4,
+          bars: sec.bars,
           slots,
         });
         scenesAdded += 1;
@@ -1678,15 +1633,35 @@
     return { tracksAdded: createdTrackIds.length, scenesAdded, trackIds: createdTrackIds };
   }
 
-  async function applyLiveEngineStemsAndScenes(remix, renderRes, startBar, version) {
+  /* job: js/engine_job.js, which remembers what is made here so one Undo can take it back; prefs: the settings of the
+     click that asked for this remix (a Redo comes later, when they may have changed) */
+  async function applyLiveEngineStemsAndScenes(remix, renderRes, startBar, version, job, prefs) {
     const M = HX.mcp;
+    const E = job || M;
+    prefs = prefs || state.prefs;
     const sess = getSession();
     const sr = Number(sess.sampleRate || sess.sr) || 48000;
-    // Always place clips using the live session's actual tempo so bar positions align with markers
-    const bpm = Number(sess.tempo || remix.target_bpm) || 120;
+    const viewBpm = Number(sess.tempo) > 0 ? Number(sess.tempo) : 120;
+    const bpm = Number(remix.target_bpm) > 0 ? Number(remix.target_bpm) : viewBpm;
     /* startBar is a bar of the song, so its place on the timeline follows the song's time signature */
     const startBeat = sessionBarToBeat(startBar);
-    const posSamples = Math.round(((startBeat * 60) / (Number(sess.tempo) > 0 ? Number(sess.tempo) : Math.max(40, bpm))) * sr);
+    const posSamples = Math.round(((startBeat * 60) / viewBpm) * sr);
+    /* where a beat of the remix sounds in the session. The remix counts beats of its own steady tempo; its notes already
+       sit where the players put each beat (played_beats), its sections are still counted. */
+    const played = Array.isArray(remix.played_beats) && remix.played_beats.length > 1 ? remix.played_beats : null;
+    const noteBeat = (b) => startBeat + (b * viewBpm) / bpm;
+    /* behind a song with bars of its own the ruler gets the same bars again, before anything is put on them */
+    const own = songGrid();
+    if (played && own.beats && prefs.placement_mode === 'append_after' && startBar > own.bar && E && typeof E.call === 'function') {
+      try { await HX.songParts.rulerBehind(E, own, startBar, played.map((b) => (b * 60) / bpm)); } catch (e) {
+        if (HX.log) HX.log('err', 'the bars behind the song keep one tempo: ' + (e && e.message ? e.message : e));
+      }
+    }
+    const countedBeat = (b) => {
+      if (!played) return noteBeat(b);
+      const i = Math.max(0, Math.min(played.length - 2, Math.floor(b)));
+      return noteBeat(played[i] + (b - i) * (played[i + 1] - played[i]));
+    };
     const prefix = 'R' + version + ' · ';
 
     const stems = (Array.isArray(renderRes && renderRes.stems) ? renderRes.stems : [])
@@ -1705,7 +1680,7 @@
       vocal_chops: '#ec4899',
       strings_swells: '#a855f7',
     };
-    const bal = String(state.prefs.companion_balance || 'tucked');
+    const bal = String(prefs.companion_balance || 'tucked');
     const roleFaderDb = {
       drums: bal === 'tucked' ? -7.0 : (bal === 'balanced' ? -3.5 : -1.5),
       sub_bass: bal === 'tucked' ? -8.5 : (bal === 'balanced' ? -4.5 : -3.0),
@@ -1738,11 +1713,54 @@
 
     // 1) Non-destructive clip copy for open live sessions (keeps every vocal harmony & band track individually editable with zero shared-bus bleed)
     const toolsList = Array.isArray(M && M.tools) ? M.tools : [];
-    const sessMeter = sessionMeter();
+    /* a new track of the engine's; its id, or null */
+    const newTrack = async (args) => {
+      const made = await E.call('tracks_add', Object.assign({ count: 1, insert: 'end' }, args));
+      const routes = (made && made.created && made.created.routes) || [];
+      if (routes.length === 1 && routes[0].id != null) return String(routes[0].id);
+      const tl = await E.call('tracks_list');
+      const list = (tl && tl.tracks) || tl || [];
+      for (let k = list.length - 1; k >= 0; k--) {
+        if (!list[k] || list[k].name !== args.name) continue;
+        const id = String(list[k].id);
+        if (job && !job.tracks.includes(id)) job.tracks.push(id);
+        return id;
+      }
+      return null;
+    };
+    const dropTrack = async (tid) => { try { await E.call('track_remove', { track_id: tid, confirm: true }); } catch (_) {} };
+    /* the first of these plug-ins the engine has, put on the track: { name, index }, or null when it has none of them */
+    const addInstrument = async (tid, wanted) => {
+      for (let i = 0; i < wanted.length; i++) {
+        try {
+          const got = await E.call('plugin_add_by_plugin_id', { id: tid, pluginId: wanted[i].id });
+          return { id: wanted[i].id, name: wanted[i].name, index: got && typeof got.pluginIndex === 'number' ? got.pluginIndex : 0 };
+        } catch (_) { /* not installed here: the next one */ }
+      }
+      return null;
+    };
+    /* notes = [{ on, off, note, vel }] in beats of the session's timeline, as one new MIDI clip from the remix's first bar */
+    const inMusic = (vb) => { const g = tempoGrid(); return g ? g.G.music(vb) : vb; };
+    const importNotes = async (tid, name, notes) => {
+      const from = inMusic(startBeat);
+      let endBar = remixEndBar(startBar, Math.max(4, Number(remix.bars) || 32)) + 1;
+      notes.forEach((n) => { endBar = Math.max(endBar, sessionBarNear(Math.max(n.on, n.off - 2 * NEAR_BAR)).bar + 1); });
+      await E.call('midi_note_import_json_to_new_region_bbt', {
+        trackId: tid,
+        name,
+        startBar,
+        startBeat: 1,
+        endBar,
+        endBeat: 1,
+        midi: HX.songParts.noteImport(notes.map((n) => ({
+          t: inMusic(n.on) - from, len: inMusic(n.off) - inMusic(n.on), note: n.note, vel: n.vel,
+        }))),
+      });
+    };
     const origSongEndBeat = Math.max(sessionBarToBeat(computeSongSessionBars() + 1), computeSongEndBeat());
     if (
-      state.prefs.preserve_editable_tracks &&
-      state.prefs.placement_mode === 'append_after' &&
+      prefs.preserve_editable_tracks &&
+      prefs.placement_mode === 'append_after' &&
       startBar > 1 &&
       M && typeof M.call === 'function' &&
       toolsList.includes('region_copy_to_bbt')
@@ -1760,6 +1778,7 @@
         }
       }
       const copySet = new Set(toCopy);
+      const lead = viewBeats(songGrid().origin);
       let copiedCount = 0;
       for (let ti = 0; ti < origTracks.length; ti++) {
         const tr = origTracks[ti];
@@ -1770,19 +1789,18 @@
           const clStart = Number(cl.start) || 0;
           // Only copy original song clips (never re-copy clips from earlier Remix #1/#2 variations!)
           if (clStart >= origSongEndBeat - 0.01) continue;
-          /* the same distance after the remix's first bar as the clip sits after bar 1 */
-          const dest = sessionBeatToBBT(startBeat + clStart);
-          const destBar = dest.bar;
-          const origBeat = Math.max(1, Math.round(dest.beat * 100) / 100);
+          /* the same distance after the remix's first bar as the clip sits after the song's first whole bar */
+          const destBeat = Math.max(0, startBeat + clStart - lead);
+          const dest = HX.songParts.bbt(destBeat);
           try {
-            await M.call('region_copy_to_bbt', {
+            await E.call('region_copy_to_bbt', {
               regionId: String(cl.id),
               trackId: String(tr.id),
-              bar: destBar,
-              beat: origBeat,
+              bar: dest.bar,
+              beat: dest.beat,
             });
             copiedCount += 1;
-            state.remixCopies.push({ trackId: String(tr.id), start: startBeat + clStart, len: Number(cl.len) || 0 });
+            state.remixCopies.push({ trackId: String(tr.id), start: destBeat, len: Number(cl.len) || 0 });
           } catch (_) {}
         }
       }
@@ -1791,128 +1809,155 @@
       }
     }
 
-    // 2) Real editable MIDI tracks for added companion instruments (HypnoBass / HypnoMix Synth) when allow_generative_midi is ON
-    const midiCreatedRoles = new Set();
-    const midiTrackIds = [];
+    /* 2) The chops as an instrument: a HypnoMix Sampler track with a pad for every chop (and more versions beside them)
+       and the notes that play them. The same chops as audio come in only when that can't be done. */
+    const samplePads = Array.isArray(renderRes && renderRes.sample_pads) ? renderRes.sample_pads : [];
+    const padCap = Math.max(16, Math.min(64, Number(prefs.sampler_pad_count) || 64));
+    const inKit = new Set(stems.filter((st) => st.midi_sampler_preferred).map((st) => String(st.role || '').toLowerCase()));
+    const kitNotes = inKit.size && Array.isArray(renderRes && renderRes.microsample_midi_notes) ? renderRes.microsample_midi_notes : [];
+    let padTrackId = null;
     if (
-      state.prefs.allow_generative_midi &&
-      state.prefs.generation_policy !== 'sample_only' &&
-      M && typeof M.call === 'function' &&
+      samplePads.length &&
+      HX.samplerUI && typeof HX.samplerUI.serializeZones === 'function' &&
+      ['plugin_add_by_plugin_id', 'plugin_set_property', 'midi_note_import_json_to_new_region_bbt'].every((n) => toolsList.includes(n))
+    ) {
+      const kitName = prefix + (padCap >= 64 ? 'Melodic & Rhythmic Micro-Samples (64-Pad Push 3 MIDI)' : '16-Pad Sample Kit');
+      const kitDb = inKit.size ? Math.max(...Array.from(inKit).map(faderDbFor)) : -4.5;
+      let tid = null;
+      try {
+        tid = await newTrack({ type: 'midi', name: kitName });
+        const inst = tid && await addInstrument(tid, [{ id: 'lv2:urn:hypnomix:sampler', name: 'HypnoMix Sampler' }]);
+        if (!inst) throw new Error('no sampler');
+        const zones = samplePads.slice(0, padCap).map((p, idx) => {
+          const note = Number(p.midi_note != null ? p.midi_note : 36 + idx);
+          const role = String(p.role || '').toLowerCase();
+          /* the track has one fader: a pad that sat lower in the remix gets the difference here */
+          const gainDb = roleFaderDb[role] !== undefined ? Math.max(-24, Math.min(0, faderDbFor(role) - kitDb)) : 0;
+          return { path: String(p.path || ''), loKey: note, hiKey: note, rootKey: note, gainDb };
+        }).filter((z) => z.path);
+        await E.call('plugin_set_property', {
+          id: tid,
+          pluginIndex: inst.index,
+          propertyUri: 'urn:hypnomix:sampler:zones',
+          value: HX.samplerUI.serializeZones(zones),
+          valueType: 'string',
+        });
+        /* One-Shot: a short tap on a pad plays the whole piece */
+        try { await E.call('plugin_set_parameter_by_control_value', { id: tid, pluginIndex: inst.index, controlId: 11, value: 1 }); } catch (_) {}
+        if (kitNotes.length) {
+          await importNotes(tid, prefix + 'Chops', kitNotes.map((n) => {
+            const on = noteBeat(Number(n.start_beat) || 0);
+            return { on, off: noteBeat((Number(n.start_beat) || 0) + Math.max(0.05, Number(n.length_beats) || 0.25)), note: Number(n.pitch), vel: Number(n.velocity) || 127 };
+          }));
+        }
+        if (toolsList.includes('track_set_fader_db')) {
+          const loud = Array.from(inKit).find((role) => faderDbFor(role) === kitDb);
+          if (loud) state.remixTrackStarts[tid] = { role: loud, startDb: kitDb, name: kitName };
+          try { await E.call('track_set_fader_db', { id: tid, db: kitDb }); } catch (_) {}
+        }
+        try { await E.call('track_set_color', { track_id: tid, color: roleColors.guitar_chops }); } catch (_) {}
+        padTrackId = tid;
+      } catch (e) {
+        if (HX.log) HX.log('err', 'the chops could not become a sampler track, so they come in as audio: ' + (e && e.message ? e.message : e));
+        if (tid) await dropTrack(tid);
+      }
+    }
+
+    /* 3) The new bass and pads also as notes, with an instrument, when "Generative MIDI" is on. The part that plays is the
+       audio one, whose level was checked against the song; the track with the notes comes in muted, ready to edit. */
+    const midiTrackIds = [];
+    const asNotes = [];
+    if (
+      prefs.allow_generative_midi &&
+      prefs.generation_policy !== 'sample_only' &&
       toolsList.includes('midi_note_import_json_to_new_region_bbt') &&
+      toolsList.includes('plugin_add_by_plugin_id') &&
+      toolsList.includes('track_set_mute') &&
       Array.isArray(remix && remix.tracks)
     ) {
-      const midiPluginByRole = {
-        sub_bass: 'vst3:717367CF5F4A6D5D998D97AE23DC353D',
-        wobble_bass: 'vst3:717367CF5F4A6D5D998D97AE23DC353D',
-        pad: 'lv2:urn:hypnomix:synth',
-      };
-      const remixBars = Math.max(4, Number(remix.bars) || 32);
+      const hypnoBass = { id: 'vst3:717367CF5F4A6D5D998D97AE23DC353D', name: 'HypnoBass' };
+      const synth = { id: 'lv2:urn:hypnomix:synth', name: 'HypnoMix Synth' };
+      const instruments = { sub_bass: [hypnoBass, synth], wobble_bass: [hypnoBass, synth], pad: [synth] };
       for (let mi = 0; mi < remix.tracks.length; mi++) {
         const mt = remix.tracks[mi];
         if (!mt || mt.muted_by_default || !Array.isArray(mt.notes) || !mt.notes.length) continue;
         const mRole = String(mt.role || '').toLowerCase();
-        const plugUri = midiPluginByRole[mRole];
-        if (!plugUri) continue;
+        if (!instruments[mRole]) continue;
         const mName = prefix + (mt.name || mRole) + ' (MIDI)';
+        let tid = null;
         try {
-          await M.call('tracks_add', { type: 'midi', count: 1, name: mName, insert: 'end' });
-          const tlM = await M.call('tracks_list');
-          const listM = (tlM && tlM.tracks) || tlM || [];
-          let mTid = null;
-          for (let k = listM.length - 1; k >= 0; k--) {
-            if (listM[k] && listM[k].name === mName) { mTid = String(listM[k].id); break; }
+          tid = await newTrack({ type: 'midi', name: mName });
+          if (!tid) continue;
+          await E.call('track_set_mute', { id: tid, value: true });
+          const inst = await addInstrument(tid, instruments[mRole]);
+          if (!inst) throw new Error('no instrument');
+          if (inst.id === synth.id) { try { await HX.synthSound(E, tid, inst.index, mRole, HX.S.session.tempo); } catch (_) { /* it plays its start sound */ } }
+          await importNotes(tid, mName, mt.notes.map((n) => {
+            const start = Number(n.start != null ? n.start : (n.t || 0));
+            const dur = Math.max(0.125, Number(n.dur != null ? n.dur : (n.len || 0.5)));
+            return {
+              on: noteBeat(start),
+              off: noteBeat(start + dur),
+              note: Math.max(0, Math.min(127, Math.round(Number(n.pitch) || 48))),
+              vel: Math.max(1, Math.min(127, Math.round(Number(n.vel) || 96))),
+            };
+          }));
+          if (toolsList.includes('track_set_fader_db')) {
+            try { await E.call('track_set_fader_db', { id: tid, db: faderDbFor(mRole) }); } catch (_) {}
+            const stem = stems.find((st) => st.role === mRole);
+            if (stem) asNotes.push({ id: tid, role: mRole, muted: true, notes: mt.notes, like: { path: stem.path, start_s: posSamples / sr, fader_db: faderDbFor(mRole) } });
           }
-          if (!mTid) continue;
-          if (toolsList.includes('plugins_add')) {
-            try { await M.call('plugins_add', { track: mTid, plugin: plugUri }); } catch (_) {}
-          }
-          const events = [];
-          let maxEvBar = remixEndBar(startBar, remixBars) + 1;
-          mt.notes.forEach((n) => {
-            const stB = Number(n.start != null ? n.start : (n.t || 0));
-            const durB = Math.max(0.125, Number(n.dur != null ? n.dur : (n.len || 0.5)));
-            const pitch = Math.max(0, Math.min(127, Math.round(Number(n.pitch) || 48)));
-            const vel = Math.max(1, Math.min(127, Math.round(Number(n.vel) || 96)));
-            const on = sessionBeatToBBT(startBeat + stB);
-            const onBar = on.bar, onBeat = on.beat;
-            const offB = stB + durB;
-            const off = sessionBeatToBBT(startBeat + offB);
-            const offBar = off.bar, offBeat = off.beat;
-            if (offBar + 1 > maxEvBar) maxEvBar = offBar + 1;
-            events.push({ type: 'note_on', channel: 1, note: pitch, velocity: vel, bar: onBar, beat: onBeat, tick: 0 });
-            events.push({ type: 'note_off', channel: 1, note: pitch, velocity: 0, bar: offBar, beat: offBeat, tick: 0 });
-          });
-          await M.call('midi_note_import_json_to_new_region_bbt', {
-            trackId: mTid,
-            name: mName,
-            startBar,
-            startBeat: 1,
-            endBar: maxEvBar,
-            endBeat: 1,
-            midi: {
-              ticks_per_quarter: 960,
-              time_signature: sessMeter[0] + '/' + sessMeter[1],
-              channel_base: 'one',
-              channel: 1,
-              is_drum_mode: false,
-              midi_events: events,
-            },
-          });
-          if (toolsList.includes('track_set_fader_db') && (roleFaderDb[mRole] != null || mRole in judged || mRole in stemFader) && !state.userMovedFaders.has(mTid)) {
-            const initDb = faderDbFor(mRole);
-            state.remixTrackStarts[mTid] = { role: mRole, startDb: initDb, name: mName };
-            try { await M.call('track_set_fader_db', { id: mTid, db: initDb }); } catch (_) {}
-          }
-          midiCreatedRoles.add(mRole);
-          midiTrackIds.push(mTid);
-        } catch (_) {}
+          try { await E.call('track_set_color', { track_id: tid, color: roleColors[mRole] }); } catch (_) {}
+          midiTrackIds.push(tid);
+        } catch (e) {
+          if (HX.log) HX.log('err', 'no notes track for ' + mName + ': ' + (e && e.message ? e.message : e));
+          if (tid) await dropTrack(tid);
+        }
+      }
+    }
+
+    /* unmuted instead of its stem, a track with the notes is as loud as the stem was */
+    if (asNotes.length) {
+      const known = renderRes.noteFaders;
+      const got = known ? {} : await HX.songParts.levels(E, asNotes, { bars: remix.bars, secOf: (b) => posSamples / sr + (b * 60) / bpm });
+      renderRes.noteFaders = known || asNotes.map((p) => (got[p.id] ? got[p.id].fader_db : null));      /* (a redo does not measure again) */
+      for (let i = 0; i < asNotes.length; i++) {
+        const db = renderRes.noteFaders[i];
+        if (db != null) { try { await E.call('track_set_fader_db', { id: asNotes[i].id, db }); } catch (_) {} }
       }
     }
 
     const stemIdToTrackId = {};
-    let tracksAdded = midiTrackIds.length;
+    let tracksAdded = midiTrackIds.length + (padTrackId ? 1 : 0);
 
     for (let i = 0; i < stems.length; i++) {
       const st = stems[i];
-      // Skip duplicate audio stem when an editable MIDI track was already created for this role
-      if (midiCreatedRoles.has(String(st.role || '').toLowerCase())) continue;
-      // Melodic & rhythmic micro-samples always live on the editable 64-pad Push 3 MIDI Sampler track, not as rendered audio clips
-      if (st.midi_sampler_preferred && Array.isArray(renderRes && renderRes.sample_pads) && renderRes.sample_pads.length) continue;
+      /* the kit plays these */
+      if (padTrackId && inKit.has(String(st.role || '').toLowerCase())) continue;
       const trackName = prefix + (st.name || st.role || ('Stem ' + (i + 1)));
       try {
-        await M.call('tracks_add', {
-          type: 'audio',
-          count: 1,
-          name: trackName,
-          inputChannels: 2,
-          outputChannels: 2,
-          insert: 'end',
-        });
-        const tl = await M.call('tracks_list');
-        const list = (tl && tl.tracks) || tl || [];
-        let tid = null;
-        for (let k = list.length - 1; k >= 0; k--) {
-          if (list[k] && list[k].name === trackName) {
-            tid = String(list[k].id);
-            break;
-          }
-        }
+        const tid = await newTrack({ type: 'audio', name: trackName, inputChannels: 2, outputChannels: 2 });
         if (tid) {
           const color = roleColors[st.role] || '#d4845a';
-          try { await M.call('track_set_color', { track_id: tid, color }); } catch (_) {}
+          try { await E.call('track_set_color', { track_id: tid, color }); } catch (_) {}
           if (Array.isArray(M.tools) && M.tools.includes('track_set_fader_db') && !state.userMovedFaders.has(tid)) {
             const initDb = faderDbFor(st.role);
             state.remixTrackStarts[tid] = { role: st.role, startDb: initDb, name: trackName };
-            try { await M.call('track_set_fader_db', { id: tid, db: initDb }); } catch (_) {}
+            try { await E.call('track_set_fader_db', { id: tid, db: initDb }); } catch (_) {}
           }
-          await M.call('session_import_audio', {
-            paths: [st.path],
-            mode: 'to_track',
-            track_id: tid,
-            position_samples: posSamples,
-          }, { timeoutMs: 60000 });
+          try {
+            await E.call('session_import_audio', {
+              paths: [st.path],
+              mode: 'to_track',
+              track_id: tid,
+              position_samples: posSamples,
+            }, { timeoutMs: 60000 });
+          } catch (_) {
+            await dropTrack(tid);   /* no empty track where a part of the remix should be */
+            continue;
+          }
           if (Array.isArray(M.tools) && M.tools.includes('route_set_output_auto')) {
-            try { await M.call('route_set_output_auto', { id: tid }); } catch (_) {}
+            try { await E.call('route_set_output_auto', { route_id: tid }); } catch (_) {}
           }
           stemIdToTrackId[st.id || st.role || trackName] = tid;
           tracksAdded += 1;
@@ -1920,15 +1965,15 @@
       } catch (_) {}
     }
 
-    // Add numbered section markers at startBar + sec.start_bar - 1
+    // Add numbered section markers, each on the bar its section begins with
     if (Array.isArray(M.tools) && M.tools.includes('markers_add')) {
-      const secs = Array.isArray(remix.sections) ? remix.sections : [];
+      const secs = (Array.isArray(remix.sections) ? remix.sections : []).map((s, si) => HX.songParts.section(s, si));
       for (let s = 0; s < secs.length; s++) {
         const sec = secs[s];
-        const at = sessionBeatToBBT(startBeat + ((Number(sec.start_bar) || 1) - 1) * REMIX_BAR_BEATS);
+        const at = sessionBarNear(countedBeat(sec.from));
         try {
-          await M.call('markers_add', {
-            name: prefix + (sec.name || ('Section ' + (s + 1))),
+          await E.call('markers_add', {
+            name: prefix + sec.name,
             type: 'section',
             bar: at.bar,
             beat: at.beat,
@@ -1937,10 +1982,11 @@
       }
     }
 
+    if (padTrackId) stemIdToTrackId.sample_kit = padTrackId;
     // Load Session View scenes strictly serially (FIFO) into first empty scene row
     let scenesAdded = 0;
     const scenes = Array.isArray(renderRes && renderRes.scenes) ? renderRes.scenes : [];
-    if (state.prefs.add_to_session_scenes && scenes.length && typeof HX.cueSetClip === 'function') {
+    if (prefs.add_to_session_scenes && scenes.length && typeof HX.cueSetClip === 'function') {
       let baseSlot = 0;
       const cueTracks = (HX.cues && HX.cues.tracks) || {};
       Object.keys(cueTracks).forEach((tk) => {
@@ -1978,60 +2024,10 @@
       }
     }
 
-    // Always load generated 64-pad Push 3 micro-sample kit into a live hx-sampler MIDI track + import editable MIDI notes
-    let padTrackId = null;
-    const samplePads = Array.isArray(renderRes && renderRes.sample_pads) ? renderRes.sample_pads : [];
-    const padCap = Math.max(16, Math.min(64, Number(state.prefs.sampler_pad_count) || 64));
-    if (samplePads.length && M && typeof M.call === 'function') {
-      const kitName = prefix + (padCap >= 64 ? 'Melodic & Rhythmic Micro-Samples (64-Pad Push 3 MIDI)' : '16-Pad Sample Kit');
-      try {
-        await M.call('tracks_add', { type: 'midi', count: 1, name: kitName, insert: 'end' });
-        const tl2 = await M.call('tracks_list');
-        const list2 = (tl2 && tl2.tracks) || tl2 || [];
-        for (let k = list2.length - 1; k >= 0; k--) {
-          if (list2[k] && list2[k].name === kitName) { padTrackId = String(list2[k].id); break; }
-        }
-        if (padTrackId && Array.isArray(M.tools) && M.tools.includes('plugins_add') && M.tools.includes('plugin_set_property')) {
-          const zones = samplePads.slice(0, padCap).map((p, idx) => ({
-            note: Number(p.midi_note != null ? p.midi_note : (p.note != null ? p.note : (36 + idx))),
-            name: String(p.label || ('Pad ' + (idx + 1))),
-            file: String(p.path || ''),
-            gain: 0,
-            pan: 0,
-            chokeGroup: 0,
-          })).filter((z) => z.file);
-          if (zones.length) {
-            await M.call('plugins_add', { track: padTrackId, plugin: 'lv2:https://hypnomix.app/plugins/hx-sampler' });
-            await M.call('plugin_set_property', {
-              track: padTrackId,
-              plugin: 0,
-              property: 'urn:hypnomix:sampler:zones',
-              value: JSON.stringify(zones),
-            });
-          }
-          const microMidi = Array.isArray(renderRes && renderRes.microsample_midi_notes) ? renderRes.microsample_midi_notes : [];
-          if (microMidi.length && M.tools.includes('midi_note_import_json_to_new_region_bbt')) {
-            const atPad = sessionBeatToBBT(startBeat);
-            const totalBeats = Math.max(4, (Number(remix.bars) || 16) * REMIX_BAR_BEATS);
-            try {
-              await M.call('midi_note_import_json_to_new_region_bbt', {
-                track: padTrackId,
-                region_name: prefix + 'MicroSamples_64Pad_MIDI',
-                start_bar: atPad.bar,
-                start_beat: atPad.beat,
-                length_beats: totalBeats,
-                notes: microMidi,
-              });
-            } catch (_) {}
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (typeof HX.loadFromEngine === 'function') {
+    if (!job && typeof HX.loadFromEngine === 'function') {
       try { await HX.loadFromEngine(); } catch (_) {}
     }
-    return { tracksAdded, scenesAdded, padTrackId, trackIds: midiTrackIds.concat(Object.values(stemIdToTrackId)) };
+    return { tracksAdded, scenesAdded, padTrackId, trackIds: Object.values(stemIdToTrackId) };   /* what plays: the A/B switch must not open the muted note tracks */
   }
 
   /* one plain sentence about the render's Release Gate result (the same checks the HypnoRemix Live device runs) */
@@ -2047,6 +2043,10 @@
     9: 'the vocal sits low under the music',
     10: 'the start or the end needs a listen',
   };
+  /* the same checks by the names the gate gives the ones the song fails without the remix (ears/release_gate.py CHECK_NAMES) */
+  const GATE_NAMES = ['sample_rate_and_duration', 'silence_and_automation_mutes', 'clicks_clipping_and_true_peak', 'loudness_and_crest',
+    'sudden_volume_jumps', 'tonal_balance_corridor', 'compressor_warble_flutter', 'stereo_phase_and_mono_compat',
+    'vocal_snr_and_anti_acapella', 'intro_outro_envelope'];
   function remixGateNote(g) {
     if (!g) return '';
     if (!g.ran) {
@@ -2069,8 +2069,13 @@
     else if (cut >= 0.1) movedTxt = ' The remix tracks were turned down by up to ' + cut.toFixed(1) + ' dB to make room.';
     else if (lift >= 0.1) movedTxt = ' The remix tracks were turned up by up to ' + lift.toFixed(1) + ' dB.';
     if (g.verdict === 'pass') return 'Release Gate: all ' + (g.checks_run || []).length + ' checks passed.' + movedTxt;
-    const what = (g.failed_checks || []).map((c) => GATE_PLAIN[c] || 'one check needs a listen').join('; ');
-    return 'Release Gate: ' + (what || 'something needs a listen') + '.' + movedTxt
+    const songs = new Set((g.song_failed_checks || []).map((n) => GATE_NAMES.indexOf(n) + 1));
+    const words = (list) => list.map((c) => GATE_PLAIN[c] || 'one check needs a listen').join('; ');
+    const failed = g.failed_checks || [];
+    const already = words(failed.filter((c) => songs.has(Number(c))));
+    const added = words(failed.filter((c) => !songs.has(Number(c))));
+    const what = [added && (added + '.'), already && ((added ? 'Y' : 'y') + 'our song has this without the remix too: ' + already + '.')].filter(Boolean).join(' ');
+    return 'Release Gate: ' + (what || 'something needs a listen.') + movedTxt
       + ' Listen to this part and adjust your own tracks if needed.' + (g.reference_note ? ' ' + g.reference_note : '');
   }
 
@@ -2079,7 +2084,7 @@
     /* a reloaded page starts counting at 1 again: go on after the remixes the session already holds, so two
        remixes never share "R1 · …" names (tracks are found by name, and markers say where each remix starts) */
     const version = Math.max(Number(state.nextVersion) || 1, highestRemixVersionInSession() + 1);
-    const startBar = state.prefs.placement_mode === 'append_after' ? computeNextAppendStartBar() : 1;
+    const startBar = nextStartBarOf();
     state.busy = true;
     state.busyText = 'Generating Remix #' + version + ' (keeping all vocal harmonies intact)…';
     state.notice = '';
@@ -2109,6 +2114,7 @@
 
       let resultCounts = { tracksAdded: 0, scenesAdded: 0, padsAdded: 0 };
       let gateNote = '';
+      let item = null;
       if (isEngineConnected) {
         if (!usedBackend) {
           throw new Error('Remix backend failed while live engine is connected; no phantom tracks were added.');
@@ -2158,14 +2164,63 @@
         state.lastRenderLevels = Array.isArray(renderRes && renderRes.stems)
           ? renderRes.stems.map((s) => s && s.level_words).filter(Boolean)
           : [];
-        resultCounts = await applyLiveEngineStemsAndScenes(remix, renderRes, startBar, version);
+        const asked = JSON.parse(JSON.stringify(state.prefs));
+        let copies = [];
+        let trackIds = [];
+        const putIn = async (job) => {
+          const had = new Set(state.remixCopies);
+          let got;
+          try {
+            got = await applyLiveEngineStemsAndScenes(remix, renderRes, startBar, version, job, asked);
+          } finally {
+            copies = state.remixCopies.filter((c) => !had.has(c));
+            trackIds = job ? job.tracks.slice() : [];
+          }
+          if (got.tracksAdded <= 0) throw new Error('No remix stems could be imported into the engine session.');
+          return got;
+        };
+        /* what this panel remembers of a remix that is taken out of the song again */
+        const forget = () => {
+          state.remixCopies = state.remixCopies.filter((c) => !copies.includes(c));
+          trackIds.forEach((id) => { delete state.remixTrackStarts[id]; });
+          state.history = state.history.filter((it) => it !== item);
+          if (state.abCompare && state.abCompare.version === version) state.abCompare = null;
+          state.notice = 'Remix #' + version + ' is out of the song again. Redo brings it back.';
+          state.noticeKind = 'ok';
+          render();
+        };
+        /* the whole remix is one step of the undo list, and one that fails half way leaves nothing behind */
+        const inQueue = typeof HX.serial === 'function' ? HX.serial : (fn) => fn();
+        resultCounts = await inQueue(async () => {
+          const job = HX.engineJob ? await HX.engineJob.begin() : null;
+          let got;
+          try {
+            got = await putIn(job);
+          } catch (e) {
+            if (job) { await job.drop(); forget(); }
+            throw e;
+          }
+          if (job) {
+            await job.finish('Remix #' + version, {
+              undone: forget,
+              redo: async (again) => {
+                const back = await putIn(again);
+                Object.assign(item, { trackIds: back.trackIds, padTrackId: back.padTrackId || null });
+              },
+              redone: () => {
+                state.history = [item].concat(state.history);
+                state.notice = 'Remix #' + version + ' is back at Bars ' + item.startBar + '–' + item.endBar + '.';
+                state.noticeKind = 'ok';
+                render();
+              },
+            });
+          }
+          return got;
+        });
         gateNote = remixGateNote(renderRes && renderRes.release_gate);
         const pads = Array.isArray(renderRes && renderRes.sample_pads) ? renderRes.sample_pads : [];
         state.lastSamplePads = pads;
-        resultCounts.padsAdded = pads.length;
-        if (resultCounts.tracksAdded <= 0) {
-          throw new Error('No remix stems could be imported into the engine session.');
-        }
+        resultCounts.padsAdded = resultCounts.padTrackId ? pads.length : 0;
       } else {
         resultCounts = appendMockArrangementAndScenes(remix, startBar, version, remix.tracks || []);
         resultCounts.padsAdded = state.prefs.generate_sample_pads ? 16 : 0;
@@ -2173,7 +2228,7 @@
 
       const endBar = remixEndBar(startBar, Number(remix.bars) || 32);
       const gObj = state.genres[state.prefs.genre] || { label: state.prefs.genre };
-      state.history.unshift({
+      item = {
         version,
         speedMode: state.prefs.speed_mode,
         genre: state.prefs.genre,
@@ -2190,7 +2245,8 @@
         placementMode: state.prefs.placement_mode,
         techniquesCount: activeTechniqueIds().length,
         rateId: 'v' + version + '-' + Date.now().toString(36),
-      });
+      };
+      state.history.unshift(item);
       state.nextVersion = version + 1;
 
       state.notice = 'Added Remix #' + version + ' (' + (remix.genre_label || gObj.label)
@@ -2274,7 +2330,7 @@
       || (state.analysis && state.analysis.sections)
       || buildLocalFallbackRemix(1, state.nextVersion).sections;
     const totalBars = sections.reduce((acc, s) => acc + Math.max(1, Number(s.bars) || 4), 0) || 32;
-    const startBar = state.prefs.placement_mode === 'append_after' ? computeNextAppendStartBar() : 1;
+    const startBar = nextStartBarOf();
     const planSays = (state.lastRemix && state.lastRemix.start && Array.isArray(state.lastRemix.start.says))
       ? state.lastRemix.start.says : [];
     const planYours = (state.lastRemix && state.lastRemix.start && Array.isArray(state.lastRemix.start.yours))
@@ -2297,16 +2353,18 @@
         ? h('ul.rmx-start-says#rmxLevelWords', null, ...state.lastRenderLevels.map((line) => h('li', null, line)))
         : null,
       h('div.rmx-timeline', null,
-        ...sections.map((sec) => {
+        ...sections.map((sec, si) => {
+          const at = HX.songParts.section(sec, si);
+          const firstBar = at.first ? remixEndBar(startBar, at.first) + 1 : startBar;
           const share = Math.max(10, Math.round(((Number(sec.bars) || 4) / totalBars) * 100));
           const roleCls = 'role-' + String(sec.role || 'groove').toLowerCase();
           const minH = Math.round(32 + Math.min(1, Math.max(0.2, Number(sec.energy) || 0.6)) * 28);
           return h('div.rmx-sec-block.' + roleCls, {
             style: 'flex: ' + share + ' 1 62px; min-height: ' + minH + 'px;',
-            title: sec.name + ' · Bars ' + sec.start_bar + '–' + sec.end_bar,
+            title: at.name + ' · Bars ' + firstBar + '–' + remixEndBar(startBar, at.first + at.bars),
           },
-            h('span.rmx-sec-name', null, sec.name || sec.role),
-            h('span.rmx-sec-bars', null, (sec.bars || 4) + ' bars'));
+            h('span.rmx-sec-name', null, at.name),
+            h('span.rmx-sec-bars', null, at.bars + (at.bars === 1 ? ' bar' : ' bars')));
         })),
       ...(planYours || []).map((line) => h('p.taste-used', null, h('span', null, line))),
       ...((state.lastRemix && state.lastRemix.taste && state.lastRemix.taste.notes) || []).map((n) => HX.tasteUsed && HX.tasteUsed(n)));
@@ -2437,8 +2495,11 @@
     }
   }
 
+  const trackCountWords = (n) => (n > 0 ? ' · ' + n + (n === 1 ? ' track' : ' tracks') : '');
   function renderVersionSwitcherCard() {
     const versions = Array.isArray(state.snapshotVersions) ? state.snapshotVersions : [];
+    /* the open version may have changed since it was saved, so its tracks are counted here */
+    const openTracks = getSessionTracks().filter((t) => t && !t.isMaster && !t.isReturn && t.kind !== 'bus').length;
     const cb = state.clipboard && !state.clipboard.empty ? state.clipboard : null;
     const isAllInArrange = state.prefs.placement_mode !== 'snapshot_lean';
     return h('div.rmx-card#rmxVersionSwitcherCard', null,
@@ -2471,7 +2532,7 @@
               title: 'Switch between remix versions in the same project folder without restarting',
             }, ...versions.map((v) =>
               h('option', { value: v.path, selected: !!v.active },
-                v.name + (v.track_count ? (' · ' + v.track_count + ' tracks') : '') + (v.active ? ' (Active)' : ''))))
+                v.name + trackCountWords(v.active ? openTracks : v.track_count) + (v.active ? ' (open now)' : ''))))
           : h('span.rmx-meta-pill', null, 'Open a project to manage remix snapshots'),
         h('button.btn.sm#btnRmxNewVersion', {
           type: 'button',
@@ -2548,6 +2609,10 @@
     const bpm = Math.round(Number(sess.tempo) || 120);
     const songBars = computeSongSessionBars();
     const nextStartBar = computeNextAppendStartBar();
+    /* a remix with chops always gets its pads: they are what plays the chops */
+    const chopsPlay = state.prefs.micro_samples_as_midi_sampler !== false
+      && ['guitar_chops', 'vocal_chops'].some((id) => !!state.prefs.techniques[id]);
+    const padCount = Number(state.prefs.sampler_pad_count) >= 64 ? 64 : 16;
     const vocalTrackCount = countVocalAndHarmonyTracks();
     const genreObj = state.genres[state.prefs.genre] || FALLBACK_GENRES.sample_flip;
     const substyles = (genreObj && genreObj.substyles) || {};
@@ -2830,7 +2895,7 @@
                       checked: !!state.prefs.allow_generative_midi,
                       onchange: (e) => { state.prefs.allow_generative_midi = !!e.target.checked; render(); },
                     }),
-                    h('span', null, 'Allow creating new Generative MIDI Instrument tracks (uncheck for audio sample-flip & overdub tracks only)')),
+                    h('span', null, 'Also add the new bass and pads as notes with an instrument: a second, muted track beside the audio one, ready to edit')),
                   h('span.rmx-label', null, 'Allowed New Instrument Types to Add:'),
                   h('div.rmx-genre-chips#rmxAllowedInstGrid', null,
                     ...ALLOWED_NEW_INSTRUMENTS.map((inst) => {
@@ -3322,7 +3387,8 @@
             h('label.rmx-check', null,
               h('input#rmxGeneratePads', {
                 type: 'checkbox',
-                checked: !!state.prefs.generate_sample_pads,
+                checked: chopsPlay || !!state.prefs.generate_sample_pads,
+                disabled: chopsPlay,
                 onchange: (e) => {
                   const checked = !!e.target.checked;
                   state.prefs.generate_sample_pads = checked;
@@ -3332,10 +3398,9 @@
                   render();
                 },
               }),
-              h('span', null,
-                (Number(state.prefs.sampler_pad_count) >= 64
-                  ? 'Create 64-Pad Push 3 Sample Kit for live finger-drumming'
-                  : 'Create 16-Pad Sample Kit for Drum Rack / live playing'))),
+              h('span', null, chopsPlay
+                ? 'The chops come as a sampler track with ' + padCount + ' pads (Push 3 or any pad controller)'
+                : 'Also make a kit of ' + padCount + ' pads from the remix (Push 3 or any pad controller)')),
             h('button.rmx-primary-btn#rmxBtnGenerate', {
               type: 'button',
               disabled: state.busy,
@@ -3405,6 +3470,15 @@
     state.mounted = true;
     host.dataset.remixMounted = 'custom';
     bindFaderTracker();
+    if (!state.songListenerBound && typeof HX.on === 'function') {
+      state.songListenerBound = true;
+      HX.on('session', () => {
+        const was = state.songPath;
+        forgetOtherSong();
+        if (was !== state.songPath && state.mounted) render();
+      });
+    }
+    forgetOtherSong();
     render();
     loadStatus();
     loadRemixVersionsAndClipboard();

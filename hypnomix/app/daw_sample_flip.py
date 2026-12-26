@@ -20,6 +20,8 @@ from typing import Any
 
 import numpy as np
 
+from hypnomix.session.part_levels import section_bars
+
 DEFAULT_SR = 48000
 
 TECHNIQUE_CATALOG: list[dict[str, Any]] = [
@@ -582,8 +584,8 @@ def make_vocal_chops(
         if not isinstance(sec, dict):
             continue
         role = str(sec.get("role") or sec.get("name") or "").lower()
-        sb = max(1, _safe_int(sec.get("start_bar"), 1))
-        eb = min(bars, _safe_int(sec.get("end_bar"), sb + 3))
+        sb, eb = section_bars(sec)
+        sb, eb = sb + 1, min(bars, eb)            # from 1, the last bar included
         base_beat = (sb - 1) * 4.0
         span_bars = eb - sb + 1
         if "build" in role and ratchet_buildups and span_bars >= 2:
@@ -999,6 +1001,176 @@ def _top_pad_windows(y64: np.ndarray, win_n: int, hop_n: int, y32: np.ndarray | 
     return scored[:8]
 
 
+def _played_beat(played: list[float] | None, k: int) -> float:
+    """where the counted beat `k` sounds, in beats of the remix's tempo (past the last known beat: counted on from it)"""
+    if not played:
+        return float(k)
+    i = min(int(k), len(played) - 1)
+    return float(played[i]) + (int(k) - i)
+
+
+CHOP_ROLES = ("guitar_chops", "vocal_chops")
+_CHOP_EDGE_S = 0.002            # two pieces that touch cross over this long, so a chop cut in two sounds like one
+
+
+def chop_kit(
+    stems: list[dict[str, Any]],
+    bpm: float,
+    out_dir: str | Path,
+    max_pads: int = 64,
+    version_prefix: str = "R1",
+    played: list[float] | None = None,
+    breaks: list[int] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The remix's own chops as an instrument: (pads, notes). Every pad is a piece of a rendered chop stem, and the notes
+    play the pieces where the stem has them, so the kit sounds like the stems it stands for, and each hit can be moved,
+    left out or played by hand. At most five pads in eight go to the chops; the rest stay for the versions beside them.
+    `played`: where the players put each counted beat (in beats of `bpm`); the pieces are cut on those beats. A note's
+    `start_beat` is where it sounds, in beats of `bpm` from the start of the remix, not a counted beat. `breaks`: counted
+    beats no piece runs across (where the sections start)."""
+    import soundfile as sf
+
+    beat_s = 60.0 / _safe_bpm(bpm)
+    room = max(1, min(64, int(max_pads or 64)) * 5 // 8)
+    chops: list[tuple[dict[str, Any], np.ndarray, int, list[int], np.ndarray]] = []
+    for st in stems:
+        if str(st.get("role") or "").lower() not in CHOP_ROLES or st.get("muted_by_default"):
+            continue
+        try:
+            y, rate = sf.read(str(st.get("path") or ""), dtype="float32", always_2d=True)
+        except (OSError, RuntimeError):
+            continue
+        if not y.size or not np.isfinite(y).all():
+            continue
+        n_beats = int(math.ceil(len(y) / (beat_s * rate) - 1e-6))
+        cut = [min(len(y), max(0, int(round(_played_beat(played, k) * beat_s * rate)))) for k in range(n_beats + 1)]
+        heard = np.array([cut[k + 1] > cut[k] and float(np.max(np.abs(y[cut[k]:cut[k + 1]]))) > 1e-3 for k in range(n_beats)], dtype=bool)
+        if heard.any():
+            chops.append((st, y, int(rate), cut, heard))
+    if not chops:
+        return [], []
+
+    def joined(heard: np.ndarray, a: int) -> bool:
+        """a sound runs over the beat `a`; when it doesn't, a piece that starts there keeps its attack as it is"""
+        return a > 0 and bool(heard[a - 1])
+
+    def pieces(span: int) -> list[tuple[int, int, int, int | None]]:
+        """(stem, first beat, end beat, the earlier piece it repeats) with `span` beats to a pad"""
+        out: list[tuple[int, int, int, int | None]] = []
+        for i, (_st, y, _rate, cut, heard) in enumerate(chops):
+            ends = sorted({0, len(heard)} | {int(b) for b in breaks or () if 0 < int(b) < len(heard)})
+            for b0, b1 in ((k, min(k + span, hi)) for lo, hi in zip(ends, ends[1:]) for k in range(lo, hi, span)):
+                on = np.flatnonzero(heard[b0:b1])
+                if not len(on):
+                    continue
+                a, b = b0 + int(on[0]), b0 + int(on[-1]) + 1
+                seg = y[cut[a] : cut[b]]
+                same = None
+                for j, (i2, a2, b2, first) in enumerate(out):
+                    if i2 != i or first is not None or joined(heard, a) != joined(heard, a2):
+                        continue
+                    other = y[cut[a2] : cut[b2]]
+                    n = min(len(seg), len(other))
+                    if abs(len(seg) - len(other)) > 2 or abs(float(np.max(np.abs(seg))) - float(np.max(np.abs(other)))) > 0.02:
+                        continue
+                    if float(np.sqrt(np.mean((seg[:n] - other[:n]) ** 2))) < 0.02 * float(np.sqrt(np.mean(seg[:n] ** 2)) + 1e-9):
+                        same = j
+                        break
+                out.append((i, a, b, same))
+        return out
+
+    span = 2
+    cut_up = pieces(span)
+    longest = max(len(c[4]) for c in chops)
+    while sum(1 for x in cut_up if x[3] is None) > room:
+        if span >= longest:                             # so many sections that they can't all have a pad: no kit, the chops stay audio
+            return [], []
+        span *= 2
+        cut_up = pieces(span)
+
+    pads_dir = Path(out_dir) / "pads"
+    pads_dir.mkdir(parents=True, exist_ok=True)
+    pads: list[dict[str, Any]] = []
+    notes: list[dict[str, Any]] = []
+    pad_of: dict[int, dict[str, Any]] = {}
+    for j, (i, a, b, same) in enumerate(cut_up):
+        st, y, rate, cut, heard = chops[i]
+        s0, s1 = cut[a], cut[b]
+        if same is None:
+            edge = max(1, int(round(_CHOP_EDGE_S * rate)))
+            seg = y[s0 : min(len(y), s1 + edge)].copy()
+            up = np.linspace(0.0, 1.0, edge, endpoint=False, dtype=np.float32)
+            if joined(heard, a):
+                seg[: len(up)] *= up[: len(seg), None]
+            tail = len(seg) - (s1 - s0)
+            if tail > 0:
+                seg[-tail:] *= (1.0 - up[:tail])[:, None]
+            role = str(st.get("role")).lower()
+            nr = len(pads)
+            path = pads_dir / f"pad_{nr + 1:02d}_{_safe_file_stem(role, 'other')}_chop.wav"
+            sf.write(str(path), seg, rate, subtype="PCM_24")
+            name = str(st.get("name") or role.replace("_", " ").title())
+            pad_of[j] = {
+                "pad_index": nr,
+                "midi_note": 36 + nr,
+                "note_name": _midi_note_label(36 + nr),
+                "label": f"{version_prefix} {name[:16]} {sum(1 for p in pads if p['role'] == role) + 1}",
+                "stem_id": str(st.get("id") or role),
+                "role": role,
+                "flavor": "chop",
+                "path": str(path),
+                "duration_sec": round(len(seg) / float(rate), 3),
+                "bars": round((s1 - s0) / float(rate) / (4.0 * beat_s), 2),
+                "rms_db": round(20.0 * math.log10(max(1e-12, float(np.sqrt(np.mean(seg * seg))))), 2),
+            }
+            pads.append(pad_of[j])
+        pad = pad_of[j if same is None else same]
+        notes.append({
+            "pitch": pad["midi_note"],
+            "start_beat": round(s0 / float(rate) / beat_s, 5),
+            "length_beats": round((s1 - s0) / float(rate) / beat_s, 5),
+            "velocity": 127,
+            "channel": 0,
+        })
+    notes.sort(key=lambda n: (n["start_beat"], n["pitch"]))
+    return pads, notes
+
+
+def add_kit_to_scenes(
+    scenes: list[dict[str, Any]],
+    notes: list[dict[str, Any]],
+    bpm: float,
+    out_dir: str | Path,
+    played: list[float] | None = None,
+) -> int:
+    """Give every Session View scene the kit's notes of its section, as a MIDI clip for the kit's track. Returns how many."""
+    from hypnomix.project.import_midi import track_smf
+
+    ppq = 960
+    made = 0
+    for sc in scenes:
+        a = _played_beat(played, (int(sc["start_bar"]) - 1) * 4)
+        b = _played_beat(played, int(sc["end_bar"]) * 4)
+        ev: list[tuple[int, int, bytes]] = []
+        for n in notes:
+            on = float(n["start_beat"]) - a
+            if on < -1e-3 or float(n["start_beat"]) >= b - 1e-3:
+                continue
+            t0 = max(0, int(round(on * ppq)))
+            t1 = max(t0 + 1, int(round(min(on + float(n["length_beats"]), b - a) * ppq)))
+            ev.append((t0, 1, bytes([0x90, int(n["pitch"]), int(n["velocity"])])))
+            ev.append((t1, 0, bytes([0x80, int(n["pitch"]), 0])))
+        if not ev:
+            continue
+        ev.sort(key=lambda e: (e[0], e[1]))
+        path = Path(out_dir) / "scenes" / f"scene_{int(sc['index']) + 1:02d}" / "sample_kit.mid"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(track_smf([(0, b"\xff\x51\x03" + int(round(60_000_000 / _safe_bpm(bpm))).to_bytes(3, "big"))] + [(t, m) for t, _o, m in ev], ppq, int(round((b - a) * ppq))))
+        sc["clips"].append({"stem_id": "sample_kit", "stem_name": "Sample kit", "role": "sample_kit", "path": str(path), "bars": sc["bars"]})
+        made += 1
+    return made
+
+
 def extract_sample_pad_slices(
     stems: list[dict[str, Any]],
     bpm: float,
@@ -1006,9 +1178,11 @@ def extract_sample_pad_slices(
     out_dir: str | Path,
     max_pads: int = 64,
     version_prefix: str = "R1",
+    first_pad: int = 0,
 ) -> list[dict[str, Any]]:
     """Slice top punchy hits & 1-2 bar phrases into a playable 64-pad Push 3 Sampler kit
-    with varispeed, glitch, reverse, and percussive micro-sample pad versions (MIDI 36..99)."""
+    with varispeed, glitch, reverse, and percussive micro-sample pad versions (MIDI 36..99).
+    `first_pad`: that many pads are taken already (chop_kit); the kit goes on after them, up to `max_pads` in all."""
     import soundfile as sf
 
     if not stems:
@@ -1073,9 +1247,10 @@ def extract_sample_pad_slices(
         return []
 
     # Populate up to `cap` (default 64) Push 3 pads by cycling candidates × varispeed/glitch/micro flavors
-    for pad_idx in range(cap):
-        cand_idx = pad_idx % len(raw_candidates)
-        flavor_idx = (pad_idx // max(1, min(8, len(raw_candidates)))) % len(flavors)
+    for pad_idx in range(max(0, int(first_pad)), cap):
+        nth = pad_idx - max(0, int(first_pad))
+        cand_idx = nth % len(raw_candidates)
+        flavor_idx = (nth // max(1, min(8, len(raw_candidates)))) % len(flavors)
         raw_seg, fsr, role, stem_name, stem_id, rms_val = raw_candidates[cand_idx]
         flavor_key, flavor_tag = flavors[flavor_idx]
         seg = _apply_pad_flavor(raw_seg, fsr, flavor_key, beat_s)
@@ -1547,8 +1722,10 @@ def slice_stems_to_scenes(
     sr: int,
     out_dir: str | Path,
     version_prefix: str = "R1",
+    played: list[float] | None = None,
 ) -> list[dict[str, Any]]:
-    """Slice rendered remix stems on exact bar boundaries into Session View scene WAVs."""
+    """Slice rendered remix stems on exact bar boundaries into Session View scene WAVs.
+    `played`: where the players put each counted beat (in beats of `bpm`), when that isn't a steady tempo."""
     import soundfile as sf
 
     if not stems or not sections:
@@ -1578,17 +1755,21 @@ def slice_stems_to_scenes(
     bar_samps = max(1.0, bar_s * sr)
     max_audio_bars = int(math.ceil(max(len(a) for _, a in loaded) / bar_samps))
 
+    def _bar_time(bars: int) -> float:
+        """seconds from the start of the remix to the end of that many bars"""
+        return _played_beat(played, bars * 4) * bar_s / 4.0
+
     scenes_out: list[dict[str, Any]] = []
     for idx, sec in enumerate(sections, start=1):
         if not isinstance(sec, dict):
             continue
-        sb = max(1, _safe_int(sec.get("start_bar"), 1))
-        eb = max(sb, _safe_int(sec.get("end_bar"), sb + 3))
+        sb, eb = section_bars(sec)
+        sb += 1                                   # from 1, the last bar included
         eb = min(eb, max(sb, max_audio_bars + 64))
         n_bars = eb - sb + 1
-        s0 = int(round((sb - 1) * bar_s * sr))
-        n_samp = max(256, int(round(n_bars * bar_s * sr)))
-        sec_name = str(sec.get("name") or sec.get("role") or f"Section {idx}").strip()
+        s0 = int(round(_bar_time(sb - 1) * sr))
+        n_samp = max(256, int(round((_bar_time(eb) - _bar_time(sb - 1)) * sr)))
+        sec_name = str(sec.get("name") or sec.get("label") or sec.get("role") or f"Section {idx}").strip()
         scene_label = f"{version_prefix} · {sec_name}"
         sec_dir = scenes_root / f"scene_{idx:02d}"
         sec_dir.mkdir(parents=True, exist_ok=True)

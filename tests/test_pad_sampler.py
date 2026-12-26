@@ -1,4 +1,4 @@
-"""Tests for Bon Iver Clip-to-Pad Sampler Instrument engine, DAW endpoints, and create presets."""
+"""Tests for the Clip-to-Pad Sampler Instrument engine, DAW endpoints, and create presets."""
 from __future__ import annotations
 
 import base64
@@ -33,7 +33,7 @@ def _make_musical_clip(path: Path, sr: int = 44100, sec: float = 4.0) -> Path:
     return A.save(path, y, sr, bits=24, overwrite=True)
 
 
-class TestBonIverPadSampler(unittest.TestCase):
+class TestPadSampler(unittest.TestCase):
     def test_build_pad_instrument_all_flavors(self):
         with tempfile.TemporaryDirectory() as td:
             tmp_path = Path(td)
@@ -133,13 +133,22 @@ class TestBonIverPadSampler(unittest.TestCase):
             code_sil, _ = daw.slice_pad_instrument_post({"path": str(silent_path), "flavor": "clean-chops"})
             self.assertEqual(code_sil, 400)
 
-    def test_bon_iver_create_presets_registered(self):
-        self.assertIn("bon-iver-op1", chop.PRESETS)
-        self.assertIn("bon-iver-varispeed", chop.PRESETS)
-        self.assertIn("april-base-redline", degrade.PRESETS)
-        self.assertIn("22-over-soon-varispeed", degrade.PRESETS)
-        self.assertIn("bon-iver-micro-glitch", granulate.PRESETS)
-        self.assertIn("33-god-prism-cloud", granulate.PRESETS)
+    def test_the_presets_say_what_they_do_and_old_names_still_work(self):
+        from hypnomix.create import params as P
+        for table, new, old in ((chop, "tape-cuts", "bon-iver-op1"), (chop, "tape-varispeed", "bon-iver-varispeed"),
+                                (degrade, "redline-tape", "april-base-redline"), (degrade, "varispeed-reel", "22-over-soon-varispeed"),
+                                (granulate, "micro-glitch", "bon-iver-micro-glitch"), (granulate, "prism-cloud", "33-god-prism-cloud")):
+            self.assertIn(new, table.PRESETS)
+            self.assertNotIn(old, table.PRESETS)
+            self.assertEqual(dict(P.resolve({}, table.PARAMS, table.PRESETS, preset=old)),
+                             dict(P.resolve({}, table.PARAMS, table.PRESETS, preset=new)))
+
+    def test_no_label_names_an_artist_or_a_song(self):
+        app_js = Path(daw.__file__).resolve().parent / "daw" / "js"
+        text = "".join((app_js / n).read_text(encoding="utf-8") for n in ("slice_midi.js", "looper_view.js", "review_intake.js"))
+        text += Path(PS.__file__).read_text(encoding="utf-8") + repr(PS.list_pad_flavors())
+        for name in ("Bon Iver", "Messina", "33 GOD", "dEAThbREasT", "iMi ", "22 Over Soon", "OP-1"):
+            self.assertNotIn(name, text)
 
     def test_js_syntax_slice_midi_and_looper_view(self):
         app_js = Path(daw.__file__).resolve().parent / "daw" / "js"

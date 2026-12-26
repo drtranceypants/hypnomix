@@ -681,12 +681,8 @@
       }
       const info = await quiet('session_get_info');
       if (g !== gen) return;   // another session was opened while this was asked: its tempo is not this one's
-      if (info && info.tempoBpm && Math.abs(info.tempoBpm - S.session.tempo) > 0.005) {
-        const beat = HX.pos(); S.session.tempo = Math.round(info.tempoBpm * 100) / 100;
-        if (T.playing) { T.anchorBeat = beat; T.anchorT = performance.now(); } else T.stopBeat = beat;
-        HX.$('#tempo').textContent = S.session.tempo.toFixed(2);
-        if (HX.grid) HX.grid.load();
-      }
+      if (info && info.tempoBpm && HX.grid && !HX.grid.knows(info.tempoBpm)) await HX.tempo.changedElsewhere(info.tempoBpm);
+      if (g !== gen) return;
       if (structural) HX.emit('session-light');
       if (g === gen) await L.refreshRegionsCheap(g);
     } finally { refreshing = false; }
@@ -801,7 +797,8 @@
     }
     try {
       L.meta = await HX.api.post('/api/daw/meta', {});
-      if (L.meta.meter) S.session.meter = L.meta.meter;
+      /* the saved file names the first meter: a song that starts on a pickup has its own at bar 2 (js/tempogrid.js) */
+      if (L.meta.meter) S.session.meter = (HX.grid && HX.grid.pickup() && HX.grid.songMeter()) || L.meta.meter;
       showMeter();
       applyColours();
     } catch (e) { L.meta = null; showMeter(); }
@@ -847,6 +844,21 @@
       }
     } catch (e) {}
   }
+
+  /* the markers after a tempo change (js/transport.js settle): each keeps its bar, so its place in time is another one */
+  L.readMarkers = async function () {
+    const at = S.session;
+    if (!at) return;
+    let ml; try { ml = await quiet('markers_list'); } catch (e) { return; }
+    if (S.session !== at) return;
+    const arr = Array.isArray(ml) ? ml : (ml && ml.markers) || [], had = new Map((at.locators || []).filter((l) => l.locationId != null).map((l) => [l.locationId, l]));
+    HX.takeMarkers(at, arr);
+    at.locators = at.locators.map((l) => (had.has(l.locationId) ? Object.assign(had.get(l.locationId), { beat: l.beat, name: l.name }) : l));
+    const lp = arr.find((k) => k.isAutoLoop);
+    if (lp && lp.endSample > lp.startSample) { at.loop.start = HX.secToBeats(lp.startSample / at.sampleRate); at.loop.end = HX.secToBeats(lp.endSample / at.sampleRate); }
+    HX.emit('locators'); HX.emit('transport');
+    if (HX.arrange) HX.arrange.dirty = true;
+  };
 
   /* ── 3b. an export (Review's scan bounce, the Assistant, another client) holds the transport ──
      While session_export_mix runs, the engine refuses every transport_* tool but transport_get_state with -32003,
@@ -925,8 +937,10 @@
   /* ── 5. tracks: delete (with a confirmation) ── */
   /* a confirmation: Cancel has the focus (the safe answer), Enter and Space press the focused button only, Esc cancels
      (HX.dialog, js/util.js). Resolves true when the person chose the OK button. */
-  HX.confirm = function (title, body, okLabel) {
-    return HX.dialog({ title, body, cancel: false, buttons: [{ label: 'Cancel', value: false, focus: true }, { label: okLabel || 'OK', value: true, kind: 'danger' }] });
+  /* o.safe: nothing is lost by it (Undo takes it back), so the button isn't red and Enter says yes */
+  HX.confirm = function (title, body, okLabel, o) {
+    const safe = !!(o && o.safe);
+    return HX.dialog({ title, body, cancel: false, buttons: [{ label: 'Cancel', value: false, focus: !safe }, { label: okLabel || 'OK', value: true, kind: safe ? 'primary' : 'danger', focus: safe }] });
   };
   HX.deleteTrack = async function (t) {
     if (!t || t.isMaster) return;
@@ -1162,11 +1176,12 @@
     }
     return target != null && target < ix ? target : null;
   };
-  /* opts.viaAdd (the Browser's Plug-ins section): one plugin_add call, no fallback (a refusal stays a refusal) */
+  /* opts.viaAdd (the Browser's Plug-ins section): one plugin_add call, no fallback (a refusal stays a refusal).
+     Resolves to true when the plug-in is on the track; what went wrong is said here. */
   L.addPlugin = async function (t, p, opts) {
     t = t || HX.track(S.ui.trackId);
-    if (!t || !t.real) return HX.toast('Pick a track of the engine’s session first');
-    if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+    if (!t || !t.real) { HX.toast('Pick a track of the engine’s session first'); return false; }
+    if (HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
     try {
       let r;
       if (opts && opts.viaAdd) {
@@ -1178,7 +1193,7 @@
         catch (e) { r = await HX.mcp.call('plugin_add_by_unique_id', { id: t.id, uniqueId: p.uniqueId, type: p.type }); }
       }
       let devs = await rereadAfter(t);
-      if (!devs) { HX.toast('Added ' + p.name + ' to ' + t.name + '. The device list will catch up in a moment.', 3600); return; }
+      if (!devs) { HX.toast('Added ' + p.name + ' to ' + t.name + '. The device list will catch up in a moment.', 3600); return true; }
       let ix = r && typeof r.pluginIndex === 'number' ? r.pluginIndex : (devs.filter((d) => d.name === p.name).pop() || {}).index;
       /* Keep Master's trailing limiter / mastering processor / meters & analyzers last */
       if (t.isMaster && ix != null) {
@@ -1202,7 +1217,8 @@
       }
       HX.toast(nd ? 'Added ' + p.name + ' to ' + t.name : 'The engine did not add ' + p.name, 2600);
       S.ui.bottom = 'devices'; HX.emit('bottom');
-    } catch (e) { HX.toast('Could not add ' + p.name + ': ' + e.message, 3600); }
+      return !!nd;
+    } catch (e) { HX.toast('Could not add ' + p.name + ': ' + e.message, 3600); return false; }
   };
   const addBody = L.addPlugin;
   L.addPlugin = (t, p, opts) => (HX.serial ? HX.serial(() => addBody(t, p, opts)) : addBody(t, p, opts));   // one step in the edit queue: an early ⌘Z finds its history entry

@@ -38,7 +38,9 @@ class ImportDialogSource(unittest.TestCase):
     def test_the_box_stays_on_screen_and_focus_does_not_scroll(self):
         a = read("js/arrange.js")
         self.assertIn("right: Math.max(8, innerWidth - r.right) + 'px'", a)
-        self.assertIn("ta.focus({ preventScroll: true })", a)
+        self.assertIn("choose.focus({ preventScroll: true })", a)          # choosing files is the first way in
+        self.assertIn("ta.focus({ preventScroll: true })", a)              # pasting paths the second, folded away
+        self.assertIn("'Paste file paths instead'", a)
 
     def test_midi_is_refused_before_a_call_and_errors_are_readable(self):
         a = read("js/arrange.js")

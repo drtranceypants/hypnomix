@@ -71,13 +71,13 @@ class _FakeEngine:
             }}
         if name == "track_get_regions":
             return {"structuredContent": {"regions": []}}
-        if name == "plugin_list":
+        if name == "plugin_list_available":
             return {"structuredContent": {"plugins": [
-                {"name": "HypnoChannel", "uniqueId": "urn:hypnomix:channel", "type": "LV2"},
-                {"name": "HypnoMaster", "uniqueId": "urn:hypnomix:master", "type": "LV2"},
-                {"name": "Unrelated Compressor", "uniqueId": "urn:other:comp", "type": "LV2"},
+                {"name": "HypnoChannel", "uniqueId": "urn:hypnomix:channel", "pluginId": "lv2:urn:hypnomix:channel", "type": "lv2"},
+                {"name": "HypnoMaster", "uniqueId": "urn:hypnomix:master", "pluginId": "lv2:urn:hypnomix:master", "type": "lv2"},
+                {"name": "Unrelated Compressor", "uniqueId": "urn:other:comp", "pluginId": "lv2:urn:other:comp", "type": "lv2"},
             ]}}
-        if name == "plugin_add":
+        if name == "plugin_add_by_plugin_id":
             return {"structuredContent": {"ok": True, "pluginIndex": 0}}
         if name == "plugin_load_preset":
             return {"structuredContent": {"ok": True}}
@@ -553,6 +553,16 @@ class ReviewRoundsCriticTests(unittest.TestCase):
                 for act in sorted(all_actions):
                     res = DAT.execute(act, sample_params[act], engine=eng)
                     self.assertIsInstance(res, dict, act)
+
+            # the plug-in goes on both drum tracks with commands the engine has, and its preset is loaded there
+            before = len(eng.calls)
+            res = DAT.execute("plugin_add_hypno_chain", sample_params["plugin_add_hypno_chain"], engine=eng)
+            self.assertEqual([x.get("preset") for x in res["added"]], ["Punchy Drums"] * 2)
+            sent = [c for c in eng.calls[before:] if c[0].startswith("plugin_") and c[0] != "plugin_list_available"]
+            self.assertEqual(sent[:2], [
+                ("plugin_add_by_plugin_id", {"id": res["added"][0]["track_id"], "pluginId": "lv2:urn:hypnomix:channel"}),
+                ("plugin_load_preset", {"track_id": res["added"][0]["track_id"], "processor_id": "0", "preset": "Punchy Drums"}),
+            ])
 
             # Invalid layout mode rejected
             with self.assertRaises(ValueError):

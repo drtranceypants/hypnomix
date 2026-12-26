@@ -61,6 +61,7 @@ class _LazyModule:
 
 DH: Any = _LazyModule("hypnomix.app.daw_harmonic")
 from hypnomix.app.scale_snap import quantize_midi_to_scale  # noqa: E402  (light: no audio libraries)
+from hypnomix.session.part_levels import section_bars  # noqa: E402  (light too)
 
 # daw_render (scipy / pyloudnorm) is imported by render_stems on first use
 DREN = None  # type: ignore[assignment]
@@ -1843,27 +1844,13 @@ def _build_selective_fx_plan(
     wet_scale = 0.78 if sparsity == "subtle" else (1.12 if sparsity == "dramatic" else 1.0)
     events: list[dict[str, Any]] = []
 
-    is_zero_based = any(
-        isinstance(s, dict) and s.get("start_bar") is not None and _soft_int(s.get("start_bar"), 1) == 0
-        for s in sections
-    )
-
     for idx, sec in enumerate(sections):
         if not isinstance(sec, dict):
             continue
         role = str(sec.get("role") or "groove").strip().lower()
         name = str(sec.get("name") or sec.get("label") or role.title()).strip()
-        raw_sb = _soft_int(sec.get("start_bar"), 0 if is_zero_based else 1)
-        raw_eb = _soft_int(
-            sec.get("end_bar"),
-            raw_sb + max(1, _soft_int(sec.get("bars"), 4) or 4) - (0 if is_zero_based else 1),
-        )
-        if is_zero_based:
-            sb = max(1, raw_sb + 1)
-            eb = max(sb, raw_eb)
-        else:
-            sb = max(1, raw_sb)
-            eb = max(sb, raw_eb)
+        sb, eb = section_bars(sec)
+        sb += 1                                   # these cues name their bars as the ruler does: from 1, the last one included
         span = eb - sb + 1
 
         def _roles_for(is_full_moment: bool) -> list[str]:
@@ -2764,18 +2751,36 @@ def _build_default_sections(total_bars: int) -> list[dict[str, Any]]:
     return sections
 
 
+def _bars_from_one(raw_sections: list[Any]) -> bool:
+    """True when a list of sections names its bars as the ruler does: 1–4, 5–8, the last bar included. A plan of ours says
+    0–4, 4–8. The length tells, or the bar the next section begins with."""
+    def whole(section: dict[str, Any], key: str) -> int | None:
+        return _parse_finite_int(section[key], f"sections.{key}") if section.get(key) is not None else None
+
+    rows = [(whole(s, "start_bar"), whole(s, "end_bar"), whole(s, "bars")) for s in raw_sections if isinstance(s, dict)]
+    if not rows or not rows[0][0]:
+        return False
+    if any(None not in r and r[1] - r[0] + 1 == r[2] for r in rows):
+        return True
+    return any(a[1] is not None and b[0] == a[1] + 1 for a, b in zip(rows, rows[1:])) or \
+        all(r[0] is None or r[1] is None for r in rows) and rows[0][0] == 1
+
+
 def _normalize_sections(raw_sections: Any, total_bars: int) -> list[dict[str, Any]]:
     if not isinstance(raw_sections, list) or not raw_sections:
         return _build_default_sections(total_bars)
     out: list[dict[str, Any]] = []
     cur = 0
+    from_one = 1 if _bars_from_one(raw_sections) else 0
     for idx, s in enumerate(raw_sections):
         if not isinstance(s, dict):
             continue
         role = str(s.get("role") or s.get("type") or "verse").strip().lower()
         if role not in ("intro", "verse", "buildup", "drop", "breakdown", "outro"):
             role = "drop" if "chorus" in role or "drop" in role else "verse"
-        start_bar = _parse_finite_int(s["start_bar"], "sections.start_bar") if "start_bar" in s else cur
+        start_bar = max(0, _parse_finite_int(s["start_bar"], "sections.start_bar") - from_one) if "start_bar" in s else cur
+        if isinstance(s.get("start_beat"), (int, float)):      # counted from 0 or from 1: its beat tells
+            start_bar = section_bars(s)[0]
         if "end_bar" in s:
             end_bar = _parse_finite_int(s["end_bar"], "sections.end_bar")
         else:
@@ -2789,7 +2794,7 @@ def _normalize_sections(raw_sections: Any, total_bars: int) -> list[dict[str, An
         )
         out.append({
             "role": role,
-            "label": str(s.get("label") or role.title()),
+            "label": str(s.get("label") or s.get("name") or role.title()),
             "start_bar": start_bar,
             "end_bar": end_bar,
             "bars": end_bar - start_bar,
@@ -3617,10 +3622,9 @@ def _sections_from_drum_groove(
     if not isinstance(rows, list) or bars < 8 or drum_groove.get("source") not in ("drum_tracks", "midi"):
         return None
     dens = [0.0] * bars
-    # Capped per bar, so a one-bar snare roll or a hat run never outweighs a whole drop's groove. Drum MIDI holds
-    # the exact hits (a busy groove is 4 kicks, 4 snares, 8 hats); the audio reader counts onsets per band, about
-    # twice that on a busy bar, so its caps are twice as high.
-    k_cap, s_cap, h_cap = (4, 4, 8) if drum_groove.get("source") == "midi" else (8, 8, 16)
+    # Capped per bar, so a one-bar snare roll or a hat run never outweighs a whole drop's groove: a busy groove is
+    # 4 kicks, 4 snares, 8 hats.
+    k_cap, s_cap, h_cap = 4, 4, 8
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -3710,13 +3714,12 @@ def _extract_drum_groove(
         return _empty_drum_groove()
 
     try:
-        import librosa
         import numpy as np
-        from scipy.signal import butter, sosfiltfilt
+        import scipy.signal  # noqa: F401  (what the reader of the hits needs)
     except Exception:
         return _empty_drum_groove()
 
-    mix, dur_sec = _load_and_sum_audio(sources, sr=sr, max_tracks=6)
+    mix, dur_sec = _load_and_sum_audio(sources, sr=sr, max_tracks=max(6, len(sources)))
     if mix is None or mix.size < 256:
         return _empty_drum_groove()
 
@@ -3724,58 +3727,9 @@ def _extract_drum_groove(
     if total_peak < 1e-4:
         return _empty_drum_groove()
 
-    # Pad short clips slightly for stable filtering
-    y = mix.astype(np.float64, copy=False)
-    if y.size < 2048:
-        y = np.pad(y, (0, 2048 - y.size), mode="constant")
-
-    nyq = 0.5 * sr
-    sos_low = butter(4, min(150.0 / nyq, 0.99), btype="lowpass", output="sos")
-    sos_mid = butter(4, [min(150.0 / nyq, 0.95), min(4000.0 / nyq, 0.99)], btype="bandpass", output="sos")
-    sos_high = butter(4, min(5000.0 / nyq, 0.99), btype="highpass", output="sos")
-
-    band_low = sosfiltfilt(sos_low, y).astype(np.float32)
-    band_mid = sosfiltfilt(sos_mid, y).astype(np.float32)
-    band_high = sosfiltfilt(sos_high, y).astype(np.float32)
-
-    hop = 256
-    pad_sec = 0.10
-    pad_n = int(round(pad_sec * sr))
-    band_hits: dict[str, list[float]] = {"kicks": [], "snares": [], "hats": []}
-
-    for key, band, delta, min_ratio in (
-        ("kicks", band_low, 0.14, 0.03),
-        ("snares", band_mid, 0.14, 0.03),
-        ("hats", band_high, 0.12, 0.025),
-    ):
-        b_peak = float(np.max(np.abs(band)))
-        if b_peak < max(1e-4, min_ratio * total_peak):
-            continue
-        # Prepend 100 ms silence so transients right at t=0.0 (Bar 1 Beat 1) trigger clean spectral flux
-        band_padded = np.pad(band, (pad_n, 0), mode="constant")
-        oenv = librosa.onset.onset_strength(y=band_padded, sr=sr, hop_length=hop)
-        if oenv.size == 0 or float(np.max(oenv)) < 1e-5:
-            continue
-        oenv_norm = oenv / (float(np.max(oenv)) + 1e-9)
-        frames = librosa.onset.onset_detect(
-            onset_envelope=oenv_norm,
-            sr=sr,
-            hop_length=hop,
-            backtrack=False,
-            delta=delta,
-            wait=max(1, int(round(0.06 * sr / hop))),
-            units="frames",
-        )
-        # Keep only onsets with meaningful relative strength (>= 0.18 of band peak)
-        times: list[float] = []
-        for fr in frames:
-            idx = int(fr)
-            if 0 <= idx < oenv_norm.size and float(oenv_norm[idx]) >= 0.18:
-                t_raw = float(librosa.frames_to_time(idx, sr=sr, hop_length=hop))
-                t_sec = t_raw - pad_sec - hop / sr          # the flux peaks one frame after the hit began
-                if -0.05 <= t_sec <= dur_sec + 0.05:
-                    times.append(max(0.0, t_sec))
-        band_hits[key] = [t * bpm / 60.0 for t in times]
+    from hypnomix.studio.audio_to_midi import drum_hits
+    heard = drum_hits(mix, sr)
+    band_hits = {key: [t * bpm / 60.0 for t in times if t <= dur_sec + 0.05] for key, times in heard.items()}
 
     per_bar: list[dict[str, Any]] = [
         {"bar": b, "kicks": [], "snares": [], "hats": []} for b in range(bars)
@@ -3822,8 +3776,7 @@ def _extract_drum_groove(
     return {
         "has_user_drums": bool(total_kicks > 0 or total_snares > 0),
         "source": source_kind,
-        # More regions than the reader loads: the read covers only part of the song.
-        "partial": len(sources) > 6,
+        "partial": False,                     # every region is read
         "total_kicks": total_kicks,
         "total_snares": total_snares,
         "total_hats": total_hats,
@@ -3848,9 +3801,17 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
     harmonic_sources = _normalize_audio_sources(body.get("harmonic_paths"))
     drum_sources = _normalize_audio_sources(body.get("drum_paths"))
 
+    # The clips as the open song plays them say more than any file list: where each one sits, what of its file is heard.
+    from hypnomix.app import daw_song_parts as SP
+    song_clips = SP.clips(body.get("host_mix"))
+    if song_clips:
+        harmonic_sources = SP.sources(song_clips, SP.HARMONIC) or harmonic_sources
+        drum_sources = SP.sources(song_clips, SP.DRUMS) or drum_sources
+
     # Prefer real `.ardour` playlist region tiling whenever `session_dir` is provided so looped
     # 8-bar guitar/piano/bass regions stay active across the entire song instead of stopping at bar 8.
-    session_dir_raw = str(body.get("session_dir") or "").strip()
+    # (Only without `host_mix`: the saved file can be older than the song on the screen.)
+    session_dir_raw = "" if song_clips else str(body.get("session_dir") or "").strip()
     if session_dir_raw:
         tiled_harm, tiled_drums = _extract_ardour_tiled_sources(session_dir_raw)
         if tiled_harm:
@@ -3919,11 +3880,18 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
     bass_midi_notes: list[dict[str, Any]] = []
     chords: list[str] | None = None
 
+    # The bars of the open song are known: the remix is written to them, so its chords and hits are read on them too.
+    song_beats = song_beats_of(body, bpm)
+    known_sec = [x * 60.0 / bpm for x in song_beats] if song_beats and bpm else None
+    if known_sec is None and song_clips and bpm:
+        known_sec = [i * 60.0 / bpm for i in range(4 * (explicit_bars or 256) + 1)]
+    cap_bars = cap_bars or bool(known_sec and explicit_bars)
+
     # 1. Scan real harmonic audio (`harmonic_paths` preferred, else `audio_path`)
     scan_sources = harmonic_sources if harmonic_sources else fallback_audio_sources
     if scan_sources:
         try:
-            mix, _dur = _load_and_sum_audio(scan_sources, sr=22050, max_tracks=96)
+            mix, _dur = _load_and_sum_audio(scan_sources, sr=22050, max_tracks=max(96, 2 * len(song_clips)))
             if mix is not None and mix.size > 0:
                 used_subbar = False
                 if DH is not None and hasattr(DH, "analyze_harmony_subbar"):
@@ -3935,7 +3903,7 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
                         ]
                         y_bass = None
                         if bass_only:
-                            y_bass, _ = _load_and_sum_audio(bass_only, sr=22050, max_tracks=2)
+                            y_bass, _ = _load_and_sum_audio(bass_only, sr=22050, max_tracks=len(bass_only) if song_clips else 2)
                         sub_res = DH.analyze_harmony_subbar(
                             y_harm=mix,
                             y_bass=y_bass,
@@ -3943,6 +3911,7 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
                             bpm=bpm,
                             bars=explicit_bars,
                             cap_bars=cap_bars,
+                            **({"song_beats": known_sec} if known_sec else {}),
                         )
                         bpm = float(sub_res["bpm"])
                         bars = int(sub_res["bars"])
@@ -4168,7 +4137,7 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
         drum_sources=drum_sources,
         fallback_sources=fallback_audio_sources,
         bpm=bpm,
-        bars=bars,
+        bars=max(bars, int(math.ceil(song_beats[-1] / 4.0))) if song_beats else bars,
         sr=22050,
     )
     drum_midi = body.get("drum_midi_notes")
@@ -4203,7 +4172,10 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
             }
 
     if not body.get("sections"):
-        drum_sections = _sections_from_drum_groove(drum_groove, bar_chords, bars)
+        counted = drum_groove
+        if song_beats and drum_groove.get("has_user_drums") and drum_groove.get("source") != "midi":
+            counted = _to_song_beats(drum_groove, _to_length(song_beats, bars), bars)
+        drum_sections = _sections_from_drum_groove(counted, bar_chords, bars)
         if drum_sections:
             sections = drum_sections
 
@@ -5881,6 +5853,8 @@ def _attach_track_options(
     Option 0 is selected/unmuted by default (best installed plugin for that role);
     options 1..2 are muted alternatives so the producer can A/B synths with one click.
     """
+    from hypnomix.app import daw_drum_kits as DK
+
     installed_names: list[str] = []
     if isinstance(palette_report, dict):
         for bucket in ("licensed_installed", "free_installed"):
@@ -5894,7 +5868,7 @@ def _attach_track_options(
         low_inst = {n.lower(): n for n in installed_names}
         for p in preferred:
             pl = p.lower()
-            if pl.startswith("gen:kit:"):
+            if pl.startswith(("gen:kit:", DK.KIT_ID_PREFIX)):
                 if p not in chosen:
                     chosen.append(p)
                 continue
@@ -5910,7 +5884,8 @@ def _attach_track_options(
         max_n = limit if grouped_alternatives else 1
         out = []
         for idx, name in enumerate(chosen[:max_n]):
-            label = name.replace("gen:kit:", "").title() + " Kit" if name.startswith("gen:kit:") else name
+            built_in = name.startswith(("gen:kit:", DK.KIT_ID_PREFIX))
+            label = DK.kit_name(name.rsplit(":", 1)[-1]) if built_in else name
             out.append({
                 "index": idx,
                 "instrument": name,
@@ -5924,7 +5899,7 @@ def _attach_track_options(
     # always plays immediately out of the box; Equator2 sits right underneath as a muted MPE alternative
     # (freshly inserted Equator2 VST3 instances stay silent until a preset is picked in its UI).
     role_prefs = {
-        "drums": ["gen:kit:dub", "ROLI Studio Drums", "gen:kit:punchy", "Bloom Drum Percussion", "gen:kit:clean"],
+        "drums": ["ROLI Studio Drums", "gen:kit:punchy", "Bloom Drum Percussion", "gen:kit:clean"],
         "sub_bass": ["Vital", "Surge XT", "Six Sines", "OB-Xd", "Dexed"],
         "wobble_bass": ["Vital", "Surge XT", "OB-Xd", "Dexed", "Equator2", "Six Sines"],
         "pad": ["Vital", "Surge XT", "OB-Xd", "Equator2", "Dexed"],
@@ -5933,6 +5908,8 @@ def _attach_track_options(
     for tr in tracks:
         role = str(tr.get("role") or "pad")
         prefs = role_prefs.get(role, ["Vital", "Surge XT", "OB-Xd", "Equator2", "Dexed"])
+        if role == "drums" and DK.is_kit(tr.get("drum_kit")):       # the style's own kit first
+            prefs = [DK.KIT_ID_PREFIX + tr["drum_kit"], *[p for p in prefs if not p.endswith(":" + tr["drum_kit"])]]
         opts = _pick_options(prefs, limit=5 if grouped_alternatives else 1)
         tr["group_name"] = f"AI · {tr.get('name', 'Track')}"
         tr["options"] = opts
@@ -6025,8 +6002,9 @@ def _apply_structure_and_length(
             n_b = eb - cur + 1
             out.append({
                 "name": name,
+                "label": name,
                 "role": r,
-                "start_bar": cur,
+                "start_bar": cur - 1,             # from 0, and up to but not with `end_bar`: how every plan counts
                 "end_bar": eb,
                 "bars": n_b,
                 "start_beat": (cur - 1) * 4,
@@ -6036,7 +6014,7 @@ def _apply_structure_and_length(
             cur = eb + 1
         if out and out[-1]["end_bar"] < target_bars:
             out[-1]["end_bar"] = target_bars
-            out[-1]["bars"] = out[-1]["end_bar"] - out[-1]["start_bar"] + 1
+            out[-1]["bars"] = out[-1]["end_bar"] - out[-1]["start_bar"]
             out[-1]["end_beat"] = target_bars * 4
         return out
 
@@ -6058,7 +6036,7 @@ def _apply_structure_and_length(
                 nb = min(nb, max(1, target_bars - used - rem_secs * 2))
             used += nb
             specs.append((
-                str(s.get("name") or f"Section {idx + 1}"),
+                str(s.get("name") or s.get("label") or f"Section {idx + 1}"),
                 str(s.get("role") or "groove"),
                 nb,
                 _soft_float(s.get("energy"), 0.72) or 0.72,
@@ -6130,11 +6108,11 @@ def _build_play_along_dropout_plan(
     for idx, sec in enumerate(sections):
         if not isinstance(sec, dict):
             continue
-        sb = max(1, _soft_int(sec.get("start_bar"), 1) or 1)
-        eb = max(sb, _soft_int(sec.get("end_bar"), sb) or sb)
+        sb, eb = section_bars(sec)
+        sb += 1                                   # (bars as the ruler names them)
         n_bars = eb - sb + 1
         role = str(sec.get("role") or "groove").lower()
-        name = str(sec.get("name") or f"Section {idx + 1}")
+        name = str(sec.get("name") or sec.get("label") or f"Section {idx + 1}")
         if add_breakdowns and role in ("breakdown", "bridge") and n_bars >= 4:
             # Gentle pocket carve only — never drop backing tracks to bare-acapella silence
             if breakdown_style == "halftime_pocket":
@@ -6426,10 +6404,41 @@ def _plan_says(plan: dict[str, Any], has: set[str] | None = None) -> list[str]:
     return [first, second, (_and(third) + ". " if third else "") + where]
 
 
+MAX_SONG_BEATS = 4 * 1024 + 1
+
+
+def song_beats_of(body: dict[str, Any], bpm: Any) -> list[float] | None:
+    """The open song's own beats (`song_beats`: seconds, from the first beat of its first bar), counted in beats of `bpm`.
+    None when the request has none, or something that can't be the beats of a song."""
+    raw = body.get("song_beats")
+    pace = _soft_float(bpm, 0.0)
+    if not isinstance(raw, list) or not 5 <= len(raw) <= MAX_SONG_BEATS or pace <= 0:
+        return None
+    if any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in raw):
+        return None
+    at = [float(x) for x in raw]
+    if not all(math.isfinite(x) for x in at) or not 0.0 <= at[0] <= 30.0:
+        return None
+    if any(not 0.1 <= b - a <= 4.0 for a, b in zip(at, at[1:])):
+        return None
+    return [round(x * pace / 60.0, 4) for x in at]
+
+
+def _to_length(beats: list[float], bars: int) -> list[float]:
+    """One position for each beat of `bars` bars and one past the end; behind the last known beat the song keeps its pace."""
+    n = 4 * int(bars) + 1
+    out = beats[:n]
+    back = min(4, len(out) - 1)
+    pace = (out[-1] - out[-1 - back]) / back
+    while len(out) < n:
+        out.append(round(out[-1] + pace, 4))
+    return out
+
+
 def played_beats(groove: Any, bars: int, onsets: Any = None) -> list[float] | None:
     """Where the players really put each beat of the song: one position per beat (and one past the end), in beats of the
-    session's steady tempo. None when there is nothing to follow. THE one place new parts take their timing from, so a
-    better tempo map only has to replace the inside of this function.
+    session's steady tempo. None when there is nothing to follow. Only for a song without a tempo map of its own: the page
+    sends the beats of one that has it (song_beats_of).
 
     It walks from beat to beat through the drummer's own hits: each beat is looked for where the last ones say it should
     be, and moves to the hit that is there. A beat nobody played keeps the pace of the beats around it. Without a drummer
@@ -6470,10 +6479,12 @@ def played_beats(groove: Any, bars: int, onsets: Any = None) -> list[float] | No
 
 def _part_onsets(body: dict[str, Any], bpm: float) -> list[float]:
     """Where the notes of the first of the song's other parts begin, in beats: what there is to follow without a drummer."""
-    for src in _normalize_audio_sources(body.get("harmonic_paths"))[:1]:
+    from hypnomix.app import daw_song_parts as SP
+    srcs = SP.sources(SP.clips(body.get("host_mix")), SP.HARMONIC, first_track_only=True)
+    if srcs or (srcs := _normalize_audio_sources(body.get("harmonic_paths"))[:1]):
         try:
             import librosa
-            y, _ = _load_and_sum_audio([src], sr=22050, max_tracks=1)
+            y, _ = _load_and_sum_audio(srcs, sr=22050, max_tracks=len(srcs))
             if y is None or len(y) < 4096:
                 return []
             env = librosa.onset.onset_strength(y=y, sr=22050, hop_length=256)
@@ -6509,7 +6520,7 @@ def _interp(x: float, played: list[float], back: Any = True) -> float:
 
 def _ride_players(notes: list[dict[str, Any]], played: list[float]) -> None:
     """Move every note from the counted beat to where the players put that beat. Lengths stretch with it."""
-    end = 4.0 * (len(played) // 4)
+    end = max(4.0 * (len(played) // 4), played[-1])
     for n in notes:
         a, b = _interp(float(n["start"]), played), _interp(float(n["start"]) + float(n["dur"]), played)
         n["start"] = round(max(0.0, min(end - 0.125, a)), 4)
@@ -6521,7 +6532,8 @@ _KICKS, _SNARES = (35, 36), (38, 39, 40)
 
 def _light_beat(notes: list[dict[str, Any]], sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A beat that plays along with a drummer instead of over them: hats and small percussion stay; kick and snare only lean
-    on theirs, softly, in the loud sections; no rolls, no crash."""
+    on theirs, softly, in the loud sections; no rolls, no crash. Where a roll would lead into a drop the hats go on
+    and rise instead, and leave the last beat before it open."""
     out = []
     for n in notes:
         loud = _section_at_bar(sections, int(float(n["start"]) // 4))["role"] in ("drop", "chorus")
@@ -6535,7 +6547,16 @@ def _light_beat(notes: list[dict[str, Any]], sections: list[dict[str, Any]]) -> 
         else:
             n = dict(n, vel=max(1, min(127, int(n["vel"] * 0.95))))
         out.append(n)
-    return out
+    busy = {int(float(n["start"]) // 4) for n in out}
+    for sec in sections:
+        first, end = int(sec["start_bar"]), int(sec["end_bar"])
+        if sec.get("role") != "buildup" or not any(b in busy for b in range(first, end)):
+            continue
+        steps = [b * 4.0 + h * 0.5 for b in range(first, end) if b not in busy for h in range(8)]
+        steps = [x for x in steps if x < end * 4.0 - 1.0]
+        out += [{"pitch": 42, "start": x, "dur": 0.12, "vel": int(58 + 22 * i / max(1, len(steps) - 1)) - (8 if i % 2 else 0)}
+                for i, x in enumerate(steps)]
+    return sorted(out, key=lambda n: (float(n["start"]), int(n["pitch"])))
 
 
 def _taste_faders(taste: Any) -> dict[str, float]:
@@ -6768,7 +6789,11 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "audio_path": body.get("audio_path"),
         "harmonic_paths": body.get("harmonic_paths"),
         "drum_paths": body.get("drum_paths"),
+        "host_mix": body.get("host_mix"),
+        "song_beats": body.get("song_beats"),
         "session_dir": body.get("session_dir"),
+        "harmonic_midi_notes": body.get("harmonic_midi_notes"),
+        "drum_midi_notes": body.get("drum_midi_notes"),
         "conform_tempo": conform_tempo,
         "root": body.get("root"),
         "scale": body.get("scale"),
@@ -6854,10 +6879,15 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
     crossover_hz = int(sub.get("bass_crossover_hz", genre_meta.get("bass_crossover_hz", 110)))
 
     played = None
-    if body.get("follow_players"):
+    known = song_beats_of(body, bp.get("bpm")) if abs(_soft_float(bp.get("bpm"), 0.0) - target_bpm) < 0.01 else None
+    if known:                                             # the session's bars are where the players put them
+        played = _to_length(known, bars)
+    elif body.get("follow_players"):
         played = played_beats(drum_groove, bars, None if drum_groove.get("has_user_drums") else
                               _part_onsets(body, float(bp.get("bpm") or target_bpm)))
-    song_groove = _to_song_beats(drum_groove, played, bars) if played and drum_groove.get("has_user_drums") else drum_groove
+    song_groove = drum_groove
+    if played and drum_groove.get("has_user_drums") and not (known and drum_groove.get("source") == "midi"):
+        song_groove = _to_song_beats(drum_groove, played, bars)       # (the page counts drum notes in song beats already)
     drum_notes = _gen_dubstep_drums(
         bars=bars,
         sections=sections,
@@ -6893,6 +6923,8 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "astral_trance": ("Astral Four-on-Floor Kit", "Rolling Trance Bass"),
     }
     drums_track_name, bass_track_name = _GENRE_TRACK_NAMES.get(genre_id, ("Dubstep Drums", "Melodic Wobble Bass"))
+    from hypnomix.app import daw_drum_kits
+    drum_kit = daw_drum_kits.kit_for(genre_id, sub.get("drum_feel"))
 
     tracks: list[dict[str, Any]] = [
         {
@@ -6902,6 +6934,7 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "role": "drums",
             "color": "#d4845a",
             "drum_groove_mode": drum_groove_mode,
+            "drum_kit": drum_kit,
             "devices": devices_map["Dubstep Drums"],
             "preset_hints": hints_map["Dubstep Drums"],
             "notes": drum_notes,
@@ -7094,12 +7127,12 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 tr["automation_clip"] = dubstep_style_spec.automation_clip
                 tr["fx_preset"] = dubstep_style_spec.fx_preset
             elif role == "drums":
-                kit = dubstep_style_spec.drum_kit or "half_time"
+                kit = daw_drum_kits.kit_name(drum_kit)
                 tr["devices"] = ["HypnoDAW Built-In Drums"]
                 tr["preset_hints"] = [f"HypnoDAW Built-In Drums · {kit}"]
                 tr["options"] = [{
                     "name": "HypnoDAW Built-In Drums",
-                    "uri": f"gen:kit:{kit}",
+                    "uri": daw_drum_kits.KIT_ID_PREFIX + drum_kit,
                     "label": f"Option 1 · HypnoDAW Built-In Drums ({kit})",
                     "selected": True,
                     "muted": False,
@@ -7139,7 +7172,7 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "Risers & FX": ["HypnoDAW Built-In Riser & Impact"],
         }
         hints_map = {
-            "Dubstep Drums": [f"HypnoDAW Built-In Drums · {dubstep_style_spec.drum_kit or 'half_time'}"],
+            "Dubstep Drums": [f"HypnoDAW Built-In Drums · {daw_drum_kits.kit_name(drum_kit)}"],
             "Mono Sub-Bass": [hb_hint],
             "Melodic Wobble Bass": [hb_hint, f"HypnoMix Dubstep · {dubstep_style_spec.fx_preset}"],
             "Atmospheric Pad": ["HypnoMix Synth · soft chord pad"],
@@ -7191,9 +7224,8 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
         user_drum_align_plan = {
             "mode": "ai_sets_groove",
             "target_bpm": round(target_bpm, 2),
-            "action": "align_and_carve_user_drums",
-            "hpf_hz_during_drop": 180,
-            "duck_db_during_drop": -6.0,
+            "action": "duck_user_drums",
+            "duck_db_during_drop": -3.0,        # a level line moves at most 3 dB (engineer/automation_rules.py)
             "drop_sections": [
                 {
                     "start_bar": s["start_bar"],
@@ -7206,9 +7238,8 @@ def _build_remix_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "target_kick_beats": target_kick_beats,
             "target_snare_beats": target_snare_beats,
             "summary": (
-                f"AI sets a fresh {sub['label']} groove at {target_bpm:.0f} BPM; "
-                f"high-pass user drums at 180 Hz and duck -6.0 dB during "
-                f"{len(drop_secs)} drop section(s) so user drums never clash or flam."
+                f"New {sub['label']} drums at {target_bpm:.0f} BPM. Your drum tracks stay as you played them; "
+                f"with Live MIDI they step back by up to 3 dB in {len(drop_secs)} drop section(s)."
             ),
         }
 
@@ -7787,6 +7818,19 @@ def separated_stem(path: Any) -> bool:
     return p.parent.parent.name.lower() == "stems" and bool(_SPLIT_FOLDER.search(p.parent.name))
 
 
+def _is_separated(path: Any) -> bool:
+    """`separated_stem`, or the session's own copy of such a file."""
+    from hypnomix.app import daw_stems as DSTM
+    return separated_stem(path) or bool(DSTM.separated_stem_reason(path))
+
+
+def _song_seconds(remix: dict[str, Any]) -> float:
+    bars = _soft_int(remix.get("bars"), 0) or _soft_int((remix.get("blueprint") or {}).get("bars"), 0) or 16
+    played = remix.get("played_beats")
+    last = _soft_float(played[-1], 0.0) if isinstance(played, list) and played else 0.0
+    return max(4.0 * max(1, min(256, bars)), min(last, 2048.0)) * 60.0 / _remix_bpm(remix)
+
+
 def _played_for_render(remix: dict[str, Any]) -> list[float] | None:
     """The played beats of a plan when moving audio by them is worth it: a song that keeps to the click is left alone."""
     raw = remix.get("played_beats")
@@ -7846,30 +7890,16 @@ def _as_played(paths: list[str], played: list[float], bpm: float) -> None:
         _write_wav_atomic(p, (y[:, 0] if info.channels == 1 else y).astype("float32"), rate, info.subtype)
 
 
-def _ride_micro(notes: Any, played: list[float] | None) -> None:
-    for n in notes if played and isinstance(notes, list) else []:
-        a = _soft_float(n.get("start_beat"), 0.0)
-        b = _interp(a + _soft_float(n.get("length_beats"), 0.25), played)
-        n["start_beat"] = round(max(0.0, _interp(a, played)), 4)
-        n["length_beats"] = round(max(0.05, b - n["start_beat"]), 4)
-
-
 FADER_MAX_DB = 6.0
 _UNDER_BY_BALANCE = {"tucked": 2.0, "balanced": 1.0, "forward": 0.0}
 
 
-def _level_beside(stems: list[dict[str, Any]], body: dict[str, Any], remix: dict[str, Any], host_paths: list[Any],
-                  host_path: Any, render_mod: Any, sr: int) -> dict[str, Any]:
-    """Set every new stem level with the song's own part of its kind, or a little under it (session/part_levels.py): its
-    start fader and the most it may become go on the stem, the small moves from section to section into its audio."""
+def _own_profiles(body: dict[str, Any], host_paths: list[Any], host_path: Any, render_mod: Any, sr: int, n: int,
+                  bar_s: float, bars: int) -> list[dict[str, Any]]:
+    """How loud each part of the song itself is, bar by bar: what a new part is set beside."""
     import numpy as np
-    import soundfile as sf
-    from hypnomix.app import daw_sample_flip as DSF
+    from hypnomix.app import daw_song_parts as SP
     from hypnomix.session import part_levels as PL
-    bpm = _remix_bpm(remix)
-    bar_s = 4.0 * 60.0 / bpm
-    bars = max(1, _soft_int(remix.get("bars"), 0) or 16)
-    n = int(round(bars * bar_s * sr))
     mix = body.get("host_mix") if isinstance(body.get("host_mix"), list) and body["host_mix"] else None
     vocal = {str(p) for p in body.get("vocal_paths") or []}
     entries = mix or [x if isinstance(x, dict) else {"path": str(x)} for x in [*host_paths, *([host_path] if host_path else [])]]
@@ -7878,7 +7908,7 @@ def _level_beside(stems: list[dict[str, Any]], body: dict[str, Any], remix: dict
         src = str(x.get("path") or (x.get("paths") or [""])[0] or "")
         role = str(x.get("role") or "")
         if role not in _PART_WORDS:
-            role = "vocals" if x.get("vocal") or src in vocal else DSF._classify_stem_path(src)
+            role = "vocals" if src in vocal else SP.role(x)
         name = str(x.get("name") or "").strip()[:60]
         by_part.setdefault((role, f"your {name}" if name else ""), []).append(x)
     own = []
@@ -7891,10 +7921,25 @@ def _level_beside(stems: list[dict[str, Any]], body: dict[str, Any], remix: dict
                 total = part[:n] if total is None else total + part[:n]
         if total is not None and float(np.max(np.abs(total))) > 1e-5:
             own.append({"role": role, "name": name, "profile": PL.profile(total, sr, bar_s, bars)})
-    if not own:
-        return {}
     if len(own) == 1 and own[0]["role"] == "other":       # the whole song in one file: not a part of any kind
         own[0].update(role="song", name="")
+    return own
+
+
+def _level_beside(stems: list[dict[str, Any]], body: dict[str, Any], remix: dict[str, Any], host_paths: list[Any],
+                  host_path: Any, render_mod: Any, sr: int) -> dict[str, Any]:
+    """Set every new stem level with the song's own part of its kind, or a little under it (session/part_levels.py): its
+    start fader and the most it may become go on the stem, the small moves from section to section into its audio."""
+    import numpy as np
+    import soundfile as sf
+    from hypnomix.session import part_levels as PL
+    bpm = _remix_bpm(remix)
+    bar_s = 4.0 * 60.0 / bpm
+    bars = max(1, _soft_int(remix.get("bars"), 0) or 16)
+    n = int(round(bars * bar_s * sr))
+    own = _own_profiles(body, host_paths, host_path, render_mod, int(sr), n, bar_s, bars)
+    if not own:
+        return {}
     audio, loud, quiet = {}, {}, {}
     for st in stems:
         role = str(st.get("role") or "")
@@ -7967,8 +8012,11 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 host_audio_paths.extend(vals)
 
     host_audio_path = body.get("host_audio_path") or body.get("audio_path")
+    # The clips of the open song, each at its place and level. A clip's file read from its start is not what it plays.
+    from hypnomix.app import daw_song_parts as SP
+    song_clips = SP.clips(body.get("host_mix"))
     session_dir_raw = str(body.get("session_dir") or "").strip()
-    if not host_audio_paths and not host_audio_path and session_dir_raw:
+    if not host_audio_paths and not host_audio_path and session_dir_raw and not song_clips:
         sdir = _expand_path(session_dir_raw)
         if sdir is not None and sdir.is_dir():
             wavs = sorted(sdir.glob("interchange/*/audiofiles/*.wav")) + sorted(sdir.glob("audiofiles/*.wav"))
@@ -7981,6 +8029,9 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 host_audio_paths.append(str(wf))
                 if len(host_audio_paths) >= 12:
                     break
+    flip_paths = host_audio_paths                                    # what the sample flips cut from
+    if song_clips:
+        host_audio_paths, host_audio_path = song_clips, None         # what the new parts are set beside
 
     out_dir = body.get("out_dir") or body.get("output_dir")
     render_engine = str(body.get("render_engine") or "vst3").strip().lower()
@@ -8001,16 +8052,19 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
         from hypnomix.app import daw_ai_audio as DAA
 
         allow_sep = bool(body.get("use_separated_stems", remix.get("use_separated_stems", False)))
-        ai_src = str(host_audio_path) if host_audio_path and (allow_sep or not separated_stem(host_audio_path)) else None
-        if ai_src is None:
-            ai_src = next((str(p) for p in host_audio_paths if p and (allow_sep or not separated_stem(p))), None)
-        ai_res = DAA.render_local_ai_audio_stem(
-            remix=remix,
-            host_audio_path=ai_src,
-            model_id=str(body.get("ai_model_id") or "musicgen_melody"),
-            out_dir=str(out_dir) if out_dir else None,
-            sr=sr,
-        )
+        with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as tmp:
+            if song_clips:
+                flip_paths = SP.write_parts(song_clips, Path(tmp), sr, _song_seconds(remix), None if allow_sep else _is_separated)[0]
+            ai_src = str(host_audio_path) if host_audio_path and (allow_sep or not separated_stem(host_audio_path)) else None
+            if ai_src is None:
+                ai_src = next((str(p) for p in flip_paths if p and (allow_sep or not separated_stem(p))), None)
+            ai_res = DAA.render_local_ai_audio_stem(
+                remix=remix,
+                host_audio_path=ai_src,
+                model_id=str(body.get("ai_model_id") or "musicgen_melody"),
+                out_dir=str(out_dir) if out_dir else None,
+                sr=sr,
+            )
         return _apply_blend_to_local_ai_result(ai_res, remix_blend_pct_eff, render_mod, host_audio_path, host_audio_paths, sr)
 
     from hypnomix.session import dubstep_synth_styles as DSS
@@ -8078,12 +8132,12 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             import soundfile as sf
             from hypnomix.app import daw_sample_flip as DSF
 
-            all_host_paths: list[str] = [str(p) for p in host_audio_paths if p]
+            all_host_paths: list[str] = [str(p) for p in flip_paths if p] if not song_clips else []
             if host_audio_path and str(host_audio_path) not in all_host_paths:
                 all_host_paths.append(str(host_audio_path))
             # Always include any explicit vocal/harmony paths supplied in body
             explicit_vocal_paths: list[str] = []
-            for vk in ("vocal_paths", "harmony_paths"):
+            for vk in ("vocal_paths", "harmony_paths") if not song_clips else ():
                 for vp in (body.get(vk) or []):
                     if vp:
                         vp_s = str(vp)
@@ -8144,13 +8198,18 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 if "sparse_micro_samples" in body
                 else remix.get("sparse_micro_samples", True)
             )
-            if not bool(body.get("use_separated_stems", remix.get("use_separated_stems", False))):
+            allow_sep = bool(body.get("use_separated_stems", remix.get("use_separated_stems", False)))
+            if not allow_sep:
                 own = [p for p in all_host_paths if not separated_stem(p)]
                 res["separated_left_out"] = len(all_host_paths) - len(own)
                 all_host_paths, explicit_vocal_paths = own, [p for p in explicit_vocal_paths if not separated_stem(p)]
             played = _played_for_render(remix)
-            grid_dir = tempfile.TemporaryDirectory(prefix="hypnomix-work-") if played else contextlib.nullcontext()
+            grid_dir = tempfile.TemporaryDirectory(prefix="hypnomix-work-") if played or song_clips else contextlib.nullcontext()
             with grid_dir as gd:
+                if song_clips:
+                    all_host_paths, explicit_vocal_paths, refused = SP.write_parts(
+                        song_clips, Path(gd) / "song", sr, _song_seconds(remix), None if allow_sep else _is_separated)
+                    res["separated_left_out"] = refused
                 if played:                                # cut on the counted beats, then set back to where they were played
                     moved = _on_the_count([*explicit_vocal_paths, *all_host_paths], played, _remix_bpm(remix), sr, gd,
                                           set(explicit_vocal_paths))
@@ -8350,6 +8409,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 sr=sr,
                 out_dir=stem_out_dir,
                 version_prefix=f"R{rv}",
+                played=_played_for_render(remix),
             )
         except Exception as exc:
             if isinstance(res, dict):
@@ -8377,34 +8437,33 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             bpm_eff = _remix_bpm(remix)
             pad_cap = max(16, min(64, _soft_int(body.get("sampler_pad_count"), 0) or _soft_int(remix.get("sampler_pad_count"), 0) or 64))
             active_stems_for_pads = [s for s in stems_list if not s.get("muted_by_default")]
-            pads_64 = DSF.extract_sample_pad_slices(
+            # the chops themselves come first, with the notes that play them where they are in the remix
+            chop_pads: list[dict[str, Any]] = []
+            chop_notes: list[dict[str, Any]] = []
+            if micro_as_midi:
+                secs_eff = remix.get("sections") or (remix.get("blueprint") or {}).get("sections") or []
+                chop_pads, chop_notes = DSF.chop_kit(
+                    active_stems_for_pads, bpm_eff, stem_out_dir, pad_cap, f"R{rv}", _played_for_render(remix),
+                    breaks=[section_bars(s)[0] * 4 for s in secs_eff if isinstance(s, dict)],
+                )
+                if chop_notes and res.get("scenes"):
+                    DSF.add_kit_to_scenes(res["scenes"], chop_notes, bpm_eff, stem_out_dir, _played_for_render(remix))
+            pads_64 = chop_pads + DSF.extract_sample_pad_slices(
                 stems=active_stems_for_pads,
                 bpm=bpm_eff,
                 sr=sr,
                 out_dir=stem_out_dir,
                 max_pads=pad_cap,
                 version_prefix=f"R{rv}",
+                first_pad=len(chop_pads),
             )
             res["sample_pads"] = pads_64
             res["micro_samples_as_midi_sampler"] = micro_as_midi
-            if micro_as_midi and pads_64:
-                bars_eff = max(4, _soft_int(remix.get("bars"), 0) or _soft_int((remix.get("blueprint") or {}).get("bars"), 0) or 16)
-                secs_eff = remix.get("sections") or (remix.get("blueprint") or {}).get("sections") or []
-                var_eff = _soft_float(body.get("variation_amount"), _soft_float(remix.get("variation_amount"), 0.65))
-                if var_eff > 1.0:
-                    var_eff = var_eff / 100.0
-                sparse_eff = bool(body.get("sparse_micro_samples", remix.get("sparse_micro_samples", True)))
-                res["microsample_midi_notes"] = DSF.build_microsample_midi_sequence(
-                    pads=pads_64,
-                    bpm=bpm_eff,
-                    bars=bars_eff,
-                    sections=secs_eff,
-                    variation=var_eff,
-                    sparse=sparse_eff,
-                )
-                _ride_micro(res["microsample_midi_notes"], _played_for_render(remix))
+            if chop_notes:
+                res["microsample_midi_notes"] = chop_notes
+                in_kit = {p["role"] for p in chop_pads}
                 for st in stems_list:
-                    if str(st.get("role") or "").lower() in ("guitar_chops", "vocal_chops"):
+                    if str(st.get("role") or "").lower() in in_kit:
                         st["midi_sampler_preferred"] = True
         except Exception as exc:
             if isinstance(res, dict):
@@ -8535,637 +8594,38 @@ _GENERATED_TRACK_SKIP_TOKENS = (
 
 
 def _classify_existing_track_role(name: str) -> str | None:
-    """Classify an existing user track into a musical role, or None if it should be skipped."""
+    """The part of the band an existing track plays, or None if it should be skipped (one a remix added, the master)."""
+    from hypnomix.app import daw_track_fx as TF
     low = str(name or "").strip().lower()
-    if not low or any(tok in low for tok in _GENERATED_TRACK_SKIP_TOKENS):
-        return None
-    if re.search(r"\b(bass|808|sub)\b", low):
-        return "bass"
-    if re.search(r"\b(drum|kick|snare|hat|kit|perc|beat|break|tom|cymbal)\b", low):
-        return "drums"
-    if re.search(r"\b(vox|vocal|voice|lead vox|bgv|harm|sing|choir)\b", low):
-        return "vocals"
-    if re.search(r"\b(guitar|gtr|acoustic|electric|riff|strum|pluck)\b", low):
-        return "guitar"
-    if re.search(r"\b(string|violin|cello|viola|orch)\b", low):
-        return "strings"
-    if re.search(r"\b(key|piano|rhodes|synth|pad|organ|equator|ep|wurl|arp|bell|lead)\b", low):
-        return "keys_pad"
-    return "other"
-
-
-# Priority FX recipes per (genre, instrument_role):
-# Each entry: {"candidates": [plugin name substrings], "why": str, "params": [{"match": str, "value": float|str}]}
-_FX_TRANSFORM_RECIPES: dict[str, dict[str, list[dict[str, Any]]]] = {
-    "dubstep": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "Surge XT Effects", "FILT-R", "wolf-shaper", "ACE Compressor"],
-                "why": "Splits <150 Hz mono sub and applies tempo-synced dubstep wobble + fold saturation to your real bass.",
-                "params": [
-                    {"match": "freq_split", "value": 150.0},
-                    {"match": "enable_flow", "value": 100.0},
-                    {"match": "type_flow", "value": 3.0},      # WOBBLE
-                    {"match": "amount_flow", "value": 68.0},
-                    {"match": "enable_heat", "value": 100.0},
-                    {"match": "type_heat", "value": 2.0},      # FOLD
-                    {"match": "amount_heat", "value": 45.0},
-                    {"match": "mono_safe_bass", "value": 100.0},
-                    {"match": "demud_merge", "value": 40.0},
-                    {"match": "maximize_merge", "value": 45.0},
-                ],
-            },
-            {
-                "candidates": ["GATE-12", "FILT-R", "ACE EQ"],
-                "why": "Adds rhythmic half-time sidechain pump & tight transient carve for dubstep drop energy.",
-                "params": [],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["ValhallaSupermassive", "Starlight", "Dragonfly", "ACE Reverb"],
-                "why": "Transforms dry guitars into lush, cinematic melodic dubstep atmosphere.",
-                "params": [{"match": "mix", "value": 0.28}],
-            },
-            {
-                "candidates": ["GATE-12", "FILT-R", "ACE Compressor"],
-                "why": "Carves rhythmic half-time sidechain breathing room around the dubstep kick & snare.",
-                "params": [],
-            },
-        ],
-        "keys_pad": [
-            {
-                "candidates": ["ValhallaSupermassive", "Starlight", "Dragonfly", "ACE Reverb"],
-                "why": "Expands keys/pads into wide, shimmering melodic dubstep wash.",
-                "params": [{"match": "mix", "value": 0.35}],
-            },
-        ],
-        "strings": [
-            {
-                "candidates": ["ValhallaSupermassive", "Starlight", "Dragonfly", "ACE Reverb"],
-                "why": "Adds dramatic cinematic dubstep depth to strings.",
-                "params": [{"match": "mix", "value": 0.32}],
-            },
-        ],
-        "vocals": [
-            {
-                "candidates": ["ValhallaSupermassive", "Starlight", "Dragonfly", "ACE Reverb"],
-                "why": "Adds ethereal dubstep vocal space & tail throws without muddying the dry vocal.",
-                "params": [{"match": "mix", "value": 0.22}],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["wolf-shaper", "ACE Compressor"],
-                "why": "Snaps drum transients forward for heavy half-time dubstep punch.",
-                "params": [],
-            },
-        ],
-    },
-    "house": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "FILT-R", "Surge XT Effects", "ACE Compressor"],
-                "why": "Locks sub mono while adding warm deep-house tube drive and lush stereo chorus above 150 Hz.",
-                "params": [
-                    {"match": "freq_split", "value": 150.0},
-                    {"match": "enable_flow", "value": 100.0},
-                    {"match": "type_flow", "value": 0.0},      # CHORUS
-                    {"match": "amount_flow", "value": 34.0},
-                    {"match": "enable_heat", "value": 100.0},
-                    {"match": "type_heat", "value": 0.0},      # TUBE
-                    {"match": "amount_heat", "value": 32.0},
-                    {"match": "mono_safe_bass", "value": 100.0},
-                    {"match": "demud_merge", "value": 35.0},
-                ],
-            },
-            {
-                "candidates": ["GATE-12", "ACE Compressor"],
-                "why": "Classic 4-on-the-floor deep house sidechain pump.",
-                "params": [],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["FILT-R", "GATE-12", "ValhallaSupermassive", "ACE EQ"],
-                "why": "Warm resonant filter + 4-on-the-floor house groove pump.",
-                "params": [],
-            },
-        ],
-        "keys_pad": [
-            {
-                "candidates": ["GATE-12", "ValhallaSupermassive", "ACE Reverb"],
-                "why": "Pumping deep-house chord wash.",
-                "params": [{"match": "mix", "value": 0.26}],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["ACE Compressor"],
-                "why": "Tightens house kick/clap groove and club punch.",
-                "params": [],
-            },
-        ],
-    },
-    "dnb": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "Surge XT Effects", "FILT-R", "wolf-shaper"],
-                "why": "Turns your existing bass into a swirling Liquid/Neuro DnB Reese with phased movement & fold drive.",
-                "params": [
-                    {"match": "freq_split", "value": 160.0},
-                    {"match": "enable_flow", "value": 100.0},
-                    {"match": "type_flow", "value": 2.0},      # PHASE
-                    {"match": "amount_flow", "value": 52.0},
-                    {"match": "enable_heat", "value": 100.0},
-                    {"match": "type_heat", "value": 2.0},      # FOLD
-                    {"match": "amount_heat", "value": 42.0},
-                    {"match": "mono_safe_bass", "value": 100.0},
-                    {"match": "demud_merge", "value": 42.0},
-                ],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["ValhallaSupermassive", "Starlight", "Dragonfly", "ACE Reverb"],
-                "why": "Liquid DnB wide atmospheric sheen.",
-                "params": [{"match": "mix", "value": 0.30}],
-            },
-        ],
-        "keys_pad": [
-            {
-                "candidates": ["ValhallaSupermassive", "Starlight", "ACE Reverb"],
-                "why": "Lush Liquid DnB pad atmosphere.",
-                "params": [{"match": "mix", "value": 0.36}],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["ACE Compressor"],
-                "why": "Sharpens crisp 2-step breakbeat snare & kick snap.",
-                "params": [],
-            },
-        ],
-    },
-    "lofi": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "FILT-R", "ACE EQ"],
-                "why": "Warms and gently rounds your bass for cozy dusty Lo-Fi chillhop.",
-                "params": [
-                    {"match": "enable_heat", "value": 100.0},
-                    {"match": "type_heat", "value": 0.0},      # TUBE
-                    {"match": "amount_heat", "value": 26.0},
-                    {"match": "lp_merge", "value": 1800.0},
-                    {"match": "mono_safe_bass", "value": 100.0},
-                ],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["FILT-R", "ValhallaSupermassive", "Surge XT Effects", "ACE EQ"],
-                "why": "Rolls off harsh highs for warm vintage vinyl/tape Lo-Fi tone.",
-                "params": [],
-            },
-        ],
-        "keys_pad": [
-            {
-                "candidates": ["FILT-R", "ValhallaSupermassive", "ACE Reverb"],
-                "why": "Dusty warm Lo-Fi chillhop room & tone shaping.",
-                "params": [{"match": "mix", "value": 0.24}],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["wolf-shaper", "ACE Compressor"],
-                "why": "Soft tape-style saturation and boom-bap glue.",
-                "params": [],
-            },
-        ],
-    },
-    "synthwave": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "Surge XT Effects", "FILT-R"],
-                "why": "Adds 80s analog chorus thickness & warm tube drive to your bass.",
-                "params": [
-                    {"match": "enable_flow", "value": 100.0},
-                    {"match": "type_flow", "value": 0.0},      # CHORUS
-                    {"match": "amount_flow", "value": 42.0},
-                    {"match": "enable_heat", "value": 100.0},
-                    {"match": "type_heat", "value": 0.0},      # TUBE
-                    {"match": "amount_heat", "value": 36.0},
-                    {"match": "mono_safe_bass", "value": 100.0},
-                ],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["ValhallaSupermassive", "Starlight", "Surge XT Effects", "ACE Reverb"],
-                "why": "Big neon 80s chorus & cavernous outrun reverb.",
-                "params": [{"match": "mix", "value": 0.34}],
-            },
-        ],
-        "keys_pad": [
-            {
-                "candidates": ["ValhallaSupermassive", "Starlight", "ACE Reverb"],
-                "why": "Lush midnight 80s retrowave shimmer.",
-                "params": [{"match": "mix", "value": 0.38}],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["ValhallaSupermassive", "ACE Reverb"],
-                "why": "Classic 80s big gated snare/drum room.",
-                "params": [{"match": "mix", "value": 0.22}],
-            },
-        ],
-    },
-    "trap": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "Bass XXL", "wolf-shaper", "ACE Compressor"],
-                "why": "Supercharges your bass with saturated 808 tube punch, safe mono sub & maximizer.",
-                "params": [
-                    {"match": "freq_split", "value": 140.0},
-                    {"match": "enable_heat", "value": 100.0},
-                    {"match": "type_heat", "value": 0.0},      # TUBE
-                    {"match": "amount_heat", "value": 48.0},
-                    {"match": "enhance_safe_bass", "value": 65.0},
-                    {"match": "mono_safe_bass", "value": 100.0},
-                    {"match": "maximize_merge", "value": 55.0},
-                ],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["ValhallaSupermassive", "Starlight", "ACE Reverb"],
-                "why": "Dark, moody atmospheric trap guitar space.",
-                "params": [{"match": "mix", "value": 0.30}],
-            },
-        ],
-        "vocals": [
-            {
-                "candidates": ["ValhallaSupermassive", "Starlight", "ACE Reverb"],
-                "why": "Atmospheric melodic-trap vocal space.",
-                "params": [{"match": "mix", "value": 0.24}],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["wolf-shaper", "ACE Compressor"],
-                "why": "Hard-hitting trap kick/snare transient snap.",
-                "params": [],
-            },
-        ],
-    },
-    "hiphop": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "Bass XXL", "wolf-shaper", "ACE Compressor"],
-                "why": "Adds warm punchy boom-bap / 808 tube weight and mono-safe low end.",
-                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 38.0}, {"match": "mono_safe_bass", "value": 100.0}],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["FILT-R", "ValhallaSupermassive", "ACE EQ"],
-                "why": "Warm sampled-style tone shaping for Hip-Hop / Boom-Bap.",
-                "params": [],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["Transient Shaper", "wolf-shaper", "ACE Compressor"],
-                "why": "Classic dusty boom-bap drum smack and glue.",
-                "params": [],
-            },
-        ],
-    },
-    "rock": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "Neural Amp Modeler", "wolf-shaper", "ACE Compressor"],
-                "why": "Adds gritty amp-like rock tube growl while keeping low end tight and mono.",
-                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 42.0}, {"match": "mono_safe_bass", "value": 100.0}],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["Neural Amp Modeler", "wolf-shaper", "ValhallaSupermassive", "ACE Compressor"],
-                "why": "Adds classic rock amp saturation, crunch, and arena room depth.",
-                "params": [{"match": "mix", "value": 0.22}],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["Transient Shaper", "ACE Compressor", "ValhallaSupermassive"],
-                "why": "Punches up acoustic rock kick/snare snap with tight room glue.",
-                "params": [],
-            },
-        ],
-    },
-    "alternative": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "wolf-shaper", "ACE Compressor"],
-                "why": "Adds warm indie overdrive and crisp midrange pick definition.",
-                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 34.0}, {"match": "mono_safe_bass", "value": 100.0}],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["ValhallaSupermassive", "Starlight", "Surge XT Effects", "ACE Reverb"],
-                "why": "Adds lush indie/shoegaze chorus and atmospheric spring/hall wash.",
-                "params": [{"match": "mix", "value": 0.34}],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["Transient Shaper", "ACE Compressor"],
-                "why": "Tight, dry-to-roomy indie rock drum punch.",
-                "params": [],
-            },
-        ],
-    },
-    "country": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "ACE Compressor", "ACE EQ"],
-                "why": "Clean, warm, round country bass leveling with gentle tube warmth.",
-                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 20.0}, {"match": "mono_safe_bass", "value": 100.0}],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["ValhallaSupermassive", "Dragonfly", "ACE Reverb", "ACE Compressor"],
-                "why": "Warm Nashville slapback/plate shimmer and acoustic sparkle.",
-                "params": [{"match": "mix", "value": 0.22}],
-            },
-        ],
-        "vocals": [
-            {
-                "candidates": ["ValhallaSupermassive", "Dragonfly", "ACE Reverb"],
-                "why": "Natural warm plate reverb for upfront country vocals.",
-                "params": [{"match": "mix", "value": 0.18}],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["ACE Compressor", "Dragonfly", "ValhallaSupermassive"],
-                "why": "Warm Nashville drum bus glue and natural wood room.",
-                "params": [],
-            },
-        ],
-    },
-    "jazz": {
-        "bass": [
-            {
-                "candidates": ["ACE Compressor", "BassRift", "ACE EQ"],
-                "why": "Warm acoustic upright-style low-end leveling and wood resonance.",
-                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 14.0}, {"match": "mono_safe_bass", "value": 100.0}],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["Dragonfly", "ValhallaSupermassive", "ACE Reverb"],
-                "why": "Intimate warm jazz club room ambience.",
-                "params": [{"match": "mix", "value": 0.20}],
-            },
-        ],
-        "keys_pad": [
-            {
-                "candidates": ["Dragonfly", "ValhallaSupermassive", "ACE Reverb"],
-                "why": "Warm jazz club room for piano/Rhodes comping.",
-                "params": [{"match": "mix", "value": 0.22}],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["Dragonfly", "ACE Compressor", "ValhallaSupermassive"],
-                "why": "Intimate warm jazz club acoustic drum room.",
-                "params": [{"match": "mix", "value": 0.18}],
-            },
-        ],
-    },
-    "pop": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "GATE-12", "ACE Compressor"],
-                "why": "Radio-ready tight mono sub + clean pop bass presence.",
-                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 28.0}, {"match": "mono_safe_bass", "value": 100.0}],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["ValhallaSupermassive", "GATE-12", "ACE Compressor"],
-                "why": "Glossy modern pop width and clean rhythmic pocket.",
-                "params": [{"match": "mix", "value": 0.24}],
-            },
-        ],
-        "vocals": [
-            {
-                "candidates": ["ValhallaSupermassive", "Starlight", "ACE Reverb"],
-                "why": "Bright modern pop vocal sheen & air.",
-                "params": [{"match": "mix", "value": 0.20}],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["Transient Shaper", "ACE Compressor"],
-                "why": "Crisp radio-ready modern pop drum punch.",
-                "params": [],
-            },
-        ],
-    },
-    "rnb": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "ACE Compressor"],
-                "why": "Silky, deep neo-soul warm low end with smooth mono foundation.",
-                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 24.0}, {"match": "mono_safe_bass", "value": 100.0}],
-            },
-        ],
-        "keys_pad": [
-            {
-                "candidates": ["ValhallaSupermassive", "Surge XT Effects", "ACE Reverb"],
-                "why": "Lush neo-soul chorus & silky stereo room.",
-                "params": [{"match": "mix", "value": 0.30}],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["ValhallaSupermassive", "Surge XT Effects", "ACE Reverb"],
-                "why": "Warm glassy R&B guitar chorus & space.",
-                "params": [{"match": "mix", "value": 0.26}],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["ACE Compressor", "wolf-shaper"],
-                "why": "Silky laid-back neo-soul drum pocket glue.",
-                "params": [],
-            },
-        ],
-    },
-    "funk": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "FILT-R", "ACE Compressor"],
-                "why": "Tight, punchy funk bass compression + resonant envelope bite.",
-                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 30.0}, {"match": "mono_safe_bass", "value": 100.0}],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["FILT-R", "Surge XT Effects", "ACE Compressor"],
-                "why": "Funky auto-filter / phaser groove & crisp 16th-note transient snap.",
-                "params": [],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["Transient Shaper", "ACE Compressor"],
-                "why": "Tight dry pocket funk drum snap.",
-                "params": [],
-            },
-        ],
-    },
-    "metal": {
-        "bass": [
-            {
-                "candidates": ["BassRift", "Neural Amp Modeler", "wolf-shaper"],
-                "why": "Split-band metal bass grit: clean mono sub + aggressive distorted top clank.",
-                "params": [{"match": "freq_split", "value": 180.0}, {"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 2.0}, {"match": "amount_heat", "value": 58.0}, {"match": "mono_safe_bass", "value": 100.0}, {"match": "demud_merge", "value": 45.0}],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["Neural Amp Modeler", "wolf-shaper", "FILT-R", "ACE Compressor", "ACE EQ"],
-                "why": "High-gain metal amp saturation and tight midrange aggression.",
-                "params": [],
-            },
-        ],
-        "drums": [
-            {
-                "candidates": ["Transient Shaper", "wolf-shaper", "ACE Compressor"],
-                "why": "Explosive modern metal kick click and snare crack.",
-                "params": [],
-            },
-        ],
-    },
-    "ambient": {
-        "bass": [
-            {
-                "candidates": ["ValhallaSupermassive", "Starlight", "BassRift", "ACE Reverb"],
-                "why": "Blends your bass into a deep, enveloping cinematic ambient drone.",
-                "params": [{"match": "mix", "value": 0.32}],
-            },
-        ],
-        "guitar": [
-            {
-                "candidates": ["Starlight", "ValhallaSupermassive", "Dragonfly", "ACE Reverb"],
-                "why": "Transforms guitars into massive, infinite cinematic shimmer clouds.",
-                "params": [{"match": "mix", "value": 0.52}],
-            },
-        ],
-        "keys_pad": [
-            {
-                "candidates": ["Starlight", "ValhallaSupermassive", "Dragonfly", "ACE Reverb"],
-                "why": "Expansive cinematic shimmer & ambient drift.",
-                "params": [{"match": "mix", "value": 0.55}],
-            },
-        ],
-        "strings": [
-            {
-                "candidates": ["Starlight", "ValhallaSupermassive", "Dragonfly", "ACE Reverb"],
-                "why": "Orchestral cinematic hall & shimmer wash.",
-                "params": [{"match": "mix", "value": 0.48}],
-            },
-        ],
-        "vocals": [
-            {
-                "candidates": ["Starlight", "ValhallaSupermassive", "ACE Reverb"],
-                "why": "Dreamy ethereal ambient vocal halo.",
-                "params": [{"match": "mix", "value": 0.38}],
-            },
-        ],
-    },
-}
-
-
-def _match_available_plugin(candidates: list[str], available: list[dict[str, Any]]) -> dict[str, Any] | None:
-    for cand in candidates:
-        cl = cand.lower()
-        for pl in available:
-            pname = str(pl.get("name") or "").lower()
-            if cl in pname:
-                return pl
-    return None
+    return None if not low or any(tok in low for tok in _GENERATED_TRACK_SKIP_TOKENS) else TF.role_of(low)
 
 
 def build_track_fx_transform_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Build a genre-tailored FX plugin insert plan for existing session tracks (no new tracks created).
-
-    Works across all 7 genres (`dubstep`, `house`, `dnb`, `lofi`, `synthwave`, `trap`, `ambient`)
-    and matches against the user's actually-installed plugins.
-    """
+    """The effects a style puts on the tracks a song already has (app/daw_track_fx.py): no new tracks, no new notes."""
+    from hypnomix.app import daw_track_fx as TF
     body = body if isinstance(body, dict) else {}
     genre_id = str(body.get("genre") or "dubstep").strip().lower()
     if genre_id not in GENRE_PROFILES:
         genre_id = "dubstep"
     g_spec = GENRE_PROFILES[genre_id]
-    recipes_for_genre = _FX_TRANSFORM_RECIPES.get(genre_id, _FX_TRANSFORM_RECIPES["dubstep"])
-
     raw_tracks = body.get("tracks") if isinstance(body.get("tracks"), list) else []
-    available = body.get("available_plugins") if isinstance(body.get("available_plugins"), list) else []
+    available = [p for p in body.get("available_plugins") or [] if isinstance(p, dict)]
 
     tracks_out: list[dict[str, Any]] = []
     total_inserts = 0
-
     for tr in raw_tracks:
         if not isinstance(tr, dict):
             continue
-        tid = str(tr.get("id") or "")
         tname = str(tr.get("name") or "").strip()
-        tkind = str(tr.get("kind") or "audio").strip().lower()
-        if tkind in ("bus", "master", "return", "folder"):
+        if str(tr.get("kind") or "audio").strip().lower() in ("bus", "master", "return", "folder"):
             continue
         role = _classify_existing_track_role(tname)
         if not role:
             continue
-
-        existing_devs = {str(d).lower() for d in (tr.get("devices") or [])}
-        slots = recipes_for_genre.get(role) or recipes_for_genre.get("keys_pad") or recipes_for_genre.get("guitar") or []
-        inserts: list[dict[str, Any]] = []
-        used_names: set[str] = set()
-
-        for slot in slots:
-            matched = _match_available_plugin(slot["candidates"], available)
-            if matched is None:
-                continue
-            pname = str(matched.get("name") or "")
-            pl_low = pname.lower()
-            if pl_low in used_names or any(pl_low in ex for ex in existing_devs):
-                continue
-            used_names.add(pl_low)
-            inserts.append({
-                "plugin_name": pname,
-                "pluginId": matched.get("pluginId") or "",
-                "uniqueId": matched.get("uniqueId") or "",
-                "type": matched.get("type") or "",
-                "why": slot["why"],
-                "params": list(slot.get("params") or []),
-            })
-            total_inserts += 1
-
+        inserts = TF.inserts(genre_id, role, [str(d) for d in tr.get("devices") or []], available)
         if inserts:
-            tracks_out.append({
-                "track_id": tid,
-                "track_name": tname,
-                "role": role,
-                "inserts": inserts,
-            })
+            total_inserts += len(inserts)
+            tracks_out.append({"track_id": str(tr.get("id") or ""), "track_name": tname, "role": role, "inserts": inserts})
 
     return {
         "ok": True,

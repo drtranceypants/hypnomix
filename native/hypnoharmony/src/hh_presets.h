@@ -737,7 +737,7 @@ static const hh_preset_def hh_presets[] = {
     0.0f, 0.0f
   },
 
-  /* ==================== 7. BON IVER / MESSINA & APRIL BASE SUITE ==================== */
+  /* ==================== 7. LIVE CHOIR & VOCODER SUITE ==================== */
   {
     "Live Choir", "Vocoder & Live MIDI",
     "Live MIDI harmonizer: fused hard-locked 4-voice choir with warm tape grit",

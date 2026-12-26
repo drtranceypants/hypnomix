@@ -55,6 +55,11 @@ from hypnomix.create import CreateError
 
 KINDS = ("float", "int", "bool", "choice", "str")
 _NO_PRESET = "_desc"
+# names presets had before 2.3.0: a saved command that still says one of them gets the same preset
+OLD_PRESET_NAMES = {
+    "bon-iver-op1": "tape-cuts", "bon-iver-varispeed": "tape-varispeed", "bon-iver-micro-glitch": "micro-glitch",
+    "33-god-prism-cloud": "prism-cloud", "april-base-redline": "redline-tape", "22-over-soon-varispeed": "varispeed-reel",
+}
 
 
 class Param:
@@ -209,6 +214,8 @@ def resolve(args, PARAMS, PRESETS=None, preset=None):
     `args` is an argparse Namespace or a dict; `preset` overrides args.preset."""
     PRESETS = PRESETS or {}
     name = preset if preset is not None else _given(args, "preset")
+    if name and name not in PRESETS:
+        name = OLD_PRESET_NAMES.get(name, name)
     if name and name not in PRESETS:
         raise CreateError(f"unknown preset {name!r}: one of {', '.join(PRESETS) or 'none'}")
     out = Resolved()

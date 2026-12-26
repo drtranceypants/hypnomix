@@ -410,6 +410,22 @@
     printing = true;
     try { return await printToMidiClipNow(); } finally { printing = false; }
   }
+  const currentTracks = () => (HX.allTracks ? HX.allTracks() : ((HX.S && ((HX.S.session && HX.S.session.tracks) || HX.S.tracks)) || [])).filter((t) => t && !t.isMaster);
+  const isMidi = (t) => t.kind === 'midi' || t.type === 'midi';
+  const isDrumTrack = (t) => (HX.classifyTrackRole ? HX.classifyTrackRole(t) === 'drums' : /drum|kit/i.test(String(t.name || '')));
+  /* the selected MIDI track, else one that plays drums: a beat never lands on somebody's piano. Without the engine (demo)
+     no kit can be made, so there any MIDI track will do. */
+  function printTarget() {
+    const midi = currentTracks().filter(isMidi);
+    const chosen = HX.S && HX.S.ui && HX.S.ui.trackId;
+    return midi.find((t) => t.id === chosen) || midi.find(isDrumTrack) || (HX.mcp && HX.mcp.connected ? null : midi[0]) || null;
+  }
+  function newTrackName() {
+    const taken = new Set(currentTracks().map((t) => t.name));
+    let name = 'Step Drums';
+    for (let n = 2; taken.has(name); n++) name = 'Step Drums ' + n;
+    return name;
+  }
   async function printToMidiClipNow() {
     const notes = buildMidiNotes();
     if (!notes.length) {
@@ -418,24 +434,24 @@
     }
     const lenBeats = Math.max(1, state.bars) * 4;
     const S = HX.S || {};
-    const tracks = (HX.allTracks ? HX.allTracks() : ((S.session && S.session.tracks) || S.tracks || [])).filter((t) => t && !t.isMaster);
-    let target = tracks.find((t) => t.id === (S.ui && S.ui.trackId) && (t.kind === 'midi' || t.type === 'midi'))
-      || tracks.find((t) => t.kind === 'midi' || t.type === 'midi');
-    if (!target) {
+    const live = !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
+    const hasTool = (name) => !!(HX.mcp && (!HX.mcp.has || HX.mcp.has(name)));
+    const target = printTarget();
+    const canMakeTrack = live && HX.sliceMidi && typeof HX.sliceMidi.soundingTrack === 'function' && hasTool('track_add_midi');
+    if (!target && !canMakeTrack) {
       if (HX.toast) HX.toast('Select or add a MIDI track before printing a Step Sequencer clip', 2600);
       return { ok: false, count: 0, reason: 'no_midi_track' };
     }
 
     const livePos = typeof HX.pos === 'function' ? HX.pos() : NaN;
-    const startBeat = Number.isFinite(livePos)
-      ? Math.max(0, Math.floor(livePos))
-      : ((S.transport && Number.isFinite(S.transport.beat)) ? Math.max(0, Math.floor(S.transport.beat)) : 0);
+    const heard = Number.isFinite(livePos) ? livePos : (S.transport && Number.isFinite(S.transport.beat) ? S.transport.beat : 0);
+    /* the beat of the music the playhead is in, and the pattern's length from there (js/tempogrid.js) */
+    const G = HX.grid && HX.grid.map ? HX.grid : null;
+    const startBeat = Math.max(0, G ? G.view(Math.floor(G.music(heard) + 1e-6)) : Math.floor(heard));
     const clipName = 'Step Pattern (' + (PRESETS[state.preset] ? PRESETS[state.preset].label.split('·')[0].trim() : 'Custom') + ')';
-    const hasTool = (name) => !!(HX.mcp && (!HX.mcp.has || HX.mcp.has(name)));
 
-    if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function'
-      && (hasTool('midi_region_add_samples') || hasTool('midi_region_add_bbt'))
-      && hasTool('midi_note_import_json_into_region')) {
+    if (live && (hasTool('midi_region_add_samples') || hasTool('midi_region_add_bbt'))
+      && hasTool('midi_note_edit')) {
       try {
         const sr = Number(S.session && S.session.sampleRate) || 48000;
         /* the timeline's beats run at the session's own tempo, whatever it is (currentBpm() is the preview's
@@ -443,7 +459,8 @@
         const rawTempo = Number(S.session && (S.session.tempo || S.session.bpm));
         const bpm = Number.isFinite(rawTempo) && rawTempo > 0 ? rawTempo : currentBpm();
         const startSample = Math.round((startBeat * 60 / bpm) * sr);
-        const endSample = startSample + Math.max(1, Math.round((lenBeats * 60 / bpm) * sr));
+        const viewLen = G ? HX.noteToView(startBeat, lenBeats) : lenBeats;
+        const endSample = startSample + Math.max(1, Math.round((viewLen * 60 / bpm) * sr));
         const mt = sessionMeter();
         const bpb = mt.bpb;
         const startBar = Math.floor(startBeat / bpb + 1e-9) + 1;
@@ -451,44 +468,51 @@
         const endTotal = startBeat + lenBeats;
         const endBar = Math.floor(endTotal / bpb + 1e-9) + 1;
         const endBeatInBar = Math.max(0, endTotal - (endBar - 1) * bpb) * mt.perQuarter + 1;
-        const reg = hasTool('midi_region_add_samples')
-          ? await HX.mcp.call('midi_region_add_samples', {
-              trackId: String(target.id),
-              startSample,
-              endSample,
-              name: clipName,
-            })
-          : await HX.mcp.call('midi_region_add_bbt', {
-              trackId: String(target.id),
-              startBar,
-              startBeat: startBeatInBar,
-              endBar,
-              endBeat: endBeatInBar,
-              name: clipName,
-            });
-        const rid = reg && ((reg.created && reg.created.regionId) || reg.regionId || reg.region_id || reg.id);
-        if (rid) {
-          await HX.mcp.call('midi_note_import_json_into_region', {
+        /* E = one job of the undo list (js/engine_job.js), or the engine itself where that can't be had */
+        const put = async (E) => {
+          let on = target && (currentTracks().find((t) => String(t.id) === String(target.id)) || currentTracks().find((t) => isMidi(t) && t.name === target.name));
+          if (!on) {
+            const name = target ? target.name : newTrackName();
+            const made = await HX.sliceMidi.soundingTrack({ name, soundPlan: { kit: HX.sliceMidi.DRUM_KITS }, devices: [] }, E);
+            if (!made) throw new Error('no drum kit for a new track');
+            on = { id: made.id, name, drums: true };
+          }
+          const reg = hasTool('midi_region_add_samples')
+            ? await E.call('midi_region_add_samples', { trackId: String(on.id), startSample, endSample, name: clipName })
+            : await E.call('midi_region_add_bbt', { trackId: String(on.id), startBar, startBeat: startBeatInBar, endBar, endBeat: endBeatInBar, name: clipName });
+          const rid = reg && ((reg.created && reg.created.regionId) || reg.regionId || reg.region_id || reg.id);
+          if (!rid) throw new Error('the engine made no clip');
+          /* written as edits, not as an import: only those carry each step's chance (js/mcp.js sends percent as 0-1).
+             A drum kit listens on channel 10. */
+          const channel = on.drums || isDrumTrack(on) ? 10 : 1;
+          await E.call('midi_note_edit', {
             regionId: String(rid),
-            midi: {
-              midi_events: notes.map((n) => ({
-                note: n.pitch,
-                start_beats: n.start,
-                length_beats: n.duration,
-                velocity: n.velocity,
-                chance: n.chance,
-              })),
-            },
+            edits: notes.map((n) => ({
+              add: true, channel, note: n.pitch, startBeats: n.start, lengthBeats: n.duration, velocity: n.velocity,
+              probability: Math.round(n.chance * 100),
+            })),
           });
-          if (HX.toast) HX.toast('Printed ' + notes.length + ' notes to ' + target.name, 2600);
-          return { ok: true, count: notes.length, trackId: target.id, regionId: rid };
-        }
-        if (HX.toast) HX.toast('Engine could not create MIDI region — check engine connection', 2600);
-        return { ok: false, count: 0, reason: 'engine_region_failed' };
+          return { trackId: on.id, name: on.name, regionId: rid };
+        };
+        const done = await (HX.serial || ((fn) => fn()))(async () => {
+          const job = HX.engineJob ? await HX.engineJob.begin() : null;
+          if (!job) return put(HX.mcp);
+          try {
+            const r = await put(job);
+            await job.finish('Print step pattern', { redo: put });
+            return r;
+          } catch (e) { await job.drop(); throw e; }
+        });
+        if (HX.toast) HX.toast('Printed ' + notes.length + ' notes to ' + done.name, 2600);
+        return { ok: true, count: notes.length, trackId: done.trackId, regionId: done.regionId };
       } catch (e) {
-        if (HX.toast) HX.toast('Could not print to MIDI clip: ' + (e.message || e), 2600);
+        if (HX.toast) HX.toast('Could not print to a MIDI clip: ' + (e.message || e), 2600);
         return { ok: false, count: 0, reason: String(e && e.message || e) };
       }
+    }
+    if (!target) {
+      if (HX.toast) HX.toast('This engine can\u2019t make MIDI clips', 2600);
+      return { ok: false, count: 0, reason: 'engine_region_failed' };
     }
 
     // Demo / offline session: push into target MIDI track clips using canonical Piano Roll note schema
@@ -503,7 +527,7 @@
       channel: 1,
       probability: Math.max(0, Math.min(100, Math.round((n.chance != null ? Number(n.chance) : 1) * 100))),
     }));
-    target.clips.push({
+    const clip = {
       id: clipId,
       name: clipName + ' (' + prNotes.length + 'n)',
       start: startBeat,
@@ -511,8 +535,15 @@
       kind: 'midi',
       color: '#f59e0b',
       notes: prNotes,
-    });
-    if (HX.emit) HX.emit('session');
+    };
+    const show = (on) => {
+      const i = target.clips.indexOf(clip);
+      if (on && i < 0) target.clips.push(clip);
+      else if (!on && i >= 0) target.clips.splice(i, 1);
+      if (HX.emit) HX.emit('session');
+    };
+    show(true);
+    if (typeof HX.commitUndoable === 'function') HX.commitUndoable('Print step pattern', { undo: () => show(false), redo: () => show(true), skipDo: true });
     if (HX.toast) HX.toast('Printed ' + notes.length + ' MIDI notes to ' + target.name, 2600);
     return { ok: true, count: notes.length, trackId: target.id, clipId };
   }

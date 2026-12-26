@@ -575,8 +575,9 @@
         seen.add(key);
         const startBeat = Number.isFinite(+c.start) ? +c.start : 0;
         const lenBeats = Number.isFinite(+c.len) && +c.len > 0 ? +c.len : 4;
-        const barNum = Math.floor(startBeat / 4) + 1;
-        const barsLen = Math.max(1, Math.round((lenBeats / 4) * 10) / 10);
+        const barAt = (b) => (HX.barOf ? HX.barOf(b) : b / 4 + 1);
+        const barNum = Math.floor(barAt(startBeat));
+        const barsLen = Math.max(1, Math.round((barAt(startBeat + lenBeats) - barAt(startBeat)) * 10) / 10);
         const locLabel = fromSlot ? 'Session Slot' : `Bar ${barNum} · ${barsLen}b`;
         out.push({
           key,
@@ -882,10 +883,18 @@
         if (state.kit_mode === 'sliced_from_audio') state.kit_mode = 'new_kit';
         state.statusMsg = dna.summary;
       } else {
-        const candidates = await resolveClipDiskCandidates(clip);
+        /* the file that holds what this clip plays: a cut clip is a part of a recording, a stereo one is kept as two files */
+        let own = '';
+        if (HX && HX.api && HX.api.inApp && HX.stemSeparate && HX.stemSeparate.clipFile) {
+          try {
+            const f = await HX.stemSeparate.clipFile(clip);
+            if (f.path && f.offsetS != null) own = f.path;
+          } catch (_) {}
+        }
+        const candidates = own ? [own] : await resolveClipDiskCandidates(clip);
         const sr = (HX && HX.S && HX.S.session && Number(HX.S.session.sampleRate)) || 48000;
-        const startSec = Number.isFinite(+clip.offS) && +clip.offS > 0 ? +(+clip.offS / sr).toFixed(4) : null;
-        const endSec = Number.isFinite(+clip.lenS) && +clip.lenS > 0
+        const startSec = !own && Number.isFinite(+clip.offS) && +clip.offS > 0 ? +(+clip.offS / sr).toFixed(4) : null;
+        const endSec = !own && Number.isFinite(+clip.lenS) && +clip.lenS > 0
           ? +(((Number(clip.offS) || 0) + +clip.lenS) / sr).toFixed(4)
           : null;
 

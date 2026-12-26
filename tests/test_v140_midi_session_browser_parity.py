@@ -367,6 +367,7 @@ const HX = global.HX = {{
   emit(ev, d) {{ if (ev === 'clip-moved') movedEvents.push(d); (listeners[ev] || []).forEach((fn) => fn(d)); }},
   onFrame() {{}}, watchVisible() {{}}, unwatchVisible() {{}}, bindDrag() {{}}, markHeld() {{}},
   isTrackSelected: (id) => id === 't1', fmtDb: (v) => String(v), fmtPan: (v) => String(v),
+  barOf: (b) => 1 + b / 4,
   allTracks: () => [...HX.S.session.tracks, HX.S.session.master],
   track: (id) => HX.allTracks().find((t) => t.id === id) || null,
   findClip: (cid) => {{ for (const t of HX.S.session.tracks) {{ const c = t.clips.find((x) => x.id === cid); if (c) return {{ track: t, clip: c }}; }} return null; }},

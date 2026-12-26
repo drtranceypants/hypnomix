@@ -159,7 +159,7 @@ def _tool_json(engine: Any, name: str, arguments: dict[str, Any] | None = None, 
 
 
 def _count_routes_in_ardour(ardour_path: Path, mtime_ns: int | None = None) -> int | None:
-    """Quickly count <Route> entries in a snapshot .ardour file without blocking, cached by (path, mtime_ns)."""
+    """Quickly count the tracks (<Route> entries with a playlist) in a snapshot .ardour file without blocking, cached by (path, mtime_ns)."""
     try:
         ns = mtime_ns if mtime_ns is not None else int(ardour_path.stat().st_mtime_ns)
         key = (str(ardour_path), ns)
@@ -167,7 +167,8 @@ def _count_routes_in_ardour(ardour_path: Path, mtime_ns: int | None = None) -> i
             if key in _ROUTE_COUNT_CACHE:
                 return _ROUTE_COUNT_CACHE[key]
         raw = ardour_path.read_text(encoding="utf-8", errors="ignore")
-        count = len(re.findall(r"<Route\b", raw))
+        # the tracks a person sees: the master bus and the returns are routes as well
+        count = sum(1 for tag in re.findall(r"<Route\b[^>]*>", raw) if re.search(r'\b(?:audio|midi)-playlist="', tag))
         with _ROUTE_COUNT_LOCK:
             if len(_ROUTE_COUNT_CACHE) > 512:
                 _ROUTE_COUNT_CACHE.clear()

@@ -248,7 +248,7 @@
     const refs = (I.a && Array.isArray(I.a.references)) ? I.a.references : [];
     const artistInput = h('input.rvi-text#rviFavArtists', {
       type: 'text', maxlength: '180',
-      placeholder: 'Favorite artists or mix references (e.g. Bon Iver, Radiohead, Frank Ocean)…',
+      placeholder: 'Favorite artists or mix references…',
       value: (I.a && I.a.favorite_artists) || '',
       'aria-label': 'Favorite artists or mix references',
       style: { width: '100%', marginBottom: '8px', boxSizing: 'border-box' },

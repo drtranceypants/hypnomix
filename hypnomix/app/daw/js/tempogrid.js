@@ -46,9 +46,44 @@
     if (!HX.mcp || !HX.mcp.connected || !Array.isArray(HX.mcp.tools) || !HX.mcp.tools.includes('tempo_get_map')) { G.set(null); return G.get(); }
     let map = null;
     try { map = await HX.mcp.call('tempo_get_map', {}, { quiet: true }); } catch (e) { map = null; }
-    if (seq === loadSeq) G.set(map);
+    if (seq === loadSeq) {
+      G.set(map);
+      const sig = G.map && S.session ? G.songMeter() : null;
+      if (sig && String(sig) !== String(S.session.meter)) {
+        S.session.meter = sig; S.session.sig = sig.slice();
+        const el = HX.$ && HX.$('#timeSig');
+        if (el) el.textContent = sig[0] + ' / ' + sig[1];
+      }
+    }
     return G.get();
   };
+  /* What the engine calls the session's tempo (session_get_info) is the tempo where the playhead stands. In a song with
+     a tempo map that is another number at every bar, and none of them is news. True when the map in use has it. */
+  G.knows = function (bpm) {
+    const v = Number(bpm), near = (a, b) => Math.abs(a - b) <= 0.02;
+    const pts = G.map ? G.map.tempos : null;
+    if (!pts || pts.length < 2) return Math.abs(v - sessBpm()) <= 0.005;
+    return pts.some((p) => near(v, p.bpm) || (p.ramped && typeof p.bpmEnd === 'number'
+      && v >= Math.min(p.bpm, p.bpmEnd) - 0.02 && v <= Math.max(p.bpm, p.bpmEnd) + 0.02));
+  };
+  /* the tempo at 0:00: what the view's time axis is measured in */
+  G.firstBpm = (map) => {
+    const m = map || G.map, p = m && Array.isArray(m.tempos) ? m.tempos[0] : null;
+    return p && p.bpm > 0 && isFinite(p.bpm) ? Math.round(p.bpm * 100) / 100 : null;
+  };
+  /* The song's time signature. A song that starts before its first whole bar has a short bar 1 (js/regions.js puts a
+     tempo map on it that way): that 1 / 4 is the pickup, and bar 2 says what the song is in. */
+  G.pickup = (map) => {
+    const ms = (map || G.map || {}).meters;
+    if (!Array.isArray(ms) || ms.length < 2) return false;
+    const len = (m) => (m.divisionsPerBar * 4) / m.noteValue, bar = (m) => (m.bbt && m.bbt.bar) || m.bar || 1;
+    return bar(ms[1]) === 2 && len(ms[0]) < len(ms[1]) - 1e-9;
+  };
+  G.songMeter = (map) => {
+    const ms = (map || G.map || {}).meters, m = Array.isArray(ms) && ms.length ? ms[G.pickup(map) ? 1 : 0] : null;
+    return m && m.divisionsPerBar > 0 && m.noteValue > 0 ? [m.divisionsPerBar, m.noteValue] : null;
+  };
+
   /* view beat <-> music beat (quarter notes from the session start) */
   G.music = (vb) => G.get().secToBeat(HX.beatsToSec(vb));
   G.view = (mb) => HX.secToBeats(G.get().beatToSec(mb));
@@ -84,16 +119,33 @@
     if (step >= 4) return Math.max(0, tidy(G.view(tm.barToBeat(Math.max(1, Math.round(tm.beatToBar(mb)))))));
     return Math.max(0, tidy(G.view(Math.round(mb / step) * step)));
   };
-  /* "bar. beat. sixteenth" at a view beat, in the meter of that bar */
-  G.bbt = function (vb) {
-    if (!isFinite(vb)) vb = 0;                           /* the readout says 1. 1. 1, never "NaN. NaN. NaN" */
-    const tm = G.get(), mb = Math.max(0, G.music(vb)) + EPS;
+  /* where a view beat is in the music: the bar and the beat (both from 1, the beat in the meter of that bar) and how
+     far into that beat (0 to 1). The engine keeps places in whole samples: what lies a sample or two before a line is on it */
+  const ON_LINE = 2e-4;        /* quarter notes: 0.1 ms at 120 */
+  G.where = function (vb) {
+    if (!isFinite(vb)) vb = 0;
+    const tm = G.get(), mq = Math.max(0, G.music(vb)), mb = mq + ON_LINE;
     const bar = Math.max(1, Math.floor(tm.beatToBar(mb) + EPS)), m = tm.meterAtBar(bar);
-    const inBar = Math.max(0, mb - tm.barToBeat(bar));
-    const beat = Math.min(m.divisionsPerBar - 1, Math.floor(inBar / m.divQ));
-    const six = Math.min(3, Math.floor(((inBar - beat * m.divQ) / m.divQ) * 4));
-    return bar + '. ' + (beat + 1) + '. ' + (six + 1);
+    const q0 = tm.barToBeat(bar), beat = Math.min(m.divisionsPerBar - 1, Math.floor(Math.max(0, mb - q0) / m.divQ));
+    return { bar, beat: beat + 1, part: Math.max(0, Math.min(1, (mq + EPS - q0) / m.divQ - beat)) };
   };
+  /* "bar. beat. sixteenth" at a view beat ("1. 1. 1" when there is none, never "NaN. NaN. NaN") */
+  G.bbt = function (vb) {
+    const at = G.where(vb);
+    return at.bar + '. ' + at.beat + '. ' + (Math.min(3, Math.floor(at.part * 4)) + 1);
+  };
+  /* The same bars as a number: 3 = where bar 3 starts, 3.5 = the middle of it. What a dialog shows and takes when it
+     asks for a bar: (view beat / 4 + 1) is only right in a 4/4 song that keeps one tempo. A position within a
+     millisecond of a bar line is on it (audio starts on whole samples). */
+  HX.barOf = G.barOf = function (vb) {
+    const bar = G.get().beatToBar(Math.max(0, G.music(Math.max(0, Number(vb) || 0))));
+    return Math.abs(bar - Math.round(bar)) < 5e-4 ? Math.round(bar) : bar;
+  };
+  HX.barStart = G.barStart = (bar) => Math.max(0, tidy(G.view(G.get().barToBeat(Math.max(1, Number(bar) || 1)))));
+  /* A clip's notes count beats of the music from the start of the clip, as the engine keeps them; the clip itself lies
+     on the view's axis. From one to the other, for a clip that starts at view beat `at`: */
+  HX.noteToView = G.noteToView = (at, t) => (G.map ? G.view(G.music(at) + t) - at : t);
+  HX.viewToNote = G.viewToNote = (at, d) => (G.map ? G.music(at + d) - G.music(at) : d);
 
   HX.on('session', () => { G.set(null); G.load(); });
   HX.on('assistant', (x) => { if (x && x.what === 'answered' && x.how === 'approved' && S.session) setTimeout(() => G.load(), 400); });

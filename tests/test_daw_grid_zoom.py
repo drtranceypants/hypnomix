@@ -133,6 +133,7 @@ const HX = (global.window.HX = {{
   fmtPan: () => 'C',
   bindDrag() {{}},
   markHeld() {{}},
+  barOf: (b) => 1 + b / 4,
   allTracks() {{ return [...HX.S.session.tracks, ...HX.S.session.returns, HX.S.session.master]; }},
   track(id) {{ return HX.allTracks().find((t) => t.id === id); }},
   findClip(cid) {{

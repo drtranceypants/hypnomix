@@ -802,7 +802,7 @@
               if (moved) {
                 const stepName = (isUndo ? er.nextRedo : er.nextUndo) || 'edit';
                 if (typeof HX.refreshRegions === 'function') {
-                  const allTids = HX.allTracks().filter((t) => !t.isMaster).map((t) => t.id);
+                  const allTids = HX.allTracks().filter((t) => !t.isMaster && !t.isReturn).map((t) => t.id);   // a bus has no clips
                   await HX.refreshRegions(allTids, { fromUndo: true });
                 } else if (typeof HX.loadFromEngine === 'function') {
                   await HX.loadFromEngine();
@@ -1084,19 +1084,43 @@
     if (/key|piano|e-?piano|synth|pad|organ/.test(n)) return 'keys';
     return 'guitar';
   }
+  /* the session's markers (markers_list) as the page's sections and locators. A marker keeps its bar when the tempo
+     changes, so they are read again then (js/live.js readMarkers). */
+  HX.takeMarkers = function (sess, ml) {
+    const s2b = (smp) => (smp / (sess.sampleRate || 48000)) * (sess.tempo / 60);
+    const arr = Array.isArray(ml) ? ml : (ml && ml.markers) || [];
+    /* section markers are the arrangement's sections; fall back to plain marks when a session has none */
+    const usable = arr.filter((k) => !k.isSynthetic && !k.isAutoLoop && !k.isAutoPunch && !k.isSessionRange && !k.isXrun && !k.isCue && !k.isHidden);
+    const secs = usable.filter((k) => k.isSection);
+    const pts = (secs.length ? secs : usable.filter((k) => !k.isRange || k.isRangeMarker)).map((k) => ({ name: k.name, start: s2b(k.startSample) })).sort((a, b) => a.start - b.start);
+    sess.sections = pts.map((p, i) => ({ name: p.name, start: p.start, len: ((pts[i + 1] ? pts[i + 1].start : sess.lengthBeats) - p.start) }));
+    sess.locators = usable.filter((k) => !k.isRange || k.isRangeMarker).map((k, i) => ({
+      id: k.locationId != null ? 'loc-' + k.locationId : 'loc-' + i,
+      locationId: k.locationId != null ? k.locationId : undefined,
+      beat: s2b(k.startSample),
+      name: k.name || ('Locator ' + (i + 1)),
+      real: true,
+    })).sort((a, b) => a.beat - b.beat);
+  };
   HX.loadFromEngine = async function () {
     const m = HX.mcp;
     const info = await m.sessionInfo();
     const tl = await m.tracksList();
     const routes = (tl && tl.tracks) || [];
-    const sr = info.sampleRate || 48000, bpm = info.tempoBpm || 120;
-    const s2b = (smp) => (smp / sr) * (bpm / 60);
+    /* session_get_info gives the tempo at the playhead. The view is measured in beats of the first tempo, wherever the
+       playhead stands, so a song with a tempo map is asked for its map (js/tempogrid.js). */
+    let first = null, meter = null;
+    if (HX.grid && typeof HX.grid.firstBpm === 'function' && Array.isArray(m.tools) && m.tools.includes('tempo_get_map')) {
+      try { const map = await m.call('tempo_get_map', {}, { quiet: true }); first = HX.grid.firstBpm(map); meter = HX.grid.songMeter(map); } catch (e) {}
+    }
+    const sr = info.sampleRate || 48000, bpm = first || info.tempoBpm || 120;
     const sess = HX.makeMockSession(); // keep the shape; replace the content
     sess.name = info.sessionName || 'Untitled';
     if (HX.engineSessionPath) sess.path = HX.engineSessionPath;
     else if (HX.engineState && HX.engineState.session) sess.path = HX.engineState.session;
     else if (info.sessionPath || info.path) sess.path = info.sessionPath || info.path;
     sess.tempo = Math.round(bpm * 100) / 100; sess.sampleRate = sr;
+    if (meter) sess.meter = meter;
     sess.tracks = []; sess.returns = []; sess.master = null;
     let maxBeat = 64, ci = 0;
     for (const r of routes) {
@@ -1141,25 +1165,7 @@
     sess.lengthBeats = Math.ceil(maxBeat / 4) * 4 + 16;
     sess.sections = [];
     sess.locators = [];
-    try {
-      const ml = await m.call('markers_list');
-      const arr = Array.isArray(ml) ? ml : (ml && ml.markers) || [];
-      /* section markers are the arrangement's sections; fall back to plain marks when a session has none */
-      const usable = arr.filter((k) => !k.isSynthetic && !k.isAutoLoop && !k.isAutoPunch && !k.isSessionRange && !k.isXrun && !k.isCue && !k.isHidden);
-      const secs = usable.filter((k) => k.isSection);
-      const pts = (secs.length ? secs : usable.filter((k) => !k.isRange || k.isRangeMarker)).map((k) => ({ name: k.name, start: s2b(k.startSample) })).sort((a, b) => a.start - b.start);
-      pts.forEach((p, i) => sess.sections.push({ name: p.name, start: p.start, len: ((pts[i + 1] ? pts[i + 1].start : sess.lengthBeats) - p.start) }));
-      usable.filter((k) => !k.isRange || k.isRangeMarker).forEach((k, i) => {
-        sess.locators.push({
-          id: k.locationId != null ? 'loc-' + k.locationId : 'loc-' + i,
-          locationId: k.locationId != null ? k.locationId : undefined,
-          beat: s2b(k.startSample),
-          name: k.name || ('Locator ' + (i + 1)),
-          real: true,
-        });
-      });
-      sess.locators.sort((a, b) => a.beat - b.beat);
-    } catch (e) {}
+    try { HX.takeMarkers(sess, await m.call('markers_list')); } catch (e) {}
     sess.snapshots = [{ name: sess.name, when: 'current', current: true }];
     /* the same session read again (an import, an approved change): a tempo or time signature chosen by hand is still chosen.
        The engine keeps no such note, and it does not report the time signature with the session. _enginePath is the path

@@ -1150,13 +1150,7 @@ def render_vst_blended_stems(
         raw_stems["drums"] = np.zeros((n_samples, 2), dtype=np.float64)
         engines_used["drums"] = "preserved_host_drums"
     else:
-        raw_stems["drums"] = daw_render._synth_dubstep_drums(
-            notes=drum_notes,
-            n_samples=n_samples,
-            sr=sr,
-            bpm=bpm,
-            rng=rng,
-        )
+        raw_stems["drums"] = daw_render._synth_drums(drum_tr, n_samples, sr, bpm)
         engines_used["drums"] = "dsp_drums"
 
     # Pure chest-rattling 35-90 Hz mono sine sub with tight kick sidechain ducking

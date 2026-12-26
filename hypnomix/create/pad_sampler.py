@@ -6,12 +6,12 @@ a playable 16-pad sampler instrument (C1–D#2, MIDI 36–51) formatted for Hypn
 
 Every flavor selects the best 16 musical one-shot / 1-beat slices (snapped to zero-crossings,
 click-free equal-power fades, level-matched, true-peak guarded at -1.0 dBTP) and applies a
-distinct Bon Iver-inspired processing chain:
-  - op1-varispeed   : OP-1 style rhythmic cuts, half/double-speed tape varispeed & reverses
-  - messina-harmony : 715 Messina-style fused harmony chord stack + subtle tape grit
-  - cavern-delay    : 33 GOD tempo-synced dotted-eighth ping-pong tape delay + cavern tail
-  - broken-tape     : 10 dEAThbREasT hot-printed broken tape saturation + wow/flutter
-  - micro-stutter   : iMi 1/16 & 1/32 rhythmic micro-stutter repeats + reverse lead-ins
+distinct processing chain:
+  - op1-varispeed   : rhythmic cuts, half/double-speed tape varispeed & reverses
+  - messina-harmony : fused harmony chord stack + subtle tape grit
+  - cavern-delay    : tempo-synced dotted-eighth ping-pong tape delay + cavern tail
+  - broken-tape     : hot-printed broken tape saturation + wow/flutter
+  - micro-stutter   : 1/16 & 1/32 rhythmic micro-stutter repeats + reverse lead-ins
   - clean-chops     : Pure, click-free 1-beat / one-shot slices with gentle analog sheen
 """
 from __future__ import annotations
@@ -31,12 +31,12 @@ NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 PAD_FLAVORS: dict[str, dict[str, Any]] = {
     "op1-varispeed": {
         "id": "op1-varispeed",
-        "name": "OP-1 Varispeed Chops",
-        "short": "OP-1 Varispeed",
-        "description": "Abrupt OP-1 cuts, half/double-speed tape flips, fifth shifts, and reverses (choke group 1).",
+        "name": "Varispeed Chops",
+        "short": "Varispeed",
+        "description": "Abrupt cuts, half/double-speed tape flips, fifth shifts, and reverses (choke group 1).",
         "choke_group": 1,
         "accent": "#e0895d",
-        "suggested_fx": ["HypnoBoard: 22 Over Soon Varispeed Lo-Fi"],
+        "suggested_fx": ["HypnoBoard: Varispeed Lo-Fi Choir"],
     },
     "messina-harmony": {
         "id": "messina-harmony",
@@ -49,7 +49,7 @@ PAD_FLAVORS: dict[str, dict[str, Any]] = {
     },
     "cavern-delay": {
         "id": "cavern-delay",
-        "name": "33 GOD Delay & Cavern",
+        "name": "Cavern Delay Pads",
         "short": "Cavern Delay",
         "description": "Tempo-synced dotted-eighth ping-pong tape delay and shimmering cavernous diffusion tails.",
         "choke_group": 0,
@@ -58,21 +58,21 @@ PAD_FLAVORS: dict[str, dict[str, Any]] = {
     },
     "broken-tape": {
         "id": "broken-tape",
-        "name": "10 dEAThbREasT Broken Tape",
+        "name": "Broken Tape Pads",
         "short": "Broken Tape",
         "description": "Hot-printed asymmetric tape saturation, pitch wow/flutter, low-end head bump, and transient smash.",
         "choke_group": 1,
         "accent": "#e87898",
-        "suggested_fx": ["HypnoBoard: 10 dEAThbREasT Broken Tape"],
+        "suggested_fx": ["HypnoBoard: Broken Tape Choir"],
     },
     "micro-stutter": {
         "id": "micro-stutter",
-        "name": "iMi Micro-Stutter Pads",
+        "name": "Micro-Stutter Pads",
         "short": "Micro-Stutter",
         "description": "Rhythmic 1/16 and 1/32 micro-repeat stutters, reverse lead-ins, and octave flips (choke group 1).",
         "choke_group": 1,
         "accent": "#f0c365",
-        "suggested_fx": ["HypnoBoard: iMi Granular Micro-Glitch"],
+        "suggested_fx": ["HypnoBoard: Granular Micro-Glitch"],
     },
     "clean-chops": {
         "id": "clean-chops",
@@ -138,7 +138,7 @@ def _apply_edge_fades(seg: np.ndarray, sr: int, fade_in_ms: float = 2.0, fade_ou
 
 
 def _varispeed_resample(seg: np.ndarray, semitones: float) -> np.ndarray:
-    """True tape varispeed (changes both pitch and speed like OP-1 / reel-to-reel) via cubic interp."""
+    """True tape varispeed (changes both pitch and speed like a tape reel) via cubic interp."""
     if abs(semitones) < 1e-3 or seg.shape[0] < 8:
         return seg.astype(np.float32, copy=True)
     ratio = float(2.0 ** (semitones / 12.0))
@@ -364,10 +364,10 @@ def _process_pad(
     beat_s = 60.0 / max(40.0, min(240.0, float(bpm or 120.0)))
 
     if flavor == "op1-varispeed":
-        # 16-pad OP-1 varispeed performance palette:
+        # 16-pad varispeed performance palette:
         # Row 1 (0..3): crisp normal chops
         # Row 2 (4..7): tape half-speed (-12 st) & -5 st warm varispeed
-        # Row 3 (8..11): pitched-up (+7 st fifth / +12 st octave) OP-1 micro-hits
+        # Row 3 (8..11): pitched-up (+7 st fifth / +12 st octave) micro-hits
         # Row 4 (12..15): reversed & reversed-varispeed chops
         modes = [
             (0.0, False, "Chop"), (0.0, False, "Chop"), (0.0, False, "Chop"), (0.0, False, "Chop"),
@@ -416,7 +416,7 @@ def _process_pad(
         return y, f"Mes {tag}", 0.0
 
     if flavor == "cavern-delay":
-        # 33 GOD dotted-eighth ping-pong tape delay + allpass cavern tail
+        # dotted-eighth ping-pong tape delay + allpass cavern tail
         nyq = 0.5 * sr
         loop_sos = sp_signal.butter(2, min(0.45, 4200.0 / nyq), btype="lowpass", output="sos")
         dly_s = beat_s * (0.75 if pad_idx % 2 == 0 else 0.5)
@@ -445,7 +445,7 @@ def _process_pad(
         return y, tag, pan
 
     if flavor == "broken-tape":
-        # 10 dEAThbREasT hot-printed broken tape + wow/flutter + punchy smash
+        # hot-printed broken tape + wow/flutter + punchy smash
         y = _apply_wow_flutter(x, sr, wow_cents=9.0 + (pad_idx % 4) * 2.5, flutter_cents=3.0, seed=pad_idx + 1)
         y = _tape_saturate(y, sr, drive=0.82, lpf_hz=5800.0, bump_db=3.2)
         y = A.soft_limit(y * 1.25, thresh=0.72, ceiling=0.95).astype(np.float32)
@@ -453,7 +453,7 @@ def _process_pad(
         return y, "TapeHit", 0.0
 
     if flavor == "micro-stutter":
-        # iMi rhythmic 1/16 & 1/32 micro-stutters + reverse lead-ins
+        # rhythmic 1/16 & 1/32 micro-stutters + reverse lead-ins
         sub_div = 4 if pad_idx % 3 == 0 else (8 if pad_idx % 3 == 1 else 6)
         grain_n = max(int(sr * 0.035), min(x.shape[0], int(round(sr * beat_s / (sub_div * 0.5)))))
         repeats = 4 if sub_div == 4 else (6 if sub_div == 8 else 3)
@@ -607,7 +607,7 @@ def render_demo_sequence(
     loaded = [A.as_stereo(A.load(p["path"], sr=sr, dtype=np.float32)[0]) for p in pads]
     choke = int(manifest.get("chokeGroup") or 0)
 
-    # Syncopated Bon Iver-style 16th-note pad performance pattern across all 16 pads
+    # Syncopated 16th-note pad performance pattern across all 16 pads
     # (beat_offset, pad_index, velocity_gain)
     pattern = [
         (0.0, 0, 1.0), (0.75, 4, 0.85), (1.5, 1, 0.92), (2.0, 8, 0.90),

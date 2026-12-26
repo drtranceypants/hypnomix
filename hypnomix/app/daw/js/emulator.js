@@ -677,9 +677,10 @@
   }
 
   function stepPlayheadBars(deltaBars) {
-    const beatsPerBar = getBeatsPerBar();
     const curBeat = (HX.T && typeof HX.T.beat === 'number') ? HX.T.beat : 0;
-    const nextBeat = Math.max(0, Math.round((curBeat + deltaBars * beatsPerBar) * 4) / 4);
+    const nextBeat = HX.barOf && HX.barStart
+      ? HX.barStart(HX.barOf(curBeat) + deltaBars)
+      : Math.max(0, Math.round((curBeat + deltaBars * getBeatsPerBar()) * 4) / 4);
     if (typeof HX.seek === 'function') HX.seek(nextBeat);
     else if (HX.T) {
       HX.T.beat = nextBeat;
@@ -906,6 +907,10 @@
 
   function formatPtBeats(beats, isDuration) {
     const b = (typeof beats === 'number' && isFinite(beats)) ? Math.max(0, beats) : 0;
+    if (!isDuration && HX.grid && typeof HX.grid.where === 'function') {
+      const at = HX.grid.where(b);
+      return at.bar + '|' + at.beat + '|' + String(Math.min(959, Math.round(at.part * 960))).padStart(3, '0');
+    }
     const bpb = getBeatsPerBar();
     const wholeBeats = Math.floor(b);
     const frac = b - wholeBeats;

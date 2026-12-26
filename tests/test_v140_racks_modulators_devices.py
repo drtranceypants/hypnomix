@@ -445,7 +445,7 @@ class TestV140StockVisualizersAndCatalog(unittest.TestCase):
 const t = { id: 't1', name: 'Mix', kind: 'audio', real: true, meter: { l: -90, r: -90, pk: -90, corr: 0 } };
 HX.S.session.tracks = [t];
 HX.mcp.connected = true;
-HX.mcp.tools = ['plugin_set_file', 'plugin_set_parameter'];
+HX.mcp.tools = ['plugin_set_file', 'plugin_set_parameter_by_control_value'];
 HX.mcp.calls = [];
 
 // 1. Legacy mono a-eq.lv2 disables Stereo/L/R/M/S mode switch & Solo with upgrade tooltip
@@ -603,7 +603,7 @@ console.log(JSON.stringify({
 HX.mcp.connected = true;
 HX.mcp.tools = [
   'midi_note_preview', 'plugin_set_property', 'plugin_get_property', 'tracks_add', 'track_rename',
-  'midi_note_import_json_to_new_region_samples', 'plugin_add_by_unique_id', 'plugin_set_file', 'plugin_set_parameter',
+  'midi_note_import_json_to_new_region_samples', 'plugin_add_by_unique_id', 'plugin_set_file', 'plugin_set_parameter_by_control_value',
 ];
 HX.mcp._handler = (tool) => {
   if (tool === 'tracks_add') return { id: 'trk-new-' + HX.mcp.calls.length };

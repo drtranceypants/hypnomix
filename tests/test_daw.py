@@ -1442,7 +1442,7 @@ class Attach(unittest.TestCase):
         # a beginner reads this under "Add HypnoDAW": what to do, in plain words, no program name or address
         self.assertTrue(st["error"].startswith("HypnoDAW's audio engine is not on this computer yet. Add it in Setup"),
                         st["error"])
-        for jargon in ("hypnomix-engine", "127.0.0.1", "/mcp", "HypnoDAW"):
+        for jargon in ("hypnomix-engine", "127.0.0.1", "/mcp"):
             self.assertNotIn(jargon, st["error"])
 
     def test_the_no_engine_note_goes_once_the_engine_is_added(self):

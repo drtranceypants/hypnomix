@@ -376,10 +376,11 @@
     let extracted = null;
     if (c.kind === 'midi') {
       extracted = extractGrooveFromMidiNotes(c.notes || [], { name: 'Groove · ' + (c.name || (hit.track && hit.track.name) || 'MIDI') });
-    } else if (c.sourcePath && HX.api && HX.api.post) {
+    } else if (HX.api && HX.api.post) {
       try {
-        const res = await HX.api.post('/api/daw/groove/extract', {
-          audio_path: c.sourcePath,
+        const src = HX.stemSeparate && HX.stemSeparate.clipFile ? await HX.stemSeparate.clipFile(c) : { path: c.sourcePath };
+        const res = !src.path ? null : await HX.api.post('/api/daw/groove/extract', {
+          audio_path: src.path,
           bpm: sessionNumber('tempo', 120),
           base: '1/16',
           bars: 1,
@@ -430,6 +431,10 @@
             }
           }
         }
+      }
+      if (!pseudo.length && HX.api && HX.api.inApp) {
+        if (HX.toast) HX.toast('No clear hits to read a groove from in ' + (c.name || 'this clip'), 4000);
+        return null;
       }
       extracted = extractGrooveFromMidiNotes(pseudo, { name: 'Groove · ' + (c.name || 'Clip') });
     }

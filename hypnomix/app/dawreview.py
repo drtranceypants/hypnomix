@@ -1822,7 +1822,11 @@ def handle_post(srv, path, body):
             raise ValueError(f"no in-session backup playlist recorded for track '{track_name}'")
         pl_name = info["before_name"] if side == "A" else info["after_name"]
         engine = _engine()
-        _tool(engine, "ab_use_playlist", {"track": track_name, "playlist": pl_name}, timeout=15)
+        rows = _tool(engine, "tracks_list", {"includeHidden": True}, timeout=15) or {}
+        tid = next((str(t["id"]) for t in (rows.get("tracks") or []) if t.get("name") == track_name), None)
+        if tid is None:
+            raise ValueError(f"the open song has no track named '{track_name}'")
+        _tool(engine, "ab_use_playlist", {"track_id": tid, "playlist_name": pl_name}, timeout=15)
         return 200, dict(ok=True, track=track_name, side=side, playlist=pl_name)
     if path == "/api/dawreview/ab":
         d = srv.scan_dir(srv.need(body, "dir"))

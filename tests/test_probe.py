@@ -82,6 +82,7 @@ class Hub(unittest.TestCase):
         try:
             hub.begin("t")
             c = SimpleUDPClient("127.0.0.1", port)
+            c._sock.setblocking(True)                     # a busy computer's full send queue: wait for it, don't raise
             for i in range(20):
                 c.send_message("/hm/probe", [7, "Bass", 0, float(i), 1, -3.0, 0.0, 48000.0] + block(k=0.05))
             time.sleep(0.5)

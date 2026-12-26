@@ -131,15 +131,31 @@ def _reference(role, own, new_plays):
     return None
 
 
+def section_bars(section):
+    """A section's first bar and the bar after its last one, both counted from 0. A remix plan counts its bars from 0, a list
+    someone wrote by hand from 1; `start_beat` means the same in both, so it decides where it is given."""
+    def number(key):
+        v = section.get(key)
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+
+    beat, start, end, bars = (number(k) for k in ("start_beat", "start_bar", "end_bar", "bars"))
+    first = int(round(beat / 4.0)) if beat is not None else int(start) - 1 if start else 0
+    first = max(0, first)
+    last = number("end_beat")
+    stop = int(round(last / 4.0)) if last is not None else int(first + bars) if bars and beat is not None else \
+        int(end) if end is not None else int(first + (bars or 4))
+    return first, max(first + 1, stop)
+
+
 def _sections(sections, bars):
     out = []
     for i, s in enumerate(sections or []):
         if not isinstance(s, dict):
             continue
-        a = max(0, int(s.get("start_bar") or 1) - 1)
-        b = min(bars, int(s.get("end_bar") or a + int(s.get("bars") or 1)))
+        a, b = section_bars(s)
+        b = min(bars, b)
         if b > a:
-            out.append((str(s.get("name") or f"Part {i + 1}"), a, b))
+            out.append((str(s.get("name") or s.get("label") or f"Part {i + 1}"), a, b))
     return out or [("Song", 0, bars)]
 
 

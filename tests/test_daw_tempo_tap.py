@@ -48,6 +48,7 @@ global.HX = window.HX = {{}};
 {mock_src}
 const toasts = [], logs = [];
 HX.S = {{ session: HX.makeMockSession(), launched: {{}}, scenes: [], ui: {{}}, history: [] }};
+HX.allTracks = () => [...HX.S.session.tracks, ...(HX.S.session.returns || []), HX.S.session.master].filter(Boolean);
 HX.beatsToSec = (b) => (b * 60) / HX.S.session.tempo;
 HX.secToBeats = (s) => (s * HX.S.session.tempo) / 60;
 HX.toast = (msg) => toasts.push(String(msg));

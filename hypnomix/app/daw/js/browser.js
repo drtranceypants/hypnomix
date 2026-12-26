@@ -1349,18 +1349,25 @@
     if (HX.mcp && HX.mcp.connected) {
       /* through live.js: checks the edit lock, reads the chain back and records one undo step (plugChain) */
       if (HX.liveEngine && HX.liveEngine.addPlugin) return HX.liveEngine.addPlugin(t, p, { viaAdd: HX.mcp.has('plugin_add') });
-      return;
+      return false;
     }
     try {
       await callPluginTool('plugin_add', { id: t.id, pluginId: p.pluginId, uniqueId: p.uniqueId, type: p.type, name: p.name });
       HX.log && HX.log('mock', 'plugin_add ' + JSON.stringify({ id: t.id, pluginId: p.pluginId }));
       HX.toast && HX.toast('Added ' + p.name + ' to ' + t.name);
       S.ui.bottom = 'devices'; HX.emit('devices', t.id); HX.emit('session-light');
+      return true;
     } catch (e) {
       HX.toast && HX.toast('Could not add ' + p.name + ': ' + e.message, 3200);
+      return false;
     }
   }
-  HX.insertPlugin = insertPlugin;
+  HX.insertPlugin = insertPlugin;   /* resolves to true when the plug-in is on the track */
+  /* the engine's own synth and looper, by the names and ids its plug-in list gives them */
+  HX.ENGINE_PLUGINS = {
+    synth: { name: 'HypnoMix Synth', pluginId: 'lv2:urn:hypnomix:synth', uniqueId: 'urn:hypnomix:synth', type: 'lv2', format: 'LV2', isInstrument: true },
+    looper: { name: 'HypnoMix Looper', pluginId: 'lv2:urn:hypnomix:looper', uniqueId: 'urn:hypnomix:looper', type: 'lv2', format: 'LV2', isEffect: true },
+  };
 
   /* ── HypnoMix Turnaround in Studio is the real Lua plug-in (hypnomix/ardour/lua/hypnomix_turnaround.lua):
      its Preset control (index 22) picks one of the 16 built-in presets inside the DSP, Mode (index 31) selects
@@ -3326,7 +3333,9 @@
     } catch (e) { HX.log('err', 'drum kit · ' + e.message); if (!quiet) HX.toast('No kit added: ' + e.message, 4200); return false; }
   };
   /* a click on a silent MIDI track's "no instrument" line (arrange.js) */
-  DK.giveAndShow = async function (t) { if (await DK.give(t)) await HX.loadFromEngine(); };
+  /* an instrument or a new track is no step of the engine's undo list: what was done before can still be undone */
+  const reread = () => (HX.reloadKeepingHistory ? HX.reloadKeepingHistory() : HX.loadFromEngine());
+  DK.giveAndShow = async function (t) { if (await DK.give(t)) await reread(); };
   /* double-click on a kit in Drums: a new drum track that plays it */
   DK.newTrack = async function (it) {
     if (!DK.canMake()) return HX.toast('A drum track that plays a kit waits for the next engine', 4200);
@@ -3336,7 +3345,7 @@
       const r = await HX.mcp.call('track_add_midi', { name: k.name, instrument: k.instrument });
       const tid = r && (r.track_id != null ? r.track_id : r.id != null ? r.id : r.track && r.track.id);
       await HX.mcp.call('sf2_load', { track_id: tid, processor_id: procId(r), path: k.path });
-      await HX.loadFromEngine();
+      await reread();
       HX.toast('New drum track: ' + k.name + '. Draw notes on it and they play the kit.', 4600);
     } catch (e) { HX.log('err', 'drum kit · ' + e.message); HX.toast('No drum track: ' + e.message, 4200); }
   };

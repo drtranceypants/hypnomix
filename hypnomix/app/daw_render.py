@@ -489,115 +489,10 @@ def _soft_ceiling_limiter(
 # Studio-Grade Stem Synthesizers (48 kHz Stereo)
 # ---------------------------------------------------------------------------
 
-def _synth_dubstep_drums(
-    notes: list[dict[str, Any]],
-    n_samples: int,
-    sr: int,
-    bpm: float,
-    rng: np.random.Generator,
-) -> np.ndarray:
-    """Punchy sub-kick (145->42 Hz), layered 195 Hz snare + plate tail, crisp HPF hats."""
-    notes = _clean_notes(notes)
-    out = np.zeros((n_samples, 2), dtype=np.float64)
-    beat_to_samp = 60.0 * sr / bpm
-    nyq = 0.5 * sr
-
-    # Pre-build reusable filter SOS coefficients
-    sos_click = signal.butter(2, [min(1600.0 / nyq, 0.9), min(4800.0 / nyq, 0.95)], btype="bandpass", output="sos")
-    sos_snare_noise = signal.butter(3, [min(1100.0 / nyq, 0.9), min(7800.0 / nyq, 0.95)], btype="bandpass", output="sos")
-    sos_snare_tail = signal.butter(2, [min(600.0 / nyq, 0.9), min(4200.0 / nyq, 0.95)], btype="bandpass", output="sos")
-    sos_hat = signal.butter(4, min(6800.0 / nyq, 0.95), btype="highpass", output="sos")
-
-    # Pre-synthesize canonical one-shots for speed (scaled by velocity per hit)
-    # 1. Sub-Kick: 145 -> 42 Hz exponential pitch sweep + soft transient click
-    kick_len = int(0.32 * sr)
-    tk = np.arange(kick_len, dtype=np.float64) / sr
-    # Integral of (42 + 103 * exp(-t / 0.032))
-    tau_k = 0.032
-    phase_k = 2.0 * np.pi * (42.0 * tk + 103.0 * tau_k * (1.0 - np.exp(-tk / tau_k)))
-    att_k = np.minimum(1.0, tk / 0.002)
-    env_k = att_k * np.exp(-tk / 0.105)
-    body_k = np.sin(phase_k) * env_k
-    click_raw = rng.standard_normal(kick_len) * np.exp(-tk / 0.004)
-    click_k = signal.sosfilt(sos_click, click_raw)
-    click_k /= max(1e-6, float(np.max(np.abs(click_k))))
-    kick_mono = np.tanh(1.35 * (body_k + 0.22 * click_k))
-    kick_mono /= max(1e-6, float(np.max(np.abs(kick_mono))))
-
-    # 2. Layered Dubstep Snare: 195 Hz punch body + bandpass crack + stereo damped plate tail
-    snare_len = int(0.42 * sr)
-    ts = np.arange(snare_len, dtype=np.float64) / sr
-    phase_s = 2.0 * np.pi * (185.0 * ts + 30.0 * 0.025 * (1.0 - np.exp(-ts / 0.025)))
-    body_s = np.sin(phase_s) * np.minimum(1.0, ts / 0.0015) * np.exp(-ts / 0.068)
-    crack_l = signal.sosfilt(sos_snare_noise, rng.standard_normal(snare_len)) * np.exp(-ts / 0.075)
-    crack_r = signal.sosfilt(sos_snare_noise, rng.standard_normal(snare_len)) * np.exp(-ts / 0.075)
-    tail_l = signal.sosfilt(sos_snare_tail, rng.standard_normal(snare_len)) * np.exp(-ts / 0.16) * (1.0 - np.exp(-ts / 0.015))
-    tail_r = signal.sosfilt(sos_snare_tail, rng.standard_normal(snare_len)) * np.exp(-ts / 0.16) * (1.0 - np.exp(-ts / 0.015))
-    snare_l = np.tanh(1.25 * (0.72 * body_s + 0.55 * crack_l + 0.28 * tail_l))
-    snare_r = np.tanh(1.25 * (0.72 * body_s + 0.55 * crack_r + 0.28 * tail_r))
-    snare_peak = max(1e-6, float(max(np.max(np.abs(snare_l)), np.max(np.abs(snare_r)))))
-    snare_stereo = np.stack([snare_l / snare_peak, snare_r / snare_peak], axis=1)
-
-    # 3. Ghost Rim / Woody Perc
-    rim_len = int(0.06 * sr)
-    tr = np.arange(rim_len, dtype=np.float64) / sr
-    rim_mono = (0.7 * np.sin(2.0 * np.pi * 820.0 * tr) + 0.3 * np.sin(2.0 * np.pi * 2350.0 * tr)) * np.exp(-tr / 0.012)
-    rim_mono /= max(1e-6, float(np.max(np.abs(rim_mono))))
-
-    # 4. Crisp High-Passed Hat & Open Hat / Ride
-    def _make_hat(dur_s: float, decay_s: float) -> np.ndarray:
-        hl = int(dur_s * sr)
-        th = np.arange(hl, dtype=np.float64) / sr
-        nl = signal.sosfilt(sos_hat, rng.standard_normal(hl))
-        nr = signal.sosfilt(sos_hat, rng.standard_normal(hl))
-        # Subtle metallic shimmer
-        metal = 0.15 * np.sin(2.0 * np.pi * 7820.0 * th) * np.sin(2.0 * np.pi * 11430.0 * th)
-        env_h = np.minimum(1.0, th / 0.001) * np.exp(-th / decay_s)
-        hl_s = (nl + metal) * env_h
-        hr_s = (nr + metal) * env_h
-        pk = max(1e-6, float(max(np.max(np.abs(hl_s)), np.max(np.abs(hr_s)))))
-        return np.stack([hl_s / pk, hr_s / pk], axis=1)
-
-    hat_closed = _make_hat(0.08, 0.022)
-    hat_open = _make_hat(0.32, 0.11)
-    crash_cym = _make_hat(1.10, 0.42)
-
-    for n in notes:
-        p = int(n.get("pitch", 36))
-        start_s = int(round(float(n.get("start", 0.0)) * beat_to_samp))
-        if start_s < 0 or start_s >= n_samples:
-            continue
-        vel = max(1, min(127, int(n.get("vel", 100)))) / 127.0
-
-        if p in (35, 36):  # Kick
-            end_s = min(n_samples, start_s + kick_len)
-            seg = kick_mono[: end_s - start_s] * (0.95 * vel)
-            out[start_s:end_s, 0] += seg
-            out[start_s:end_s, 1] += seg
-        elif p in (38, 39, 40):  # Snare / Clap
-            end_s = min(n_samples, start_s + snare_len)
-            out[start_s:end_s] += snare_stereo[: end_s - start_s] * (0.90 * vel)
-        elif p == 37:  # Ghost rim / perc
-            end_s = min(n_samples, start_s + rim_len)
-            seg = rim_mono[: end_s - start_s] * (0.45 * vel)
-            out[start_s:end_s, 0] += seg * 0.82
-            out[start_s:end_s, 1] += seg * 1.15
-        elif p in (49, 57):  # Crash
-            end_s = min(n_samples, start_s + crash_cym.shape[0])
-            out[start_s:end_s] += crash_cym[: end_s - start_s] * (0.52 * vel)
-        elif p in (46, 51, 53):  # Open hat / Ride
-            end_s = min(n_samples, start_s + hat_open.shape[0])
-            out[start_s:end_s] += hat_open[: end_s - start_s] * (0.44 * vel)
-        else:  # Closed hat / shaker (42, 44, 54, etc.)
-            end_s = min(n_samples, start_s + hat_closed.shape[0])
-            pan = 0.45 if (p % 2 == 0) else 0.58
-            g_l = math.cos(pan * math.pi * 0.5)
-            g_r = math.sin(pan * math.pi * 0.5)
-            seg = hat_closed[: end_s - start_s] * (0.38 * vel)
-            out[start_s:end_s, 0] += seg[:, 0] * g_l * 1.4
-            out[start_s:end_s, 1] += seg[:, 1] * g_r * 1.4
-
-    return out
+def _synth_drums(track: dict[str, Any], n_samples: int, sr: int, bpm: float) -> np.ndarray:
+    """The drum track's notes on the kit its style was given (`daw_drum_kits`)."""
+    from hypnomix.app import daw_drum_kits
+    return daw_drum_kits.render(_clean_notes(track.get("notes") or []), n_samples, sr, bpm, track.get("drum_kit"))
 
 
 def _synth_mono_sub_bass(
@@ -1163,7 +1058,8 @@ def _load_and_sum_host_audio(
     max_written = 0
     loaded_any = False
 
-    for src in sources[:12]:
+    # a dozen whole files is the most that is read at once; of the clips of a session only the span each plays is read
+    for src in sources if sources[0].get("session") else sources[:12]:
         i0 = int(round(src["start_sec"] * sr))
         if i0 >= base_len:                            # it starts after the remix ends: nothing of it is heard, and
             continue                                  # a far-off start would only grow the buffer until memory runs out
@@ -1788,26 +1684,6 @@ def render_remix_stems(
 
     rng = np.random.default_rng(424242)
 
-    def drums_then_fx() -> tuple[np.ndarray, np.ndarray]:
-        # one thread, in this order: the drums draw from the shared random generator first, then the risers
-        drums = _synth_dubstep_drums(
-            notes=drum_notes,
-            n_samples=n_samples,
-            sr=sr,
-            bpm=bpm,
-            rng=rng,
-        )
-        fx = _synth_risers_fx(
-            notes=(tracks_by_role.get("fx") or {}).get("notes") or [],
-            sections=sections,
-            n_samples=n_samples,
-            sr=sr,
-            bpm=bpm,
-            automation=automation,
-            rng=rng,
-        )
-        return drums, fx
-
     jobs = {
         "pad": lambda: _synth_atmospheric_pad(
             notes=(tracks_by_role.get("pad") or {}).get("notes") or [],
@@ -1824,7 +1700,16 @@ def render_remix_stems(
             bpm=bpm,
             automation=automation,
         ),
-        "drums+fx": drums_then_fx,
+        "drums": lambda: _synth_drums(tracks_by_role.get("drums") or {}, n_samples, sr, bpm),
+        "fx": lambda: _synth_risers_fx(
+            notes=(tracks_by_role.get("fx") or {}).get("notes") or [],
+            sections=sections,
+            n_samples=n_samples,
+            sr=sr,
+            bpm=bpm,
+            automation=automation,
+            rng=np.random.default_rng(424242),
+        ),
         "sub_bass": lambda: _synth_mono_sub_bass(
             notes=(tracks_by_role.get("sub_bass") or {}).get("notes") or [],
             n_samples=n_samples,
@@ -1840,14 +1725,13 @@ def render_remix_stems(
             target_len=n_samples,
         ),
     }
-    made = _run_jobs(jobs, ("drums+fx", "sub_bass", "wobble_bass", "pad", "host"))
-    drums, fx = made["drums+fx"]
+    made = _run_jobs(jobs, ("drums", "fx", "sub_bass", "wobble_bass", "pad", "host"))
     raw_stems: dict[str, np.ndarray] = {
-        "drums": drums,
+        "drums": made["drums"],
         "sub_bass": made["sub_bass"],
         "wobble_bass": made["wobble_bass"],
         "pad": made["pad"],
-        "fx": fx,
+        "fx": made["fx"],
     }
     host_audio, host_lufs = made["host"]
 

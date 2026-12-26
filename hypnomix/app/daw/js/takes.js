@@ -180,8 +180,9 @@
     if (!t || !k) return null;
     const ts = S.ui && S.ui.timeSel && S.ui.timeSel.end > S.ui.timeSel.start + 1e-6 ? S.ui.timeSel : null;
     const L = S.session && S.session.loop && S.session.loop.end > S.session.loop.start ? S.session.loop : null;
-    const a = ts ? ts.start : (L ? L.start : Math.floor((HX.pos ? HX.pos() : 0) / 4) * 4);
-    const b = ts ? ts.end : (L ? L.end : a + 4);
+    const here = ts || L ? 0 : Math.floor(barOf(HX.pos ? HX.pos() : 0));
+    const a = ts ? ts.start : (L ? L.start : barAt(here));
+    const b = ts ? ts.end : (L ? L.end : barAt(here + 1));
     return T.comp(t, k, a, b);
   };
 
@@ -270,6 +271,9 @@
 
   /* the shortest comp: room for both crossfades, in beats (a tempo not read yet counts as 120: never NaN, so a click
      is never taken for a zero-length comp) */
+  /* bars as the ruler counts them (js/tempogrid.js) */
+  const barOf = (beats) => Math.round((HX.barOf ? HX.barOf(beats) : beats / 4 + 1) * 1000) / 1000;
+  const barAt = (bar) => (HX.barStart ? HX.barStart(bar) : (bar - 1) * 4);
   const minCompBeats = () => {
     const bpm = Number(S.session && S.session.tempo);
     return ((2 * XFADE_MS) / 1000) * ((Number.isFinite(bpm) && bpm > 0 ? bpm : 120) / 60);
@@ -298,18 +302,19 @@
   };
 
   /* the keyboard's way to comp: the bars in a dialog (from the loop range, else four bars from the playhead) */
-  const barOf = (beats) => Math.round((beats / 4 + 1) * 1000) / 1000;
   T.compAsk = async function (t, k) {
     const L = S.session.loop || {};
     const has = L.end > L.start;
-    const a0 = has ? L.start : Math.floor(HX.pos() / 4) * 4, b0 = has ? L.end : a0 + 16;
+    const here = has ? 0 : Math.floor(barOf(HX.pos()));
+    const a0 = has ? L.start : barAt(here), b0 = has ? L.end : barAt(here + 4);
     const from = h('input.take-bar', { type: 'number', min: '1', step: 'any', value: String(barOf(a0)), 'aria-label': 'From bar' });
     const to = h('input.take-bar', { type: 'number', min: '1', step: 'any', value: String(barOf(b0)), 'aria-label': 'Up to bar' });
     const body = h('div.take-form', null, h('label', null, 'From bar ', from), h('label', null, ' up to bar ', to),
       h('small', null, 'Take ' + k.n + ' plays there on ' + t.name + ', with a ' + XFADE_MS + ' ms crossfade at each end; the rest of the comp stays. One undo step (⌘Z).'));
     const yes = await HX.dialog({ title: 'Comp from take ' + k.n, body, cancel: false, buttons: [{ label: 'Cancel', value: false, focus: true }, { label: 'Comp', value: true, kind: 'primary' }] });
     if (!yes) return null;
-    const a = (parseFloat(from.value) - 1) * 4, b = (parseFloat(to.value) - 1) * 4;
+    const from1 = parseFloat(from.value), to1 = parseFloat(to.value);
+    const a = from1 >= 1 ? barAt(from1) : NaN, b = to1 >= 1 ? barAt(to1) : NaN;
     if (!isFinite(a) || !isFinite(b) || a < 0 || b - a < minCompBeats()) { HX.toast('Not comped: give a start bar and a later end bar', 3600); return null; }
     return T.comp(t, k, a, b);
   };

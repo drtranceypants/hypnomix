@@ -2394,8 +2394,7 @@
 
     async function loadNativeSynthOnTrack() {
       if (HX.mpeSynth && typeof HX.mpeSynth.loadNativeEngineOnTrack === 'function') {
-        const ok = await HX.mpeSynth.loadNativeEngineOnTrack();
-        if (ok) return true;
+        return HX.mpeSynth.loadNativeEngineOnTrack();
       }
       const sess = HX.S && HX.S.session;
       const tracks = (sess && sess.tracks) || [];
@@ -2409,29 +2408,23 @@
         t = updated.slice().reverse().find((tr) => tr && tr.kind === 'midi') || null;
       }
       if (!t) {
-        if (HX.toast) HX.toast('Add or select a MIDI track first to load native hx-synth');
+        if (HX.toast) HX.toast('Add or select a MIDI track first: the HypnoMix Synth plug-in goes on a MIDI track');
         return false;
       }
-      const desc = { name: 'hx-synth', pluginId: 'hx-synth', uniqueId: 'hx-synth', type: 'CLAP', format: 'CLAP', isInstrument: true };
-      if (typeof HX.insertPlugin === 'function') await HX.insertPlugin(t, desc);
-      else if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-        await HX.mcp.call('plugin_add', { id: t.id, pluginId: 'hx-synth', uniqueId: 'hx-synth', type: 'CLAP' });
-      }
-      if (HX.toast) HX.toast('Loaded Native Engine hx-synth on ' + t.name);
-      return true;
+      return !!(HX.insertPlugin && HX.ENGINE_PLUGINS && await HX.insertPlugin(t, HX.ENGINE_PLUGINS.synth));   /* it says itself what happened */
     }
 
     const engineConnected = !!(HX.mcp && HX.mcp.connected);
     const audioModeBadge = el('span.hx-engine-badge' + (engineConnected ? '.is-bridge' : '.is-webaudio'), {
-      title: engineConnected ? 'WebAudio Modular Rack — Engine connected for track bounce & native hx-synth' : 'WebAudio Modular Rack — standalone browser DSP synthesis',
+      title: engineConnected ? 'WebAudio Modular Rack — Engine connected for track bounce & the HypnoMix Synth plug-in' : 'WebAudio Modular Rack — standalone browser DSP synthesis',
       text: engineConnected ? 'WebAudio · Engine Ready' : 'WebAudio Synth',
     });
     const loadNativeBtn = el('button.mr-tb-btn.hx-load-native-btn', {
       type: 'button',
-      'aria-label': 'Load Native Engine hx-synth on Track',
-      title: 'Insert the native real-time engine synthesizer (hx-synth) onto the selected MIDI track',
+      'aria-label': 'Put the HypnoMix Synth plug-in on a MIDI track',
+      title: 'Put the HypnoMix Synth, the engine’s own synthesizer, on the selected MIDI track',
       onclick: () => { loadNativeSynthOnTrack(); },
-      text: '+ Load Native hx-synth',
+      text: '+ Synth plug-in',
     });
 
     const toolbar = el('header.mr-toolbar', { role: 'toolbar', 'aria-label': 'Modular Rack Controls' },
@@ -2721,7 +2714,7 @@
     if ((followMidiTrackId || studioSync) && HX.T && !HX.T.playing && typeof HX.play === 'function') {
       try { HX.play(); } catch (_) {}
     }
-    const barNum = Math.floor(recToSongStartBeat / 4) + 1;
+    const barNum = Math.floor(HX.barOf ? HX.barOf(recToSongStartBeat) : recToSongStartBeat / 4 + 1);
     showStatusNotice('Recording Modular Rack from Bar ' + barNum + '…');
     return { ok: true, recording: true, startBeat: recToSongStartBeat };
   }
@@ -2745,7 +2738,7 @@
       const bpm = Number(HX.S && HX.S.session && HX.S.session.tempo) || 120;
       const startBeat = Number.isFinite(Number(cap.startBeat)) ? Number(cap.startBeat) : recToSongStartBeat;
       const durationBeats = Math.max(0.25, (cap.durationSec || 0.25) * (bpm / 60));
-      const barNum = Math.floor(startBeat / 4) + 1;
+      const barNum = Math.floor(HX.barOf ? HX.barOf(startBeat) : startBeat / 4 + 1);
       const takeName = 'Modular_Take_Bar' + barNum;
 
       let savedPath = '';

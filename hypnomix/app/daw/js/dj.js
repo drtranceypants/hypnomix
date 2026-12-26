@@ -3259,7 +3259,7 @@
                 }).catch(() => {});
               }
             } else if (HX.mcp.has && HX.mcp.has('route_set_output_auto')) {
-              await HX.mcp.call('route_set_output_auto', { id: tr.id }).catch(() => {});
+              await HX.mcp.call('route_set_output_auto', { route_id: tr.id }).catch(() => {});
             }
           }
           if (HX.toast) HX.toast(`${tr.name} → routed into DJ Filter (${masterName})`, 1800);

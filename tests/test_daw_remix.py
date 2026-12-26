@@ -940,9 +940,8 @@ class DawRemixTests(unittest.TestCase):
         assert isinstance(plan, dict)
         assert plan["mode"] == "ai_sets_groove"
         assert plan["target_bpm"] == 106.0
-        assert plan["action"] == "align_and_carve_user_drums"
-        assert plan["hpf_hz_during_drop"] == 180
-        assert plan["duck_db_during_drop"] == -6.0
+        assert plan["action"] == "duck_user_drums"
+        assert plan["duck_db_during_drop"] == -3.0
         assert len(plan["target_kick_beats"]) > 0
         assert len(plan["target_snare_beats"]) > 0
         assert isinstance(plan["summary"], str) and len(plan["summary"]) > 10
@@ -1046,55 +1045,28 @@ class DawRemixTests(unittest.TestCase):
             assert st["peak_dbfs"] <= -1.0
             assert st["lufs"] < res["host_lufs"]
 
-    def test_transform_existing_tracks_fx_all_seven_genres(self):
-        """Verify Transform Existing Tracks (Insert FX) plans genre-tailored FX across all 7 genres."""
+    def test_transform_existing_tracks_in_every_genre(self):
+        """"Transform My Tracks" puts the app's own effects on the song's tracks, and leaves AI parts and the master alone."""
+        from hypnomix.app import daw_track_fx as TF
         session_tracks = [
             {"id": "t1", "name": "Bass Guitar", "kind": "audio", "devices": []},
             {"id": "t2", "name": "Guitar 1", "kind": "audio", "devices": []},
             {"id": "t3", "name": "Lead Vox", "kind": "audio", "devices": []},
-            {"id": "t4", "name": "Drum Kit", "kind": "audio", "devices": []},
+            {"id": "t4", "name": "Drums", "kind": "audio", "devices": []},
             {"id": "t5", "name": "Dubstep Drums", "kind": "audio", "devices": []},  # must be skipped
             {"id": "m", "name": "Master", "kind": "master", "devices": []},        # must be skipped
         ]
-        available = [
-            {"name": "BassRift", "pluginId": "vst3:bassrift", "type": "vst3"},
-            {"name": "ValhallaSupermassive", "pluginId": "vst3:supermassive", "type": "vst3"},
-            {"name": "GATE-12", "pluginId": "vst3:gate12", "type": "vst3"},
-            {"name": "FILT-R", "pluginId": "vst3:filtr", "type": "vst3"},
-            {"name": "Starlight", "pluginId": "au:starlight", "type": "au"},
-            {"name": "ACE Compressor", "pluginId": "lv2:acecomp", "type": "lv2"},
-        ]
-
-        for gid in (
-            "dubstep", "house", "dnb", "lofi", "synthwave", "trap", "ambient",
-            "rock", "alternative", "country", "jazz", "pop", "rnb", "funk", "metal", "hiphop",
-        ):
-            plan = DR.build_track_fx_transform_plan({
-                "genre": gid,
-                "tracks": session_tracks,
-                "available_plugins": available,
-            })
-            assert plan["ok"] is True
-            assert plan["genre"] == gid
-            t_names = [t["track_name"] for t in plan["tracks_transformed"]]
-            assert "Dubstep Drums" not in t_names
-            assert "Master" not in t_names
-            assert "Bass Guitar" in t_names
-            assert plan["total_inserts"] >= 3
-
-        # Dubstep bass specifically inserts BassRift with WOBBLE flow (3.0) + FOLD heat (2.0) + mono_safe_bass
-        dub_plan = DR.build_track_fx_transform_plan({
-            "genre": "dubstep",
-            "tracks": session_tracks,
-            "available_plugins": available,
-        })
-        bass_item = next(t for t in dub_plan["tracks_transformed"] if t["track_name"] == "Bass Guitar")
-        br_ins = bass_item["inserts"][0]
-        assert br_ins["plugin_name"] == "BassRift"
-        pmap = {p["match"]: p["value"] for p in br_ins["params"]}
-        assert pmap["type_flow"] == 3.0
-        assert pmap["type_heat"] == 2.0
-        assert pmap["mono_safe_bass"] == 100.0
+        available = [{"name": n, "pluginId": i} for n, i in TF.DEVICES.values()] + [{"name": "BassRift", "pluginId": "vst3:bassrift"}]
+        seen = set()
+        for gid in DR.GENRE_PROFILES:
+            plan = DR.build_track_fx_transform_plan({"genre": gid, "tracks": session_tracks, "available_plugins": available})
+            assert plan["ok"] is True and plan["genre"] == gid
+            assert {t["track_name"]: t["role"] for t in plan["tracks_transformed"]} == {
+                "Bass Guitar": "bass", "Guitar 1": "guitar", "Lead Vox": "vocals", "Drums": "drums"}
+            assert plan["total_inserts"] == sum(len(t["inserts"]) for t in plan["tracks_transformed"]) >= 5
+            assert all(i["pluginId"].startswith("lv2:urn:hypnomix:") for t in plan["tracks_transformed"] for i in t["inserts"])
+            seen.add(str(plan["tracks_transformed"]))
+        assert len(seen) == len(DR.GENRE_PROFILES)            # no two styles do the same
 
 
 if __name__ == "__main__":

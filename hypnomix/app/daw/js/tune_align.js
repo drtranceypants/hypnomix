@@ -41,7 +41,18 @@
   const urlCache = new Map();
   /* how far this note's start can move: 80 ms, less when the note is short (it keeps 30 ms) or when little room lies in
      front of it (the note before, or the clip's start): the same rule the app checks, so a nudge is never silently dropped */
-  function spanStart() { const bpm = Number((HX.S.session && HX.S.session.tempo) || 120), c = st.clip; return c && c.len > 0 ? Math.max(0, (c.offs || 0) * 60 / bpm) : 0; }
+  function spanStart() { const bpm = Number((HX.S.session && HX.S.session.tempo) || 120), c = st.clip; return c && c.len > 0 ? Math.max(0, st.offs * 60 / bpm) : 0; }
+  const FULL_PATH = /^([A-Za-z]:)?[\\/]/;
+  /* → { path, offs, folder } of a clip: in the app the file with exactly what the clip plays (it starts where the clip
+     starts: offs 0), else the page's own note of the whole file and how many beats into it the clip begins */
+  async function clipAudio(clip) {
+    const known = clip.sourcePath || clip.path || '';
+    if (clip.id != null && HX.api && HX.api.inApp && HX.mcp && HX.mcp.connected && HX.stemSeparate && HX.stemSeparate.clipFile) {
+      const f = await HX.stemSeparate.clipFile(clip);
+      if (f.path && f.offsetS != null) return { path: f.path, offs: 0, folder: f.folder || '' };
+    }
+    return { path: known || clip.source || '', offs: Number(clip.offs) || 0, folder: '' };
+  }
   function guardFor(n) {
     const ps = st.data.notes.filter((x) => x.centre != null), i = ps.indexOf(n);
     return Math.max(i > 0 ? ps[i - 1].t1 : 0, spanStart());
@@ -71,14 +82,14 @@
   const api = (url, body, opts) => HX.api.post(url, body, Object.assign({ timeoutMs: 600000 }, opts || {}));
 
   /* ── the chord track: chords in seconds of the audio file, and the song's key ── */
-  async function chordInfo(clip, dur) {
+  async function chordInfo(clip, dur, offs) {
     const dir = sessionDir();
     if (!dir) return { chords: null, key: null };
     try {
       const ct = await api('/api/daw/chord-track/get', { session: dir });
       const S = HX.S || {};
       const bpm = Number(ct.bpm) || Number(S.session && S.session.tempo) || 120;
-      const fileStart = (clip.start || 0) - (clip.offs || 0);
+      const fileStart = (clip.start || 0) - (offs || 0);
       const chords = (ct.chords || []).map((c) => ({
         t0: (c.start_beat - fileStart) * 60 / bpm, t1: (c.start_beat + c.duration_beats - fileStart) * 60 / bpm, name: c.label,
       })).filter((c) => c.t1 > 0 && c.t0 < dur);
@@ -641,14 +652,25 @@
   function guideClips() {
     const out = [], tr = (HX.S && HX.S.session && HX.S.session.tracks) || [];
     tr.forEach((t) => (t.clips || []).forEach((c) => {
-      const p = c.sourcePath || c.path || '';
-      if (c.kind === 'audio' && c.id !== st.clip.id && /^([A-Za-z]:)?[\\/]/.test(p)) out.push({ track: t, clip: c, path: p });
+      if (c.kind !== 'audio' || c.id === st.clip.id) return;
+      if (c.real || FULL_PATH.test(c.sourcePath || c.path || '')) out.push({ track: t, clip: c });   // a clip of the engine always has a file: it is asked for when chosen
     }));
     return out;
   }
-  function offsetFor(g) {
+  function offsetFor(g, offs) {
     const bpm = Number((HX.S.session && HX.S.session.tempo) || 120);
-    return ((g.start || 0) - (g.offs || 0) - ((st.clip.start || 0) - (st.clip.offs || 0))) * 60 / bpm;   // seconds to add to a guide time to get this clip's file time
+    return ((g.start || 0) - (offs || 0) - ((st.clip.start || 0) - st.offs)) * 60 / bpm;   // seconds to add to a guide time to get this clip's file time
+  }
+  async function alignToClip(g) {
+    if (!st || !st.data || st.busy) return;
+    closeMenu();
+    const mine = st;
+    try {
+      const a = await clipAudio(g.clip);
+      if (st !== mine) return;
+      if (!FULL_PATH.test(a.path)) throw new Error((HX.stemSeparate && HX.stemSeparate.NO_CLIP_FILE) || 'The audio file of that clip was not found.');
+      await alignTo(a.path, offsetFor(g.clip, a.offs), g.clip.name || g.track.name);
+    } catch (e) { if (st === mine) say(HX.cleanEngineError ? HX.cleanEngineError(e.message || e) : (e.message || String(e)), true); }
   }
   async function alignTo(guidePath, offsetS, label) {
     if (!st || !st.data || st.busy) return;
@@ -679,7 +701,7 @@
     const r = ui.alignBtn.getBoundingClientRect();
     ui.menu = h('div.ta-menu', { role: 'menu', 'aria-label': 'Align to' },
       h('div.ta-mh', null, 'Pull note starts toward…'),
-      gs.length ? gs.map((g) => h('button.ta-mi', { type: 'button', role: 'menuitem', onclick: () => alignTo(g.path, offsetFor(g.clip), g.clip.name || g.track.name) },
+      gs.length ? gs.map((g) => h('button.ta-mi', { type: 'button', role: 'menuitem', onclick: () => alignToClip(g) },
         h('span', null, (g.track.name || 'Track') + ' · ' + (g.clip.name || 'clip'))))
         : h('div.ta-mn', null, 'No other audio clip with a file in this session. Add the clip to follow (a lead vocal or drums), then try again.'),
       h('div.ta-mn', null, 'Only starts within ' + LIM.alignNearMs + ' ms are pulled, halfway. Nothing snaps to a grid.'));
@@ -716,7 +738,7 @@
   function mixPossible() { return !!(HX.mcp && HX.mcp.connected && st && st.clip && st.clip.real && HX.play && HX.locate); }
   async function startMix(fileT) {
     const bpm = Number((HX.S.session && HX.S.session.tempo) || 120);
-    const beat = Math.max(0, (st.clip.start || 0) + (fileT - (st.clip.offs || 0) * 60 / bpm) * bpm / 60);
+    const beat = Math.max(0, (st.clip.start || 0) + (fileT - st.offs * 60 / bpm) * bpm / 60);
     if (!st.mixMuted) {
       await HX.mcp.call('region_mute', { region_id: st.clip.id, muted: true });
       st.mixMuted = true;
@@ -781,7 +803,7 @@
 
   /* ── apply: write the tuned file, import it as a new track, mute the original ── */
   function tunedPath() {
-    const dir = st.path.replace(/[\\/][^\\/]*$/, '');
+    const dir = st.folder || st.path.replace(/[\\/][^\\/]*$/, '');
     const sep = st.path.includes('\\') && !st.path.includes('/') ? '\\' : '/';
     const base = String(st.clip.name || 'Clip').replace(/\s*\(tuned(?: \d+)?\)$/i, '').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'Clip';
     return dir + sep + base + ' (tuned).wav';       // the app picks "(tuned 2)", "(tuned 3)"... when that name is taken
@@ -790,7 +812,7 @@
   function clipSpan() {
     const bpm = Number((HX.S.session && HX.S.session.tempo) || 120), c = st.clip;
     if (!(c.len > 0)) return null;
-    const a = Math.max(0, (c.offs || 0) * 60 / bpm);
+    const a = Math.max(0, st.offs * 60 / bpm);
     return [a, a + c.len * 60 / bpm];
   }
   /* import + mute as ONE undo step: the two history entries the existing helpers make are joined (import first, so
@@ -818,7 +840,7 @@
       const f = HX.findClip && HX.findClip(clip.id);
       if (HX.importAudio && HX.mcp && HX.mcp.connected) {
         if (here()) busy('Adding it to your session…');
-        await HX.importAudio([out], { beat: Math.max(0, (clip.start || 0) - (span ? 0 : (clip.offs || 0))) });   // a rendered span starts where the clip starts
+        await HX.importAudio([out], { beat: Math.max(0, (clip.start || 0) - (span ? 0 : mine.offs)) });   // a rendered span starts where the clip starts
         if (f && f.clip) {
           await HX.commit('Mute ' + f.clip.name + ' (replaced by Tune & Align)', [{ trackId: f.track.id, param: 'regionMute', key: f.clip.id, before: !!f.clip.muted, after: true }]);
           one = joinLastTwo('Tune & Align ' + f.clip.name);
@@ -1035,12 +1057,15 @@
   /* spec: { path, name, start, offs, id } (a clip, or just a file for the tests). Opens the panel and listens to the audio. */
   async function openFile(clip, opener) {
     if (!(HX.api && HX.api.inApp)) { HX.toast && HX.toast('Tune & Align needs the HypnoMix app: open Studio from the app.', 4500); return; }
-    const path = clip.sourcePath || clip.path || clip.source || '';
+    let audioFile;
+    try { audioFile = await clipAudio(clip); }
+    catch (e) { HX.toast && HX.toast('Tune & Align could not open this clip: ' + (HX.cleanEngineError ? HX.cleanEngineError(e.message || e) : (e.message || String(e))), 5500); return; }
+    const path = audioFile.path;
     /* a full path, or the file's name alone (the server finds it in the open session's audio folders) */
-    if (!/^([A-Za-z]:)?[\\/]/.test(path) && !/^[^\\/]+\.(wav|aiff?|flac|mp3|ogg|m4a)$/i.test(path)) { HX.toast && HX.toast('This clip’s audio file is not available here. Import the audio file, then try again.', 4500); return; }
+    if (!FULL_PATH.test(path) && !/^[^\\/]+\.(wav|aiff?|flac|mp3|ogg|m4a)$/i.test(path)) { HX.toast && HX.toast('This clip’s audio file is not available here. Import the audio file, then try again.', 4500); return; }
     if (!root) build();
     if (st) stopPlay();
-    st = { clip, path, mode: 'natural', ab: 'tuned', data: null, dec: {}, undo: [], redo: [], sel: null, fixPitch: true, fixLevel: true,
+    st = { clip, path, offs: audioFile.offs, folder: audioFile.folder, mode: 'natural', ab: 'tuned', data: null, dec: {}, undo: [], redo: [], sel: null, fixPitch: true, fixLevel: true,
       formants: true, big: false, sel2: null, seq: 0, drag: null, noClick: false, ptrT: null, busy: false, opener: opener || document.activeElement, chords: null };
     ui.clipChip.textContent = clip.name || path.split(/[\\/]/).pop();
     ui.keyChip.hidden = true;
@@ -1052,7 +1077,7 @@
     busy('Listening to the notes…');
     const mine = st;
     try {
-      const ci = await chordInfo(clip, 1e9);
+      const ci = await chordInfo(clip, 1e9, mine.offs);
       const data = await api('/api/daw/tune-align/analyze', { path, key: ci.key || undefined, chords: ci.chords || undefined, mode: 'natural' });
       if (st !== mine) return;
       if (!data || !Array.isArray(data.notes)) throw new Error('The note analysis came back empty. Try opening the clip again.');

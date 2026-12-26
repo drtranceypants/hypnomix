@@ -136,6 +136,22 @@ class TestConvertAudioToMidi(unittest.TestCase):
         self.assertEqual(ev_s[0]["note"], DRUM_SNARE)
         self.assertEqual(ev_h[0]["note"], DRUM_HAT)
 
+    def test_drums_that_sound_together_are_all_written(self):
+        """A kick or a snare under a hi-hat: one hit used to become one note, so the snares of a song were gone."""
+        from tests.test_remix_bars_and_drums import SR, _hat, _kick, _play, _snare
+        beat = 0.5                                                    # 120 BPM
+        hits = [(i * beat / 2, _hat()) for i in range(16)]
+        hits += [(b * beat, _kick(0.9 if b % 4 == 0 else 0.4)) for b in (0, 2, 4, 6)]
+        hits += [(b * beat, _snare()) for b in (1, 3, 5, 7)]
+        notes = convert_audio_to_midi(_play(hits, 4), SR, mode="drums", bpm=120.0, use_neural=False)
+        at = {n: [round(e["startBeats"], 1) for e in notes if e["note"] == n] for n in (DRUM_KICK, DRUM_SNARE, DRUM_HAT)}
+        self.assertEqual(at[DRUM_KICK], [0.0, 2.0, 4.0, 6.0])
+        self.assertEqual(at[DRUM_SNARE], [1.0, 3.0, 5.0, 7.0])
+        self.assertGreaterEqual(len(at[DRUM_HAT]), 14)
+        self.assertEqual([e["startBeats"] for e in notes], sorted(e["startBeats"] for e in notes))
+        soft = [e["velocity"] for e in notes if e["note"] == DRUM_KICK]
+        self.assertGreater(min(soft[0], soft[2]), max(soft[1], soft[3]) + 15, "a soft kick is written softer")
+
     def test_convert_silence_and_validation(self):
         self.assertEqual(convert_audio_to_midi(np.zeros(4096), 22050, mode="melody"), [])
         with self.assertRaises(ValueError):

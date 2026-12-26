@@ -1196,8 +1196,8 @@
       } else {
         for (let ci = 0; ci < clips.length; ci++) {
           const c = clips[ci];
-          const bar = Math.floor((c.start || 0) / 4) + 1;
-          const bars = Math.round(((c.len || 0) / 4) * 100) / 100;
+          const at = HX.barOf(c.start || 0), bar = Math.floor(at);
+          const bars = Math.round((HX.barOf((c.start || 0) + (c.len || 0)) - at) * 100) / 100;
           const cell = h('button', {
             type: 'button',
             role: 'gridcell',
@@ -2900,8 +2900,8 @@
       ctx.beginPath();
       for (let i = 0; i < c.notes.length; i++) {
         const n = c.notes[i];
-        const nx = cx + n.t * S.ui.zoom;
-        const nw = Math.max(1.5, n.len * S.ui.zoom - 0.5);
+        const at = HX.noteToView(c.start || 0, n.t), nx = cx + at * S.ui.zoom;
+        const nw = Math.max(1.5, (HX.noteToView(c.start || 0, n.t + n.len) - at) * S.ui.zoom - 0.5);
         if (nx > visW || nx + nw < 0) continue;
         const ny = bodyY + 1 + ((hi + 0.5 - n.pitch) / span) * Math.max(1, bodyH - 2);
         ctx.rect(nx, ny, nw, nh);
@@ -3530,7 +3530,8 @@
     ctx.fillStyle = col;
     for (let i = 0; i < notes.length; i++) {
       const n = notes[i];
-      const nx = x + n.t * zoom, nw = Math.max(1, n.len * zoom - 1);
+      const at = HX.noteToView(c.start || 0, n.t);
+      const nx = x + at * zoom, nw = Math.max(1, (HX.noteToView(c.start || 0, n.t + n.len) - at) * zoom - 1);
       if (nx > viewW || nx + nw < 0) continue;
       const ny = y + 2 + (hi + 1 - n.pitch) * yScale;
       ctx.globalAlpha = 0.45 + (n.vel / 127) * 0.55;
@@ -4437,11 +4438,10 @@
     }
 
     function openRangeSectionModal(startBeat, endBeat, mode) {
-      const m = S.session && S.session.meter;
-      const bpb = m ? ((Number(m[0]) || 4) * 4 / (Number(m[1]) || 4)) : 4;
-      const b1 = Math.floor(startBeat / bpb) + 1;
-      const b2 = Math.max(b1, Math.ceil(endBeat / bpb));
-      const bars = Math.max(1, Math.round((endBeat - startBeat) / bpb));
+      const p1 = HX.barOf(startBeat), p2 = HX.barOf(endBeat);
+      const b1 = Math.floor(p1);
+      const b2 = Math.max(b1, Math.ceil(p2 - 1));
+      const bars = Math.max(1, Math.round(p2 - p1));
       const isScene = mode === 'scene';
 
       let ov = document.getElementById('hxRangeSecOverlay');
@@ -5698,16 +5698,21 @@
       h('option', { value: 'new' }, 'New tracks, at the playhead'),
       onto ? h('option', { value: 'onto' }, 'Onto ' + onto.name + ', at the playhead') : h('option', { value: 'new', disabled: true }, '(select an audio track to import onto it)'));
     const err = h('p.err');
-    const go = h('button.btn.primary', null, 'Import');
+    const go = h('button.btn.imp-go', null, 'Import');
     const pick = h('input', { type: 'file', multiple: true, accept: 'audio/*,.wav,.wave,.aif,.aiff,.flac,.mp3,.m4a,.m4b,.aac,.ogg,.opus,.wma,.caf,.mp4,.webm', style: { display: 'none' } });
-    const choose = h('button.btn', { onclick: () => pick.click() }, 'Choose files…');
+    const choose = h('button.btn.primary', { onclick: () => pick.click() }, 'Choose files…');
     const close = () => { if (importPop) { importPop.remove(); importPop = null; } };
     importPop = h('div.connect-pop', { style: { top: r.bottom + 6 + 'px', right: Math.max(8, innerWidth - r.right) + 'px', width: '360px' } },
       h('b', { style: { color: 'var(--tx0)' } }, 'Import audio'),
-      h('p', null, 'Paste the files’ full paths (in the Finder: select them, ⌥⌘C copies the paths). Or drop files from the Finder onto the lanes: the page sends them to the app, which hands them to the engine. Either way the engine copies them into the session.'),
-      ta, where, err, pick, h('div.row', null, choose, h('button.btn', { onclick: close }, 'Cancel'), go));
+      h('p', null, 'Choose audio files, or drop them here or onto the tracks. They are copied into the song; your files stay as they are.'),
+      where, err, pick, h('div.row', null, h('button.btn', { onclick: close }, 'Cancel'), choose),
+      h('details', { ontoggle: (e) => { if (e.target.open) ta.focus({ preventScroll: true }); } },
+        h('summary', { style: { cursor: 'pointer', color: 'var(--tx2)' } }, 'Paste file paths instead'),
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 'var(--s3)', marginTop: 'var(--s3)' } },
+          ta, h('div.row', null, go))));
     document.body.append(importPop);
-    ta.focus({ preventScroll: true });
+    choose.focus({ preventScroll: true });
+    importPop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); btn.focus({ preventScroll: true }); } });
     /* the files the picker (or a drop onto this box) gives: the same upload-then-import as a drop on the lanes */
     const run = async (list) => {
       err.textContent = '';

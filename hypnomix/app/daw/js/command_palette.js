@@ -465,7 +465,7 @@
     const locs = (sess && Array.isArray(sess.locators)) ? sess.locators : [];
     locs.forEach((l) => {
       if (!l) return;
-      const barNum = Math.floor((Number(l.beat) || 0) / 4) + 1;
+      const barNum = Math.floor(HX.barOf ? HX.barOf(l.beat) : (Number(l.beat) || 0) / 4 + 1);
       add('loc:' + (l.id || l.name), 'Locator', 'Jump to: ' + (l.name || ('Bar ' + barNum)),
         'Bar ' + barNum + ' (beat ' + (Number(l.beat) || 0) + ')', '', 'section marker locator', () => {
           if (HX.locators && typeof HX.locators.jumpTo === 'function' && l.id) HX.locators.jumpTo(l.id);

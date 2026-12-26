@@ -1313,6 +1313,7 @@ def _card_data_for_session(sess: dict[str, Any]) -> dict[str, Any]:
         "base_note": bn,
         "layout": sess["layout"],
         "scope": sess["scope"],
+        "at_sec": sess.get("at_sec"),
         "slices": slices_meta,
     }
 
@@ -1433,6 +1434,7 @@ def create_preview_session(
     allow_separated_stems: bool = False,
     session_dir: str | Path | None = None,
     emit_card: bool = True,
+    at_sec: float | None = None,
 ) -> dict[str, Any]:
     """Analyze a clip or whole track, create a preview session, and optionally emit a chat ``slices`` card."""
     ensure_card_registered()
@@ -1478,6 +1480,8 @@ def create_preview_session(
         "base_note": bn,
         "max_slices": max(MIN_SLICES, min(MAX_ZONES, int(max_slices or 16))),
         "session_dir": str(session_dir) if session_dir else "",
+        # where the audio begins in the song: the notes that play the slices are written there
+        "at_sec": round(max(0.0, float(at_sec)), 6) if at_sec is not None and math.isfinite(float(at_sec)) else None,
         "analysis": analysis,
         "wav_cache": {},
         "card_id": None,
@@ -1823,6 +1827,7 @@ def handle_post(path: str, body: dict[str, Any] | None = None) -> tuple[int, dic
                 allow_separated_stems=bool(b.get("allow_separated_stems", False)),
                 session_dir=b.get("session_dir"),
                 emit_card=b.get("emit_card", True) is not False,
+                at_sec=float(b["at_sec"]) if b.get("at_sec") is not None else None,
             )
             return 200, res
         except FileNotFoundError as e:
