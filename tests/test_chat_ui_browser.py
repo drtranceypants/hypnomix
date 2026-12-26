@@ -592,6 +592,41 @@ class ChatCoreBrowserTests(unittest.TestCase):
             for p in patches:
                 p.stop()
 
+    def test_what_a_yes_would_change_is_in_sight_in_every_dock(self):
+        """2.3.0 walk: at the bottom only Approve was in sight and not what it approves; at the side the new value was cut off."""
+        from tests import _chatfake as F
+        patches = F.Script([[("call", "daw_track_set_fader_db", {"id": "149", "db": -6})], ["Left as it was."]]).patches()
+        for p in patches:
+            p.start()
+        ctx, page = self._open_daw((1440, 900))
+        look = """() => { const b = document.getElementById('asBody').getBoundingClientRect(), c = document.querySelector('#asBody .card'), q = c.getBoundingClientRect(),
+          v = c.querySelector('td.after').getBoundingClientRect(), y = c.querySelector('[data-approve]').getBoundingClientRect();
+          return { body: b.height, above: b.top - q.top, below: y.bottom - b.bottom, right: v.right - q.right }; }"""
+        try:
+            page.evaluate("() => { document.getElementById('app').classList.remove('dock-min', 'as-clip-hide', 'as-view-hide'); document.getElementById('app').classList.add('bottom-min'); HX.chatDock.setMode('bottom'); HX.setView('arrange'); }")
+            box = page.locator("#assistant input[placeholder^='Ask, or']").first
+            box.fill("bass down")
+            box.press("Enter")
+            page.wait_for_selector("#asBody [data-approve]", timeout=15000)
+            for dock in ("bottom", "right", "float"):
+                page.evaluate("(m) => HX.chatDock.setMode(m)", dock)
+                page.wait_for_timeout(500)
+                r = page.evaluate(look)
+                self.assertLessEqual(r["above"], 2, f"{dock}: the top of the card is out of sight: {r}")
+                self.assertLessEqual(r["below"], 2, f"{dock}: Approve is out of sight: {r}")
+                self.assertLessEqual(r["right"], 1, f"{dock}: the new value is cut off: {r}")
+            page.evaluate("() => HX.chatDock.setMode('bottom')")
+            page.wait_for_timeout(400)
+            tall = page.evaluate(look)["body"]
+            page.locator("#asBody .card button", has_text="Cancel").click()
+            page.wait_for_function("() => !document.getElementById('app').classList.contains('as-asking')", timeout=15000)
+            page.wait_for_timeout(500)
+            self.assertLess(page.evaluate("() => document.getElementById('asBody').getBoundingClientRect().height"), tall)
+        finally:
+            ctx.close()
+            for p in patches:
+                p.stop()
+
     def test_1000_items_virtualization_single_token_speed_and_visual_screenshots(self):
         shots_dir = os.environ.get("HX_CHAT_SHOTS_DIR", "")
         if shots_dir:

@@ -1605,7 +1605,7 @@ def _tool(name, inp):
                 undo_flag = any(DA.undo_info(st)[0] != "none" for st in step_tools)
             elif act in ("session_save", "session_snapshot", "remix_version_create", "remix_version_switch"):
                 ask_needed = should_ask_daw_approval(f"studio_control:{act}")
-                undo_kind, undo_text, undo_flag = "none", "Writes a session file or snapshot; not an engine undo step.", False
+                undo_kind, undo_text, undo_flag = "none", "Writes a session file or snapshot; Undo does not reach this.", False
             elif act in ("audio_auto_optimize", "audio_set_device"):
                 ask_needed = should_ask_daw_approval(f"studio_control:{act}")
                 undo_kind, undo_text, undo_flag = "back", "Changes audio hardware/buffer settings (not in session undo history).", True
@@ -1614,14 +1614,14 @@ def _tool(name, inp):
                 undo_kind, undo_text, undo_flag = "none", "Managed by Review Live ledger (use Review -> Undo Live).", False
             elif act == "plugin_add_hypno_chain":
                 ask_needed = should_ask_daw_approval(f"studio_control:{act}")
-                undo_kind, undo_text, undo_flag = "none", "Adds plug-ins on tracks (not an engine undo step).", False
+                undo_kind, undo_text, undo_flag = "none", "Adds plug-ins on tracks (Undo does not reach this).", False
             elif act == "custom_device_wtscript":
                 ask_needed = should_ask_daw_approval(f"studio_control:{act}")
                 undo_kind, undo_text, undo_flag = "none", ("Writes one new wavetable file into Surge XT's own folder, "
                                                            "never over another file. Your song is not touched."), False
             else:
                 ask_needed = should_ask_daw_approval(f"studio_control:{act}")
-                undo_kind, undo_text, undo_flag = "none", "Updates Studio state; not an engine undo step.", False
+                undo_kind, undo_text, undo_flag = "none", "Updates Studio state; Undo does not reach this.", False
 
             if ask_needed:
                 ok = ask_ok("studio_control", [act, json.dumps(parsed, ensure_ascii=False)],

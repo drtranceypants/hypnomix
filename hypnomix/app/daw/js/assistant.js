@@ -394,7 +394,7 @@
     body = h('div.as-body');
     body.id = 'asBody';   /* what the drawer buttons' aria-controls names */
     if (body.addEventListener) body.addEventListener('scroll', noteScroll, { passive: true });
-    if (typeof ResizeObserver === 'function') new ResizeObserver(keepPlace).observe(body);
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => keepPlace()).observe(body);
     root.append(body);
     pal = h('div.palette', { hidden: true });
     input = h('input', {
@@ -1401,14 +1401,15 @@
   /* A view with a chat of its own (Review) hides this one, and a hidden list forgets its place: back in sight, it stands
      where you left it. A chat that gets narrower or moves to another edge stays at its newest line, too. */
   let placeTop = 0, placeH = 0;
-  function keepPlace() {
+  function keepPlace(moved) {
     if (!body || tab !== 'chat') return;
-    const h0 = body.clientHeight, back = !placeH && h0 > 0;
+    const h0 = body.clientHeight, back = (moved === true || !placeH) && h0 > 0;
     placeH = h0;
     if (!(h0 > 0)) return;
     if (stick) body.scrollTop = endPlace();
     else if (back) body.scrollTop = placeTop;
   }
+  if (typeof HX.on === 'function') HX.on('chat-dock', () => keepPlace(true));      /* another edge: the list was moved in the page and begins at its top */
   function settleScroll(was, follow) {
     if (follow) { stick = true; body.scrollTop = endPlace(); return; }
     body.append(h('button.btn.sm.as-jump-latest', { type: 'button', 'aria-label': 'Jump to the latest message',
@@ -1423,6 +1424,8 @@
     const follow = toLatest || stick || shownTab !== tab;
     const sameTab = shownTab === tab;
     toLatest = false; shownTab = tab;
+    const appEl = document.getElementById && document.getElementById('app');
+    if (appEl && appEl.classList) appEl.classList.toggle('as-asking', !!(tab === 'chat' && R.on && R.pending));
     body.innerHTML = '';
     if (!sameTab) body.scrollTop = 0;                       /* another tab begins at its top, not where the last one stood */
     if (tab === 'chat' && R.on) { renderReal(); settleScroll(was, follow); return; }
@@ -3425,7 +3428,7 @@
     else if (!budget && !measure) el.append(h('pre', null, it.text));
     const foot = h('div.card-f');
     if (live) {
-      const note = daw ? 'nothing changes until you approve · ' + (it.undo_text || 'check the card before you approve')
+      const note = daw ? 'Nothing changes until you approve. ' + (it.undo_text || 'check the card before you approve')
         : hear ? 'a reduced mono copy of this song only' : scan ? 'saves the session; the scan itself changes nothing' : measure ? 'the file is temporary; any tried setting is put back' : budget ? 'Keep going gives it another token allowance' : 'writes a new file, never over yours';
       foot.append(h('span.note', null, note));
       /* Approve is a plain button: Enter approves only while it has focus (and not as a held key, nor in the first moments
