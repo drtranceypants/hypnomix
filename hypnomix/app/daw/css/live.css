@@ -86,7 +86,8 @@
 .noeng[hidden] { display: none; }
 /* The song and the chat lie behind the start screen: nothing of them shows through (the line you drag for the chat's height
    did), and the Welcome card takes the corner instead of the place above a chat nobody sees. */
-#app[data-mode="noengine"] .bottom-row { visibility: hidden; }
+#app[data-mode="noengine"] .bottom-row { opacity: 0; }
+#app[data-mode="noengine"] .as-resize { visibility: hidden; }
 /* Where the Welcome card (#su-banner, setup.js) would reach the start screen's text and buttons, app.js measures it (--noeng-clear)
    and the start screen's scroll area ends above it, so no button can sit underneath. A border keeps the background unbroken. */
 @media (max-width: 1400px) {

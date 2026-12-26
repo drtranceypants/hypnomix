@@ -599,7 +599,7 @@ class CalmerFirstScreen(AppCase):
 
     def test_welcome_card_never_sits_on_the_start_screen_of_a_phone(self):
         css, js = code_only(text("css/live.css")), code_only(text("js/app.js"))
-        narrow = css[css.index("@media (max-width: 540px)"):]
+        narrow = css[css.index("@media (max-width: 1400px)"):]         # every window the card can reach the text in, phones too
         assert "border-bottom: var(--noeng-clear, 0px) solid var(--bg0)" in narrow[:narrow.index("\n}")]
         assert "setProperty('--noeng-clear'" in js and "size.observe(b)" in js
 
