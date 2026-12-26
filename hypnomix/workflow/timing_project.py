@@ -137,11 +137,38 @@ def fixable(c, where="REAPER"):
     return None
 
 
+GRID_DOUBT = 0.030        # how sure a beat found in a recording is: it stands on hits that were played by hand, too
+
+
+def grid_doubt(p):
+    """beats -> how far off the bar grid itself may be there, in seconds, in a song whose tempo map was found in its recording
+    (a point every bar or two, all through the song); None when the grid is exact (one tempo, or a few changes someone
+    made). Between two points the beats are counted evenly; where the tempo moves they are less sure than on the points."""
+    pts = getattr(p.clock, "tempos", None) or []
+    end = p.beats_at(p.end())
+    if len(pts) < 8 or len(pts) * 2 * p.beats_per_bar < end:
+        return None
+    q = np.array([x[0] for x in pts]) + p.lead_in
+    slow = np.array([60.0 / x[2] for x in pts])            # seconds a quarter note
+
+    def doubt(beat):
+        i = int(np.searchsorted(q, beat + 1e-9, side="right")) - 1
+        if not 0 < i < len(q) - 1:
+            return GRID_DOUBT
+        n = q[i + 1] - q[i]
+        x = min(1.0, max(0.0, (beat - q[i]) / n))
+        turn = abs(slow[i + 1] - slow[i - 1]) / 2 if i > 1 else abs(slow[i + 1] - slow[i])      # point 0 may be a lead-in
+        return GRID_DOUBT + turn * n * x * (1 - x) / 2
+    return doubt
+
+
 def analyse(p, tracks, to_grid=False, melodic=(), bass=(), drums=()):
     """tracks: names of audio tracks to check. Returns (tracks with hits, issues, notes) like Live's `timing`."""
     spb = 60.0 / p.tempo
     notes = {"unfixable": {}, "missing": set(), "off": [], "bass": sorted(bass), "drums": sorted(drums),
              "all_onsets": {}, "skipped_missing": 0}   # all_onsets: every onset per item, quiet ones too (the anchors of a nudge)
+    mapped = getattr(p, "follows_a_map", False)
+    doubt = grid_doubt(p) if mapped else None
     out = []
     for name in tracks:
         named = [x for x in p.tracks if x.name == name]     # same-named tracks: the one with audio items
@@ -165,6 +192,8 @@ def analyse(p, tracks, to_grid=False, melodic=(), bass=(), drums=()):
             notes["all_onsets"][id(c)] = sorted(h["src"] for h in found)
             for h in found:
                 h.update(beat=p.beats_at(h["t"]), sec=h["src"], clip=c, track=name)
+                if doubt:
+                    h["doubt"] = doubt(h["beat"])
                 hits.append(h)
         if not hits:
             continue
@@ -172,11 +201,11 @@ def analyse(p, tracks, to_grid=False, melodic=(), bass=(), drums=()):
         hits = [h for h in sorted(hits, key=lambda h: h["beat"]) if h["strength"] >= floor]
         clean = []
         for h in hits:                                  # a player's own flams/drags are left as played
-            if clean and (h["beat"] - clean[-1]["beat"]) * spb < 0.040:
+            if clean and (h["t"] - clean[-1]["t"] if mapped else (h["beat"] - clean[-1]["beat"]) * spb) < 0.040:
                 continue
             clean.append(h)
         out.append((name, t, clean))
-    out, issues = TM.judge(out, spb, notes, to_grid, melodic, bass, drums)
+    out, issues = TM.judge(out, spb, notes, to_grid, melodic, bass, drums, seconds=p.seconds_at if mapped else None)
     for n, i in enumerate(issues, 1):
         i["id"] = f"timing-{n}"
     return out, issues, notes
@@ -202,6 +231,10 @@ def findings(p, tracks, issues, notes, strength=1.0):
         tol = max(TM.SLOTS[i["kind"]][0], TM.SLOTS[i["kind"]][1] * notes["looseness"])
         sev = "low" if i.get("optional") else "high" if (i.get("lock") or abs(i["off"]) > 1.5 * tol or
                                                          i["kind"] == "downbeat") else "medium"
+        if sev == "high" and abs(i["off"]) <= 1.5 * i.get("doubt", 0.0):       # hardly more than the grid itself is unsure
+            sev = "medium"
+        if getattr(p, "clock", None):
+            spb = 60.0 / p.clock.qpm_at(max(0.0, i["beat"] - p.lead_in))
         late = "late" if i["off"] > 0 else "early"
         move = i["move"] * strength
         why = fixable(c, daw_name(p))

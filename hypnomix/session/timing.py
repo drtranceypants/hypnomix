@@ -337,10 +337,12 @@ def analyse(root, als_dir, names, to_grid, include_off=False, melodic=(), bass=N
     return tempo, tracks, issues, notes
 
 
-def judge(tracks, spb, notes, to_grid=False, melodic=(), bass=(), drums=()):
+def judge(tracks, spb, notes, to_grid=False, melodic=(), bass=(), drums=(), seconds=None):
     """The DAW-neutral part: [(track name, track object, hits)] with hits {beat, strength, track} (beats from the
     song's start) -> (tracks with hits kept on the grid, issues). Fills notes (grid, looseness, feel). Used by the
-    Live set reader above and by REAPER projects (`workflow/timing_project.py`)."""
+    Live set reader above and by REAPER projects (`workflow/timing_project.py`).
+    seconds: beats -> seconds, in a song whose tempo changes (each hit then has its own second, "t"); a hit's "doubt" is how
+    far off the grid itself may be there, when the grid was found in the recording: closer than that is no finding."""
     bass, drums, melodic = set(bass or ()), set(drums or ()), set(melodic or ())
     # the song's own grid (straight 16ths, triplets or mixed, bar by bar), from every track's hits
     from hypnomix.core import grid as G
@@ -352,7 +354,7 @@ def judge(tracks, spb, notes, to_grid=False, melodic=(), bass=(), drums=()):
         for h in hs:
             snapped, key = g.snap(h["beat"])
             h["slot"] = key
-            h["grid_err"] = (h["beat"] - snapped) * spb
+            h["grid_err"] = h["t"] - seconds(snapped) if seconds else (h["beat"] - snapped) * spb
         kept.append((tname, t, [h for h in hs if abs(h["grid_err"]) <= SEARCH]))
     tracks = kept
 
@@ -407,13 +409,15 @@ def judge(tracks, spb, notes, to_grid=False, melodic=(), bass=(), drums=()):
             else:
                 ref_err, ref = (0.0 if to_grid else feel[h["track"]][0]), "grid"
             off = h["grid_err"] - ref_err
-            if abs(off) <= tol:
+            doubt = h.get("doubt", 0.0) if ref == "grid" else 0.0      # against another player the grid does not matter
+            if abs(off) <= max(tol, doubt):
                 continue
             move = -off * sh
             if mel and not lock:
                 move = float(np.clip(-off * min(share, MELODIC_SHARE), -MELODIC_MAX, MELODIC_MAX))
             issues.append(dict(track=h["track"], hit=h, slot=slot, kind=kind, ref=ref,
-                               off=off, move=move, beat=h["beat"], optional=mel and not lock, low=low, lock=bool(lock)))
+                               off=off, move=move, beat=h["beat"], optional=mel and not lock, low=low, lock=bool(lock),
+                               doubt=doubt))
     # a MIDI note that is off the same way on every pass of a looped clip is a programmed groove (a laid-back
     # snare, a pushed bass note): flag it as probably deliberate instead of a mistake
     passes = {}

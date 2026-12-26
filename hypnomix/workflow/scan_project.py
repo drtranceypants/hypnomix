@@ -1441,13 +1441,14 @@ def group_signatures(p):
          [d.name for d in t.devices if d.on], [(c.name, _fstat(c.path)) for c in t.clips])
         for t in p.tracks
     ]
+    grid = (p.tempo, float(p.lead_in), [tuple(map(float, x)) for x in getattr(p.clock, "tempos", None) or []]) if getattr(p, "follows_a_map", False) else p.tempo
     timing_data = (
-        p.tempo,
+        grid,
         [(t.name, t.on, [(c.start, c.length, c.stretch_markers, _fstat(c.path)) for c in t.clips if c.kind == "audio"])
          for t in p.audio_tracks(include_off=True)],
     )
     vocals_data = (
-        p.tempo,
+        grid,
         [(t.name, t.on, t.volume, t.pan, sorted((k, pts) for k, pts in t.envelopes.items()),
           [(c.start, c.length, c.fade_in, c.fade_out, c.level, _fstat(c.path)) for c in t.clips if c.kind == "audio"])
          for t in p.audio_tracks(include_off=True)],
@@ -1476,7 +1477,7 @@ def group_signatures(p):
         "noise": _digest(noise_data),
         "stems": signature(p),
         "mpe": _digest(mpe_data),
-        "mix": _digest(p.tempo),
+        "mix": _digest(grid),
     }
 
 

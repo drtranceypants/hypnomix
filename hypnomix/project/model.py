@@ -237,6 +237,11 @@ class Project:
         q = beats - self.lead_in
         return self.clock.beats_to_s(q) if self.clock else q * 60.0 / self.tempo
 
+    @property
+    def follows_a_map(self):
+        """True when the bars are not evenly spaced from 0:00: the tempo changes, or the first bar is a short one."""
+        return bool(self.clock or self.lead_in)
+
     def where(self, seconds):
         """'bar.beat.sixteenths' like the DAWs show, from seconds."""
         beats = self.beats_at(seconds)
