@@ -2,9 +2,9 @@
 
 Four job runners are registered with the model manager (hypnomix.app.ai_models, imported lazily so this file stands alone):
 
-    add_part      the `lego` task: a new instrument part that fits the ticked tracks, 2 to 4 variants
+    add_part      a new instrument part that fits the ticked tracks, 2 to 4 variants (the `lego` task, Python engine)
     redo_section  the `repaint` task: one range of one track rewritten, 2 to 4 variants
-    make_part     one instrument from words, a number of bars long, 1 to 4 variants (native engine only)
+    make_part     one instrument from words, a number of bars long, 1 to 4 variants (native engine; off, ace_native.PARTS)
     remix_clip    a clip or a mix of tracks played again in another style, 1 to 4 variants (native engine only)
 
 Two engines run the same model, behind one small adapter (start / generate): the native one (_NativeServer, ace_native.py)
@@ -52,10 +52,6 @@ MAX_REGION_S = 600.0              # ACE-Step's limit
 REDO_CONTEXT_S = 10.0
 NOISE_LIMIT = 0.10                # drop at >= this
 COPY_LIMIT = 0.30                 # drop at > this
-KEY_RANK_LIMIT = 7                # native engine: a part that more than this many of the 12 keys fit better is out of key
-KEY_SURE = 0.6                    # how well the notes must match a key before the app names it (correlation, 1 = perfect)
-LOW_LIMIT = 0.5                   # and one with more than this share of its energy under 120 Hz is a rumble, not one of
-HIGH_PARTS = ("guitar", "keyboard", "strings", "brass", "woodwinds")
 MAX_RETRIES = 2
 POLL_S = 2.0
 TASK_TIMEOUT_S = 3600.0
@@ -63,6 +59,7 @@ NOISE_EXEMPT = ("drums", "percussion", "fx")
 SILENT_PEAK = 0.003               # -50 dBFS: nothing a person would call a part
 PEAK = 10 ** (-1.0 / 20.0)        # results are saved with 1 dB to spare
 REMIX_MARGIN_S = 4.0
+REMIX_ROUNDS = 2                  # a remix that is silent where the clip plays is made once more
 PART_WINDOW_S = 24.0              # the native engine hears at least this much of the song, also for a shorter part
 
 PART_CLASSES = ("drums", "bass", "guitar", "keyboard", "synth", "strings", "brass", "woodwinds", "percussion", "fx",
@@ -392,7 +389,6 @@ class _PythonServer:
     id = MODEL_ID
     dit_add, dit_redo = DIT_ADD, DIT_REDO
     max_s = MAX_REGION_S
-    window_s = 0.0
 
     def __init__(self, ai):
         self.ai = ai
@@ -422,11 +418,10 @@ class _NativeServer:
         self.tier = ace_native.tier()
         self.max_s = min(MAX_REGION_S, float(self.tier["max_s"] or MAX_REGION_S))
         files = ace_native.SETS[ace_native.installed_set(ai.REGISTRY[NATIVE_ID].install_dir()) or "small"]
-        self.dit_add, self.dit_redo = files["base"], files["turbo"]
-        self.window_s = PART_WINDOW_S
+        self.dit_redo = files["turbo"]
 
     def start(self, dit):
-        self.dit = dit                  # the server loads the file a request names, so one process serves both
+        self.dit = dit
         self.base = self.ai.ensure_running(NATIVE_ID).rstrip("/")
 
     def request(self, req):
@@ -494,6 +489,29 @@ def _native_only(ai):
     return eng
 
 
+def _part_engine(ai, part):
+    """Who plays a new part. The native engine only while its parts are switched on (ace_native.PARTS), and never singing:
+    that takes the makers' base model, which only the Python install has."""
+    from hypnomix.app import ace_native
+    return _native_if(ai, ace_native.PARTS and part in MAKE_CLASSES, ace_native.NO_PARTS)
+
+
+def _redo_engine(ai):
+    """Who redoes a section: the native engine only while that is switched on (ace_native.REDO)."""
+    from hypnomix.app import ace_native
+    return _native_if(ai, ace_native.REDO, ace_native.NO_REDO)
+
+
+def _native_if(ai, ok, why):
+    """The installed engine, but the native one only when it may do this; otherwise the Python one, or "why" as the answer."""
+    eng = _ace(ai)
+    if eng.id != NATIVE_ID or ok:
+        return eng
+    if not ai.REGISTRY[MODEL_ID].is_installed():
+        _fail(why)
+    return _PythonServer(ai)
+
+
 def _check_length(eng, length_s):
     if length_s > eng.max_s + 0.01:
         _fail("With this computer's memory the limit is %d seconds at a time. Pick a shorter range." % eng.max_s)
@@ -552,6 +570,18 @@ def _scale(key):
     return [(root + k) % 12 for k in steps]
 
 
+_USUAL = {"major": {"A#": "Bb", "D#": "Eb", "G#": "Ab", "C#": "Db"}, "minor": {"A#": "Bb", "D#": "Eb"}}
+
+
+def _say_key(key):
+    """A key as musicians write it, which is how the model learned it: told "A# major" it played in another key."""
+    notes = _scale(key)
+    if not notes:
+        return str(key or "")
+    mode, root = "minor" if (notes[2] - notes[0]) % 12 == 3 else "major", NOTE_NAMES[notes[0]]
+    return "%s %s" % (_USUAL[mode].get(root, root), mode)
+
+
 def _pitches(y, sr):
     """How much each of the 12 notes sounds, C first: the spectral peaks from 55 to 2000 Hz, every moment weighing the
     same. None when nothing has a pitch."""
@@ -576,50 +606,14 @@ def _pitches(y, sr):
     return total / frames if frames else None
 
 
-def key_rank(y, sr, key):
-    """1: no other key's notes fit this sound better, 12: all others do. None without a key or a pitch."""
-    scale = _scale(key)
-    v = _pitches(y, sr) if scale else None
-    if v is None:
+def _misfit(y, part):
+    """The Python engine hears the song, and often plays the song's drums back: the asked-for instrument's share when it
+    is too small, else None."""
+    from hypnomix.app import ai_judge as J
+    if part not in MAKE_CLASSES or part == "fx":
         return None
-    fits = [float(v[[(n + k) % 12 for n in scale]].sum()) for k in range(12)]
-    return 1 + sum(1 for x in fits[1:] if x > fits[0] + 1e-9)
-
-
-_MAJOR = (6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)      # Krumhansl and Kessler, 1982
-_MINOR = (6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
-
-
-def heard_key(y, sr):
-    """The key this music seems to be in ("A major"), or None when that is not clear. It often names the relative key
-    (A major for F# minor): the same seven notes."""
-    v = _pitches(y, sr)
-    if v is None or float(np.ptp(v)) < 1e-9:
-        return None
-    best, name = max((float(np.corrcoef(np.roll(prof, k), v)[0, 1]), "%s %s" % (NOTE_NAMES[k], mode))
-                     for prof, mode in ((_MAJOR, "major"), (_MINOR, "minor")) for k in range(12))
-    return name if best >= KEY_SURE else None
-
-
-def low_share(y, sr) -> float:
-    """The share of the energy under 120 Hz."""
-    p = np.abs(np.fft.rfft(_mono(y))) ** 2
-    t = float(p.sum())
-    return float(p[:int(120.0 * len(_mono(y)) / sr) + 1].sum()) / t if t > 1e-12 else 0.0
-
-
-def _misfit(y, part, key):
-    """Why this part does not fit, as (reason, score), or None. Only for the native engine: 7 of 16 parts it made for
-    the demo song were in another key, or a rumble in place of the instrument."""
-    if part in HIGH_PARTS:
-        low = low_share(y, SR)
-        if low > LOW_LIMIT:
-            return "rumble", round(low, 3)
-    if part not in NOISE_EXEMPT:
-        k = key_rank(y, SR, key)
-        if k and k > KEY_RANK_LIMIT:
-            return "key", k
-    return None
+    mine = J.share_of(y, part)
+    return round(mine, 3) if mine < J.ENOUGH.get(part, J.ENOUGH_OTHER) else None
 
 
 # ---------------------------------------------------------------- runners
@@ -650,43 +644,44 @@ def _add_part(job, progress):
     lyrics = "[Instrumental]"
     if part in ("vocals", "backing_vocals") and str(p.get("lyrics") or "").strip():
         lyrics = str(p["lyrics"])
-    return _lego(job, progress, p, ai, _ace(ai), part, count, start_s, end_s, str(p.get("caption") or ""), lyrics)
+    ace = _part_engine(ai, part)
+    words = " ".join(str(p.get("caption") or "").split())
+    if ace.id == NATIVE_ID:
+        return _guided(job, progress, p, ai, ace, part, count, start_s, end_s, words)
+    return _lego(job, progress, p, ai, ace, part, count, start_s, end_s, str(p.get("caption") or ""), lyrics)
 
 
 def _lego(job, progress, p, ai, eng, part, count, start_s, end_s, caption, lyrics="[Instrumental]"):
-    """One new instrument that fits the ticked tracks (Add a part, and Make a part)."""
+    """Add a part as the model's makers meant it: the base model hears the ticked tracks and plays one more (Python engine)."""
     job_id = job.get("id", "job")
     t_begin = time.time()
     _check_length(eng, end_s - start_s)
     work = _work_folder(job_id)
     n_out = int(round((end_s - start_s) * SR))
-    w0, w1 = _window(start_s, end_s, p.get("sources"), eng.window_s, eng.max_s)
-    off = int(round((start_s - w0) * SR))
 
     progress(0.02, "Preparing the tracks the model will hear")
-    ctx_path = build_context(p.get("sources"), w0, w1, work / "context.wav")
-    context = _fit(_read(ctx_path)[off:], n_out)
+    ctx_path = build_context(p.get("sources"), start_s, end_s, work / "context.wav")
+    context = _fit(_read(ctx_path), n_out)
     if ai.cancelled(job_id):
         return {"cancelled": True, "variants": [], "dropped": [], "retries": 0}
 
     progress(0.08, "Starting the AI model (the first time takes a few minutes)")
     eng.start(eng.dit_add)
 
-    native = eng.id == NATIVE_ID
-    key = str(p.get("key") or "") or (heard_key(_read(ctx_path), SR) if native else None)
+    key = str(p.get("key") or "")
     req = {"task_type": "lego", "track_name": part, "lyrics": lyrics, "caption": caption,
            "src_audio_path": str(Path(ctx_path).resolve()), "inference_steps": 50, "guidance_scale": 7.0,
            "audio_format": "wav", "thinking": False}
     if p.get("bpm"):
         req["bpm"] = int(round(float(p["bpm"])))
     if key:
-        req["key_scale"] = key
+        req["key_scale"] = _say_key(key)
     if p.get("timesignature"):
         req["timesignature"] = str(p["timesignature"])
     rng = random.Random(p.get("seed"))
     exempt = part in NOISE_EXEMPT
 
-    kept, dropped, spare = [], [], []
+    kept, dropped = [], []
     retries = 0
     need = count
     seed = p.get("seed")
@@ -702,7 +697,7 @@ def _lego(job, progress, p, ai, eng, part, count, start_s, end_s, caption, lyric
             return {"cancelled": True, "variants": [], "dropped": dropped, "retries": retries}
         progress(0.7, "Checking the variants")
         for y, sd in got:
-            y = _fit(y[off:], n_out)
+            y = _fit(y, n_out)
             bad = _sound(y)
             if bad:
                 dropped.append({"reason": bad, "score": 0.0})
@@ -713,11 +708,12 @@ def _lego(job, progress, p, ai, eng, part, count, start_s, end_s, caption, lyric
                 dropped.append({"reason": "noise", "score": round(ns, 3)})
             elif cs > COPY_LIMIT:
                 dropped.append({"reason": "copy", "score": round(cs, 3)})
-            elif not native:
-                kept.append((y, ns, cs, sd))
             else:
-                bad = _misfit(y, part, key)
-                (spare if bad else kept).append((_to_peak(y), ns, cs, sd) + ((bad,) if bad else ()))
+                share = _misfit(y, part)
+                if share is not None:
+                    dropped.append({"reason": "instrument", "score": share})
+                else:
+                    kept.append((y, ns, cs, sd))
         need = count - len(kept)
         if need > 0:
             if retries >= MAX_RETRIES:
@@ -726,12 +722,10 @@ def _lego(job, progress, p, ai, eng, part, count, start_s, end_s, caption, lyric
             rnd += 1
             seed = _new_seed(rng)
     ai.touch(eng.id)
-    # The key can be set wrong, and a low part can be meant: what did not fit still beats an empty hand.
-    spare.sort(key=lambda v: v[4][0] == "rumble")
-    unsure = [v[4][0] for v in spare[:count - len(kept)]]
-    dropped += [{"reason": v[4][0], "score": v[4][1]} for v in spare[len(unsure):]]
-    kept += [v[:4] for v in spare[:len(unsure)]]
 
+    if not kept and any(d["reason"] == "instrument" for d in dropped):
+        raise RuntimeError("Couldn't make a good %s part this time: %d takes, and most had other instruments in them. Try "
+                           "again, or tick fewer tracks." % (PART_LABELS[part].lower(), len(dropped)))
     if not kept:
         why = ", ".join("%s %.2f" % (d["reason"], d["score"]) for d in dropped) or "none came back"
         raise RuntimeError("The model's variants did not pass the quality checks (%s). Try again or change the "
@@ -748,8 +742,6 @@ def _lego(job, progress, p, ai, eng, part, count, start_s, end_s, caption, lyric
              "noise": round(ns, 3), "copy": round(cs, 3)}
         if sd is not None:
             v["seed"] = sd
-        if i > len(kept) - len(unsure):
-            v["unsure"] = unsure[i - len(kept) + len(unsure) - 1]
         variants.append(v)
     shutil.rmtree(work, ignore_errors=True)
     progress(1.0, "Done")
@@ -769,7 +761,7 @@ def _redo_section(job, progress):
         _fail("Pick the track to redo.")
     job_id = job.get("id", "job")
     ai = _models()
-    eng = _ace(ai)
+    eng = _redo_engine(ai)
     t_begin = time.time()
     length_s = end_s - start_s
     _check_length(eng, length_s)
@@ -828,9 +820,163 @@ def _redo_section(job, progress):
 MAKE_CLASSES = tuple(c for c in PART_CLASSES if c not in ("vocals", "backing_vocals"))      # singing needs words: Add a part
 
 
+# What the model is told about each instrument. "Isolated" and "unaccompanied" matter: these words are all it knows of the
+# task. Naming what must not be there ("no drums") worked less well.
+_ALONE = ", unaccompanied, dry studio recording"
+SOLO = {k: v + _ALONE for k, v in {
+    "drums": "solo drum kit, isolated drum stem", "bass": "solo electric bass guitar, isolated bass stem",
+    "guitar": "solo guitar, isolated guitar stem", "keyboard": "solo piano and keys, isolated keyboard stem",
+    "synth": "solo synthesizer, isolated synth stem", "strings": "solo string section, isolated strings stem",
+    "brass": "solo brass section, isolated horns stem", "woodwinds": "solo woodwind, isolated woodwind stem",
+    "percussion": "solo shaker and hand percussion, isolated percussion stem", "fx": "riser and impact, isolated sound effect"}.items()}
+# The model starts from the written part for half of its eight steps and finishes alone (cover-nofsq). With more it only
+# repeats the simple sounds of that part, with less it leaves the beat. Its own `cover` task was tried too: it reads the
+# part as a sketch, five times a second, and a fast song lost its beat in four of five takes.
+PART_STRENGTH = 0.5
+# Three and two steps in turn for a guitar: with four, half of them still sounded like the plain strings of the guide.
+GUITAR_STRENGTHS = (0.38, 0.25)
+PART_MARGIN_S = 4.0               # it plays this much more on both sides: it likes to fade in and out at its edges
+PART_LEAST_S = 16.0               # and at least this long in all, for a two-bar part too
+PART_LIMIT_S = 110.0              # no new round that would end later than this after the start of the job
+PART_ROUNDS = 2                   # but never fewer than this many rounds, however slow the computer
+UNDER_DB = 1.5                    # a new part sits this much under the song's own tracks
+ALONE_DB = -20.0                  # and at this level (RMS) where there is no other track
+TRY_NEXT = {"instrument": "Name the instrument and little else (\"warm electric bass\"), or try a shorter range.",
+            "beat": "Check that the song's tempo and bar lines are right, or ask for a simpler part.",
+            "key": "Set the song's key, or ask for a simpler part.",
+            "gap": "Ask for a part that plays all the way through, or pick a shorter range."}
+
+
+def _level_of(y):
+    """The RMS of the parts of y that sound, or 0."""
+    k = SR // 20
+    n = y.shape[0] // k
+    if not n:
+        return 0.0
+    e = np.square(y[:n * k]).reshape(n, -1).mean(axis=1)
+    top = float(e.max())
+    return float(np.sqrt(e[e > 0.001 * top].mean())) if top > 1e-10 else 0.0
+
+
+def _track_level(sources, start_s, end_s, work):
+    """How loud the song's own tracks are between start_s and end_s (the middle one of them, as heard at the fader)."""
+    found = []
+    for i, src in enumerate([x for x in sources or [] if not x.get("muted")][:24]):
+        y = _read(build_context([src], start_s, end_s, work / ("track_%d.wav" % i), normalize=False))
+        v = _level_of(y) * 10.0 ** (float(src.get("track_db") or 0.0) / 20.0)
+        if v > 1e-3:
+            found.append(v)
+    return float(np.median(found)) if found else None
+
+
+def _guided(job, progress, p, ai, eng, part, count, start_s, end_s, words):
+    """One new instrument that fits the ticked tracks (Make a part, and Add a part but for singing; native engine).
+
+    The app writes what to play from the song's chords, beat and feel (ai_guide), the fast model turns that into the
+    instrument, and every take is checked (ai_judge) before anybody hears it. The song's audio never goes to the model:
+    given it, the model played the song's own instruments back."""
+    from hypnomix.app import ai_guide as G, ai_judge as J
+    job_id = job.get("id", "job")
+    t0 = time.time()
+    _check_length(eng, end_s - start_s)
+    work = _work_folder(job_id)
+    n_out = int(round((end_s - start_s) * SR))
+    margin = max(PART_MARGIN_S, (PART_LEAST_S - (end_s - start_s)) / 2.0)
+    margin = max(0.0, min(margin, (eng.max_s - (end_s - start_s)) / 2.0))
+    w0, n_all = start_s - margin, int(round((end_s - start_s + 2 * margin) * SR))
+    off = int(round(margin * SR))
+
+    progress(0.02, "Listening to the song")
+    beats = p.get("beats") if isinstance(p.get("beats"), dict) else {}
+    try:
+        meter = float(p.get("bar_beats") or p.get("timesignature") or 4)
+    except ValueError:
+        meter = 4.0
+    grid = G.Grid(p.get("bpm"), meter, beats.get("first") or 0, beats.get("times"))
+    # what surrounds a short range is heard too: chords, key and feel are clearer from half a minute than from two bars
+    h0, h1 = _window(max(0.0, start_s - margin), end_s + margin, p.get("sources"), PART_WINDOW_S * 2, MAX_REGION_S)
+    song = _read(build_context(p.get("sources"), h0, h1, work / "song.wav"))
+    heard = _sound(song) is None
+    key = str(p.get("key") or "") or (G.key_of(song, h0, grid) if heard else None)
+    harmony = G.chords(song, h0, grid, key) if heard else G.plain(key, 0, 1)
+    if not heard:
+        lo = math.floor(grid.beat(w0) / meter * 2) - 1
+        harmony = G.plain(key, lo, lo + math.ceil(n_all / SR * grid.bpm / 60.0 / meter * 2) + 3)
+    sits = G.pocket(song, h0, grid)[0] if heard else {}
+    level = _track_level(p.get("sources"), start_s, end_s, work)
+    if ai.cancelled(job_id):
+        return {"cancelled": True, "variants": [], "dropped": [], "retries": 0}
+
+    progress(0.08, "Starting the AI model (the first time takes a few minutes)")
+    eng.start(eng.dit_redo)
+    label = PART_LABELS[part]
+    req = {"task_type": "cover-nofsq", "audio_cover_strength": PART_STRENGTH,
+           "caption": SOLO[part] + (", " + words if words else ""),
+           "lyrics": "[Instrumental]", "inference_steps": 8, "bpm": int(round(grid.bpm)),
+           "timesignature": str(p.get("timesignature") or "4")}
+    if key and part not in NOISE_EXEMPT:
+        req["key_scale"] = _say_key(key)
+    rng = random.Random(p.get("seed"))
+    good, dropped, rnd, each = [], [], 0, 0.0
+    while len(good) < count:
+        used = time.time() - t0
+        if rnd >= PART_ROUNDS and used + each > PART_LIMIT_S:
+            break
+        t_round = time.time()
+        at = 0.12 + 0.75 * min(1.0, max(len(good) / count, used / PART_LIMIT_S))
+        say = "Playing %s" % label.lower() + ("" if not rnd else " again: %d of %d good so far" % (len(good), count))
+        progress(at, say)
+        notes = G.write(part, words, w0, w0 + n_all / SR, grid, harmony, sits, rng)
+        guide = G.play(part, notes, w0, n_all, words)
+        src = work / ("guide_%d.wav" % rnd)
+        _sf().write(str(src), guide, SR, subtype="FLOAT")
+        if part == "guitar":
+            req["audio_cover_strength"] = GUITAR_STRENGTHS[rnd % 2]
+        got = eng.generate(dict(req, src_audio_path=str(src.resolve())), 2, _new_seed(rng), job_id, work, rnd,
+                           tick=lambda f, _a=at: progress(min(0.9, _a + 0.12 * max(0.0, min(1.0, f))), say))
+        if got is None:
+            return {"cancelled": True, "variants": [], "dropped": dropped, "retries": rnd}
+        progress(min(0.9, at + 0.12), "Checking what came back")
+        for y, sd in got:
+            y = _fit(y, n_all)
+            r = J.check(y[off:off + n_out], part, guide[off:off + n_out], key)
+            if r["why"]:
+                dropped.append({"reason": r["why"], "score": r["instrument"] if r["why"] == "instrument" else
+                                r["beat"] if r["why"] == "beat" else r["key"] if r["why"] == "key" else r["gap_s"]})
+                continue
+            late = int(round(r["late_s"] * SR))
+            y = _fit(y[max(0, off + late):], n_out)
+            good.append((r["score"], y, sd, r))
+        rnd += 1
+        each = max(each, time.time() - t_round)
+    ai.touch(eng.id)
+    if not good:
+        why = max(TRY_NEXT, key=lambda k: sum(d["reason"] == k for d in dropped))
+        raise RuntimeError("Couldn't make a good %s part this time: %d takes, and none passed the check (%s). %s" % (
+            label.lower(), len(dropped), J.WHY[why], TRY_NEXT[why]))
+
+    progress(0.93, "Saving the part" if len(good) == 1 else "Saving the variants")
+    folder = _out_folder(p, job_id)
+    want = (level or 10.0 ** (ALONE_DB / 20.0)) * (10.0 ** (-UNDER_DB / 20.0) if level else 1.0)
+    variants = []
+    good.sort(key=lambda v: -v[0])
+    for i, (_, y, sd, r) in enumerate(good[:count], 1):
+        have = _level_of(y)
+        y = _to_peak(y * np.float32(want / have) if have > 1e-6 else y, only_down=True)
+        fade = min(int(0.005 * SR), n_out // 4)
+        y[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
+        y[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, None]
+        name = "%s (AI %d)" % (label, i)
+        f = _write24(_unique(folder, name), y)
+        variants.append({"path": str(f), "name": name, "color": PART_COLORS[part], "position_s": start_s, "noise": round(noise_score(y, SR), 3),
+                         "copy": None, "seed": sd, "check": {k: r[k] for k in ("instrument", "beat", "key")}})
+    progress(1.0, "Done")
+    return {"variants": variants, "dropped": dropped, "retries": rnd - 1, "wanted": count, "model": eng.id, "dit": eng.dit_redo,
+            "key": key or None, "seconds": round(time.time() - t0, 1)}
+
+
 def _make_part(job, progress):
-    """One instrument from words. It always comes from the base model's `lego` task, which was trained to play one
-    instrument; the ticked tracks are what it plays along with, and with none ticked it hears silence."""
+    """One instrument from words, a number of bars long."""
     p = dict(job.get("params") or {})
     part = p.get("part")
     if part not in MAKE_CLASSES:
@@ -841,28 +987,73 @@ def _make_part(job, progress):
     count = _check_count(p, 1)
     start_s, end_s = _check_region(p)
     ai = _models()
-    return _lego(job, progress, p, ai, _native_only(ai), part, count, start_s, end_s, words)
+    from hypnomix.app import ace_native
+    if not ace_native.PARTS:
+        _fail(ace_native.NO_PARTS)
+    return _guided(job, progress, p, ai, _native_only(ai), part, count, start_s, end_s, words)
 
 
 # "How far from the original", in the order the person sees it. cover-nofsq gives the model the clip itself for a share of
-# its eight steps (audio_cover_strength) and lets it finish alone; cover gives it only a rough sketch, all the way. Measured
-# on the demo song's mix and its arpeggio, chroma likeness to the original: 0.94 and 0.99, 0.84 and 0.99, 0.79 and 0.90,
-# 0.67 and 0.38. With all eight steps the clip itself came back (0.99), so that is not offered.
+# its eight steps (audio_cover_strength) and lets it finish alone; cover gives it only a rough sketch, all the way.
+# Measured on six clips (likeness to the original, 1 = the same; notes, hits): 0.91 and 0.89, 0.71 and 0.69, 0.27 and
+# 0.49. Every step between was measured too (docs/plans/ai-arranger.md): four steps could not be told apart, three can.
 REMIX_STRENGTHS = {
-    "closest": {"label": "Closest", "task_type": "cover-nofsq", "audio_cover_strength": 0.75},
-    "close": {"label": "Close", "task_type": "cover-nofsq", "audio_cover_strength": 0.63},
+    "close": {"label": "Close", "task_type": "cover-nofsq", "audio_cover_strength": 0.75},
     "free": {"label": "Free", "task_type": "cover-nofsq", "audio_cover_strength": 0.5},
     "freest": {"label": "Freest", "task_type": "cover", "audio_cover_strength": 1.0},
 }
 REMIX_COLOR = "#c77dd8"
+REST_S, RING_S = 1.0, 0.4        # a rest this long in the clip stays a rest at Close and Free; what rang out before it gets RING_S
+
+
+def _go_round(src_path, start_s, end_s, w0, w1, most_s):
+    """Where a clip has nothing before or after it, its own end and beginning go there, as if it was looped. The model
+    fades out at the end of what it gets, and that part is cut off again. Returns the seconds before start_s."""
+    y = _read(src_path)
+    room = max(0.0, most_s - (w1 - w0))
+    before = min(max(0.0, REMIX_MARGIN_S - (start_s - w0)), room / 2.0, end_s - start_s)
+    after = min(max(0.0, REMIX_MARGIN_S - (w1 - end_s)), room / 2.0, end_s - start_s)
+    a, b = int(round((start_s - w0) * SR)), int(round((end_s - w0) * SR))
+    clip = y[a:b]
+    if before or after:
+        y = np.concatenate([clip[len(clip) - int(before * SR):] if before else clip[:0], y, clip[:int(after * SR)]])
+        _sf().write(str(src_path), y, SR, subtype="FLOAT")
+    return start_s - w0 + before
+
+
+def _rests(y):
+    """A gain for every sample of y: 0 where nothing plays for REST_S or longer, 1 elsewhere, with short ramps. What rang
+    out may ring out (RING_S), and a note may begin a little early."""
+    k = SR // 50
+    n = y.shape[0] // k
+    g = np.ones(y.shape[0], dtype=np.float32)
+    if not n:
+        return g
+    e = np.square(y[:n * k]).reshape(n, -1).mean(axis=1)
+    still = np.concatenate([[0], (e < 1e-6 * float(e.max())).astype(int), [0]])
+    turns = np.flatnonzero(np.diff(still))
+    for a, b in zip(turns[::2], turns[1::2]):
+        if (b - a) * k < REST_S * SR:
+            continue
+        i = int(a * k + RING_S * SR) if a else 0
+        j = int(b * k - 0.03 * SR) if b < n else y.shape[0]
+        g[i:j] = 0.0
+        if a:
+            m = int(RING_S * SR)
+            g[i - m:i] = np.linspace(1.0, 0.0, m, dtype=np.float32) ** 2
+        if b < n:
+            m = int(0.01 * SR)
+            g[j:j + m] = np.linspace(0.0, 1.0, m, dtype=np.float32)
+    return g
 
 
 def _remix_clip(job, progress):
+    from hypnomix.app import ai_guide as G, ai_judge as J
     p = dict(job.get("params") or {})
     words = " ".join(str(p.get("caption") or "").split())
     if not words:
         _fail("Describe the new style in a few words.")
-    strength = p.get("strength") or "free"
+    strength = p.get("strength") or "close"
     if strength not in REMIX_STRENGTHS:
         _fail("Choose how close the remix stays: %s." % ", ".join(v["label"].lower() for v in REMIX_STRENGTHS.values()))
     how = {k: v for k, v in REMIX_STRENGTHS[strength].items() if k != "label"}
@@ -879,10 +1070,10 @@ def _remix_clip(job, progress):
     n_out = int(round((end_s - start_s) * SR))
     # A few seconds more on both sides, where there is any: the model likes to fade in and out at its edges.
     w0, w1 = _window(start_s, end_s, p["sources"], min(end_s - start_s + 2 * REMIX_MARGIN_S, eng.max_s), eng.max_s)
-    off = int(round((start_s - w0) * SR))
 
     progress(0.02, "Preparing the clip")
     src_path = build_context(p["sources"], w0, w1, work / "source.wav")
+    off = int(round(_go_round(src_path, start_s, end_s, w0, w1, eng.max_s) * SR))
     level = _fit(_read(build_context(p["sources"], start_s, end_s, work / "level.wav", normalize=False)), n_out)
     if _sound(level):
         _fail("There is no sound in this range. Pick a range where the clip plays.")
@@ -894,36 +1085,49 @@ def _remix_clip(job, progress):
     progress(0.12, label)
     req = dict(how, caption=words, lyrics=str(p.get("lyrics") or "").strip() or "[Instrumental]",
                src_audio_path=str(Path(src_path).resolve()), inference_steps=8)
-    key = str(p.get("key") or "") or heard_key(_read(src_path), SR)
+    key = str(p.get("key") or "") or G.key_of(_read(src_path), start_s - off / SR, G.Grid(p.get("bpm")))
     if p.get("bpm"):
         req["bpm"] = int(round(float(p["bpm"])))
     if key:
-        req["key_scale"] = key
+        req["key_scale"] = _say_key(key)
     if p.get("timesignature"):
         req["timesignature"] = str(p["timesignature"])
-    got = eng.generate(req, count, p.get("seed"), job_id, work, "remix", tick=lambda f: progress(0.12 + 0.7 * f, label))
-    if got is None:
-        return {"cancelled": True, "variants": [], "dropped": [], "retries": 0}
-    ai.touch(eng.id)
-
-    progress(0.85, "Saving the variants")
-    folder = _out_folder(p, job_id)
+    rng, folder = random.Random(p.get("seed")), _out_folder(p, job_id)
     name0 = " ".join(str(p.get("track_name") or "Clip").split())[:60] or "Clip"
-    variants, dropped = [], []
-    for y, sd in got:
-        y = _fit(y[off:], n_out)
-        bad = _sound(y)
-        if bad:
-            dropped.append({"reason": bad, "score": 0.0})
-            continue
-        name = "%s (remix %d)" % (name0, len(variants) + 1)
-        f = _write24(_unique(folder, name), _loud_as(y, level))
-        variants.append({"path": str(f), "name": name, "color": REMIX_COLOR, "position_s": start_s,
-                         "noise": round(noise_score(y, SR), 3), "copy": round(copy_score(y, level, SR), 3), "seed": sd})
+    keep = _rests(level)
+    plays = keep > 0.0
+    rests = J.longest_gap(level[plays])
+    variants, dropped, rnd, number = [], [], 0, 0
+    while len(variants) < count and rnd < REMIX_ROUNDS:
+        at, say = 0.12 + 0.4 * rnd, label + (" again" if rnd else "")
+        got = eng.generate(req, count - len(variants), p.get("seed") if not rnd else _new_seed(rng), job_id, work, "remix%d" % rnd,
+                           tick=lambda f, _a=at: progress(_a + 0.36 * f, say))
+        if got is None:
+            return {"cancelled": True, "variants": [], "dropped": [], "retries": rnd}
+        for y, sd in got:
+            y = _fit(y[off:], n_out)
+            if strength != "freest" and _sound(y) != "broken":       # the model likes to fill a rest; only new music may
+                y = y * keep[:, None]
+            gap = J.longest_gap(y[plays]) - rests if _sound(y) is None else 0.0
+            bad = _sound(y) or ("gap" if gap > J.GAP_S else None)
+            if bad:                                                 # silent where the clip itself plays
+                dropped.append({"reason": bad, "score": round(gap, 2)})
+                continue
+            while True:                                             # the second remix of a clip is "remix 2", also another day
+                number += 1
+                name = "%s (remix %d)" % (name0, number)
+                f = _unique(folder, name)
+                if not re.search(r"\(remix \d+\) \d+$", f.stem):
+                    break
+            _write24(f, _loud_as(y, level))
+            variants.append({"path": str(f), "name": name, "color": REMIX_COLOR, "position_s": start_s,
+                             "noise": round(noise_score(y, SR), 3), "copy": round(copy_score(y, level, SR), 3), "seed": sd})
+        rnd += 1
+    ai.touch(eng.id)
     if not variants:
         raise RuntimeError("The model returned nothing that can be used. Try again, or another description.")
     progress(1.0, "Done")
-    return {"variants": variants, "dropped": dropped, "retries": 0, "model": eng.id, "dit": eng.dit_redo,
+    return {"variants": variants, "dropped": dropped, "retries": rnd - 1, "wanted": count, "model": eng.id, "dit": eng.dit_redo,
             "strength": strength, "key": key or None, "seconds": round(time.time() - t_begin, 1)}
 
 

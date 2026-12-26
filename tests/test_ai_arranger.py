@@ -8,6 +8,7 @@ import tempfile
 import threading
 import types
 import unittest
+from unittest import mock
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -274,6 +275,21 @@ class ScoreTests(Env):
 
 
 class AddPartTests(Env):
+    def setUp(self):
+        super().setUp()
+        from hypnomix.app import ai_judge
+        self.right = mock.patch.object(ai_judge, "share_of", return_value=1.0)        # plain tones here, not instruments
+        self.right.start()
+        self.addCleanup(self.right.stop)
+
+    def test_another_instrument_is_never_given_out(self):
+        from hypnomix.app import ai_judge
+        with mock.patch.object(ai_judge, "share_of", side_effect=[0.1, 0.9, 0.9, 0.9]):
+            res, _ = self.run_job(self.params(), lambda t, i, b: "good")
+        self.assertEqual((len(res["variants"]), [d["reason"] for d in res["dropped"]]), (3, ["instrument"]))
+        with mock.patch.object(ai_judge, "share_of", return_value=0.1), self.assertRaisesRegex(RuntimeError, "Couldn't make a good bass part"):
+            self.run_job(self.params(), lambda t, i, b: "good")
+
     def params(self, **kw):
         ctx = self.clip("ctx.wav", tone(523, 2.0), position_s=0.0)
         p = {"part": "bass", "caption": "warm sub bass", "lyrics": None, "count": 3, "bpm": 120, "key": "C Major",
@@ -297,7 +313,7 @@ class AddPartTests(Env):
         self.assertEqual((body["task_type"], body["track_name"], body["lyrics"], body["batch_size"]),
                          ("lego", "bass", "[Instrumental]", 3))
         self.assertEqual((body["inference_steps"], body["guidance_scale"], body["audio_format"]), (50, 7.0, "wav"))
-        self.assertEqual((body["bpm"], body["key_scale"]), (120, "C Major"))
+        self.assertEqual((body["bpm"], body["key_scale"]), (120, "C major"))
         self.assertTrue(os.path.isabs(body["src_audio_path"]))
         for n, v in enumerate(res["variants"], 1):
             self.assertEqual(v["name"], "Bass (AI %d)" % n)

@@ -1,32 +1,34 @@
 <!--
 title: AI Arranger
-sub: Make a part, remix a clip or redo a section with a free music model on your computer, or with Google Lyria 4 · HypnoDAW
+sub: Remix a clip with a free music model on your computer, or add a part and redo a section with Google Lyria 4 · HypnoDAW
 group: DAW: HypnoDAW
-teaser: The AI Arranger listens to the tracks you choose and writes one new part for them, such as a bass line, drums or strings. It can also make a part from your own words, play a clip again in another style, or rewrite a section of one track. Every result lands on a new track, so your own recordings are never changed.
+teaser: The AI Arranger plays a clip again in another style, rewrites a section of one track, or writes a new part for the tracks you choose, such as a bass line, drums or strings. Every result lands on a new track, so your own recordings are never changed.
 -->
 <div class="prose paper">
-<p>The <b>AI Arranger</b> listens to the tracks you choose and writes one new part for them. It can also make a part from your own words, play a clip again in another style, and rewrite a section of one track.</p>
+<p>The <b>AI Arranger</b> can play a clip again in another style, rewrite a section of one track, and write a new part for the tracks you choose. What you see depends on the engine you pick.</p>
 <p>It never changes your audio. Each result is a new file on a new track, and you decide what stays.</p>
 
 <h3>Two engines</h3>
 <p>At the top of the panel, under <b>Engine</b>, pick which music model does the work:</p>
 <ul>
-<li><b>On this computer (free)</b> uses <b>ACE-Step 1.5</b>, a free, open-source music model that runs on your Mac or Windows computer. After the download it works without the internet, and your music is not sent anywhere.</li>
-<li><b>Google Lyria 4 (your key)</b> uses Google's newest music model on Google's servers. You need your own Gemini API key with billing turned on, and Google charges your account about $0.10 per request. There is no free tier. Get a key at aistudio.google.com/apikey and paste it into the panel. It is saved only on this computer.</li>
+<li><b>On this computer (free)</b> uses <b>ACE-Step 1.5</b>, a free, open-source music model that runs on your Mac or Windows computer. After the download it works without the internet, and your music is not sent anywhere. It does <b>Remix</b>.</li>
+<li><b>Google Lyria 4 (your key)</b> uses Google's newest music model on Google's servers. You need your own Gemini API key with billing turned on, and Google charges your account about $0.10 per request. There is no free tier. Get a key at aistudio.google.com/apikey and paste it into the panel. It is saved only on this computer. It does <b>Add a part</b> and <b>Redo a section</b>.</li>
 </ul>
 <p>Before you press <b>Generate</b> with Lyria 4, the button shows what the run will cost. Adding a part takes two requests per variant (one to add the part, one to separate it onto its own track). Redoing a section takes one request per variant, so 3 variants cost about $0.30. The finished run shows what it actually cost.</p>
 
 <h3>Set up the free engine once</h3>
 <ol>
 <li>Open the <b>Tools</b> menu and choose <b>AI Arranger</b>, right under AI Stem Separation.</li>
-<li>Under <b>Download the music model</b>, choose a size: <b>Full quality</b> (6.2 GB) or <b>Smaller files</b> (4.0 GB). The panel shows your free disk space and the licences first. Then press <b>Download</b>.</li>
+<li>Under <b>Download the music model</b>, choose a size: <b>Full quality</b> (3.7 GB) or <b>Smaller files</b> (2.6 GB). The panel shows your free disk space and the licences first. Then press <b>Download</b>.</li>
 <li>You can keep working while it downloads. Press <b>Stop</b> whenever you like: the next download continues from there. Every file is checked before it is used.</li>
 </ol>
-<p>Your computer needs 8 GB of memory or more. With less than 12 GB, only the smaller files are offered and a part can be up to 2 minutes long. With less than 20 GB the limit is 5 minutes, and with more it is 10 minutes.</p>
+<p>Your computer needs 8 GB of memory or more. With less than 12 GB, only the smaller files are offered and a result can be up to 2 minutes long. With less than 20 GB the limit is 5 minutes, and with more it is 10 minutes.</p>
 <p>To delete the model again, press <b>Remove</b> at the bottom of the panel. Your parts and songs stay.</p>
-<p><b>The Python version.</b> Earlier versions of HypnoDAW installed the same model with its makers' own Python programs (about 15 GB). If you have that, <b>Add a part</b> and <b>Redo a section</b> keep working with it. <b>Make a part</b> and <b>Remix</b> need the new download.</p>
+<p><b>The Python version.</b> Earlier versions of HypnoDAW installed the same model with its makers' own Python programs (about 15 GB). If you have that, <b>Add a part</b> and <b>Redo a section</b> keep working with it. <b>Remix</b> needs the new download.</p>
+<p><b>Why the new download has no Add a part.</b> We tested new bass, drum, keyboard and guitar parts on it with 80 requests. About 8 in 10 came out right, and we want at least 9 in 10 before we offer it. <b>Redo a section</b> waits too, until we have judged its takes.</p>
 
 <h3>Add a part</h3>
+<p>This needs Google Lyria 4 or the Python version of the free engine.</p>
 <ol>
 <li>Choose <b>Add a part</b>.</li>
 <li>Pick the instrument: drums, bass, guitar, keyboard, synth, strings, brass, woodwinds, percussion, FX, vocals or backing vocals.</li>
@@ -36,26 +38,18 @@ teaser: The AI Arranger listens to the tracks you choose and writes one new part
 </ol>
 <p>If a loop range is set, the part covers the loop range. Otherwise it covers the whole song, up to 10 minutes (5 minutes with Lyria 4).</p>
 
-<h3>Make a part</h3>
-<ol>
-<li>Choose <b>Make a part</b> and pick an instrument. For singing, use <b>Add a part</b>.</li>
-<li>Describe the part in your own words, for example "warm upright bass, simple, behind the beat".</li>
-<li>Choose how long it is: 2, 4, 8 or 16 bars, or the loop range. It starts at the loop range, or at the bar nearest to the playhead. The panel shows where.</li>
-<li>Under <b>It plays along with</b>, tick the tracks it should fit. For a short part the model hears some of the song around it too.</li>
-<li>Choose 1 to 4 variants, and press <b>Generate</b>.</li>
-</ol>
-
 <h3>Remix a clip</h3>
 <ol>
 <li>Select an audio clip, then choose <b>Remix</b>. In Remix mode, the same tool opens with <b>Remix a clip…</b>. To remix several tracks as one sound, choose <b>Ticked tracks</b>.</li>
 <li>Describe the new style, for example "slow dub reggae, deep bass, tape echo".</li>
-<li>Choose how close it stays to the original: <b>Closest</b>, <b>Close</b>, <b>Free</b> or <b>Freest</b>. Closest and Close keep the notes and the beat. Freest is new music with only a hint of the original.</li>
+<li>Choose how close it stays to the original: <b>Close</b>, <b>Free</b> or <b>Freest</b>. Close keeps the notes and the beat and changes the sound. Free keeps most of the notes and changes more. Freest is new music with only a hint of the original.</li>
 <li>If somebody sings in the clip, type the words under <b>Lyrics</b>. Without them the model makes an instrumental.</li>
 <li>Choose 1 to 4 variants, and press <b>Generate</b>.</li>
 </ol>
 <p>The remix is one finished sound, not separate tracks. It is as long as the original and starts at the same place, on a new track.</p>
 
 <h3>Redo a section</h3>
+<p>This needs Google Lyria 4 or the Python version of the free engine.</p>
 <p>Choose <b>Redo a section</b>, pick the track under <b>Track to redo</b>, set a loop range around the part you want rewritten, describe what you want, and press <b>Generate</b>. The model hears a few seconds on each side of the range, so the new take joins smoothly. The original track stays as it is.</p>
 
 <h3>Choose the best take</h3>
@@ -66,9 +60,9 @@ teaser: The AI Arranger listens to the tracks you choose and writes one new part
 <li><b>Discard all</b> removes every variant of that run and unmutes anything Keep muted.</li>
 </ul>
 <p>Each of these is one undo step. Undo brings the variants back with their audio, in the same place.</p>
-<p>The model sometimes returns hiss instead of an instrument, or a copy of what it heard. The Arranger checks every variant for both. The free engine quietly tries again, up to two times. Lyria 4 does not retry on its own, because every try costs money. Either way, the panel tells you if a variant was dropped. Drums, percussion and FX are not checked for hiss, because noisy sounds are normal there.</p>
-<p>The new engine also checks that a part is in the key of your song, and that a guitar, keyboard, strings, brass or woodwind part is more than a low rumble. If you have not set a key, it listens for one in the ticked tracks. When nothing better comes after two more tries, you still get the part, and the panel says it may not fit.</p>
-<p>You ask for one instrument, but the model sometimes adds a little of another, such as drums under a bass. If you hear that, make another take. With no track ticked the part is usually cleaner, but it only knows the tempo and the key of your song, not what the tracks play.</p>
+<p>The model sometimes returns hiss instead of an instrument, or a copy of what it heard. The Arranger checks every new part for both. The Python version of the free engine quietly tries again, up to two times. Lyria 4 does not retry on its own, because every try costs money. Either way, the panel tells you if a variant was dropped. Drums, percussion and FX are not checked for hiss, because noisy sounds are normal there.</p>
+<p>With the Python version, a new part is also dropped when most of it is another instrument, such as drums under a bass. If nothing good comes after two more tries, the panel says so and gives you nothing, instead of a wrong part.</p>
+<p>A remix that is silent where your clip plays is made once more. If that doesn't help, the panel tells you to try again. With Close and Free, a rest of a second or more in your clip stays a rest.</p>
 
 <h3>One model at a time</h3>
 <p>Music models use a lot of memory, so only one runs at a time. (Lyria 4 runs on Google's servers and uses no memory on your computer, but its runs wait in the same queue.) While it runs, the top bar shows a chip with the memory it uses and an <b>Unload</b> button. It also unloads on its own after 10 minutes with nothing to do, and when you quit the app. Your runs wait in a queue that survives closing the page or restarting the app. Each run belongs to the song it was made for: its variants only ever land in that song.</p>

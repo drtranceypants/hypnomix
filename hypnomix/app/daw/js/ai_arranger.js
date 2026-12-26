@@ -1,9 +1,10 @@
 /* HypnoDAW · AI Arranger panel (js/ai_arranger.js).
    "Add a part": pick an instrument, describe it, press Generate; 2 to 4 variants come back, each on its own new track.
    "Make a part": one instrument from words, a number of bars long, at the playhead or the loop range (1 to 4 variants).
+   Shown only when the app says the model on this computer is good enough at it (offer.parts, ace_native.PARTS); it is not yet.
    "Remix": the selected clip, or the mix of the ticked tracks, played again in another style.
    "Redo a section": the model rewrites the loop range of one track; the variants land under it and the original is never
-   edited. Nothing runs until the person presses Generate. The app (hypnomix/app/ai_models.py, ai_arranger.py) does the
+   edited. With Lyria 4 or the Python engine; with the model on this computer once offer.redo says so (ace_native.REDO). Nothing runs until the person presses Generate. The app (hypnomix/app/ai_models.py, ai_arranger.py) does the
    work; this file collects the clips, submits the job, polls it, and lands the variants in ONE undo step through HX.commit.
    Keep / Delete / Discard all are one undo step each. A status chip in the top bar shows the running model. In REAPER
    the app answers 403, so the menu entry is hidden. */
@@ -31,7 +32,7 @@
   const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
   const st = {
-    open: false, mode: 'add', bars: null, makeDesc: {}, remixDesc: '', remixLyrics: '', strength: 'free', remixFrom: null, size: null, part: 'bass', desc: {}, lyrics: '', count: 2, ticked: null, redoTrack: null, redoDesc: '',
+    open: false, mode: 'add', bars: null, makeDesc: {}, remixDesc: '', remixLyrics: '', strength: 'close', remixFrom: null, size: null, part: 'bass', desc: {}, lyrics: '', count: 2, ticked: null, redoTrack: null, redoDesc: '',
     models: null, jobs: [], otherActive: 0, error: '', busy: false, allowed: true, probed: false,
     engine: 'ace-step', lyriaKey: null, keyError: '',
   };
@@ -194,10 +195,9 @@
   }
   /* ── Remix: the selected audio clip, else the ticked tracks ── */
   const STRENGTHS = [
-    { id: 'closest', label: 'Closest', say: 'Nearly the same music. Only the sound changes a little.' },
-    { id: 'close', label: 'Close', say: 'The same notes and beat, with more of the new style.' },
-    { id: 'free', label: 'Free', say: 'Most of the music stays; some notes and sounds change.' },
-    { id: 'freest', label: 'Freest', say: 'New music in the new style, at the same tempo. Only a hint of the original is left.' },
+    { id: 'close', label: 'Close', say: 'The same notes and the same beat, in a new sound.' },
+    { id: 'free', label: 'Free', say: 'You still know the music, but some notes and hits change.' },
+    { id: 'freest', label: 'Freest', say: 'New music in the new style. The key and the tempo stay, the tune does not.' },
   ];
   function selectedClip() {
     let ids = [];
@@ -225,12 +225,19 @@
   function hearing(r) {
     const out = [];
     tickedTracks().forEach((t) => (t.clips || []).forEach((c) => {
-      if (c.kind === 'audio' && clipPath(c) && overlapS(c, r) > 0) out.push(clipSource(c));
+      if (c.kind === 'audio' && clipPath(c) && overlapS(c, r) > 0) out.push(Object.assign(clipSource(c), { track_db: Number(t.faderDb) || 0 }));
     }));
     return out;
   }
+  /* The seconds of every beat in and around the range, from the song's own tempo map: a new part is played on these. */
+  function beatTimes(r) {
+    const first = Math.floor(s2b(Math.max(0, r.start_s - 30))), last = Math.min(first + 4000, Math.ceil(s2b(r.end_s + 30)));
+    const times = [];
+    for (let b = first; b <= last; b++) times.push(Math.round(b2s(b) * 1e5) / 1e5);
+    return { first: first, times: times };
+  }
   function musicParams(r) {
-    return { bpm: tempo(), key: songKey(), timesignature: String(meter()[0]), start_s: r.start_s, end_s: r.end_s, count: st.count,
+    return { bpm: tempo(), key: songKey(), timesignature: String(meter()[0]), bar_beats: barBeats(), start_s: r.start_s, end_s: r.end_s, count: st.count,
       session_dir: sessionDir() || null, seed: null, engine: 'ace-step' };
   }
   function buildMake() {
@@ -240,7 +247,7 @@
     if (tooLong(r)) return { why: tooLong(r) };
     /* what surrounds the range is sent too: a short part fits better when the model hears more of the song */
     const wide = { start_s: Math.max(0, r.start_s - 24), end_s: r.end_s + 24 };
-    return { kind: 'make_part', params: Object.assign(musicParams(r), { part: p.id, caption: words, bars: r.bars || null,
+    return { kind: 'make_part', params: Object.assign(musicParams(r), { part: p.id, caption: words, bars: r.bars || null, beats: beatTimes(r),
       sources: hearing(r).length ? hearing(wide) : [] }), region: r };
   }
   function buildRemix() {
@@ -284,7 +291,7 @@
     const r = region(tracks);
     const sources = [];
     tracks.forEach((t) => (t.clips || []).forEach((c) => {
-      if (c.kind === 'audio' && clipPath(c) && overlapS(c, r) > 0) sources.push(clipSource(c));
+      if (c.kind === 'audio' && clipPath(c) && overlapS(c, r) > 0) sources.push(Object.assign(clipSource(c), { track_db: Number(t.faderDb) || 0 }));
     }));
     if (!sources.length && resolving) return { why: 'Reading the clips on your tracks…' };
     if (!sources.length) return { why: 'Tick at least one audio track that has audio in this range, so the model has something to listen to.' };
@@ -294,7 +301,7 @@
     const p = partById(st.part);
     return { kind: 'add_part', params: { part: p.id, caption: (st.desc[p.id] || '').trim() || p.label.toLowerCase(),
       lyrics: p.lyrics ? ((st.lyrics || '').trim() || null) : null, count: st.count, bpm: tempo(), key: songKey(),
-      start_s: r.start_s, end_s: r.end_s, sources, session_dir: sessionDir() || null, seed: null, engine: st.engine }, region: r };
+      timesignature: String(meter()[0]), bar_beats: barBeats(), beats: beatTimes(r), start_s: r.start_s, end_s: r.end_s, sources, session_dir: sessionDir() || null, seed: null, engine: st.engine }, region: r };
   }
   function lyriaLenWhy(r) {
     const d = r.end_s - r.start_s;
@@ -605,7 +612,7 @@
   }
   async function setEngine(id) {
     st.engine = id; st.error = ''; st.keyError = '';
-    if (isLyria() && NATIVE_MODES[st.mode]) st.mode = 'add';
+    fixMode();
     try { window.localStorage.setItem(ENGINE_LS, id); } catch (e) { /* the choice just is not remembered */ }
     render();
     if (isLyria() && inApp()) { await loadLyriaKey(); render(); }
@@ -669,6 +676,18 @@
   const NATIVE = 'ace-step-native', PYTHON = 'ace-step-1.5';
   const NATIVE_MODES = { make: 1, remix: 1 };
   function nativeModel() { return models().find((m) => m.id === NATIVE) || null; }
+  const offered = (what) => { const m = nativeModel(); return !!(m && m.offer && m.offer[what]); };
+  const partsOn = () => offered('parts');
+  const pythonReady = () => models().some((m) => m.id === PYTHON && m.installed);
+  /* What the chosen engine can do. A new part and Redo on this computer need the Python engine, or a native one that
+     offers them. */
+  function modes() {
+    if (isLyria()) return ['add', 'redo'];
+    const add = !nativeModel() || pythonReady() || (partsOn() && nativeReady());
+    const redo = !nativeModel() || pythonReady() || offered('redo');
+    return (add ? ['add'] : []).concat(partsOn() ? ['make'] : [], redo ? ['redo'] : [], ['remix']);
+  }
+  function fixMode() { const m = modes(); if (m.indexOf(st.mode) < 0) st.mode = !isLyria() ? 'remix' : m[0]; }
   const nativeReady = () => { const m = nativeModel(); return !!(m && m.installed); };
   const gb = (mb) => (Number(mb) >= 1024 ? (Number(mb) / 1024).toFixed(1) + ' GB' : Math.round(Number(mb) || 0) + ' MB');
   function updateChip() {
@@ -711,14 +730,12 @@
   function droppedNote(res) {
     const d = (res && res.dropped) || [];
     if (!d.length) return '';
-    const WHY = { noise: 'mostly noise', copy: 'too much like a copy of your mix', silent: 'silent', broken: 'broken sound', key: 'out of key', rumble: 'only a low rumble' };
+    const WHY = { noise: 'mostly noise', copy: 'too much like a copy of your mix', silent: 'silent', broken: 'broken sound', key: 'out of key',
+      instrument: 'mostly another instrument', beat: 'off the beat', gap: 'silent for part of it' };
     const why = Object.keys(WHY).filter((k) => d.some((x) => x.reason === k)).map((k) => WHY[k]);
-    return d.length + (d.length === 1 ? ' variant was dropped: ' : ' variants were dropped: ') + 'it was ' + (why.join(', ') || 'not usable') + '.';
-  }
-  function unsureNote(res) {
-    const v = ((res && res.variants) || []).filter((x) => x.unsure);
-    if (!v.length) return '';
-    return v.map((x) => x.name).join(', ') + (v.some((x) => x.unsure === 'key') ? ' may not be in the key of the song.' : ' may be too low for this instrument.') + ' Listen before you keep it.';
+    const some = (Number(res.wanted) || 0) - (res.variants || []).length;
+    return (some > 0 ? 'Only ' + (res.variants || []).length + ' of ' + res.wanted + ' passed the check. ' : '') +
+      d.length + (d.length === 1 ? ' variant was dropped: ' : ' variants were dropped: ') + 'it was ' + (why.join(', ') || 'not usable') + '.';
   }
 
   const gbytes = (b) => ((Number(b) || 0) / 1e9).toFixed(1) + ' GB';
@@ -762,7 +779,7 @@
     const pick = sizes.find((x) => x.id === st.size) || sizes.find((x) => x.recommended) || sizes[0] || { bytes: 0, left: 0 };
     const begun = pick.left > 0 && pick.left < pick.bytes;
     return h('div.aia-card', { 'data-role': 'native-card' }, head,
-      h('p', { text: 'ACE-Step 1.5 makes parts and remixes on this computer. It needs the internet for this download only; your music is not sent anywhere.' }),
+      h('p', { text: 'ACE-Step 1.5 ' + (partsOn() ? 'makes parts and remixes' : 'plays your music again in another style,') + ' on this computer. It needs the internet for this download only; your music is not sent anywhere.' }),
       sizes.length > 1 ? h('div.aia-row', { role: 'group', 'aria-label': 'Download size' }, sizes.map((x) => h('button.aia-chip' + (x.id === pick.id ? '.on' : ''),
         { type: 'button', 'data-act': 'size-' + x.id, onclick: () => { st.size = x.id; render(); } }, x.label + ' · ' + gbytes(x.bytes)))) : null,
       h('p.aia-dim', { 'data-role': 'size', text: gbytes(pick.bytes) + ' in 4 files from ' + (o.from || 'huggingface.co') + (free != null ? '. You have ' + free.toFixed(0) + ' GB free.' : '.') }),
@@ -854,7 +871,7 @@
         h('textarea.aia-text', { rows: '2', 'data-role': 'desc', placeholder: 'For example: slow dub reggae, deep bass, tape echo', text: st.remixDesc || '', oninput: (e) => { st.remixDesc = e.target.value; } })));
       f.append(h('div.aia-row', { role: 'group', 'aria-label': 'How close to the original' }, h('span.aia-lab', { text: 'How close to the original' }),
         STRENGTHS.map((x) => h('button.aia-chip' + (x.id === st.strength ? '.on' : ''), { type: 'button', 'data-act': 'strength-' + x.id, onclick: () => { st.strength = x.id; renderForm(); } }, x.label))));
-      f.append(h('p.aia-dim', { 'data-role': 'strength-help', text: (STRENGTHS.find((x) => x.id === st.strength) || STRENGTHS[2]).say }));
+      f.append(h('p.aia-dim', { 'data-role': 'strength-help', text: (STRENGTHS.find((x) => x.id === st.strength) || STRENGTHS[0]).say }));
       f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Lyrics (only when somebody sings in it)' }),
         h('textarea.aia-text', { rows: '2', 'data-role': 'lyrics', placeholder: 'Leave empty for an instrumental remix', text: st.remixLyrics || '', oninput: (e) => { st.remixLyrics = e.target.value; } })));
       if (from === 'clip') where = 'The whole clip, ' + fmtT(b2s(sel.clip.start)) + '-' + fmtT(b2s(sel.clip.start) + clipLenS(sel.clip));
@@ -877,13 +894,16 @@
       h('button.aia-chip' + (isLyria() ? '.on' : ''), { type: 'button', 'data-act': 'engine-lyria', onclick: () => setEngine('lyria-4') }, 'Google Lyria 4 (your key)')));
     if (engineOnly) return;                              /* ACE-Step not installed: only the engine row, next to the install card */
     if (isLyria()) renderLyriaKey(f);
+    const can = modes();
     const TABS = [['add', 'Add a part'], ['make', 'Make a part'], ['redo', 'Redo a section'], ['remix', 'Remix']];
-    f.append(h('div.aia-tabs', { role: 'tablist' }, TABS.filter((t) => !(isLyria() && NATIVE_MODES[t[0]])).map((t) =>
+    f.append(h('div.aia-tabs', { role: 'tablist' }, TABS.filter((t) => can.indexOf(t[0]) >= 0).map((t) =>
       h('button.aia-tab' + (st.mode === t[0] ? '.on' : ''), { type: 'button', role: 'tab', 'aria-selected': st.mode === t[0] ? 'true' : 'false', 'data-act': 'tab-' + t[0],
         onclick: () => { st.mode = t[0]; st.error = ''; render(); } }, t[1]))));
     f.append(h('p.aia-dim', { 'data-role': 'mode-help', text: { add: 'A new instrument for the loop range or the whole song, made to fit the tracks you tick.',
       make: 'One instrument, as many bars long as you choose, from your own words.', redo: 'One stretch of one track, played again.',
       remix: 'A clip or a mix of tracks, played again in another style.' }[st.mode] }));
+    if (can.indexOf('add') < 0) f.append(h('p.aia-dim', { 'data-role': 'no-parts', text: (can.indexOf('redo') < 0 ? 'For a new instrument part, or to redo a section, choose' : 'For a new instrument part, choose') +
+      ' Google Lyria 4 above. The model on this computer does not do that yet.' }));
     if (NATIVE_MODES[st.mode] && !nativeReady()) {
       f.append(h('p.aia-dim', { 'data-role': 'needs-native', text: 'This works with the music model above. Download it first.' }));
       if (st.error) f.append(h('p.aia-warn', { 'data-role': 'error', text: st.error }));
@@ -952,8 +972,6 @@
         }
         const note = droppedNote(j.result);
         if (note) card.append(h('p.aia-dim', { 'data-role': 'dropped', text: note }));
-        const unsure = unsureNote(j.result);
-        if (unsure) card.append(h('p.aia-dim', { 'data-role': 'unsure', text: unsure }));
         const rec = readLanded()[j.id];
         const vs = variantTracks(j.id);
         if (!rec) card.append(h('p.aia-dim', { text: 'Adding the variants to your session…' }));
@@ -975,6 +993,7 @@
     if (!ui || !st.open) return;
     ui.demo.hidden = inApp();
     ui.body.hidden = !inApp();
+    if (st.models) fixMode();
     renderInstall();
     if (inApp()) resolveSources();
     const noModel = !isLyria() && models().length > 0 && !models().some((x) => x.installed);

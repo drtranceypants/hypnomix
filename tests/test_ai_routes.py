@@ -157,8 +157,12 @@ class AiRoutesTests(unittest.TestCase):
         self.assertIn("Apache License", d["text"])
 
     def test_the_new_jobs_are_accepted(self):
-        for kind in ("make_part", "remix_clip"):
-            self.assertEqual(DW.handle_post("/api/daw/ai/jobs", {"kind": kind, "params": {}})[0], 202)
+        self.assertEqual(DW.handle_post("/api/daw/ai/jobs", {"kind": "remix_clip", "params": {}})[0], 202)
+        code, d = DW.handle_post("/api/daw/ai/jobs", {"kind": "make_part", "params": {}})[:2]      # off in this version
+        self.assertEqual(code, 400)
+        self.assertIn("well enough yet", d["error"])
+        with mock.patch("hypnomix.app.ace_native.PARTS", True):
+            self.assertEqual(DW.handle_post("/api/daw/ai/jobs", {"kind": "make_part", "params": {}})[0], 202)
 
 
 if __name__ == "__main__":

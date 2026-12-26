@@ -31,7 +31,7 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 `v2.3.0` is the Human-First AI Studio: you play and decide, and the AI backs you up without recording over you (see [CHANGELOG.md](CHANGELOG.md)):
 
 - **Human Feel and new parts for a few bars:** select some bars and ask for drums, bass, guitar or keys that follow your timing. Each take goes on its own new track.
-- **Make a part or remix a clip on your own computer:** describe a bass line, or a new style for a clip, and a free music model plays it on a new track. One download (4.0 or 6.2 GB), then no internet needed.
+- **Remix a clip on your own computer:** describe a new style for a clip, and a free music model plays it on a new track. One download (2.6 or 3.7 GB), then no internet needed.
 - **Deep Stem Splits:** drums into kick, snare, toms and cymbals, a vocal into lead and backing, or a vocal without its room sound. Your original stays, muted.
 - **Time Travel:** save a milestone, then restore it or turn it into a second version. Your current mix is always backed up first.
 - **Amp & Tone Studio:** ready-made rigs, `.nam` amp captures, your own cabinet files, and Tone Match from a clip you love.
