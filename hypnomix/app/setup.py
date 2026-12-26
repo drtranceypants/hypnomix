@@ -253,7 +253,7 @@ def found_view():
     from hypnomix.app import chat as CH
     sv = CH.settings_view()
     mac = sys.platform == "darwin"
-    app = lambda *names: mac and any((d / n).exists() for d in (Path("/Applications"), Path.home() / "Applications") for n in names)
+    app = lambda name: mac and any(next(d.glob(name), None) for d in (Path("/Applications"), Path.home() / "Applications"))
     live, reaper = live_status(), reaper_status()
     return dict(
         clis=[dict(id=c["id"], name=c.get("name", c["id"]), available=bool(c.get("available")),
@@ -261,7 +261,7 @@ def found_view():
         ollama=ollama_status(),
         keys=[dict(id=p["id"], label=p["label"]) for p in sv["providers"] if p.get("key_hint") and not p.get("no_key")],
         daws=dict(live=bool(live["ableton"]), live_ready=bool(live["installed"]), reaper=bool(reaper["found"]),
-                  reaper_running=bool(reaper["running"]), logic=app("Logic Pro.app", "Logic Pro X.app"), garageband=app("GarageBand.app")))
+                  reaper_running=bool(reaper["running"]), logic=app("Logic P*.app")))
 
 
 def setup_reaper():

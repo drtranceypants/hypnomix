@@ -19,7 +19,7 @@
     openai: {name: 'OpenAI', why: 'A key from OpenAI. You pay for what you use.'},
     openrouter: {name: 'OpenRouter', why: 'One key for models of many companies. You pay for what you use.'},
   };
-  const DAW = {live: 'Ableton Live', reaper: 'REAPER', logic: 'Logic Pro', garageband: 'GarageBand', none: 'No music program'};
+  const DAW = {live: 'Ableton Live', reaper: 'REAPER', logic: 'Logic', none: 'No music program'};
   const WELCOME = 'Welcome to HypnoMix! I will help you to set things up. This part needs no AI and costs nothing.';
   const cliName = id => ((T.found && T.found.clis || []).find(c => c.id === id) || {}).name || id;
 
@@ -35,7 +35,7 @@
     if (f.ollama.running && f.ollama.models.length) xs.push('Ollama with ' + f.ollama.models.length + ' model' + (f.ollama.models.length === 1 ? '' : 's'));
     else if (f.ollama.found) xs.push('Ollama');
     f.keys.forEach(k => xs.push('a saved key for ' + ((KEYS[k.id] || {}).name || k.label)));
-    ['live', 'reaper', 'logic', 'garageband'].forEach(d => { if (f.daws[d]) xs.push(DAW[d]); });
+    ['live', 'reaper', 'logic'].forEach(d => { if (f.daws[d]) xs.push(DAW[d]); });
     return xs.length ? 'I had a look at this computer and found ' + (xs.length > 1 ? xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1] : xs[0]) + '.' : 'I had a look at this computer. There is no AI program on it yet, and that is fine.';
   }
 
@@ -93,8 +93,7 @@
       const d = T.found.daws, xs = [];
       if (d.live) xs.push(['daw:live', 'Ableton Live', 'I can read your set and make changes in it, after your OK.']);
       if (d.reaper) xs.push(['daw:reaper', 'REAPER', 'I can read your project and make changes in it, after your OK.']);
-      if (d.logic) xs.push(['daw:logic', 'Logic Pro', 'You export your tracks and drop them here.']);
-      if (d.garageband && !d.logic) xs.push(['daw:garageband', 'GarageBand', 'You export your song and drop it here.']);
+      if (d.logic) xs.push(['daw:logic', 'Logic', 'You export your tracks and drop them here.']);
       xs.push(['daw:none', "I'll drop files here", 'Any mix or folder of tracks. Works with every music program.']);
       if (!d.live) xs.push(['daw:live', 'Ableton Live', 'I did not find it on this computer.']);
       if (!d.reaper) xs.push(['daw:reaper', 'REAPER', 'I did not find it on this computer.']);
@@ -217,7 +216,7 @@
       post('/api/setup/daw', {daw: ['live', 'reaper'].includes(arg) ? arg : 'other'}).catch(() => {});
       if (arg === 'live' || arg === 'reaper') { to(arg); return; }
       says(arg === 'none' ? 'Good. Drop a mix, a folder of tracks or a whole set anywhere on this chat.'
-        : arg === 'logic' ? 'In Logic Pro, choose File, Export, All Tracks as Audio Files. Then drop that folder on this chat.' : 'In GarageBand, choose Share, Export Song to Disk. Then drop the file on this chat.');
+        : 'In Logic, choose File, Export, All Tracks as Audio Files. Then drop that folder on this chat.');
       next('daw');
     }
     else if (what === 'liveinstall') await busy('Adding the helper…', async () => { const r = await post('/api/setup/live', {}); T.liveOk = !!(r && r.live && r.live.installed); if (!T.liveOk) throw new Error('The helper could not be added. Open Setup under More to see what went wrong.'); T.busy = ''; to('live'); });

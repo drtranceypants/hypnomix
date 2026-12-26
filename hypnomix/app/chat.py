@@ -3183,7 +3183,7 @@ def row_progress(text):
 TOOL_SHOWN_IN, TOOL_SHOWN_OUT = 600, 1500           # characters of a call's arguments and answer kept on its row (Advanced view)
 
 
-def _shown(value, limit):
+def _row_text(value, limit):
     """A call's arguments or its answer as its row shows them: no saved key in it, and never the whole of a long one."""
     if not isinstance(value, str):
         try:
@@ -3201,7 +3201,7 @@ def run_tool(name, inp):
     if CHAT["stop"]:
         return "not run: the person pressed Stop."
     it = add_item(dict(kind="tool", name=str(name), text=scrub(_label(name, inp)), label=scrub(LB.label(name, inp, CHAT.get("daw_tools"))),
-                       state="run", ms=0, detail="", progress="", t=time.time(), input=_shown(inp or {}, TOOL_SHOWN_IN)))
+                       state="run", ms=0, detail="", progress="", t=time.time(), input=_row_text(inp or {}, TOOL_SHOWN_IN)))
     _ROW.item, _ROW.waited, t0 = it, 0.0, time.monotonic()
     out = ""
     try:
@@ -3212,7 +3212,7 @@ def run_tool(name, inp):
         state, detail = LB.outcome(name, out, bool(CHAT["stop"]))
         with LOCK:
             it.update(state=state, detail=scrub(detail), progress="", ms=int(max(0.0, time.monotonic() - t0 - _ROW.waited) * 1000),
-                      output=_shown(out, TOOL_SHOWN_OUT))
+                      output=_row_text(out, TOOL_SHOWN_OUT))
             touch(it)
 
 
