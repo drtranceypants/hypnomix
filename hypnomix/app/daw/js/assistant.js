@@ -2790,7 +2790,7 @@
       return {
         say: (L.configured ? 'Your Listener is <b>' + HX.esc(L.label) + '</b>. ' : 'No Listener is set up, so nothing here hears the song. ')
           + 'A scan measures the tracks on this computer. The Listener is an optional AI model that hears your bounce and writes notes by ear. It hears nothing until you ask, and first shows what would be sent. You find it in <b>Review</b>, under <b>Advanced</b>.',
-        chips: ['Scan the mix'],
+        chips: ['Open Review', 'Scan the mix'],
       };
     }
     /* The commands below work on the demo song's findings; those of a real song are heard, approved and put in the song in Review */

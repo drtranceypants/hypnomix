@@ -745,7 +745,8 @@ console.log(JSON.stringify({ out, touched, demo }));
             self.assertIn("Open Review", chips, q)
             self.assertNotRegex(say, "MADE UP|undefined|Approved <b>|Gemini", q)
         self.assertEqual(out["touched"], [])
-        self.assertIn("MADE UP", out["demo"])                                   # the demo song keeps its story
+        self.assertIn("No Listener is set up", out["demo"])                      # nor is it in the demo: nothing heard that song either
+        self.assertNotIn("MADE UP", out["demo"])
 
     def test_opening_a_song_does_not_speak_of_a_demo_song_nobody_opened(self):
         code = (Path(__file__).resolve().parent.parent / "hypnomix" / "app" / "daw" / "js" / "assistant.js").read_text(encoding="utf-8")

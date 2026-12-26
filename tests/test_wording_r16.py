@@ -36,8 +36,8 @@ class StudioPage(unittest.TestCase):
         self.assertIn("closest('[data-info],[title],[data-hx-tip]')", app)
         self.assertIn("showTip(el, txt)", app)
 
-    def test_review_scan_names_the_deep_scan(self):
-        self.assertIn("a deep scan, as in Songs", read(JS / "review.js"))
+    def test_review_says_that_the_demo_has_written_examples(self):
+        self.assertIn("The findings in this view are written examples for the practice song.", read(JS / "review.js"))
 
 
 class MainApp(unittest.TestCase):
