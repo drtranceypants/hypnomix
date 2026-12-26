@@ -161,30 +161,17 @@ def load_ratings():
     return out
 
 
-def effective_rating(comm, user_stars):
-    """Blended effective rating (1.0 .. 5.0): combines personal 1..5 rating with baseline community rating."""
-    if not user_stars:
-        return round(float(comm), 1)
-    return round(min(5.0, max(1.0, 0.7 * float(user_stars) + 0.3 * float(comm))), 1)
-
-
 def enrich_item(it, ratings=None):
+    """The catalogue item plus what the page shows: the person's own stars (1..5 or None), our pick, our order."""
     ratings = ratings if ratings is not None else load_ratings()
-    comm = C.community_rating(it)
-    pop = C.popularity_of(it)
-    revs = C.reviews_of(it)
-    user_r = ratings.get(it["id"])
-    eff = effective_rating(comm, user_r)
+    out = {k: v for k, v in it.items() if k not in C.OLD_SCORE_FIELDS}
     return dict(
-        it,
+        out,
         verification=C.verification(it),
         plugin_type=C.plugin_type_of(it),
-        community_rating=comm,
-        popularity=pop,
-        popularity_tier=C.popularity_tier(pop),
-        reviews=revs,
-        user_rating=user_r,
-        rating=eff,
+        order=C.order_of(it),
+        pick=C.is_pick(it),
+        user_rating=ratings.get(it["id"]),
     )
 
 
@@ -213,12 +200,9 @@ def rate_item(item_id, stars):
         ok=True,
         id=it["id"],
         plugin_type=enriched["plugin_type"],
-        community_rating=enriched["community_rating"],
-        popularity=enriched["popularity"],
-        popularity_tier=enriched["popularity_tier"],
-        reviews=enriched["reviews"],
+        order=enriched["order"],
+        pick=enriched["pick"],
         user_rating=enriched["user_rating"],
-        rating=enriched["rating"],
     )
 
 

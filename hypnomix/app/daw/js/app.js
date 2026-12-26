@@ -2152,13 +2152,10 @@
           '.hx-store-rating-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}',
           '.hx-store-stars{display:inline-flex;align-items:center;gap:1px}',
           '.hx-store-star{appearance:none;border:0;background:transparent;padding:1px 2px;font-size:max(13px, calc(11.5px * var(--ui-scale, 1.45)));line-height:1;cursor:pointer;color:rgba(150,140,127,.38);border-radius:4px;transition:transform .1s,color .12s}',
-          '.hx-store-star.full{color:#f2b84b}',
-          '.hx-store-star.half{background:linear-gradient(90deg,#f2b84b 52%,rgba(150,140,127,.38) 52%);-webkit-background-clip:text;background-clip:text;color:transparent}',
-          '.hx-store-star:hover{transform:scale(1.18);color:#f2b84b;background:transparent;-webkit-text-fill-color:#f2b84b}',
-          '.hx-store-score{font-size:max(11.5px, calc(10.5px * var(--ui-scale, 1.45)));font-weight:700;color:#f2b84b;font-variant-numeric:tabular-nums}',
-          '.hx-store-pop{font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;border:1px solid var(--line2);background:var(--bg1);color:var(--tx2)}',
-          '.hx-store-pop.top{border-color:rgba(242,184,75,.55);color:#f2b84b;background:rgba(242,184,75,.11)}',
-          '.hx-store-pop.popular{border-color:var(--acc);border-color:color-mix(in srgb,var(--acc) 45%,var(--line2));color:var(--tx0)}',
+          '.hx-store-star.on{color:#f2b84b}',
+          '.hx-store-star:hover{transform:scale(1.18);color:#f2b84b;background:transparent}',
+          '.hx-store-yours{font-size:max(11px, calc(10px * var(--ui-scale, 1.45)));color:var(--tx2)}',
+          '.hx-store-pick{font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;border:1px solid rgba(242,184,75,.55);color:#f2b84b;background:rgba(242,184,75,.11)}',
           '.hx-store-urate{appearance:none;font-size:11px;font-weight:650;padding:2px 7px;border-radius:999px;border:1px solid var(--acc);background:var(--acc-bg,rgba(224,137,93,.15));color:var(--acc);cursor:pointer}',
           '.hx-store-ptype{font-size:11px;font-weight:650;padding:2px 8px;border-radius:999px;border:1px solid var(--acc);border:1px solid color-mix(in srgb,var(--acc) 50%,var(--line2));background:var(--bg1);color:var(--tx0)}',
         ].join('\n');
@@ -2176,20 +2173,19 @@
           'Analyzer & Utility', 'Sample Pack & Loops',
         ];
         const SORT_MODES = [
-          ['best', 'Best & Most Popular (★ High → Low)'],
-          ['popular', 'Most Popular'],
-          ['worst', 'Worst / Least Popular (★ Low → High)'],
-          ['type', 'Plugin Type (A → Z)'],
-          ['format', 'Format (LV2 / VST3 / AU / CLAP)'],
+          ['best', 'Our picks first'],
+          ['stars', 'Your stars'],
           ['name', 'Name (A → Z)'],
-          ['installed', 'Installed First'],
+          ['type', 'Type (A → Z)'],
+          ['format', 'Format (LV2 / VST3 / AU / CLAP)'],
+          ['installed', 'Installed first'],
         ];
         const FMT_ORDER = ['LV2', 'VST3', 'AU', 'CLAP', 'VST', 'AAX', 'SFZ', 'SF2', 'WAV', 'FLAC'];
 
         const getPType = (it) => it.plugin_type || 'Analyzer & Utility';
-        const getRating = (it) => (typeof it.rating === 'number' ? it.rating : 4.2);
-        const getPop = (it) => (typeof it.popularity === 'number' ? it.popularity : 50);
-        const getTier = (it) => it.popularity_tier || (getPop(it) >= 88 ? 'Top Pick' : (getPop(it) >= 62 ? 'Popular' : 'Niche'));
+        const getOrder = (it) => (typeof it.order === 'number' ? it.order : 50);
+        const getMine = (it) => (typeof it.user_rating === 'number' ? it.user_rating : 0);
+        const byPick = (a, b, nmA, nmB) => ((b.pick ? 1 : 0) - (a.pick ? 1 : 0)) || (getOrder(b) - getOrder(a)) || nmA.localeCompare(nmB);
         const getFmtRank = (it) => {
           const fmts = Array.isArray(it.formats) ? it.formats : [];
           let best = 999;
@@ -2250,10 +2246,10 @@
           try {
             const res = await postJson('/api/store/rate', { id: it.id, stars });
             if (res && typeof res === 'object') Object.assign(it, res);
-            if (HX.toast) HX.toast(stars ? ('Rated ' + it.name + ' ' + stars + '★') : ('Cleared rating for ' + it.name), 1800);
+            if (HX.toast) HX.toast(stars ? ('Your stars for ' + it.name + ': ' + stars) : ('Cleared your stars for ' + it.name), 1800);
             draw();
           } catch (err) {
-            if (HX.toast) HX.toast('Store rating: ' + err.message, 2400);
+            if (HX.toast) HX.toast('Your stars were not saved: ' + err.message, 2400);
           }
         }
 
@@ -2261,43 +2257,43 @@
           const arr = list.slice();
           arr.sort((a, b) => {
             const nmA = String(a.name || a.id || ''), nmB = String(b.name || b.id || '');
-            if (sortBy === 'popular') return (getPop(b) - getPop(a)) || (getRating(b) - getRating(a)) || ((b.reviews || 0) - (a.reviews || 0)) || nmA.localeCompare(nmB);
-            if (sortBy === 'worst') return (getRating(a) - getRating(b)) || (getPop(a) - getPop(b)) || ((a.reviews || 0) - (b.reviews || 0)) || nmA.localeCompare(nmB);
-            if (sortBy === 'type') return getPType(a).localeCompare(getPType(b)) || (getRating(b) - getRating(a)) || (getPop(b) - getPop(a)) || nmA.localeCompare(nmB);
-            if (sortBy === 'format') return (getFmtRank(a) - getFmtRank(b)) || ((b.formats || []).length - (a.formats || []).length) || (getRating(b) - getRating(a)) || nmA.localeCompare(nmB);
+            if (sortBy === 'stars') return (getMine(b) - getMine(a)) || byPick(a, b, nmA, nmB);
+            if (sortBy === 'type') return getPType(a).localeCompare(getPType(b)) || byPick(a, b, nmA, nmB);
+            if (sortBy === 'format') return (getFmtRank(a) - getFmtRank(b)) || ((b.formats || []).length - (a.formats || []).length) || byPick(a, b, nmA, nmB);
             if (sortBy === 'name') return nmA.localeCompare(nmB, undefined, { sensitivity: 'base' });
-            if (sortBy === 'installed') return ((isInstalled(b) ? 1 : 0) - (isInstalled(a) ? 1 : 0)) || (getRating(b) - getRating(a)) || (getPop(b) - getPop(a)) || nmA.localeCompare(nmB);
-            return (getRating(b) - getRating(a)) || (getPop(b) - getPop(a)) || ((b.reviews || 0) - (a.reviews || 0)) || nmA.localeCompare(nmB);
+            if (sortBy === 'installed') return ((isInstalled(b) ? 1 : 0) - (isInstalled(a) ? 1 : 0)) || byPick(a, b, nmA, nmB);
+            return byPick(a, b, nmA, nmB);
           });
           return arr;
         }
 
         function buildRatingRow(it) {
-          const score = getRating(it);
-          const tier = getTier(it);
-          const tierCls = tier === 'Top Pick' ? '.top' : (tier === 'Popular' ? '.popular' : '');
+          const mine = getMine(it);
+          const nm = it.name || it.id;
           const starBtns = [];
           for (let n = 1; n <= 5; n++) {
-            const cls = score >= n - 0.2 ? '.full' : (score >= n - 0.7 ? '.half' : '');
-            starBtns.push(HX.h('button.hx-store-star' + cls, {
+            const again = mine === n;
+            starBtns.push(HX.h('button.hx-store-star' + (n <= mine ? '.on' : ''), {
               type: 'button',
-              title: 'Rate ' + (it.name || it.id) + ' ' + n + (n === 1 ? ' star' : ' stars'),
-              'aria-label': 'Rate ' + (it.name || it.id) + ' ' + n + (n === 1 ? ' star' : ' stars'),
-              onclick: () => submitRating(it, n),
-            }, '★'));
+              'aria-pressed': n <= mine ? 'true' : 'false',
+              title: again ? 'Clear your stars' : 'Give ' + nm + ' ' + n + (n === 1 ? ' star' : ' stars'),
+              'aria-label': again ? 'Clear your stars for ' + nm : 'Give ' + n + (n === 1 ? ' star' : ' stars') + ' to ' + nm,
+              onclick: () => submitRating(it, again ? 0 : n),
+            }, n <= mine ? '★' : '☆'));
           }
-          const userPill = it.user_rating
+          const clearBtn = mine
             ? HX.h('button.hx-store-urate', {
               type: 'button',
-              title: 'Click to clear your rating',
+              title: 'Clear your stars',
+              'aria-label': 'Clear your stars for ' + nm,
               onclick: () => submitRating(it, 0),
-            }, 'Your rating: ' + it.user_rating + '★ ×')
+            }, '×')
             : null;
           return HX.h('div.hx-store-rating-row', null,
-            HX.h('span.hx-store-stars', { role: 'group', 'aria-label': 'Star rating for ' + (it.name || it.id) }, ...starBtns),
-            HX.h('span.hx-store-score', null, score.toFixed(1)),
-            HX.h('span.hx-store-pop' + tierCls, null, tier),
-            userPill);
+            HX.h('span.hx-store-stars', { role: 'group', 'aria-label': 'Your stars for ' + nm }, ...starBtns),
+            clearBtn,
+            HX.h('span.hx-store-yours', null, 'Your stars'),
+            it.pick ? HX.h('span.hx-store-pick', { title: 'Recommended by the makers of HypnoMix' }, 'Our pick') : null);
         }
 
         function buildCard(it) {

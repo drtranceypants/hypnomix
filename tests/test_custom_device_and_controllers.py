@@ -176,8 +176,9 @@ class StoreAiRegistryTests(unittest.TestCase):
             self.assertTrue(res["store_install_supported"])
             self.assertGreaterEqual(len(res["recommended"]), 1)
             for item in res["recommended"]:
-                self.assertGreaterEqual(item["rating"], AIR.DEFAULT_MIN_RATING)
-                self.assertGreaterEqual(item["popularity"], AIR.DEFAULT_MIN_POPULARITY)
+                self.assertGreaterEqual(item["order"], AIR.DEFAULT_MIN_ORDER)
+                self.assertNotIn("rating", item)
+                self.assertNotIn("popularity", item)
                 self.assertFalse(item["installed"])
                 self.assertTrue(item["free"])
                 self.assertFalse(item["paid"])
@@ -229,8 +230,8 @@ class StoreAiRegistryTests(unittest.TestCase):
                             "source": {"type": "url", "url": "https://example.org/nova.zip", "version": "1.0"},
                             "method": "bundles",
                             "tags": ["synth", "wavetable", "dubstep"],
-                            "rating": 4.9,
-                            "popularity": 94,
+                            "order": 90,
+                            "pick": True,
                         },
                         {
                             "id": "paid-wavetable",
@@ -248,8 +249,8 @@ class StoreAiRegistryTests(unittest.TestCase):
                             "source": {"type": "url", "url": "https://example.org/paid.zip", "version": "1.0"},
                             "method": "bundles",
                             "tags": ["synth", "wavetable", "dubstep"],
-                            "rating": 4.9,
-                            "popularity": 98,
+                            "order": 90,
+                            "pick": True,
                         },
                         {
                             "id": "unavailable-wavetable",
@@ -266,8 +267,8 @@ class StoreAiRegistryTests(unittest.TestCase):
                             "source": {"type": "url", "url": "https://example.org/u.zip", "version": "1.0"},
                             "method": "bundles",
                             "tags": ["synth", "wavetable", "dubstep"],
-                            "rating": 4.9,
-                            "popularity": 96,
+                            "order": 90,
+                            "pick": True,
                         },
                         {
                             "id": "mediocre-synth",
@@ -283,8 +284,7 @@ class StoreAiRegistryTests(unittest.TestCase):
                             "source": {"type": "url", "url": "https://example.org/med.zip", "version": "1.0"},
                             "method": "bundles",
                             "tags": ["synth", "wavetable", "dubstep"],
-                            "rating": 3.8,
-                            "popularity": 45,
+                            "order": 30,
                         },
                         {
                             "id": "intel-only-synth",
@@ -300,8 +300,8 @@ class StoreAiRegistryTests(unittest.TestCase):
                             "source": {"type": "url", "url": "https://example.org/intel.zip", "version": "1.0"},
                             "method": "bundles",
                             "tags": ["synth", "wavetable", "dubstep"],
-                            "rating": 4.9,
-                            "popularity": 95,
+                            "order": 90,
+                            "pick": True,
                         },
                     ],
                 }),
@@ -348,7 +348,7 @@ class CustomDeviceBuilderTests(unittest.TestCase):
             self.assertEqual(len(plan_q["macros"]), 8)
             self.assertGreaterEqual(len(plan_q["audition_notes"]), 4)
             self.assertTrue(plan_q["store_upgrade"]["prompt_user"])
-            self.assertTrue(all(o["rating"] >= 4.6 and o["free"] and o["installable"] for o in plan_q["store_upgrade"]["offers"]))
+            self.assertTrue(all(o["order"] >= AIR.DEFAULT_MIN_ORDER and o["free"] and o["installable"] for o in plan_q["store_upgrade"]["offers"]))
 
             # Fast priority (decline) skips Store completely and works offline
             with mock.patch("urllib.request.urlopen", side_effect=AssertionError("offline fast mode must not touch network")):

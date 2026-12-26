@@ -13,13 +13,12 @@ const ST_PLUGIN_TYPES = [
   'Analyzer & Utility', 'Sample Pack & Loops'
 ];
 const ST_SORTS = [
-  ['best', 'Best & Most Popular (★ High → Low)'],
-  ['popular', 'Most Popular'],
-  ['worst', 'Worst / Least Popular (★ Low → High)'],
-  ['type', 'Plugin Type (A → Z)'],
-  ['format', 'Format (LV2 / VST3 / AU / CLAP)'],
+  ['best', 'Our picks first'],
+  ['stars', 'Your stars'],
   ['name', 'Name (A → Z)'],
-  ['installed', 'Installed First']
+  ['type', 'Type (A → Z)'],
+  ['format', 'Format (LV2 / VST3 / AU / CLAP)'],
+  ['installed', 'Installed first']
 ];
 const ST_FMT_ORDER = ['LV2', 'VST3', 'AU', 'CLAP', 'VST', 'AAX', 'SFZ', 'SF2', 'WAV', 'FLAC'];
 
@@ -46,14 +45,12 @@ const ST_FMT_ORDER = ['LV2', 'VST3', 'AU', 'CLAP', 'VST', 'AAX', 'SFZ', 'SF2', '
   .store .it h3 small{color:var(--mute);font-weight:400;font-size:.85rem}
   .store .st-rating-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:1px 0 2px}
   .store .st-stars{display:inline-flex;align-items:center;gap:1px}
-  .store .st-star{appearance:none;border:0;background:transparent;padding:1px 2px;min-height:0;font-size:14px;line-height:1;cursor:pointer;color:rgba(150,140,127,.38);border-radius:4px;transition:transform .1s,color .12s}
-  .store .st-star.full{color:#f2b84b}
-  .store .st-star.half{background:linear-gradient(90deg,#f2b84b 52%,rgba(150,140,127,.38) 52%);-webkit-background-clip:text;background-clip:text;color:transparent}
-  .store .st-star:hover{transform:scale(1.18);color:#f2b84b;background:transparent;-webkit-text-fill-color:#f2b84b}
-  .store .st-score{font-size:12px;font-weight:700;color:#f2b84b;font-variant-numeric:tabular-nums}
-  .store .st-pop-badge{font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;border:1px solid var(--line);background:var(--bg2,transparent);color:var(--mute)}
-  .store .st-pop-badge.top{border-color:rgba(242,184,75,.55);color:#f2b84b;background:rgba(242,184,75,.11)}
-  .store .st-pop-badge.popular{border-color:var(--acc,var(--accent));border-color:color-mix(in srgb,var(--acc,var(--accent)) 45%,var(--line));color:var(--ink)}
+  .store .st-star{appearance:none;border:0;background:transparent;padding:1px 2px;min-height:0;font-size:17px;line-height:1;cursor:pointer;color:rgba(150,140,127,.38);border-radius:4px;transition:transform .1s,color .12s}
+  .store .st-star.on{color:#f2b84b}
+  .store .st-star:hover{transform:scale(1.18);color:#f2b84b;background:transparent}
+  .store .st-star:focus-visible{outline:2px solid var(--acc,var(--accent));outline-offset:1px}
+  .store .st-yours{font-size:11px;color:var(--mute)}
+  .store .st-pick-badge{font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;border:1px solid rgba(242,184,75,.55);color:#f2b84b;background:rgba(242,184,75,.11)}
   .store .st-user-rate{font-size:11px;font-weight:650;padding:2px 7px;min-height:0;border-radius:999px;border:1px solid var(--acc,var(--accent));background:var(--acc-bg,rgba(224,137,93,.15));color:var(--acc,var(--accent));cursor:pointer}
   .store .tags{display:flex;gap:6px;flex-wrap:wrap}.store .tag.ptype{border-color:var(--acc,var(--accent));border-color:color-mix(in srgb,var(--acc,var(--accent)) 55%,var(--line));color:var(--ink);font-weight:600}.store .tag.oss{border-color:var(--ok);color:var(--ok)}.store .tag.free{border-color:var(--med);color:var(--med)}
   .store .tag.ok{background:var(--ok);border-color:var(--ok);color:#fff}.store .tag.mpe{border-color:var(--accent);color:var(--accent);font-weight:600}.store .tag.mpe.partial{border-style:dashed;opacity:.88}.store .tag.note{border-style:dashed;color:var(--mute)}
@@ -75,9 +72,8 @@ const stVerify = {pinned: 'Checked against a fingerprint (sha256) kept in the ca
   none: 'NOT VERIFIED: the publisher gives no fingerprint (sha256) for this download, so the store cannot check it. It asks you to confirm before installing.'};
 const stMB = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB';
 const stPluginType = it => it.plugin_type || 'Analyzer & Utility';
-const stRating = it => typeof it.rating === 'number' ? it.rating : 4.2;
-const stPop = it => typeof it.popularity === 'number' ? it.popularity : 50;
-const stTier = it => it.popularity_tier || (stPop(it) >= 88 ? 'Top Pick' : stPop(it) >= 62 ? 'Popular' : 'Niche');
+const stOrder = it => typeof it.order === 'number' ? it.order : 50;
+const stMine = it => typeof it.user_rating === 'number' ? it.user_rating : 0;
 const stFmtRank = it => {
   const fmts = Array.isArray(it.formats) ? it.formats : [];
   let best = 999;
@@ -117,34 +113,35 @@ const stTypeCounts = D => {
 };
 function stSortItems(list, D) {
   const arr = list.slice();
-  const mode = ST.sort || 'best';
+  const mode = ST_SORTS.some(x => x[0] === ST.sort) ? ST.sort : 'best';   // an old or odd choice means the default
+  const byPick = (a, b) => ((b.pick ? 1 : 0) - (a.pick ? 1 : 0)) || (stOrder(b) - stOrder(a)) || a.name.localeCompare(b.name);
   arr.sort((a, b) => {
-    if (mode === 'popular') return (stPop(b) - stPop(a)) || (stRating(b) - stRating(a)) || ((b.reviews || 0) - (a.reviews || 0)) || a.name.localeCompare(b.name);
-    if (mode === 'worst') return (stRating(a) - stRating(b)) || (stPop(a) - stPop(b)) || ((a.reviews || 0) - (b.reviews || 0)) || a.name.localeCompare(b.name);
-    if (mode === 'type') return stPluginType(a).localeCompare(stPluginType(b)) || (stRating(b) - stRating(a)) || (stPop(b) - stPop(a)) || a.name.localeCompare(b.name);
-    if (mode === 'format') return (stFmtRank(a) - stFmtRank(b)) || ((b.formats || []).length - (a.formats || []).length) || (stRating(b) - stRating(a)) || a.name.localeCompare(b.name);
+    if (mode === 'stars') return (stMine(b) - stMine(a)) || byPick(a, b);
+    if (mode === 'type') return stPluginType(a).localeCompare(stPluginType(b)) || byPick(a, b);
+    if (mode === 'format') return (stFmtRank(a) - stFmtRank(b)) || ((b.formats || []).length - (a.formats || []).length) || byPick(a, b);
     if (mode === 'name') return a.name.localeCompare(b.name, undefined, {sensitivity: 'base'});
     if (mode === 'installed') {
       const ia = ((D.status || {})[a.id] || {}).installed ? 1 : 0, ib = ((D.status || {})[b.id] || {}).installed ? 1 : 0;
-      return (ib - ia) || (stRating(b) - stRating(a)) || (stPop(b) - stPop(a)) || a.name.localeCompare(b.name);
+      return (ib - ia) || byPick(a, b);
     }
-    return (stRating(b) - stRating(a)) || (stPop(b) - stPop(a)) || ((b.reviews || 0) - (a.reviews || 0)) || a.name.localeCompare(b.name);
+    return byPick(a, b);
   });
   return arr;
 }
+// Only the person's own stars fill the five stars (click a star to set it, the same star again or × to clear); "Our pick" is the makers' mark.
 function stStarsHtml(it) {
-  const score = stRating(it), tier = stTier(it);
-  const tierCls = tier === 'Top Pick' ? 'top' : tier === 'Popular' ? 'popular' : 'niche';
+  const mine = stMine(it);
   let stars = '';
   for (let n = 1; n <= 5; n++) {
-    const cls = score >= n - 0.2 ? 'full' : score >= n - 0.7 ? 'half' : 'empty';
-    stars += `<button type="button" class="st-star ${cls}" data-strate="${esc(it.id)}" data-stars="${n}" title="Rate ${esc(it.name)} ${n} star${n === 1 ? '' : 's'}" aria-label="Rate ${esc(it.name)} ${n} star${n === 1 ? '' : 's'}">★</button>`;
+    const again = mine === n;
+    stars += `<button type="button" class="st-star${n <= mine ? ' on' : ''}" data-strate="${esc(it.id)}" data-stars="${again ? 0 : n}" aria-pressed="${n <= mine}" title="${again ? 'Clear your stars' : `Give ${esc(it.name)} ${n} star${n === 1 ? '' : 's'}`}" aria-label="${again ? 'Clear your stars for ' : `Give ${n} star${n === 1 ? '' : 's'} to `}${esc(it.name)}">${n <= mine ? '★' : '☆'}</button>`;
   }
-  const yours = it.user_rating
-    ? `<button type="button" class="st-user-rate" data-strate="${esc(it.id)}" data-stars="0" title="Click to clear your personal rating">Your rating: ${esc(String(it.user_rating))}★ ×</button>`
+  const clear = mine
+    ? `<button type="button" class="st-user-rate" data-strate="${esc(it.id)}" data-stars="0" title="Clear your stars" aria-label="Clear your stars for ${esc(it.name)}">×</button>`
     : '';
-  return `<div class="st-rating-row"><span class="st-stars" role="group" aria-label="Star rating for ${esc(it.name)}">${stars}</span>`
-    + `<span class="st-score">${score.toFixed(1)}</span><span class="st-pop-badge ${tierCls}">${esc(tier)}</span>${yours}</div>`;
+  const pick = it.pick ? '<span class="st-pick-badge" title="Recommended by the makers of HypnoMix">Our pick</span>' : '';
+  return `<div class="st-rating-row"><span class="st-stars" role="group" aria-label="Your stars for ${esc(it.name)}">${stars}</span>${clear}`
+    + `<span class="st-yours">Your stars</span>${pick}</div>`;
 }
 
 // The page reads the catalogue in many places; one odd entry (no formats, no source) must not blank the whole tab.
