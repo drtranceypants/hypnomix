@@ -57,6 +57,44 @@
   }
   HX._toEngineArgs = toEngineArgs;
 
+  /* Values a knob or a fader sends while it is dragged: [the control, the argument that holds the value]. The engine
+     answers each request on a thread of its own, so of two that are out together the older one could be written last:
+     the fader showed -3.9 dB and the song kept -3.1. One control has one request out at a time. What comes meanwhile
+     waits, and only the newest of it is sent. */
+  const VALUES = {
+    track_set_fader_db: ['fader', 'db'], track_set_fader_position: ['fader', 'position'], track_set_gain: ['fader', 'db'],
+    track_set_pan: ['pan', 'position'], track_set_pan_width: ['width', 'width'],
+    track_set_mute: ['mute', 'value'], track_set_solo: ['solo', 'value'],
+    track_set_send_level_db: ['send', 'db'], track_set_send_level_position: ['send', 'position'],
+    plugin_set_parameter_by_index_value: ['param', 'value'], region_set_gain_db: ['clip', 'db'],
+  };
+  const out = new Map();
+  function inOrder(name, args, send) {
+    const v = VALUES[name];
+    if (!v) return send();
+    const key = v[0] + ' ' + Object.keys(args).filter((k) => k !== v[1]).sort().map((k) => k + '=' + args[k]).join(' ');
+    const cur = out.get(key);
+    if (cur) {
+      const mine = { structuredContent: Object.assign({}, args) };   /* what a skipped step is answered with: the value it asked for */
+      const older = cur.next;
+      const next = cur.next = { send };
+      return new Promise((ok, no) => {
+        next.ok = (r) => { ok(r); if (older) older.skip(); };
+        next.no = (e) => { no(e); if (older) older.no(e); };
+        next.skip = () => { ok(mine); if (older) older.skip(); };
+      });
+    }
+    const run = (go) => {
+      const me = {};
+      out.set(key, me);
+      const p = go();
+      const then = () => { if (me.next) run(me.next.send).then(me.next.ok, me.next.no); else out.delete(key); };
+      p.then(then, then);
+      return p;
+    };
+    return run(send);
+  }
+
   const IMPORTING = 'your audio is still being added to the song. Try again in a moment';
   const mcp = (HX.mcp = {
     endpoint: viaProxy ? '/mcp' : DIRECT,
@@ -146,7 +184,7 @@
             callArgs.end_samples = endS;
           }
         }
-        const r = await mcp.rpc('tools/call', { name, arguments: toEngineArgs(name, callArgs) }, false, (opts && opts.timeoutMs) || SLOW_MS[name] || SLOW_MS[String(name).replace(/\//g, '_')] || waitFor(String(name)));
+        const r = await inOrder(name, callArgs, () => mcp.rpc('tools/call', { name, arguments: toEngineArgs(name, callArgs) }, false, (opts && opts.timeoutMs) || SLOW_MS[name] || SLOW_MS[String(name).replace(/\//g, '_')] || waitFor(String(name))));
         if (!(opts && opts.quiet)) HX.log('mcp', name + ' ' + JSON.stringify(callArgs) + '  · ' + Math.round(performance.now() - t0) + ' ms');
         if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
         if (!READS.test(name) && HX.markDirty) HX.markDirty();   // a change reached the engine: the session has unsaved edits (the app keeps the true count)
