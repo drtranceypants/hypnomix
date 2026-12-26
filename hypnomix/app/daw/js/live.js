@@ -748,8 +748,8 @@
   /* returns undefined for ops it does not handle (the store sends those) */
   L.send = function (op, value) {
     if (op.param === 'plugChain') return L.sendPlugChain(op, value);
-    if (op.param === 'clipColor') {       // the engine keeps no colour for a clip: this page remembers it, like the track colours
-      if (HX.mcp.connected) rememberColour('clip:' + op.key, value || null);
+    if (op.param === 'clipColor') {       // the engine keeps no colour for a clip: it is kept in the song's folder
+      if (HX.mcp.connected) { rememberColour('clip:' + op.key, value || null); keepClipColours(); }
       return undefined;
     }
     if (op.param === 'color') {
@@ -781,11 +781,40 @@
   L.rememberedColour = (id) => {
     try { return JSON.parse(localStorage.getItem(colourKey()) || '{}')[id] || null; } catch (e) { return null; }
   };
-  /* the colours picked for clips, put on the clips of a track that was just read (regions.js) */
-  L.colourClips = (clips) => {
-    let m = {};
-    try { m = JSON.parse(localStorage.getItem(colourKey()) || '{}') || {}; } catch (e) {}
-    for (const c of clips || []) if (c && !c.color && m['clip:' + c.id]) { c.color = m['clip:' + c.id]; if (HX.arrange) HX.arrange.dirty = true; }
+  /* the colours of clips are kept in the song's folder (/api/daw/clip-colors). What this browser remembers of them is
+     what the folder does not have yet: an older version kept them only here. */
+  let clipCols = { session: '', map: {} }, keeping = Promise.resolve();
+  const waitingColours = (key) => {
+    const w = {};
+    try { const m = JSON.parse(localStorage.getItem(key) || '{}') || {}; for (const k in m) if (k.startsWith('clip:')) w[k.slice(5)] = m[k]; } catch (e) {}
+    return w;
+  };
+  function keepClipColours() {
+    const key = colourKey();
+    keeping = keeping.then(async () => {
+      const colors = waitingColours(key), session = clipCols.session;
+      if (!Object.keys(colors).length || !HX.api.inApp || !session || key !== 'hx.colors:' + session) return;
+      const r = await HX.api.post('/api/daw/clip-colors', { session, colors });
+      if (session === clipCols.session) clipCols.map = r.clip_colors || {};
+      const m = JSON.parse(localStorage.getItem(key) || '{}');
+      for (const id in colors) if (m['clip:' + id] === colors[id]) delete m['clip:' + id];      // one picked meanwhile waits for its own turn
+      localStorage.setItem(key, JSON.stringify(m));
+    }).catch((e) => HX.log('err', 'clip colours · ' + ((e && e.message) || e)));
+    return keeping;
+  }
+  /* the colours picked for clips, put on the clips of a track that was just read (regions.js). `gone`: the clips that are
+     no longer there; the pieces of one that was cut have its colour */
+  L.colourClips = (clips, gone) => {
+    const key = colourKey(), m = Object.assign({}, key === 'hx.colors:' + clipCols.session ? clipCols.map : {}, waitingColours(key));
+    let cut = false;
+    for (const c of clips || []) {
+      if (!c || c.color) continue;
+      const from = c.id in m ? null : (gone || []).find((g) => g.color && g.kind === c.kind && c.pos >= g.pos && c.pos + c.lenS <= g.pos + g.lenS);
+      if (from) { rememberColour('clip:' + c.id, from.color); cut = true; }
+      const col = from ? from.color : m[c.id];
+      if (col) { c.color = col; if (HX.arrange) HX.arrange.dirty = true; }
+    }
+    if (cut) keepClipColours();
   };
   function applyColours() {
     if (!S.session) return;
@@ -809,6 +838,8 @@
     try {
       L.meta = await HX.api.post('/api/daw/meta', {});
       /* the saved file names the first meter: a song that starts on a pickup has its own at bar 2 (js/tempogrid.js) */
+      clipCols = { session: L.meta.session ? String((HX.engineState && HX.engineState.session) || '') : '', map: L.meta.clip_colors || {} };
+      keepClipColours();
       if (L.meta.meter) S.session.meter = (HX.grid && HX.grid.pickup() && HX.grid.songMeter()) || L.meta.meter;
       showMeter();
       applyColours();

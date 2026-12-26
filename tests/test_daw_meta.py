@@ -49,5 +49,37 @@ class Meta(unittest.TestCase):
         self.assertEqual(code, 404)
 
 
+class ClipColours(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="hypnomix-")
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name) / "Song"
+        self.dir.mkdir()
+        self.song = self.dir / "Song.ardour"
+        self.song.write_text('<Session><Region name="A" muted="0" id="70"/><Region name="B" id="71"/></Session>', encoding="utf-8")
+
+    def test_they_are_kept_in_the_songs_folder(self):
+        daw_meta.set_clip_colours(self.song, {"70": "#AA0011", "71": "#00ff00", "x/..": "#000000", "72": "red"})
+        self.assertEqual(daw_meta.clip_colours(self.dir), {"70": "#aa0011", "71": "#00ff00"})
+        self.assertEqual(daw_meta.set_clip_colours(self.song, {"71": None}), {"70": "#aa0011"})
+        (self.dir / daw_meta.COLOURS_FILE).write_text("[broken", encoding="utf-8")
+        self.assertEqual(daw_meta.clip_colours(self.song), {})
+
+    def test_an_id_that_was_never_saved_gives_its_colour_to_no_later_clip(self):
+        daw_meta.set_clip_colours(self.song, {"70": "#aa0011", "99": "#00ff00"})
+        daw_meta.forget_unsaved_clip_colours(self.song)
+        self.assertEqual(daw_meta.clip_colours(self.song), {"70": "#aa0011"})
+
+    def test_the_route_answers_for_the_open_song_only(self):
+        old = DW.ENGINE.session
+        self.addCleanup(setattr, DW.ENGINE, "session", old)
+        DW.ENGINE.session = str(self.song)
+        code, r = DW.handle_post("/api/daw/clip-colors", {"session": str(self.song), "colors": {"70": "#aa0011"}})
+        self.assertEqual((code, r["clip_colors"]), (200, {"70": "#aa0011"}))
+        self.assertEqual(DW.handle_post("/api/daw/meta", {})[1]["clip_colors"], {"70": "#aa0011"})
+        self.assertEqual(DW.handle_post("/api/daw/clip-colors", {"session": "/other/Song.ardour", "colors": {"70": None}})[0], 409)
+        self.assertEqual(daw_meta.clip_colours(self.song), {"70": "#aa0011"})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -52,19 +52,23 @@ run(async () => {
         self.assertEqual(r["engine"], [["M-In", "To"], ["From", "To"]])
         self.assertEqual(r["set"], ["M-In", "M-To", "Ch", "To"])
 
-    def test_a_clip_keeps_its_colour_when_the_clips_are_read_again(self):
+    @staticmethod
+    def _colours():
         live = (_pagejs.DAW_JS / "live.js").read_text(encoding="utf-8")
         a = live.index("  L.send = function (op, value) {")
         send = live[a:live.index("    if (op.param === 'color') {", a)] + "    return undefined;\n  };\n"
         b = live.index("  const colourKey = () =>")
-        keep = live[b:live.index("  function applyColours() {", b)]
-        r = _pagejs.run(self, r"""
-const L = HX.liveEngine = {}, S = HX.S = { session: { name: 'Song' } }, kept = {};
+        return r"""
+const L = HX.liveEngine = {}, S = HX.S = { session: { name: 'Song' } }, kept = {}, posts = [];
 globalThis.localStorage = { getItem: (k) => kept[k] || null, setItem: (k, v) => { kept[k] = String(v); } };
-""" + send + keep + r"""
+HX.api = { inApp: false }; HX.mcp.connected = true;
+const pick = (id, c) => L.send({ param: 'clipColor', key: id }, c);
+const local = (k) => JSON.parse(kept[k] || '{}');
+""" + send + live[b:live.index("  function applyColours() {", b)]
+
+    def test_a_clip_keeps_its_colour_when_the_clips_are_read_again(self):
+        r = _pagejs.run(self, self._colours() + r"""
 run(async () => {
-  HX.mcp.connected = true;
-  const pick = (id, c) => L.send({ param: 'clipColor', key: id }, c);
   const read = () => { const c = [{ id: '7' }, { id: '8' }]; L.colourClips(c); return c.map((x) => x.color || null); };
   const first = pick('7', '#e05a47'); const after = read();
   pick('7', null); const undone = read();
@@ -74,9 +78,47 @@ run(async () => {
 """)
         self.assertEqual(r, {"sent": True, "after": ["#e05a47", None], "undone": [None, None], "other": [None, None]})
         regions = (_pagejs.DAW_JS / "regions.js").read_text(encoding="utf-8")
-        self.assertIn("HX.liveEngine.colourClips(t.clips);", regions)
+        self.assertIn("HX.liveEngine.colourClips(t.clips, gone);", regions)
+        live = (_pagejs.DAW_JS / "live.js").read_text(encoding="utf-8")
         apply = live[live.index("  function applyColours() {"):]
         self.assertIn("L.colourClips(t.clips);", apply[:apply.index("\n  }\n")])      # the page may read the clips before it knows the song's file
+
+    def test_the_colours_of_clips_go_to_the_song_and_the_old_ones_of_the_browser_too(self):
+        r = _pagejs.run(self, self._colours() + r"""
+run(async () => {
+  const key = 'hx.colors:/s/a.ardour', song = { 5: '#111111' };
+  let fail = false;
+  HX.log = () => {};
+  HX.engineState = { session: '/s/a.ardour' };
+  HX.api = { inApp: true, post: async (url, b) => {
+    posts.push([url, b.session, b.colors]);
+    if (fail) throw new Error('no');
+    for (const k in b.colors) { if (b.colors[k]) song[k] = b.colors[k]; else delete song[k]; }
+    return { clip_colors: Object.assign({}, song) };
+  } };
+  kept[key] = JSON.stringify({ 't9': '#222222', 'clip:7': '#e05a47' });          // an older version: only in the browser
+  clipCols = { session: '/s/a.ardour', map: Object.assign({}, song) };
+  await keepClipColours();
+  const moved = [Object.assign({}, song), local(key)];
+  pick('5', '#333333'); pick('5', '#444444'); await keeping;                      // two quickly one after the other
+  const quick = [song[5], local(key)];
+  fail = true; pick('7', null); await keeping;
+  const c = [{ id: '7' }, { id: '5' }]; L.colourClips(c);
+  const failed = [local(key), c.map((x) => x.color || null)];
+  fail = false;
+  const pieces = [{ id: '20', kind: 'audio', pos: 0, lenS: 50 }, { id: '21', kind: 'audio', pos: 50, lenS: 50 }, { id: '22', kind: 'audio', pos: 90, lenS: 50 }];
+  L.colourClips(pieces, [{ id: '5', kind: 'audio', color: '#444444', pos: 0, lenS: 100 }]);
+  await keeping;
+  HX.engineState.session = '/s/b.ardour'; posts.length = 0; pick('5', '#555555'); await keeping;    // that song's file was not read yet
+  out({ moved, quick, failed, pieces: pieces.map((x) => x.color || null), song, posts });
+});
+""")
+        self.assertEqual(r["moved"], [{"5": "#111111", "7": "#e05a47"}, {"t9": "#222222"}])
+        self.assertEqual(r["quick"], ["#444444", {"t9": "#222222"}])
+        self.assertEqual(r["failed"], [{"t9": "#222222", "clip:7": None}, [None, "#444444"]])
+        self.assertEqual(r["pieces"], ["#444444", "#444444", None])
+        self.assertEqual(r["song"], {"5": "#444444", "20": "#444444", "21": "#444444"})       # and the one that was refused went with them
+        self.assertEqual(r["posts"], [])
 
 
 if __name__ == "__main__":
