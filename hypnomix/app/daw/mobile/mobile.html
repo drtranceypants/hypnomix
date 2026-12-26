@@ -65,6 +65,11 @@
 
     <!-- Main Scrollable Tab Panels -->
     <main class="m-main">
+      <div class="m-card m-host-note hidden" id="mHostNote" role="note">
+        <h2>From the studio</h2>
+        <p id="mHostNoteText"></p>
+      </div>
+
       <!-- 1. RECORD OVERDUB -->
       <section class="m-panel active" id="panel-record" role="tabpanel" aria-labelledby="tab-record">
         <div class="m-card m-notice hidden" id="mMicNotice" role="note">
@@ -186,7 +191,7 @@
 
       <!-- 3. TIME TRAVEL & COMMENTS -->
       <section class="m-panel" id="panel-timetravel" role="tabpanel" aria-labelledby="tab-timetravel" hidden>
-        <div class="m-card">
+        <div class="m-card" id="mSnapshotsCard">
           <div class="m-card-head">
             <h2>Time Travel Snapshots</h2>
             <span class="m-hint-pill">Audition versions</span>
@@ -202,6 +207,10 @@
             <span class="mono m-time-tag" id="mNoteTimeTag">@ 00:00.0</span>
           </div>
           <form class="m-note-form" id="mNoteForm">
+            <label class="m-control-box">
+              <span>Your Name</span>
+              <input id="mNoteName" type="text" placeholder="Alex" autocomplete="name" maxlength="50" />
+            </label>
             <input id="mNoteInput" type="text" aria-label="Note" placeholder="Pin a note at this bar…" maxlength="500" />
             <div class="m-note-actions">
               <button type="button" class="m-chip-btn" id="mBtnVoiceNote">🎙 Voice Note</button>
@@ -217,8 +226,8 @@
       <!-- 4. HUMAN-FIRST AI FEEDBACK -->
       <section class="m-panel" id="panel-feedback" role="tabpanel" aria-labelledby="tab-feedback" hidden>
         <div class="m-card m-human-hero">
-          <h2>Human-First AI Feedback</h2>
-          <p class="m-subcopy">Guide HypnoDAW's AI companions with your real musicianship. Every rating syncs straight back to the desktop session.</p>
+          <h2>How does it feel?</h2>
+          <p class="m-subcopy">Tell the studio how a take or a place in the song feels to you. Your rating shows on the computer, with the time in the song. It changes nothing by itself.</p>
 
           <label class="m-control-box">
             <span>Select Take / Section</span>
@@ -231,22 +240,22 @@
             <button type="button" class="m-feel-pill feel-warm" data-rating="keep-my-feel" aria-pressed="false">
               <span class="m-feel-icon" aria-hidden="true">🫶</span>
               <strong>Keep My Feel</strong>
-              <small>Preserve my pocket &amp; timing</small>
+              <small>The timing is right, leave it</small>
             </button>
             <button type="button" class="m-feel-pill feel-robot" data-rating="too-robotic" aria-pressed="false">
               <span class="m-feel-icon" aria-hidden="true">🤖</span>
               <strong>Too Robotic</strong>
-              <small>Loosen grid &amp; add dynamics</small>
+              <small>Too tight, it needs more life</small>
             </button>
             <button type="button" class="m-feel-pill feel-love" data-rating="love-it" aria-pressed="false">
               <span class="m-feel-icon" aria-hidden="true">✨</span>
               <strong>Love It</strong>
-              <small>Lock this take into the mix</small>
+              <small>This is the one to use</small>
             </button>
           </div>
 
           <label class="m-control-box">
-            <span>Optional Producer Note</span>
+            <span>Add a few words first (optional)</span>
             <input id="mFeedbackNote" type="text" placeholder="e.g. Keep the snare laid back" maxlength="300" />
           </label>
         </div>
@@ -257,7 +266,7 @@
             <span class="m-hint-pill" id="mFeedbackCount">0 ratings</span>
           </div>
           <div class="m-comments-list" id="mFeedbackList">
-            <p class="m-empty">Tap any pill above to send instant human-first feel guidance back to HypnoDAW desktop.</p>
+            <p class="m-empty">No ratings yet. Tap one of the three above to send it to the studio.</p>
           </div>
         </div>
       </section>

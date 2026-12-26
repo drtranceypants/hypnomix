@@ -816,8 +816,19 @@ select:focus-visible {
   gap: 8px;
 }
 
-.m-notice {
+.m-notice,
+.m-host-note {
   border-color: var(--m-acc-line);
+}
+
+/* What the person who shared the song wrote. It stays above every tab */
+.m-host-note {
+  margin-bottom: 14px;
+}
+
+.m-host-note p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
 }
 
 .m-form-error {

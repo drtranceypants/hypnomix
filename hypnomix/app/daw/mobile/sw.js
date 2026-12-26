@@ -7,7 +7,7 @@
  *
  * Changed any file listed here? Raise the number in CACHE_NAME.
  */
-const CACHE_NAME = 'hypnodaw-mobile-shell-v4';
+const CACHE_NAME = 'hypnodaw-mobile-shell-v5';
 const SHELL_ASSETS = [
   './mobile.html',
   './mobile.css',
