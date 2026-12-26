@@ -311,6 +311,33 @@ class Collaborators(unittest.TestCase):
             with self.assertRaises(ValueError):
                 O.settle(mine, "smooth-1", "mine")
 
+    def test_findings_that_look_alike_keep_their_own_decision(self):
+        """Two masking spots on one part have the same mark: a yes to the first one landed on the last one."""
+        from hypnomix.workflow import oversight as O
+        with tempfile.TemporaryDirectory() as td:
+            mine, theirs = Path(td) / "mine", Path(td) / "theirs"
+            fs = [dict(F(1), id=f"mask-{i}") for i in (1, 2, 3)]
+            for d, rows in ((mine, fs), (theirs, fs)):
+                d.mkdir()
+                (d / "findings.json").write_text(json.dumps({"set": "/x/Song.als", "findings": rows}), encoding="utf-8")
+            O.save_decisions(theirs, {"mask-1": O.entry("approve", by="Cy")})
+            exp = Path(td) / "cy.json"
+            O.export(theirs, exp, by="Cy")
+            self.assertEqual(O.merge(mine, exp)["adopted"], ["mask-1"])
+            (mine / "decisions.json").unlink()                                    # one is gone: nobody can tell which is meant
+            (mine / "findings.json").write_text(json.dumps({"set": "/x/Song.als", "findings": fs[1:]}), encoding="utf-8")
+            r = O.merge(mine, exp)
+            self.assertEqual((r["adopted"], r["unknown"]), ([], ["mask-1"]))
+
+    def test_a_file_that_is_not_there_is_no_crash(self):
+        from hypnomix.workflow import oversight as O, review as R
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "findings.json").write_text(json.dumps({"set": "/x/Song.als", "findings": [F(1)]}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "nothing merged"):
+                O.merge(td, Path(td) / "nope.json")
+            with self.assertRaisesRegex(SystemExit, "nothing imported"):
+                R.import_file(td, Path(td) / "nope.json")
+
     def test_merge_matches_findings_by_what_they_are(self):
         from hypnomix.workflow import oversight as O
         with tempfile.TemporaryDirectory() as td:
