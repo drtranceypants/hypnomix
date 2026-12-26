@@ -91,6 +91,49 @@ class CowAndDiskCare(FixtureCase):
             assert not dst.is_symlink()
             assert budget["remaining"] == 50_000
 
+    @unittest.skipUnless(cow.cow_supported(), "nothing is shared on this system")
+    def test_a_file_written_to_while_others_are_compared_keeps_the_new_sound(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-cow-") as td:
+            a, b = Path(td) / "a.wav", Path(td) / "b.wav"
+            for p in (a, b):
+                p.write_bytes(b"R" * 300_000)
+                os.utime(p, (1_600_000_000, 1_600_000_000))
+            real = cow._sha256_file
+
+            def hashed(p):
+                out = real(p)
+                if p.name == "b.wav":
+                    p.write_bytes(b"N" * 300_000)                    # a take lands in the file just after it was read
+                return out
+            self.monkeypatch.setattr(cow, "_sha256_file", hashed)
+            cow.dedup_audio_tree(td, apply=True)
+            self.assertEqual(b.read_bytes(), b"N" * 300_000)
+
+    def test_sharing_stops_when_a_recording_begins_and_leaves_online_only_files_alone(self):
+        for n in ("a.wav", "b.wav"):
+            (self.tmp_path / n).write_bytes(b"RIFF" + b"x" * 200_000)
+        read = []
+        real = cow._sha256_file
+        self.monkeypatch.setattr(cow, "_sha256_file", lambda p: read.append(p) or real(p))
+        cow.dedup_audio_tree(self.tmp_path, apply=True, active_s=0, stop=lambda: True)
+        self.assertEqual(read, [])
+        self.monkeypatch.setattr(cow, "_in_the_cloud", lambda st: True)
+        cow.dedup_audio_tree(self.tmp_path, apply=True, active_s=0)
+        self.assertEqual(read, [])
+
+    def test_a_copy_that_fails_in_the_middle_leaves_nothing_behind(self):
+        src, dst = self.tmp_path / "s.wav", self.tmp_path / "d.wav"
+        src.write_bytes(b"x" * 1000)
+
+        def full(a, b):
+            Path(b).write_bytes(b"x" * 10)
+            raise OSError(28, "No space left on device")
+        self.monkeypatch.setattr(cow, "try_clone_file", lambda *a, **k: False)
+        self.monkeypatch.setattr(cow.shutil, "copy2", full)
+        with self.assertRaises(OSError):
+            cow.clone_or_copy(src, dst)
+        self.assertEqual([p.name for p in self.tmp_path.iterdir()], ["s.wav"])
+
     def test_tmp_recognizes_fasttest_folders(self):
         assert tmp.OWN.match("hypnomix-fasttest-abcd1234") is not None
 

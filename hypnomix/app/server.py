@@ -3380,8 +3380,8 @@ def make_handler(port):
                 if u.path.startswith("/api/test/") and os.environ.get("HYPNOMIX_TEST_HOOKS") == "1":   # tests only: a real crash on demand
                     return self.send(200, test_hook(u.path))
                 if u.path.startswith("/api/diskcare/"):    # disk care: preview, clean now, settings, restore
-                    from hypnomix.app import diskcare as DC
-                    r = DC.handle_post(u.path, body, lambda: JOB["status"] == "running")
+                    from hypnomix.app import diskcare as DC, guided_hooks as GH
+                    r = DC.handle_post(u.path, body, lambda: JOB["status"] == "running" or GH.is_recording())
                     if r:
                         return self.send(*r)
                 if u.path.startswith("/api/update/"):      # check now, download (checksum-verified), install
@@ -3827,7 +3827,9 @@ def main():
     from hypnomix.app import update as UP
     UP.check_in_background()                  # at most once a day, and only if it's switched on
     from hypnomix.app import diskcare as DC
-    DC.start_in_background(lambda: JOB["status"] == "running")   # hourly look; cleans weekly or when the disk is nearly full
+    from hypnomix.app import guided_hooks as GH
+    DC.start_in_background(lambda: JOB["status"] == "running" or GH.is_recording())   # hourly look; cleans weekly or when the
+    # disk is nearly full, and never reads through the songs while a take is being recorded
     atexit.register(AC.remove_token_file, None, TOKEN, a.port)  # only while the file is still ours (another copy may have written its own)
     atexit.register(stop_job)                                    # quitting the app stops any running job tree cleanly
     atexit.register(stop_stem_splits)                            # ... and any stem split, which removes its half files

@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from hypnomix.core import atomic
+
 _SKIP_SNAP_TOKENS = (".autosave", ".bak", ".pending", "pre_condense", "before_")
 _VALID_LAYOUT_MODES = ("all_in_arrange", "one_at_a_time")
 _ROUTE_COUNT_CACHE: dict[tuple[str, int], int | None] = {}
@@ -730,14 +732,9 @@ def _format_12h_timestamp(ts: float) -> str:
 
 
 def _cow_copy(src: Path, dst: Path) -> str:
-    """Copy a file preferring zero-byte CoW clone (APFS/reflink), else shutil.copy2."""
-    try:
-        from hypnomix.core.cow import clone_or_copy
-        return clone_or_copy(src, dst)
-    except Exception:
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(str(src), str(dst))
-        return "copied"
+    """Copy a file preferring zero-byte CoW clone (APFS/reflink), else shutil.copy2; whole or not at all."""
+    from hypnomix.core.cow import clone_or_copy
+    return clone_or_copy(src, dst)
 
 
 # A song that was never saved has no folder, so it has no history yet. The page shows these words as they are: plain
@@ -786,10 +783,11 @@ def _resolve_timetravel_folder(session_dir: str | Path) -> tuple[Path, Path | No
 
 
 def _load_timetravel_index(folder: Path) -> dict[str, Any]:
-    """Read the version history of `folder` (empty when there is none yet). Creates nothing."""
+    """Read the version history of `folder` (empty when there is none yet). A damaged one is read from the copy that is
+    kept beside it: an empty list here would be written back by the next milestone, and the older ones were gone."""
     idx_path = folder / TIMETRAVEL_DIR_NAME / TIMETRAVEL_INDEX_FILE
     try:
-        raw = json.loads(idx_path.read_text(encoding="utf-8")) if idx_path.is_file() else None
+        raw = atomic.load_json(idx_path) if idx_path.is_file() else None
         if isinstance(raw, dict) and isinstance(raw.get("snapshots"), list):
             raw.setdefault("schema_version", 1)
             raw.setdefault("active_id", None)
@@ -801,12 +799,7 @@ def _load_timetravel_index(folder: Path) -> dict[str, Any]:
 
 
 def _save_timetravel_index(folder: Path, index: dict[str, Any]) -> None:
-    root = folder / TIMETRAVEL_DIR_NAME
-    root.mkdir(parents=True, exist_ok=True)
-    idx_path = root / TIMETRAVEL_INDEX_FILE
-    tmp_path = idx_path.with_name(f".{TIMETRAVEL_INDEX_FILE}.{os.getpid()}_{secrets.token_hex(4)}.tmp")
-    tmp_path.write_text(json.dumps(index, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(str(tmp_path), str(idx_path))
+    atomic.write_json(folder / TIMETRAVEL_DIR_NAME / TIMETRAVEL_INDEX_FILE, index, indent=2, ensure_ascii=False)
 
 
 def _find_snapshot(folder: Path, snapshot_id: str) -> dict[str, Any] | None:
@@ -814,7 +807,7 @@ def _find_snapshot(folder: Path, snapshot_id: str) -> dict[str, Any] | None:
 
 
 def _set_active_snapshot(folder: Path, snapshot_id: str) -> None:
-    with _TT_LOCK:
+    with _TT_LOCK, atomic.file_lock(folder / TIMETRAVEL_DIR_NAME / "history.lock"):    # two windows of the app, two programs
         index = _load_timetravel_index(folder)
         index["active_id"] = snapshot_id
         _save_timetravel_index(folder, index)
@@ -1005,7 +998,7 @@ def create_timetravel_snapshot(
         _cow_copy(src_prev, previews_dir / f"{snap_id}{ext}")
         preview_rel = f"{TIMETRAVEL_DIR_NAME}/previews/{snap_id}{ext}"
 
-    with _TT_LOCK:
+    with _TT_LOCK, atomic.file_lock(folder / TIMETRAVEL_DIR_NAME / "history.lock"):    # two windows of the app, two programs
         index = _load_timetravel_index(folder)
         snapshots: list[dict[str, Any]] = index["snapshots"]
         resolved_parent = str(parent_id) if parent_id else None
