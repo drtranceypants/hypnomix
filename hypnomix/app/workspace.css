@@ -53,7 +53,9 @@ body.ws-on #dcban .small,body.ws-on #upd .small,body.ws-on #updplug .small{font-
 #ws-chat{flex:1 1 0;min-width:0;min-height:0;position:relative;display:flex;flex-direction:column}
 #ws-listen{flex:1 1 0;min-width:0;min-height:0;overflow:auto;background:var(--bg1,var(--card))}
 #ws[data-shows=split] #ws-chat{flex:0 0 auto;width:calc(var(--ws-split,60%) - 4px)}
-#ws-lz{min-height:100%}
+#ws-lz{min-height:100%;padding:14px 16px}
+#ws-lz .ls,#ws-bar .ls-bar,.ws #ls-box,.ws #ls-toast{font-size:var(--w)}      /* the same size as the chat beside it */
+#ws-lz .ls .ls-side{top:0}
 #ws-div{flex:none;width:8px;cursor:col-resize;position:relative;touch-action:none;background:var(--bg1,var(--card))}
 #ws-div::before{content:"";position:absolute;left:0;top:0;bottom:0;width:1px;background:var(--line)}
 #ws-div::after{content:"";position:absolute;left:2px;top:calc(50% - 18px);width:4px;height:36px;border-radius:3px;background:var(--line2,var(--line))}

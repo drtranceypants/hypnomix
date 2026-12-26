@@ -21,7 +21,7 @@ KEY = "AIzaSECRETsecret0123456789"
 LISTENING = """
 window.Listening = (() => {
   let now = null; const said = [];
-  return {said, mount(el, o) { said.push(['mount', o.mode, !!o.compact]); el.innerHTML = '<div id="fake-lz">Zone ' + o.mode + '</div>'; },
+  return {said, mount(el, o) { said.push(['mount', !!o.advanced, !!o.compact]); el.innerHTML = '<div id="fake-lz">Zone ' + (o.advanced ? 'advanced' : 'beginner') + '</div>'; },
     unmount() { said.push(['unmount']); }, mountBar(el) { el.innerHTML = '<div id="fake-bar" style="height:56px">Player</div>'; el.firstChild.token = Math.random(); },
     now: () => now, playing: () => !!(now && now.playing), play() {}, pause() {}, refresh() {},
     openSendJob(o) { said.push(['job', o]); },

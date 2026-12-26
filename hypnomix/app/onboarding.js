@@ -223,7 +223,7 @@
     else if (what === 'reaperstart') await busy('Starting it in REAPER…', async () => { await post('/api/setup/reaper', {}); T.busy = ''; says('REAPER is connected.'); next('daw'); });
     else if (what === 'dawdone') { says('Ableton Live is prepared.'); next('daw'); }
     else if (what === 'listened') { mine('Got it'); next('listen'); }
-    else if (what === 'song') { const f = document.getElementById('ws-file'); if (f) f.click(); }
+    else if (what === 'song') { const L = WS.listening(), f = document.getElementById('ws-file'); if (L && L.addSong) L.addSong(); else if (f) f.click(); }
     else if (what === 'plugins') { if (window.openSetup) window.openSetup('extras'); }
     else if (what === 'hello') { end(true); chat.send('Hello! I just finished the setup. What can you do for me, and what should we start with?', {chip: true}); chat.focus(); }
     else if (what === 'close') { end(true); chat.focus(); }

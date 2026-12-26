@@ -53,6 +53,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   at a second, stars and recordings, and order a fix or a new remix. A second switch lets an order start an AI agent (T3 Code)
   in a project folder you choose on this computer. The agent reports with the new `hypnomix remix-desk` command, and its
   version waits for your approval. No sound file is changed or deleted. See docs/APP.md.
+- **Chat and listen side by side:** HypnoMix without HypnoDAW opens on the new Workspace: a chat with your AI beside your songs,
+  with one player for the whole app. Answers appear while they are written, with the thinking and each step to open. You can
+  write the next message meanwhile. Beginner shows a little, Advanced shows more, and a reload loses nothing.
+- **The Listening Zone:** play your songs, and what you mixed, mastered or exported. Switch versions at the same second, give
+  stars, and write or speak a note at a moment. Ask the chat about what you are hearing: the AI is told which file and which
+  second to measure. **Send to fix** orders a better version. If you allow it, that starts an AI agent (T3 Code), and the new
+  version waits for your approval. No sound file is changed.
+- **A first start that talks to you:** a short guide in the chat finds the AI programs on your computer, connects one or takes a
+  key, asks for your music program and adds a first song. It needs no AI itself, and every step can be skipped. HypnoDAW keeps
+  its own setup.
 - **Human-first starting taste:** before the app knows your preferences, every feature starts from six plain defaults — your
   song's own parts stay and are heard, separated stems are for measuring only (never sound in the result unless you ask),
   natural and organic sounds with few effects, your players' timing as the grid (nothing you played is quantized), added parts

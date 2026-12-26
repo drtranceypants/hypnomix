@@ -183,9 +183,9 @@ var WS = (() => {
     }
     const compact = shows() === 'split' || narrow(), as = P.mode + (compact ? ' compact' : '');
     if (mountedAs === as || shows() === 'chat') return;
-    try { if (!/^(loading|missing)?$/.test(mountedAs)) L.unmount(); else lz.innerHTML = ''; } catch (_) {}
+    if (/^(loading|missing)?$/.test(mountedAs)) lz.innerHTML = '';
     mountedAs = as;
-    try { L.mount(lz, {mode: P.mode, compact}); } catch (e) { lz.innerHTML = '<p class="ws-quiet">The Listening Zone did not open: ' + esc(e.message) + '</p>'; }
+    try { L.mount(lz, {advanced: P.mode === 'advanced', compact}); } catch (e) { lz.innerHTML = '<p class="ws-quiet">The Listening Zone did not open: ' + esc(e.message) + '</p>'; }
   }
   const now = () => { const L = LZ(); try { return (L && typeof L.now === 'function' && L.now()) || null; } catch (_) { return null; } };
   function drawBar() {      // in the workspace always, on the other pages while something is chosen
@@ -199,6 +199,8 @@ var WS = (() => {
     if (chat) chat.nowChanged();
   }
   document.addEventListener('listening:now', () => { drawBar(); if (chat) chat.nowChanged(); });
+  document.addEventListener('listening:jobs', () => { if (chat) chat.redraw(); });
+  document.addEventListener('listening:show', () => { if (!view || shows() === 'chat') go('listening'); });      // the song's name in the player bar
 
   function load(src, done) {
     const s = document.createElement('script'); s.src = src; s.async = false;

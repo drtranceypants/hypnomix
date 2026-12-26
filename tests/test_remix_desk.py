@@ -240,6 +240,26 @@ class TheSongs(Base):
         self.assertEqual((self.old / "remixes.json").read_bytes(), before)
         self.assertEqual(sorted(p.name for p in self.night.iterdir()), ["Aaa.flac", "Bright.wav", "_working", "being written.mp3", "empty.mp3", "notes.txt", "slow burn.mp3"])
 
+    def test_numbered_files_are_versions_of_one_remix(self):
+        for name in ("Tide v1.mp3", "Tide v2.wav", "Tide (v10).mp3", "tide_v2.flac", "Sand.mp3", "Sand version 2.mp3", "v3.mp3", "Dive2.mp3"):
+            sound(self.renders / "Sea" / name)
+        song = self.song("sea")
+        self.assertEqual([(r["letter"], r["name"], [v["version"] for v in r["versions"]]) for r in song["remixes"]], [
+            ("A", "Dive2", ["1"]), ("B", "Sand", ["2", "1"]), ("C", "Tide", ["10", "2", "1"]), ("D", "tide_v2", ["1"]), ("E", "v3", ["1"])])
+        sound(self.renders / "Sea" / "Tide v11.mp3")                       # the next file joins its own, no letter moves
+        sound(self.renders / "Sea" / "V.mp3")
+        song = self.song("sea")
+        self.assertEqual([(r["letter"], r["versions"][0]["version"]) for r in song["remixes"]], [("A", "1"), ("B", "2"), ("C", "11"), ("D", "1"), ("E", "1"), ("F", "1")])
+
+    def test_a_list_that_gave_each_number_a_letter_goes_on_like_that(self):
+        folder = self.renders / "Sea"
+        for n in (1, 2, 3):
+            sound(folder / f"Tide v{n}.mp3")
+        self.desk._save("lists", {"Sea": {"song": "Sea", "slug": "sea", "remixes": [           # as the app wrote it before
+            {"letter": x, "name": f"Tide v{n}", "color": RD.COLOR, "blurb": "", "versions": [{"version": "1", "file": f"Tide v{n}.mp3", "created": "2026-01-01", "note": ""}]}
+            for x, n in (("A", 1), ("B", 2))]}})
+        self.assertEqual([(r["letter"], r["name"], len(r["versions"])) for r in self.song("sea")["remixes"]], [("A", "Tide v1", 1), ("B", "Tide v2", 1), ("C", "Tide v3", 1)])
+
     def test_two_folders_with_the_same_short_name_and_one_without_letters(self):
         sound(self.renders / "Night-Drive" / "x.mp3")
         sound(self.renders / "夜" / "y.mp3")

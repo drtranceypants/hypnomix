@@ -265,6 +265,9 @@
     const a = [], lt = store.lastTurn && store.lastTurn.count > 0 && !store.lastTurn.undone ? store.lastTurn : null;
     store.jobs.forEach(j => a.push(`<div class="ws-tr"><span class="ws-spin${j.state === 'paused' ? ' off' : ''}" aria-hidden="true"></span><span class="ws-trt"><b>${esc(j.label)}</b>${j.pct != null ? ' ' + Math.round(j.pct) + '%' : ''}${j.state === 'paused' ? ' (paused)' : ''}</span>
       ${j.pausable ? `<button type="button" class="ws-b" data-cjob="${esc(j.id)}" data-cjact="${j.state === 'paused' ? 'resume' : 'pause'}">${j.state === 'paused' ? 'Go on' : 'Pause'}</button>` : ''}<button type="button" class="ws-b" data-cjob="${esc(j.id)}" data-cjact="cancel">Cancel</button></div>`));
+    const L = WS.listening();      // orders for an agent, the same as in the Listening Zone
+    (L && L.orders ? L.orders() : []).slice(0, 3).forEach(o => a.push(`<div class="ws-tr" data-order="${esc(o.id)}">${o.status === 'claimed' ? '<span class="ws-spin" aria-hidden="true"></span>' : ''}<span class="ws-trt" title="${esc(o.how)}"><b>${esc(o.song)}</b>, ${esc(o.what)}: ${esc(o.how)}</span>
+      ${o.made ? `<button type="button" class="ws-b primary" data-ws-order="play">Play new ${esc(o.made)}</button>` : ''}${o.open ? '' : '<button type="button" class="ws-b" data-ws-order="hide" aria-label="Hide this order">×</button>'}</div>`));
     if (store.queue.held && store.queue.items.length) a.push('<div class="ws-tr"><span class="ws-trt">Your next messages wait, because you pressed Stop.</span><button type="button" class="ws-b" id="cqclear">Clear them</button></div>');
     store.queue.items.forEach(q => a.push(C.editQueueId === q.id
       ? `<div class="ws-tr"><input type="text" id="cqeditIn" aria-label="Your waiting message" value="${esc(q.text)}"><button type="button" class="ws-b primary" data-cqsave="${esc(q.id)}">Save</button><button type="button" class="ws-b" id="cqeditNo">Cancel</button></div>`
@@ -274,7 +277,11 @@
       const n = WS.now();
       a.push(`<div class="ws-chips">${(n ? ['What would you change in this version?'] : []).concat(starters()).slice(0, 3).map(chip).join('')}</div>`);
     }
-    if (put(el.tray, a.join(''))) { const i = $('#cqeditIn'); if (i && document.activeElement === document.body) i.focus(); }
+    const was = document.activeElement, key = e => JSON.stringify([e.id, e.dataset, (e.closest('[data-order]') || e).dataset]), k = el.tray.contains(was) ? key(was) : '';
+    if (put(el.tray, a.join(''))) {
+      const i = $('#cqeditIn'); if (i && document.activeElement === document.body) i.focus();
+      else if (k) { const b = [...el.tray.querySelectorAll('button')].find(x => key(x) === k); if (b) b.focus(); }      // a step further does not take the keyboard away
+    }
   }
   function drawTop() {
     const a = ai(), b = $('#ws-ai'); if (!b) return;
@@ -588,6 +595,7 @@
     const d = b.dataset, row = b.closest('.ws-r'), it = row && store.items[store.byId[row.dataset.id]];
     if (d.wsSay) { send(d.wsSay, {chip: true}); return; }
     if (d.wsCopycode != null) { copy(b, b.closest('.ws-code').querySelector('pre').textContent); return; }
+    if (d.wsOrder) { const L = WS.listening(), id = b.closest('[data-order]').dataset.order; if (d.wsOrder === 'play') L.playOrder(id); else { L.hideOrder(id); el.ta.focus(); } return; }
     const a = d.wsAct; if (!a) return;
     if (a === 'copy' && it) copy(b, it.kind === 'user' ? words(it.text) : it.text || '');
     else if (a === 'edit' && it) { R.editing = it.id; R.editText = ''; later([it.id]); }

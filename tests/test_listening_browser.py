@@ -355,15 +355,8 @@ class Zone(Library, unittest.TestCase):
         refused = []
         p.on("console", lambda m: refused.append(m.text) if "Content Security Policy" in m.text else None)
         p.goto(f"http://127.0.0.1:{self.port}/")
-        p.wait_for_selector("#su")                                     # the first start's own dialog
-        p.keyboard.press("Escape")
-        p.wait_for_selector("#su", state="detached")
-        p.evaluate("""async () => {
-          if (!window.Listening) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = '/listening.js'; s.onload = ok; s.onerror = no; document.head.append(s); });
-          const d = document.createElement('div'); d.id = 'mine'; d.style.cssText = 'position:fixed;inset:0;z-index:9999;overflow:auto;background:var(--bg);padding:20px'; document.body.append(d);
-          Listening.mount(d, {mode: 'browser'});
-        }""")
-        p.click("#mine .ls-song >> nth=0 >> .ls-row button >> nth=0")
+        p.click("header button.tab[data-view=listening]")              # the first start's guide in the chat is no obstacle
+        p.click("#ws-lz .ls-song >> nth=0 >> .ls-row button >> nth=0")
         for good in (lambda n: n["playing"] and n["t"] > 0.5, lambda n: n["rating"] == 5):      # wait_for_function is what the rules forbid
             for _ in range(100):
                 if good(self.now(p) or {"playing": False, "rating": None}):
@@ -371,8 +364,8 @@ class Zone(Library, unittest.TestCase):
                 p.wait_for_timeout(100)
             self.assertTrue(good(self.now(p)), self.now(p))
             if self.now(p)["rating"] is None:
-                p.click("#mine .ls-side [aria-label='5 stars']")
-        self.assertEqual(p.evaluate("getComputedStyle(document.querySelector('#mine .ls-song .ls-openb')).display"), "flex")
+                p.click("#ws-lz .ls-side [aria-label='5 stars']")
+        self.assertEqual(p.evaluate("getComputedStyle(document.querySelector('#ws-lz .ls-song .ls-openb')).display"), "flex")
         self.shot(p, "real-page")
         self.assertEqual(refused, [])
 

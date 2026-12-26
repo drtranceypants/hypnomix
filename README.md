@@ -274,6 +274,7 @@ leaves your time for playing, dialling in sounds and listening.
 | Moving a project from another DAW into HypnoMix | Brings a .als, .logicx, .band, .dawproject or .rpp project, or a .mid file with every channel message kept (MPE too) (and, with HypnoDAW's add-on, which is for Apple-silicon Macs, with a beta for Intel Macs and Windows, a .ptx session or an .aaf export) across as a NEW HypnoDAW session: tracks and their regions with the audio copied, and what each file type holds of faders, pans, mutes and tempo, with a report of what was left out. The project is only read. | `import` |
 | Working in the open .logicx project (beta) | Reads the project open in the DAW whose projects are .logicx packages, live: tracks with fader, pan, mute and solo, tempo, markers, and on request each track's inserts and the readable stock plug-in settings, beside HypnoMix's read of the saved file, with every disagreement flagged. Makes one fader, pan or mute move at a time: previewed, approved, written, read back and reported as verified or not; at most 3 dB per move, never saved. A beta: needs the separately built logic-pro-mcp server and macOS Accessibility and Automation permissions; tested against a stand-in server only. | `logic` |
 | Moving a Live song into HypnoDAW | Brings a Live set across as a NEW HypnoDAW session (`.ardour`): tracks, clips, fades, gain, automation, tempo, with the audio copied, and a report of everything that was not carried. The Live project is only read. | `als2ardour` |
+| Listening to your versions, and talking about them | Without HypnoDAW the app opens with a chat beside the Listening Zone: play your songs, switch versions at the same second, give stars, write notes at a moment, ask your AI about what you hear, or order a better version and hear it when it is ready. No sound file is changed. | `app` |
 | Giving notes on remixes from your phone | Songs from your renders folder on your phone, over Studio Link: listen, leave a note at a second, give stars, or order a fix or a new remix. If you allow it, an order starts an AI agent in a project folder you chose, and its new version waits for your approval. Two switches, both off at first. | `remix-desk` |
 | Learning audio production as you go | The app's Teacher tab is a free course in your own DAW (Live, REAPER or HypnoDAW): the complete course from what sound is to releasing a song (14 chapters, 148 to 156 lessons depending on your DAW, with audio examples, exercises, quizzes and a glossary), a 101 crash course, or a tour of HypnoMix for engineers. In Live and REAPER a step can do the hands-on part for you, after saying what it will change. | `app` |
 | Setting up, and checking your setup | Copies the AbletonOSC remote script into Live's User Library and walks you through the rest, then checks ffmpeg and Rubber Band, and (if you use Live) Live, AbletonOSC, BlackHole and plug-in parameter access, saying what to fix. | `install`, `doctor` |
@@ -321,7 +322,7 @@ New to audio? The app's **Teacher** tab is a free course in your own DAW (Live, 
 
 ### The Assistant: chat with an AI inside the app, your own key or installed CLI
 
-No extra API key needed if you already have an AI subscription CLI (`claude`, `codex`, or `gemini`) installed and signed in, or bring your own API key. Open the app's **Assistant** tab (or **Setup**), choose **Installed AI CLI (subscription, no API key)** or an API provider, and talk about your song. HypnoMix never reads or stores CLI credentials; it runs the CLI as a subprocess using your existing login, and all HypnoMix approval cards stay active.
+No extra API key needed if you already have an AI subscription CLI (`claude`, `codex`, or `gemini`) installed and signed in, or bring your own API key. Open the app's chat settings (or **Setup**), choose **Installed AI CLI (subscription, no API key)** or an API provider, and talk about your song. HypnoMix never reads or stores CLI credentials; it runs the CLI as a subprocess using your existing login, and all HypnoMix approval cards stay active.
 song: "do a first pass on this set", "what does the review say about the vocals?", "apply what I approved".
 The assistant runs HypnoMix for you and explains each finding.
 
@@ -347,7 +348,7 @@ The assistant runs HypnoMix for you and explains each finding.
 ```
 # the installers already include it; from source, in the hypnomix folder:
 uv pip install -e ".[assistant]"      # the two official SDKs it talks through
-hypnomix app                          # then open the Assistant tab
+hypnomix app                          # the chat is the first thing you see (with HypnoDAW: the Assistant)
 ```
 
 ## First pass on a new song
@@ -607,7 +608,7 @@ Optional features. In the installed app, Setup → Extras installs `reference`, 
 | `reference` | `hypnomix reference` (Matchering; GPL-3.0, kept separate so HypnoMix stays MIT) | `uv pip install -e ".[reference]"` |
 | `ml` | `hypnomix separate` (split a finished song into stems) and `hypnomix midi` (audio → MIDI) | `uv pip install -e ".[ml]"` |
 | `plugins` | `hypnomix plugrender` and `ab --plugins`: render through your real VST3 / AU chains (pedalboard; GPL-3.0) | `uv pip install -e ".[plugins]"` |
-| `assistant` | the app's Assistant tab: chat with your own key from Anthropic, OpenAI or any OpenAI-compatible service, or a model on your own computer (already in the installers) | `uv pip install -e ".[assistant]"` |
+| `assistant` | the app's chat: with your own key from Anthropic, OpenAI or any OpenAI-compatible service, or a model on your own computer (already in the installers) | `uv pip install -e ".[assistant]"` |
 | `critique` | `hypnomix critique` (a cloud model listens and writes notes by ear; Gemini or OpenRouter key, from the app's settings or `GEMINI_API_KEY` / `OPENROUTER_API_KEY`) | `uv pip install -e ".[critique]"` |
 
 ## With Claude Code

@@ -126,7 +126,7 @@ ENRICH = {
  "hm-ai": {
      "mistakes": ["Thinking you need an AI to use HypnoMix. Everything works with none.",
                   "Letting an assistant write without checking. It asks before anything writes: read what it asks."],
-     "try": dict(do="Open the Assistant tab and ask it to explain one finding in a review, without applying anything.",
+     "try": dict(do="Open the chat in the app and ask it to explain one finding in a review, without applying anything.",
                  success="You get an explanation and nothing in your song or set changed."),
      "quiz": [_q("Is an AI required to use HypnoMix?", ["No: everything works without one", "Yes, for the review", "Yes, for Apply"], 0,
                  "The step says everything works with no AI. An AI assistant is optional and asks before anything writes.")],

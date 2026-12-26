@@ -57,6 +57,7 @@ from hypnomix.core.tools import no_window_kwargs, stop_process
 
 SOUNDS = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff", ".flac": "audio/flac"}
 RECORDINGS = {"audio/mp4": ".m4a", "audio/webm": ".webm", "audio/mpeg": ".mp3", "audio/ogg": ".ogg", "audio/wav": ".wav"}
+NUMBERED = re.compile(r"(.*\S)[\s_-]+[(\[]?v(?:er(?:sion)?)?[\s._]?(\d{1,3})[)\]]?", re.I | re.S)      # "Song v2", "Song (v2)", "Song_version 2"
 SLUG, LETTER, VERSION = r"[a-z0-9][a-z0-9-]{0,80}", r"[A-Z]{1,2}", r"[0-9A-Za-z][0-9A-Za-z._-]{0,29}"
 COLOR = "#E8A33D"
 KINDS = ["fix", "next"]
@@ -145,6 +146,13 @@ def _names(folder):
         return os.listdir(folder)
     except OSError:
         return []
+
+
+def _numbered(name):
+    """("Song", "2") of "Song v2", or None."""
+    m = NUMBERED.fullmatch(name)
+    title = m[1].rstrip(" _-") if m else ""
+    return (title, str(int(m[2]))) if title and int(m[2]) else None
 
 
 def _hidden(name):
@@ -408,7 +416,8 @@ class Desk:
 
     @staticmethod
     def _list_new(folder, listed):
-        """Give each sound file that has no letter the next one."""
+        """Give each sound file that has no letter the next one. "Song v2" is version 2 of "Song", not a remix of its own; what is
+        in the list already stays as it is."""
         known = {v["file"] for r in listed["remixes"] for v in r["versions"]}
         new = []
         for name in _names(folder):
@@ -419,12 +428,25 @@ class Desk:
             except OSError:                                         # gone again
                 continue
             if st.st_size and not 0 <= time.time() - st.st_mtime < SETTLED_SECONDS:
-                new.append((_natural(name), name, st.st_mtime))
+                new.append((_natural(Path(name).stem), name, st.st_mtime))      # "Song" before "Song v2"
         last = max((_number_of(r["letter"]) for r in listed["remixes"]), default=0)
-        for n, (_, name, changed) in enumerate(sorted(new), last + 1):
-            if _letter(n):
-                listed["remixes"].append({"letter": _letter(n), "name": _text(Path(name).stem, 120, line=True) or _letter(n), "color": COLOR, "blurb": "",
-                                          "versions": [{"version": "1", "file": name, "created": stamp(time.time() - changed), "note": ""}]})
+        older = {m[0].casefold() for m in (_numbered(str(r["name"])) for r in listed["remixes"]) if m} \
+            - {str(r["name"]).casefold() for r in listed["remixes"]}                                         # each version has a letter there
+        for _, name, changed in sorted(new):
+            stem = Path(name).stem
+            numbered = _numbered(stem)
+            title, number = numbered or (stem, "1")
+            alone = title.casefold() in older
+            r = next((r for r in listed["remixes"] if not alone and str(r["name"]).casefold() == title.casefold()), None)
+            if r and number not in {v["version"] for v in r["versions"]}:      # "Song" without a number is version 1, also when it comes later
+                r["versions"].append({"version": number, "file": name, "created": stamp(time.time() - changed), "note": ""})
+                continue
+            if r or alone:                                          # "Song v2.mp3" beside "Song v2.wav"
+                title, number = stem, "1"
+            last += 1
+            if _letter(last):
+                listed["remixes"].append({"letter": _letter(last), "name": _text(title, 120, line=True) or _letter(last), "color": COLOR, "blurb": "",
+                                          "versions": [{"version": number, "file": name, "created": stamp(time.time() - changed), "note": ""}]})
 
     @staticmethod
     def _read_list(folder):
@@ -523,7 +545,8 @@ class Desk:
                     "versions": [{"version": v["version"], "id": f"v{v['version']}", "file": v["file"], "created": v["created"], "note": v["note"],
                                   "removed": v["path"] is None, "pending": bool(v["path"]) and pending(v, st),
                                   "approved": v["review"] == "pending" and not pending(v, st), "isDefault": v["version"] == first,
-                                  "rating": st.get("ratings", {}).get(v["version"]), "commentCount": len(notes.get(f"{place}/{v['version']}", []))}
+                                  "rating": st.get("ratings", {}).get(v["version"]), "commentCount": len(notes.get(f"{place}/{v['version']}", [])),
+                                  **({"name": v["path"].name} if v["path"] and not self._phone else {})}
                                  for v in r["versions"]]})
             songs.append({"slug": s["slug"], "title": s["title"], "remixes": remixes, **({} if self._phone else {"made": s["place"] == "made"})})
         return {"songs": songs}
