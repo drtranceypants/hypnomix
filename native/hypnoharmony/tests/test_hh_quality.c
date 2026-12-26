@@ -87,7 +87,7 @@ int main(void) {
   float *rr  = (float *)calloc(48000, sizeof(float));
   gen_harmonic(voc, 48000, sr, 220.0f);
   int arp[8] = {57, 60, 64, 67, 69, 67, 64, 60};
-  for (int off = 0; off < 48000; off += 256) {
+  for (int off = 0; off + 256 <= 48000; off += 256) { /* 48000 is no multiple of 256: a last whole block would run past the buffers */
     int step = off / 3000;
     if (off % 3000 < 256) {
       hh_all_notes_off(d);
