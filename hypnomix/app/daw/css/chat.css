@@ -1274,6 +1274,17 @@
   background: var(--ai, #8578de);
   flex-shrink: 0;
 }
+/* the way into the first scan, above the chat; alone on the page while its questions are open or it runs */
+.gr-start {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  padding: var(--s6, 16px);
+}
+.gr-start > * { margin: auto; }
+.gr-start-only { flex: 1 1 auto; }
+.gr-chat-host[hidden] { display: none; }
 .gr-chat-host {
   flex: 1 1 auto;
   min-height: 0;
@@ -1291,6 +1302,34 @@
   width: 100%;
   max-width: 980px;
   margin: 0 auto;
+}
+.gr-apply {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line2);
+  background: rgba(133, 120, 222, 0.10);
+  font-size: 13px;
+  color: var(--tx1);
+}
+.gr-apply-copy {
+  flex: 1 1 240px;
+  min-width: 0;
+  line-height: 1.4;
+}
+.hx-ab-how {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  line-height: 1.45;
+}
+.hx-ab-how > span {
+  flex: 1 1 240px;
+  min-width: 0;
 }
 .gr-try-banner {
   display: flex;

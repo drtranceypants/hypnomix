@@ -5,7 +5,7 @@ group: How-to
 teaser: Review opens as a guided chat by default, with an Advanced layout toggle whenever you want the full table and plots. Quick Listen ranks what the scan of your song found while a deep scan runs the remaining checks in the background, and each top fix arrives as an A/B card you approve, skip, adjust or undo one at a time.
 -->
 <div class="prose paper">
-  <p class="lead">Open <b>Review</b> and you start in one full-window guided chat. Press <b>Quick Listen</b> after a scan to get a read on your song and walk through the top three fixes one by one with A/B cards, while a deeper scan runs in the background. New in 2.3.0.</p>
+  <p class="lead">Open <b>Review</b> and you start in one full-window guided chat. Press <b>Quick Listen</b> to get a read on your song and walk through the top three fixes one by one with A/B cards, while a deeper scan runs in the background. New in 2.3.0.</p>
 </div>
 
 <h3 class="sub-h">Guided Review by default, Advanced layout one click away</h3>
@@ -20,7 +20,7 @@ teaser: Review opens as a guided chat by default, with an Advanced layout toggle
 
 <h3 class="sub-h">Quick Listen and background deep scan from a snapshot</h3>
 <div class="prose paper">
-  <p><b>Quick Listen</b> works from the scan you already made, so scan the song first. It ranks what that scan found and measures the loudness and true peak of your bounce, if there is one. Nothing is sent anywhere.</p>
+  <p><b>Quick Listen</b> works from the scan of your song. If there is none yet, it asks two short questions, scans the song, and goes on by itself. It ranks what the scan found and measures the loudness and true peak of your bounce, if there is one. Nothing is sent anywhere.</p>
   <p>If you set up a cloud Listener (Google Gemini or OpenRouter), Review also asks whether it should hear a short excerpt of the loudest section. The excerpt is sent only after you agree to the card that shows what is sent, to whom and what it costs. With no Listener, Review says so in one line and stays on your computer, with a <b>Set up a listener</b> option.</p>
   <p>At the same time, a <b>deep scan</b> starts in the background with the checks your first scan left out. It is a separate low-priority program that never drives your DAW. It starts from a <b>snapshot</b>: a copy of the bounce, and a fingerprint of every track in the project. The project and its recordings are not copied; they are read where they are and never written.</p>
   <p>The progress chip shows how far the scan really is. <b>Cancel</b> stops it; <b>Pause</b> holds it (macOS and Linux). It waits by itself while HypnoDAW is recording, and while a script that drives a DAW holds a <code>daw.lock</code> file in the HypnoMix folder (or at the path in <code>HYPNOMIX_DAW_LOCK</code>) that was touched in the last 5 minutes. It cannot see a recording in another DAW, so pause or cancel it before you record there. A scan an agent started from the command line is shown, but not controlled, here.</p>
@@ -33,7 +33,10 @@ teaser: Review opens as a guided chat by default, with an Advanced layout toggle
     <li><b>Merged:</b> measurements and Listener notes come in one list. Two findings become one only when they are the same problem at the same place; two clicks at two times stay two. Findings where the scan and the Listener agree rank higher. An ear-only Listener note that cannot be confirmed by measurement stays in the list marked <em>heard, not measured</em> and ranks lower.</li>
     <li><b>Ordered by Taste Memory, never hidden:</b> kinds of fixes you usually skip move lower in the list, while nothing is ever hidden from you.</li>
     <li><b>Human tempo drift:</b> if a scan measured that your song drifts naturally without a click, Review offers a grid that follows your playing instead of stretching your audio.</li>
-    <li><b>One fix at a time:</b> the top three fixes arrive as <b>A/B cards</b> (<b>Approve · Skip · Change it · Undo</b>). A and B can be played once their clips are made (<b>Build A/B</b> in the Advanced layout, or <code>hypnomix ab</code>); the card says <em>level-matched</em> only when the clips are. Nothing changes without your click. After the top three, choose <b>Next 5 fixes</b>, <b>Show everything</b> (a clickable list), or <b>I'm done</b>.</li>
+    <li><b>One fix at a time:</b> three fixes arrive as cards (<b>Approve · Skip · Change it · Undo</b>), the ones HypnoDAW can make for you first. For the repair of a recording, <b>Make the A/B</b> on the card makes the two clips to compare; the card says <em>level-matched</em> only when they are. Some repairs have no such pair, and the card says so.</li>
+    <li><b>Into the song when you say so:</b> approving is a decision and changes no sound yet. A line at the top of Review counts what is approved. <b>Put it in the song</b> makes those changes at once, and <b>Take it out</b> brings the old sound back. Repaired recordings go into a new version beside your song (<b>Save new version</b>, then <b>Open it</b>); the song you have open stays as it is.</li>
+    <li><b>Yours to do:</b> late notes and wrong pitches are fixed in <b>Tune &amp; Align</b>, where you hear a take before you keep it. Other cards say <em>you do this one yourself</em> and can be kept on your list.</li>
+    <li><b>After three fixes:</b> choose <b>Next 5 fixes</b>, <b>Show everything</b> (a clickable list), or <b>I'm done</b>.</li>
   </ul>
   <p>Every <b>Approve</b>, <b>Skip</b>, <b>Change it</b> amount or note, <b>Undo</b> and side you say you <b>prefer</b> writes an event to <a data-wiki="taste-memory" href="#">Taste Memory</a> on your computer. Playing A or B is not a choice and writes nothing. On your first few sessions, each card includes a one-line explanation of what the fix does and asks at most one short taste question.</p>
 </div>

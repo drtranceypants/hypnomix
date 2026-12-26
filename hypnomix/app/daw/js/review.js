@@ -721,8 +721,8 @@
       R.st = await api.get('/api/dawreview/state').catch(() => R.st);
       const d = dir || (R.st && R.st.dir);
       if (d) await loadFindings(d).catch((e) => (R.err = e.message));
-      HX.toast(list().length + ' findings');
-      HX.emit('review', { what: 'scanned' });
+      HX.toast(list().length + (list().length === 1 ? ' finding' : ' findings'));
+      HX.emit('review', { what: 'scanned', dir: d || '' });
       draw(); select(R.cur);
       if (R.autoApply) {
         const autoReady = list().filter((f) => !isTuneAlignItem(f) && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && isGroupIncluded(groupKeyOf(f)) && decOf(f) !== 'skip' && decOf(f) !== 'change');
@@ -772,6 +772,14 @@
     const firstFixableOpen = list().findIndex((f) => statusOf(f) === 'open' && (f.handling === 'written' || f.handling === 'file'));
     R.cur = i >= 0 ? i : (firstFixableOpen >= 0 ? firstFixableOpen : Math.max(0, list().findIndex((f) => statusOf(f) === 'open')));
     markers();
+  }
+  /* a decision or a finding was written by the guided page: read them again (what is being typed there stays) */
+  async function reload() {
+    if (R.loading || R.busy || !R.data) return;
+    const dir = R.data.dir;
+    await loadFindings(dir).catch(() => {});
+    const at = document.activeElement;
+    if (!(root && at && at !== document.body && root.contains(at) && /^(INPUT|TEXTAREA)$/.test(at.tagName) && at.value)) draw();
   }
   /* the findings as markers on the Arrangement's lanes and ruler (the same fields the mock findings carry) */
   function markers() {
@@ -1774,8 +1782,8 @@
 
   /* ── A/B: where `hypnomix ab` can build a pair for a HypnoDAW session (repaired recordings, tuning) ── */
   const abRow = (f) => (R.data && R.data.ab && R.data.ab[f.id]) || null;
-  function buildAB() {
-    const f = list()[R.cur];
+  function buildAB(id) {
+    const f = id ? list().find((x) => x && x.id === id) : list()[R.cur];
     if (!f || !R.data) return HX.toast('Pick a finding first: there is nothing to build an A/B for yet', 2600);
     if (R.busy) return HX.toast('Wait for the current job to finish first', 2400);
     const dir = R.data.dir;
@@ -2139,6 +2147,96 @@
   }
   HX.reviewWaveSvg = reviewWaveSvg;
 
+  /* The way into a scan, one box for both layouts: what a scan does and its button, then the questions, then how far it is.
+     withGuide: the AI Listener Guide link (the Advanced layout has the scanners it explains). */
+  function scanBox(withGuide) {
+    const box = h('div.rv-empty.hx-empty', { style: { maxWidth: '460px' } });
+    const firstModelId = (HX.getSelectedListenerModels && HX.getSelectedListenerModels()[0]) || undefined;
+    const guideBtn = !withGuide ? null : h('button.btn.ghost', {
+      type: 'button',
+      onclick: () => { if (HX.openListenerWiki) HX.openListenerWiki(firstModelId); },
+    }, 'AI Listener Guide');
+    /* Wave 42: no Connect AI Key here: the AI Scanners bar above keeps the one "Connect AI Key →" link */
+    add(box, h('div.hx-empty-ico', null, reviewWaveSvg()));
+    if (R.busy === 'scan') add(box, h('h3.hx-empty-title', null, 'Scanning ' + (R.st && R.st.session ? R.st.session.split(/[\\/]/).pop().replace(/\.ardour$/, '') : '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(1) + '%' } })), h('span.scanstage', null, scanStageText()),
+      h('pre.rv-log.mono', { style: { textAlign: 'left', fontSize: '10.5px', color: 'var(--tx3)', whiteSpace: 'pre-wrap', margin: 0, maxWidth: '440px', minHeight: '6em' } }, R.log.slice(-6).join('\n')));
+    else if (R.confirm === 'scan') {
+      const curMode = currentScanMode();
+      const btnLabel = (R.st && R.st.dirty ? 'Save & ' : 'Run ') + scanModeRunLabel(curMode);
+      const IK = HX.reviewIntake ? HX.reviewIntake.panel({ redraw: draw, start: () => scan(true), cancel: () => { R.confirm = null; draw(); }, picker: renderScanCatPicker, busy: !!R.busy }) : null;
+      const dirtyNote = R.st && R.st.dirty ? h('p.hx-empty-sub', { style: { color: 'var(--warn)' } }, 'The session has unsaved changes: they are saved first.') : null;
+      if (IK && IK.simple) { box.style.maxWidth = '540px'; add(box, IK.el, dirtyNote); }
+      else {
+        if (IK) box.style.maxWidth = '700px';
+        add(box, IK ? null : h('h3.hx-empty-title', null, 'Choose scan type'), IK ? null : h('p.hx-empty-sub', null, 'Use Quick Mix & Master to skip slow repair checks and jump straight to mix & master fixes, Initial / Quick Scan while editing, or Full Mastering Scan for the complete review.'),
+          IK ? IK.el : renderScanCatPicker(),
+          dirtyNote,
+          h('div.rv-actions.hx-empty-acts', null,
+            h('button.btn.primary', { type: 'button', onclick: () => scan(true) }, btnLabel, h('kbd', null, '⏎')),
+            guideBtn,
+            h('button.btn', { type: 'button', onclick: () => { R.confirm = null; draw(); } }, 'Cancel')));
+      }
+    }
+    else if (R.opened && R.st && R.st.session && (R.st.session.endsWith('/' + R.opened) || R.st.session.endsWith('\\' + R.opened))) add(box, h('h3.hx-empty-title', null, R.opened.replace(/\.ardour$/, '') + ' is open'), h('p.hx-empty-sub', null, 'The engine is on the new snapshot with your approved fixes; the original snapshot is unchanged. Run Quick Mix & Master for fast sound fixes, Quick Scan to verify edits, or Full Mastering Scan for the complete check.'),
+      h('div.hx-empty-acts', null,
+        h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick_mix') }, '🎚 Quick Mix & Master'),
+        h('button.btn', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
+        h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan'),
+        guideBtn));
+    else add(box, h('h3.hx-empty-title', null, 'Find what needs fixing'), h('p.hx-empty-sub', null, HX.reviewIntake && HX.reviewIntake.simple()
+      ? 'A scan measures your song. Then you go through the most useful fixes one at a time. Nothing changes until you approve it.'
+      : 'Run Quick Mix & Master to skip slow repair checks and jump straight to mix & master fixes, Initial / Quick Scan (no mix bounce) while editing, or Full Mastering Scan for every repair + mastering check.'),
+      R.loading ? h('span.stat', null, 'Reading…') : (HX.reviewIntake && HX.reviewIntake.simple()) ? h('div.hx-empty-acts', null,
+        h('button.btn.primary.rvi-big', { type: 'button', onclick: () => scan(false) }, 'Improve the mix (measured checks)'),
+        guideBtn) : h('div.hx-empty-acts', null,
+        h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick_mix') }, '🎚 Quick Mix & Master'),
+        h('button.btn', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
+        h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan'),
+        guideBtn));
+    return box;
+  }
+
+  /* The guided page's own way into a scan: shown until this song has one, and while one is asked for or runs */
+  function guidedStartBox() {
+    if (R.data && R.busy !== 'scan' && R.confirm !== 'scan' && !R.err) return null;
+    const err = R.err ? h('div.rv-confirm', { role: 'alert', style: { borderColor: 'var(--bad)', background: 'transparent' } }, h('span', null, R.err), h('button.btn.ghost', { type: 'button', onclick: () => { R.err = ''; draw(); } }, 'Dismiss')) : null;
+    if (R.data && R.busy !== 'scan' && R.confirm !== 'scan') return err;
+    const box = scanBox(false);
+    if (err) box.prepend(err);
+    return box;
+  }
+
+  /* The guided page: approving a card is a decision, this puts the approved fixes in the song (or takes them out again) */
+  function guidedApplyBar() {
+    if (!R.data || R.busy === 'scan' || R.confirm === 'scan') return null;
+    const say = (words, ...acts) => h('div.gr-apply#grApply', { role: 'status' }, h('span.gr-apply-copy', null, words), acts.length ? h('span.gr-try-acts', null, acts) : null);
+    const btn = (label, go, pri) => h('button.btn.sm' + (pri ? '.primary' : ''), { type: 'button', disabled: !!R.busy, onclick: go }, label);
+    const word = { apply: 'Saving a new version of your song…', open: 'Opening the new version…', ab: 'Making the A/B…', liveapply: 'Putting the fixes in your song…', liveundo: 'Taking the fixes out…' }[R.busy];
+    if (word) return say(word);
+    if (R.confirm === 'open' && R.lastOut) {
+      return say('Saved as a new version beside your song: ' + R.lastOut.split(/[\\/]/).pop().replace(/\.ardour$/, '') + '.',
+        btn('Open it', () => openSnap(), true), btn('Not now', () => { R.confirm = null; draw(); }));
+    }
+    const mine = list().filter((f) => isGroupIncluded(groupKeyOf(f)) && !_rpIsProtected(f) && decOf(f) === 'approve');
+    const live = mine.filter((f) => canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
+    const files = mine.filter((f) => appliable(f) && !canApplyLive(f));
+    const inSong = Object.keys(R.liveApplied || {}).length;
+    const n = (k, one, many) => k + ' ' + (k === 1 ? one : many);
+    const words = [], acts = [];
+    if (live.length) {
+      words.push(n(live.length, 'approved fix is', 'approved fixes are') + ' not in your song yet.');
+      acts.push(btn(live.length === 1 ? 'Put it in the song' : 'Put them in the song', () => applyLive(live.map((f) => f.id)), true));
+    } else if (files.length) {
+      words.push(n(files.length, 'approved repair goes', 'approved repairs go') + ' into a new version beside your song. This one stays as it is.');
+      acts.push(btn('Save new version', () => apply(), true));
+    }
+    if (inSong) {
+      words.push(n(inSong, 'fix is', 'fixes are') + ' in your song.');
+      acts.push(btn(inSong === 1 ? 'Take it out' : 'Take them out', () => undoLive(null, true)));
+    }
+    return words.length ? say(words.join(' '), ...acts) : null;
+  }
+
   function draw() { root = root || HX.$('#viewReview'); if (root && S.ui.view === 'review') render(root); }
   function render(el) {
     _rpMemo = new Map();
@@ -2153,6 +2251,10 @@
         dir: R.data && R.data.dir ? R.data.dir : '',
         songName: (R.data && R.data.song) || (S.session && S.session.name) || 'Current song',
         findingsCount: list().length,
+        startBox: guidedStartBox(),
+        applyBar: guidedApplyBar(),
+        asking: R.busy === 'scan' || R.confirm === 'scan',
+        scan: () => scan(false),
         redraw: draw,
         playAB: (fid, side) => {
           const f = list().find((x) => x && x.id === fid);
@@ -2218,7 +2320,7 @@
           e.stopPropagation();
           R.moreOpen = false;
           const curF = L[R.cur];
-          if (curF && (curF.handling === 'file' || curF.tool === 'tune')) buildAB();
+          if (curF && (curF.handling === 'file' || curF.tool === 'tune')) buildAB(curF.id);
           else buildABSession();
         },
         'data-info': 'Build a level-matched A/B comparison snapshot for switching fixes in place',
@@ -2358,47 +2460,7 @@
     const tasteLines = (R.data && Array.isArray(R.data.taste_notes) && HX.tasteUsed ? R.data.taste_notes : []).map((n) => HX.tasteUsed(n, () => refresh(true)));
     const clipWarn = (silentWarn || clipWarn0 || renderWarn) ? h('div.rv-warns', null, silentWarn, clipWarn0, renderWarn) : null;
     if (R.busy === 'scan' || (!L.length && (R.confirm === 'scan' || !R.data))) {
-      const box = h('div.rv-empty.hx-empty', { style: { maxWidth: '460px' } });
-      const firstModelId = (HX.getSelectedListenerModels && HX.getSelectedListenerModels()[0]) || undefined;
-      const guideBtn = h('button.btn.ghost', {
-        type: 'button',
-        onclick: () => { if (HX.openListenerWiki) HX.openListenerWiki(firstModelId); },
-      }, 'AI Listener Guide');
-      /* Wave 42: no Connect AI Key here: the AI Scanners bar above keeps the one "Connect AI Key →" link */
-      add(box, h('div.hx-empty-ico', null, reviewWaveSvg()));
-      if (R.busy === 'scan') add(box, h('h3.hx-empty-title', null, 'Scanning ' + (R.st && R.st.session ? R.st.session.split(/[\\/]/).pop().replace(/\.ardour$/, '') : '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(1) + '%' } })), h('span.scanstage', null, scanStageText()),
-        h('pre.rv-log.mono', { style: { textAlign: 'left', fontSize: '10.5px', color: 'var(--tx3)', whiteSpace: 'pre-wrap', margin: 0, maxWidth: '440px', minHeight: '6em' } }, R.log.slice(-6).join('\n')));
-      else if (R.confirm === 'scan') {
-        const curMode = currentScanMode();
-        const btnLabel = (R.st && R.st.dirty ? 'Save & ' : 'Run ') + scanModeRunLabel(curMode);
-        const IK = HX.reviewIntake ? HX.reviewIntake.panel({ redraw: draw, start: () => scan(true), cancel: () => { R.confirm = null; draw(); }, picker: renderScanCatPicker, busy: !!R.busy }) : null;
-        const dirtyNote = R.st && R.st.dirty ? h('p.hx-empty-sub', { style: { color: 'var(--warn)' } }, 'The session has unsaved changes: they are saved first.') : null;
-        if (IK && IK.simple) { box.style.maxWidth = '540px'; add(box, IK.el, dirtyNote); }
-        else {
-          if (IK) box.style.maxWidth = '700px';
-          add(box, IK ? null : h('h3.hx-empty-title', null, 'Choose scan type'), IK ? null : h('p.hx-empty-sub', null, 'Use Quick Mix & Master to skip slow repair checks and jump straight to mix & master fixes, Initial / Quick Scan while editing, or Full Mastering Scan for the complete review.'),
-            IK ? IK.el : renderScanCatPicker(),
-            dirtyNote,
-            h('div.rv-actions.hx-empty-acts', null,
-              h('button.btn.primary', { type: 'button', onclick: () => scan(true) }, btnLabel, h('kbd', null, '⏎')),
-              guideBtn,
-              h('button.btn', { type: 'button', onclick: () => { R.confirm = null; draw(); } }, 'Cancel')));
-        }
-      }
-      else if (R.opened && R.st && R.st.session && (R.st.session.endsWith('/' + R.opened) || R.st.session.endsWith('\\' + R.opened))) add(box, h('h3.hx-empty-title', null, R.opened.replace(/\.ardour$/, '') + ' is open'), h('p.hx-empty-sub', null, 'The engine is on the new snapshot with your approved fixes; the original snapshot is unchanged. Run Quick Mix & Master for fast sound fixes, Quick Scan to verify edits, or Full Mastering Scan for the complete check.'),
-        h('div.hx-empty-acts', null,
-          h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick_mix') }, '🎚 Quick Mix & Master'),
-          h('button.btn', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
-          h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan'),
-          guideBtn));
-      else add(box, h('h3.hx-empty-title', null, 'Find what needs fixing'), h('p.hx-empty-sub', null, 'Run Quick Mix & Master to skip slow repair checks and jump straight to mix & master fixes, Initial / Quick Scan (no mix bounce) while editing, or Full Mastering Scan for every repair + mastering check.'),
-        R.loading ? h('span.stat', null, 'Reading…') : (HX.reviewIntake && HX.reviewIntake.simple()) ? h('div.hx-empty-acts', null,
-          h('button.btn.primary.rvi-big', { type: 'button', onclick: () => scan(false) }, 'Improve the mix (measured checks)'),
-          guideBtn) : h('div.hx-empty-acts', null,
-          h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick_mix') }, '🎚 Quick Mix & Master'),
-          h('button.btn', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
-          h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan'),
-          guideBtn));
+      const box = scanBox(true);
       if (err) box.prepend(err);
       el.append(h('div', { style: { flex: 1, display: 'flex' } }, box));
       return;
@@ -2898,7 +2960,11 @@
     if (map[k]) { e.preventDefault(); e.stopImmediatePropagation(); map[k](); }
   }
 
-  HX.realReview = { render, scan, select, key, applyAll, applyLive, undoLive, paintSpectrum, spectrumSummary, refresh: (force) => refresh(force), leave: () => { R.moreOpen = false; stopAB(); if (R.flip || R.want) unflip().then(() => draw()); }, reset: () => { stopAB(); R.abNote = null; R.evWait = {}; R.flip = null; R.blind = null; R.ab = null; R.st = null; R.data = null; R.confirm = null; R.moreOpen = false; R.err = ''; R.openGroups = {}; R.amounts = {}; R.groupAmounts = {}; R.itemOverrides = {}; R.liveApplied = {}; R.liveSnapSaved = false; } };
+  HX.realReview = { render, scan, select, key, applyAll, applyLive, undoLive, buildAB, reload,
+    hasAB: (id) => { const row = abRow({ id }); return !!(row && row.a && row.b); },
+    noAB: (id) => { const row = abRow({ id }); return !!(row && !row.a && row.note); },      /* it was tried: this kind of fix has no before and after */
+    openInTuneAlign: (id, opener) => openFindingInTuneAlign(list().find((x) => x && x.id === id), opener),
+    paintSpectrum, spectrumSummary, refresh: (force) => refresh(force), leave: () => { R.moreOpen = false; stopAB(); if (R.flip || R.want) unflip().then(() => draw()); }, reset: () => { stopAB(); R.abNote = null; R.evWait = {}; R.flip = null; R.blind = null; R.ab = null; R.st = null; R.data = null; R.confirm = null; R.moreOpen = false; R.err = ''; R.openGroups = {}; R.amounts = {}; R.groupAmounts = {}; R.itemOverrides = {}; R.liveApplied = {}; R.liveSnapSaved = false; } };
 })();
 
 /* Hypnomix · the review loop as a view: Scan → findings → A/B → Approve / Skip / Change →

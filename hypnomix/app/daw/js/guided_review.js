@@ -224,8 +224,10 @@
   }
 
   function setDeepJob(j) {
+    const ran = deepActive();
     G.deepJob = j || null;
     updateBarChip();
+    if (ran && j && !deepActive() && HX.realReview && HX.realReview.reload) HX.realReview.reload();      /* what it found is in the list now */
     if (deepActive()) {
       if (!G.pollTimer) G.pollTimer = setTimeout(pollDeep, 1000);
     } else if (G.pollTimer) {
@@ -525,7 +527,7 @@
       }
     }
     if (!isDemo()) {
-      if (HX.toast && !dir) HX.toast('Scan this song first: Quick Listen works from a finished scan', 3200);
+      if (!dir) scanFirst();
       return { ok: false };
     }
     /* The demo song: its example findings, and no pretend scan */
@@ -535,6 +537,14 @@
     G.localItems = buildLocalCardsFromFindings();
     redrawReview();
     return { ok: true, demo: true };
+  }
+
+  /* A song that was never scanned: Quick Listen works from a finished scan, so it asks for one, and starts by itself
+     when the scan is done (the 'scanned' event below) */
+  function scanFirst() {
+    if (G.lastCtx && typeof G.lastCtx.scan === 'function') { G.lastCtx.scan(); return true; }
+    if (HX.toast) HX.toast('Scan this song first: Quick Listen works from a finished scan', 3200);
+    return false;
   }
 
   function isDemo() {
@@ -688,14 +698,21 @@
           'data-info': 'Switch to the Advanced Review layout (findings list, strength sliders, evidence plots — decisions stay shared)',
         }, 'Advanced layout')));
 
-    const chatHost = h('div.gr-chat-host#grChatHost');
-    shell.append(topBar, chatHost);
+    /* No scan yet, or one is asked for or runs: the page says so and offers it, above the chat */
+    const startBox = (ctx && ctx.startBox) || null;
+    const asking = !!(ctx && ctx.asking && startBox);
+    const chatHost = h('div.gr-chat-host#grChatHost', { hidden: asking });
+    shell.append(topBar);
+    if (startBox) shell.append(h('div.gr-start' + (asking ? '.gr-start-only' : '') + '#grStart', null, startBox));
+    if (ctx && ctx.applyBar) shell.append(ctx.applyBar);
+    shell.append(chatHost);
     el.append(shell);
 
     if (G.chatHandle && typeof G.chatHandle.unmount === 'function') {
       try { G.chatHandle.unmount(); } catch (_) {}
       G.chatHandle = null;
     }
+    if (asking) return;
 
     const useLocalDemo = isDemo();
     if (useLocalDemo) {
@@ -727,14 +744,7 @@
           if (G.chatHandle && typeof G.chatHandle.refresh === 'function') G.chatHandle.refresh();
         };
       } else {
-        mountOpts.onCardAction = (card, action, value) => {
-          return HX.chat.cardAct(card.id, action, value, card.rev).then((r) => {
-            if (HX.realReview && typeof HX.realReview.refresh === 'function') {
-              HX.realReview.refresh(false);
-            }
-            return r;
-          });
-        };
+        mountOpts.onCardAction = (card, action, value) => HX.chat.cardAct(card.id, action, value, card.rev);
       }
       G.chatHandle = HX.chat.mount(chatHost, mountOpts);
     }
@@ -755,8 +765,23 @@
         if (HX.toast) HX.toast((e && e.message) || 'Could not start deeper scan', 3200);
       }
     }
-    if (HX.toast && !G.activeDir) HX.toast(isDemo() ? 'This is the demo: there is no song here to scan' : 'Scan this song first', 2800);
+    if (!G.activeDir && !isDemo()) scanFirst();
+    else if (HX.toast && !G.activeDir) HX.toast('This is the demo: there is no song here to scan', 2800);
     return { ok: false, demo: isDemo() };
+  }
+
+  /* A decision made on a card, on this page or in the chat beside it: the page above says what waits for the song */
+  if (HX.on) {
+    HX.on('chat-card-action', (d) => {
+      if (d && d.card && d.card.data && d.card.data.guided_review && HX.realReview && HX.realReview.reload) HX.realReview.reload();
+    });
+  }
+
+  /* A scan has just finished on the guided page: go straight on to the ranked fixes */
+  if (HX.on) {
+    HX.on('review', (d) => {
+      if (d && d.what === 'scanned' && d.dir && HX.S && HX.S.ui && HX.S.ui.view === 'review' && shouldRenderGuided()) startQuickListen({ dir: d.dir });
+    });
   }
 
   /* When chat floats or docks while in Review, re-render Review so Advanced shows underneath floating chat */

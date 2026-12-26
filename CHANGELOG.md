@@ -89,11 +89,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   are written, long jobs show their progress and can be paused or cancelled, and you can queue, edit or resend a message.
   Dock the chat left, right or at the bottom, or let it float; HypnoDAW remembers the place for each view. Suggestions
   change with the view and with what you have selected.
-- **Guided Review with Quick Listen:** Review opens as one guided chat. **Quick Listen** ranks what the last scan found, measures
-  your bounce (loudness and true peak), and runs a deeper scan in the background from a snapshot, so you can keep working. It
-  reads your project and recordings and never writes to them, and it waits while you record. The three most useful fixes come
-  first, one by one, with a before and an after at the same loudness: **Approve · Skip · Change it · Undo**. Nothing is applied
-  until you approve it. A cloud AI listens only after you agree to a card that says what is sent, to whom and what it costs; what
+- **Guided Review with Quick Listen:** Review opens as one guided chat. **Quick Listen** scans the song if it has no scan yet,
+  ranks what was found, measures your bounce (loudness and true peak), and runs a deeper scan in the background from a
+  snapshot, so you can keep working. The scan reads your project and recordings and never writes to them, and it waits while
+  you record. The fixes come one by one, the ones HypnoDAW can make for you first: **Approve · Skip · Change it · Undo**.
+  Nothing changes until you press **Put it in the song**, and **Take it out** brings the old sound back. A repaired recording
+  goes into a new version beside your song; for most of them you can hear before and after at the same loudness first. A cloud AI listens only after you agree to a card that says what is sent, to whom and what it costs; what
   it hears and no measurement confirms is marked *"heard, not measured"*. The earlier layout is one click away (**Advanced
   layout**), and people who already used Review keep it. In a terminal: `hypnomix review`.
 - **Talk to the Assistant:** the mic button, or hold `⌥⇧V` (`Alt+Shift+V`), works wherever the chat is. Your words appear as you

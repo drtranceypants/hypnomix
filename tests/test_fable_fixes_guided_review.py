@@ -133,7 +133,59 @@ class MergeTests(Base):
         sd = _make_scan_dir(self.work_dir, findings=NINE[:1])
         GR.quick_listen(sd)
         self.deep(sd, [dict(NINE[6], id="f1")])
-        self.assertEqual({f["title"] for f in GR.load_guided_session(sd)["findings"]}, {"Click at 0:05", "Late snare"})
+        self.assertEqual({f["title"] for f in GR.load_guided_session(sd)["findings"]}, {"Click at 0:05", "Drums: Late snare"})
+
+
+MASK = {"id": "mask-2", "tool": "masking", "track": "Harmony", "applies": "set", "severity": "low", "where": "446 Hz",
+        "problem": "fights with 'Lead Vocal' in 315-630 Hz (boxiness)", "fix": "cut 'Harmony' 3 dB at 446 Hz (bell, Q 1.4) on the DAW's own EQ so "
+        "'Lead Vocal' owns 315-630 Hz (boxiness): written as one band into a NEW file when you approve it", "edit": {"op": "masking"}}
+LATE = {"id": "timing-1", "tool": "timing", "track": "Drums", "applies": "manual", "severity": "high", "problem": "LOW END: beat hit 36 ms late against the grid",
+        "fix": "the clip holds other hits too: open it in Tune & Align, or slice it first and move only this hit"}
+
+
+class WhoMakesTheFixTests(Base):
+    """A card never offers what nobody makes: the fixes HypnoDAW can make come first, the others say who does them."""
+
+    def test_fixes_the_app_can_make_come_before_the_ones_done_by_hand(self):
+        hand = dict(LATE, id="q1", tool="qc", problem="qc of the mix FAILED release checks", fix="mix.wav: FAIL")
+        hiss = dict(LATE, id="rec-2", tool="dehiss", applies="audio", severity="low", problem="steady noise floor", fix="gentle de-hiss")
+        sd = _make_scan_dir(self.work_dir, findings=[LATE, hand, MASK, hiss])
+        GR.quick_listen(sd)
+        by = {f["id"]: f for f in GR.load_guided_session(sd)["findings"]}
+        self.assertEqual({k: GR._made_by(f) for k, f in by.items()}, {"timing-1": "tune", "q1": "hand", "mask-2": "song", "rec-2": "file"})
+        self.assertEqual({f["id"] for f in GR._card_order(list(by.values()))[:2]}, {"mask-2", "rec-2"})
+        _title, data, actions = GR._ab_card_payload(sd, by["timing-1"])
+        self.assertEqual((data["made_by"], [a["label"] for a in actions]), ("tune", ["Keep on my list", "Skip", "Run a deeper scan"]))
+        self.assertEqual(GR.record_decision(sd, "timing-1", "approve")["result"], "On your list: fix it in Tune & Align")
+        self.assertEqual(GR.record_decision(sd, "mask-2", "approve")["result"], "Approved")
+        self.assertEqual(GR._waiting(sd, GR.load_guided_session(sd)), 1)
+
+    def test_a_card_speaks_to_a_person(self):
+        """The scan's words are also for an assistant: no commands, no file talk, and whose problem it is."""
+        harmony = {"id": "h", "tool": "voices", "applies": "audio", "problem": "2 vocal parts sing together",
+                   "fix": "suggested (approve with no note): your confirmed spacing (`hypnomix voices --confirm`). Record it: `fix DIR --decide harmony-1=approve`"}
+        loud = {"id": "m", "tool": "measure", "applies": "manual", "problem": "the mix is loud", "fix": "`hypnomix master MIX.wav --target -16` when the mix is approved"}
+        got = [GR.normalize_scan_finding(x) for x in (MASK, LATE, harmony, loud)]
+        self.assertEqual([f["title"] for f in got], ["Harmony fights with 'Lead Vocal' in 315-630 Hz (boxiness)", "Drums: low end, beat hit 36 ms late against the grid",
+                                                     "2 vocal parts sing together", "The mix is loud"])
+        self.assertEqual(got[0]["why"], "Cut 'Harmony' 3 dB at 446 Hz so 'Lead Vocal' owns 315-630 Hz (boxiness)")
+        for f in got:
+            self.assertTrue(f["why"])
+            self.assertNotRegex(f["why"], "`|--|hypnomix|NEW file")
+
+    def test_what_the_background_scan_found_can_be_put_in_the_song(self):
+        """It used to live in the guided list only: approving it wrote a decision about something the scan did not know."""
+        sd = _make_scan_dir(self.work_dir, findings=NINE[:1])
+        GR.quick_listen(sd)
+        old = (sd / "findings.json").stat().st_mtime
+        self.deep(sd, [NINE[0], MASK])
+        doc = json.loads((sd / "findings.json").read_text(encoding="utf-8"))
+        self.assertEqual([f["id"] for f in doc["findings"]], ["f1", "mask-2"])
+        self.assertEqual(doc["findings"][1]["edit"], MASK["edit"])
+        self.assertAlmostEqual((sd / "findings.json").stat().st_mtime, old, delta=0.05)
+        self.assertEqual(GR.record_decision(sd, "mask-2", "approve")["result"], "Approved")
+        GR.quick_listen(sd)                                    # and a second look does not list it twice
+        self.assertEqual(sorted(f["id"] for f in GR.load_guided_session(sd)["findings"]), ["f1", "mask-2"])
 
 
 class FolderTests(Base):

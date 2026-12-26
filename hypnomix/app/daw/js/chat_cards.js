@@ -387,7 +387,12 @@
     if (data.badge) meta.append(h('span.hx-ab-pill.hx-ab-badge', null, data.badge));
     if (data.where) meta.append(h('span.hx-ab-where', null, data.where));
     if (data.matched) meta.append(h('span.hx-ab-pill', null, data.matched));
-    if (data.guided_review && data.clips === false) meta.append(h('span.hx-ab-pill.hx-ab-noclips', { title: 'hypnomix ab makes them' }, 'No A/B clips yet'));
+    /* the pair may have been made after this card was posted */
+    const RR = HX.realReview;
+    const clips = !data.guided_review || data.clips !== false || !!(RR && RR.hasAB && RR.hasAB(data.finding_id));
+    const how = clips ? '' : (data.made_by || 'hand');      /* nothing to compare yet: who makes the fix, and how to hear it */
+    const noPair = how === 'file' && !!(RR && RR.noAB && RR.noAB(data.finding_id));
+    if (how === 'file' && !noPair) meta.append(h('span.hx-ab-pill.hx-ab-noclips', { title: 'hypnomix ab makes them' }, 'No A/B clips yet'));
     if (data.range && typeof data.range.from === 'number' && typeof data.range.to === 'number') {
       meta.append(h('span.hx-ab-range.mono', null, fmtSec(data.range.from) + ' – ' + fmtSec(data.range.to)));
     }
@@ -416,7 +421,7 @@
     };
     mem.sync = syncPlay;
     /* Which side the person keeps, asked once they have played one. It goes to Taste Memory; playing alone never does. */
-    const pick = data.guided_review && data.clips && HX.guidedReview && HX.guidedReview.pickAB;
+    const pick = data.guided_review && clips && HX.guidedReview && HX.guidedReview.pickAB;
     const keepSide = (side) => h('button.btn.sm.quiet', {
       type: 'button',
       'data-ab-pick': side,
@@ -462,7 +467,18 @@
       syncPlay('');
     });
 
-    body.append(h('div.hx-ab-sides', { role: 'group', 'aria-label': 'Compare A and B' }, btnA, btnB, btnStop));
+    if (!how) body.append(h('div.hx-ab-sides', { role: 'group', 'aria-label': 'Compare A and B' }, btnA, btnB, btnStop));
+    else {
+      const go = how === 'file' && !noPair && RR && RR.buildAB ? ['Make the A/B', () => RR.buildAB(data.finding_id)]
+        : how === 'tune' && RR && RR.openInTuneAlign ? ['Open in Tune & Align', (e) => RR.openInTuneAlign(data.finding_id, e.currentTarget)] : null;
+      body.append(h('div.hx-ab-how', { 'data-made-by': how },
+        h('span', null, {
+          file: noPair ? 'This kind of repair has no before and after to play. Approve it and save a new version with the button at the top: your song stays as it is, and you hear the repair in the new one.' : 'HypnoDAW can repair this recording for you. Make the A/B first to hear it before and after.',
+          song: 'HypnoDAW can do this for you. Approve it, then put it in your song with the button at the top to hear it. You can take it out again.',
+          tune: 'Pitch and timing are fixed in Tune & Align, where you hear a take before you keep it.',
+        }[how] || 'You do this one yourself: HypnoDAW does not change it for you.'),
+        go && card.state === 'open' ? h('button.btn.sm', { type: 'button', onclick: go[1] }, go[0]) : null));
+    }
     if (keep) body.append(keep);
 
     if (mem.heard) syncPlay(mem.playing || '');

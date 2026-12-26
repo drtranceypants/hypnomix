@@ -375,6 +375,54 @@ def _extract_range(raw: dict) -> dict | None:
     return None
 
 
+_COMMAND = re.compile(r"`[^`]*(?:hypnomix |fix DIR|--)[^`]*`")
+_PLAIN_FIX = {
+    "voices": "Turns the higher parts down a little, only where they cover the part below them. The lead is never turned down, and nothing is turned up.",
+    "translate": "How the mix holds up on a phone, in mono and on small speakers. The Advanced layout shows the whole check.",
+    "qc": "The checks a finished file has to pass before a release. The Advanced layout lists each one.",
+}
+
+
+def _plain_title(raw: dict, track: str) -> str:
+    """The scan's words as a headline: whose problem it is, and a capital first."""
+    said = str(raw.get("title") or "").strip()
+    if said:
+        return said
+    text = str(raw.get("problem") or raw.get("group_title") or "").strip()
+    if str(raw.get("tool") or "").lower() == "qc":
+        text = "The mix does not pass all release checks yet"
+    elif text and track and track.lower() not in ("mix", "vocals", "(whole song)", "(vocal parts)"):
+        if text.startswith("fights with "):
+            text = f"{track} {text}"
+        elif str(raw.get("tool") or "").lower() in ("tune", "timing"):
+            text = re.sub(r"^OPTIONAL \([^)]*\)\. ", "(optional) ", text).replace("LOW END: ", "low end, ")
+            text = f"{track}: {text}"
+    return text[:1].upper() + text[1:]
+
+
+def _plain_fix(raw: dict) -> str:
+    """What the fix does, for a person: the scan's own words also speak to an assistant and to the command line."""
+    said = str(raw.get("why") or "").strip()
+    if said:
+        return said
+    tool, text = str(raw.get("tool") or "").lower(), str(raw.get("fix") or raw.get("problem") or "").strip()
+    if tool in _PLAIN_FIX and (tool != "voices" or _COMMAND.search(text)):
+        return _PLAIN_FIX[tool]
+    if tool == "masking":
+        text = re.sub(r" \(bell, Q [\d.]+\)| on the DAW's own EQ", "", text.split(": written as")[0])
+    elif tool == "order":
+        text = text.split(" ON BY DEFAULT")[0]
+    elif tool == "tune":
+        text = re.sub(r"\b1 notes\b", "1 note", text)
+    text = re.sub(r",? (?:or|with) `[^`]*(?:hypnomix |--)[^`]*`", "", text)
+    if _COMMAND.search(text):
+        if tool == "measure":
+            text = "Set the loudness on the Final Limiter when you are happy with the mix."
+        else:
+            text = " ".join(x for x in re.split(r"(?<=[.;]) ", text) if not _COMMAND.search(x)).strip(" ;")
+    return text[:1].upper() + text[1:]
+
+
 def normalize_scan_finding(raw: dict, idx: int = 0, scan_pass: str = "quick") -> dict:
     """Convert a local scan finding into the unified Guided Review schema."""
     fid = str(raw.get("id") or f"scan-{idx + 1}").strip()
@@ -383,10 +431,10 @@ def normalize_scan_finding(raw: dict, idx: int = 0, scan_pass: str = "quick") ->
     sev = _norm_sev(raw.get("severity") or raw.get("sev"))
     conf = _clamp01(raw.get("confidence"), 0.85 if sev == "high" else 0.78)
     aud = _clamp01(raw.get("audibility"), 0.9 if sev == "high" else 0.75 if sev == "medium" else 0.55)
-    title = str(raw.get("title") or raw.get("problem") or raw.get("group_title") or fix_kind.replace("_", " ").title()).strip()
+    title = _plain_title(raw, track) or fix_kind.replace("_", " ").title()
     if len(title) > 120:
         title = title[:117].rstrip() + "…"
-    why = str(raw.get("why") or raw.get("fix") or raw.get("problem") or "").strip()
+    why = _plain_fix(raw)
     if not why:
         why = _FIRST_SESSION_WHY.get(fix_kind, "Suggested based on local audio measurement.")
     needs_deep = bool(raw.get("needs_deeper_scan"))
@@ -395,7 +443,7 @@ def normalize_scan_finding(raw: dict, idx: int = 0, scan_pass: str = "quick") ->
         needs_deep = True
     if needs_deep and not deeper_mode:
         deeper_mode = "mastering" if fix_kind in ("measure", "qc", "translate", "master") else "repair"
-    subj = _infer_subject(fix_kind, track, f"{title} {why}")
+    subj = _infer_subject(fix_kind, track, f"{title} {raw.get('why') or raw.get('fix') or why}")
     return {
         "id": fid,
         "title": title,
@@ -1046,6 +1094,26 @@ def _load_scan_findings(scan_dir: Path) -> tuple[list[dict], dict]:
     return fl, meta
 
 
+def _into_scan_file(sd: Path, found: list[dict]) -> None:
+    """Add what a background scan found to the scan's own list: the Advanced layout shows it and an approved fix can be made.
+    The file keeps its age (next to fix-log.md it says which fixes are in the song already)."""
+    p = sd / "findings.json"
+    doc = atomic.load_json(p, None, warn=False)
+    if not isinstance(doc, dict) or not isinstance(doc.get("findings"), list):
+        return
+    own = {str(x.get("id")) for x in doc["findings"] if isinstance(x, dict)}
+    new = [dict(f["raw"], id=f["id"]) for f in found if f["source"] == "scan" and f["id"] not in own and isinstance(f.get("raw"), dict) and f["raw"].get("tool")]
+    if not new:
+        return
+    doc["findings"] += copy.deepcopy(new)
+    try:
+        was = p.stat().st_mtime_ns
+        atomic.write_json(p, doc, default=str)
+        os.utime(p, ns=(was, was + 1_000_000))
+    except OSError:
+        pass                                             # they stay in the guided list
+
+
 def load_guided_session(scan_dir: Path) -> dict | None:
     """The session as it is now, or None. Read-only: the file is read again when any program has written it, every decision comes
     from decisions.json, and a background scan that is no longer running is not shown as running."""
@@ -1095,7 +1163,7 @@ def _overall_read(findings: list[dict], song_name: str, listen_info: dict, metri
     if measured:
         parts.append(f"Your bounce measures {', '.join(measured)}.")
     if n:
-        parts.append("Start with the biggest impact first: " + "; ".join(f["title"] for f in findings[:3]) + ".")
+        parts.append("Start with the biggest impact first: " + "; ".join(f["title"] for f in _card_order(findings)[:3]) + ".")
     else:
         parts.append("Tell me what you want this song to feel like, or drop a reference track to compare.")
     if listen_info.get("ran"):
@@ -1504,6 +1572,7 @@ def _deep_run(job, sd: Path, snap: dict, mode: str, label: str, home, deep_scan_
         _attach_ab_info(sd, combined)
         kept = {f["id"] for f in combined}
         brand_new = [f for f in brand_new if f["id"] in kept]
+        _into_scan_file(sd, brand_new)
         notes = sum(1 for f in brand_new if str((f.get("raw") or {}).get("severity") or "").lower() == "info")
         n = len(brand_new) - notes                       # something to know is not something to fix
 
@@ -1660,6 +1729,29 @@ def findings_since(scan_dir: Path, since: float | None = None, *, current_state:
 
 
 # ---------------------------------------------------------------- Step-by-Step A/B Cards & Actions
+def _made_by(f: dict) -> str:
+    """Who makes this fix: 'song' (HypnoDAW, in the open song), 'file' (HypnoDAW, as a repaired recording), 'tune' (the person, in
+    Tune & Align), 'hand' (the person), '' when the finding does not say (a Listener's note)."""
+    raw = f.get("raw") if isinstance(f.get("raw"), dict) else {}
+    if not raw.get("applies"):
+        return ""
+    from hypnomix.app import dawreview as DR
+    if DR.is_tune_align_finding(raw):
+        return "tune"
+    if raw.get("applies") == "audio":
+        return "file"
+    return {"written": "song", "file": "file", "manual": "hand", "info": "hand"}.get(DR.handling(raw)[0], "")
+
+
+_BY_PERSON = ("hand", "tune")
+_ON_LIST = {"hand": "On your list: do this one by hand", "tune": "On your list: fix it in Tune & Align"}
+
+
+def _card_order(findings: list[dict]) -> list[dict]:
+    """One at a time, in the order of the ranking, the fixes HypnoDAW can make first: the ones to do by hand come after them."""
+    return sorted(findings, key=lambda f: _made_by(f) in _BY_PERSON)
+
+
 def _ab_card_payload(scan_dir: Path, f: dict, first_session: bool = False) -> tuple[str, dict, list[dict]]:
     ab = f.get("ab") or {}
     mdb, matched = _number(ab.get("matched_db")), ""       # said only when `hypnomix ab` measured both clips
@@ -1686,9 +1778,10 @@ def _ab_card_payload(scan_dir: Path, f: dict, first_session: bool = False) -> tu
         "amount": int(f["amount"]) if isinstance(f.get("amount"), (int, float)) else 100,
         "decided": f.get("state") if f.get("state") in ("approve", "skip", "change") else "",
         "a": {"label": "A · Now", "note": f.get("where") or "Original", "url": ab.get("a_url", "")},
-        "b": {"label": "B · With fix", "note": why[:140], "url": ab.get("b_url", "")},
+        "b": {"label": "B · With fix", "note": f["why"] if len(f["why"]) <= 140 else f["why"][:140].rsplit(" ", 1)[0] + "…", "url": ab.get("b_url", "")},
         "matched": matched,
         "clips": bool(ab.get("a_url") and ab.get("b_url")),
+        "made_by": _made_by(f),
         "stale_note": f.get("stale_note") or "",
     }
     if f.get("range"):
@@ -1697,10 +1790,11 @@ def _ab_card_payload(scan_dir: Path, f: dict, first_session: bool = False) -> tu
         actions = [{"id": "undo", "label": "Undo", "style": "quiet"}]
     else:
         actions = [
-            {"id": "approve", "label": "Approve", "style": "primary"},
+            {"id": "approve", "label": "Keep on my list" if data["made_by"] in _BY_PERSON else "Approve", "style": "primary"},
             {"id": "skip", "label": "Skip", "style": "quiet"},
-            {"id": "change", "label": "Change it", "style": "quiet"},
         ]
+        if data["made_by"] not in _BY_PERSON:
+            actions.append({"id": "change", "label": "Change it", "style": "quiet"})
         if f.get("needs_deeper_scan"):
             actions.append({"id": "deeper", "label": "Run a deeper scan", "style": "quiet"})
     return f["title"], data, actions
@@ -1726,6 +1820,18 @@ def present_ab_card(scan_dir: Path, finding_id: str) -> str | None:
 
 def _find(sess: dict | None, finding_id: str) -> dict | None:
     return next((x for x in (sess or {}).get("findings") or [] if x["id"] == finding_id), None)
+
+
+def _waiting(sd: Path, sess: dict) -> int:
+    """How many approved fixes HypnoDAW can make that are not in the song yet."""
+    from hypnomix.app import dawreview as DR
+    there = set()
+    try:
+        there |= set(DR.load_live_applied(sd))
+        there |= set(DR.applied_ids((sd / "fix-log.md").read_text(encoding="utf-8", errors="replace")))
+    except (OSError, ValueError, TypeError):
+        pass
+    return sum(1 for f in sess.get("findings") or [] if f.get("state") == "approve" and _made_by(f) in ("song", "file") and f["id"] not in there)
 
 
 def present_fixlist_card(scan_dir: Path, title: str = "All ranked findings") -> str | None:
@@ -1757,7 +1863,7 @@ def _present_after_top3_card(scan_dir: Path, sess: dict) -> str | None:
         n_next = min(5, len(remaining))
         opts.append({"id": "next5", "label": f"Next {n_next} fixes", "why": "Step through the next highest-impact items one by one", "recommended": True})
     opts.append({"id": "show_all", "label": "Show everything", "why": "Open the full ranked list; click any item to A/B it", "recommended": not remaining})
-    opts.append({"id": "done", "label": "I'm done", "why": "Wrap up this review session and keep your approved changes", "recommended": False})
+    opts.append({"id": "done", "label": "I'm done", "why": "Wrap up here. Approved fixes wait at the top of Review until you put them in the song", "recommended": False})
     snap_stale = snapshot_is_stale(sess.get("snapshot"), current_session_state(sess["snapshot"]) if sess.get("snapshot") else None)
     if snap_stale or any(f.get("needs_deeper_scan") for f in sess.get("findings") or []):
         opts.append({"id": "deeper", "label": "Run a deeper scan", "why": "Refresh repair & mastering checks on the latest audio", "recommended": False})
@@ -1836,7 +1942,7 @@ def post_guided_opening(scan_dir: Path, *, start_deep: bool = True, deep_scan_fn
 
     # Present the first of the top 3 fixes as an A/B card (the rest advance one by one)
     first_card_id = None
-    open_items = [f for f in sess.get("findings") or [] if f.get("state") == "open"]
+    open_items = _card_order([f for f in sess.get("findings") or [] if f.get("state") == "open"])
     if open_items:
         first_card_id = present_ab_card(sd, open_items[0]["id"])
 
@@ -1897,13 +2003,13 @@ def record_decision(scan_dir: Path, finding_id: str, action: str, *, amount: int
                 dec[fid] = e
             pct = f"{entry['amount']}%" if "amount" in entry else ""
             result_line = {
-                "approve": f"Approved at {pct}" if pct else "Approved",
+                "approve": _ON_LIST[_made_by(f)] if _made_by(f) in _BY_PERSON else f"Approved at {pct}" if pct else "Approved",
                 "skip": "Skipped",
                 "change": f"Changed ({pct})" if pct else (f"Changed: {txt}" if txt else "Marked to change"),
             }[act]
             own = {str(x.get("id")) for x in _load_scan_findings(sd)[0] if isinstance(x, dict)}
             if act != "skip" and finding_id not in own:
-                result_line += " (noted: this is not in the scan file yet, so `hypnomix fix` can write it after a new full scan)"
+                result_line += " (noted: it can be put in the song after a new scan)"
         O.save_decisions(sd, dec)
         f["amount"] = None if act == "undo" else dec[finding_id].get("amount", f.get("amount"))
         _overlay_decisions([f], dec)
@@ -1923,7 +2029,7 @@ def record_decision(scan_dir: Path, finding_id: str, action: str, *, amount: int
     if advance_chat and act in ("approve", "skip", "change"):
         shown = set(sess.get("shown_ids") or [])
         target_cap = int(sess.get("batch_size") or 3)
-        open_unshown = [x for x in sess.get("findings") or [] if x["id"] not in shown and x.get("state") == "open"]
+        open_unshown = _card_order([x for x in sess.get("findings") or [] if x["id"] not in shown and x.get("state") == "open"])
         if len(shown) < target_cap and open_unshown:
             next_card_id = present_ab_card(sd, open_unshown[0]["id"])
         elif len(shown) >= target_cap:
@@ -2138,11 +2244,7 @@ def on_ab_card_action(card: dict, action: str, value) -> dict:
             "result": res["result"],
         }
     if action == "undo":
-        actions = [
-            {"id": "approve", "label": "Approve", "style": "primary"},
-            {"id": "skip", "label": "Skip", "style": "quiet"},
-            {"id": "change", "label": "Change it", "style": "quiet"},
-        ]
+        actions = _ab_card_payload(sd, dict(res["finding"], state="open", needs_deeper_scan=False))[2]
         return {"state": "open", "data": {"decided": ""}, "actions": actions, "result": res["result"]}
     return {"state": "done", "data": {"decided": res["state"]}, "actions": [], "result": res["result"]}
 
@@ -2199,7 +2301,7 @@ def on_choice_card_action(card: dict, action: str, value) -> dict:
                 sess["batch_size"] = len(sess.get("shown_ids") or []) + 5
                 _save_guided_session(sd, sess)
             shown = set(sess.get("shown_ids") or [])
-            nxt = next((f for f in sess.get("findings") or [] if f["id"] not in shown and f.get("state") == "open"), None)
+            nxt = next((f for f in _card_order(sess.get("findings") or []) if f["id"] not in shown and f.get("state") == "open"), None)
             if nxt:
                 present_ab_card(sd, nxt["id"])
         elif choice_id == "show_all":
@@ -2208,7 +2310,11 @@ def on_choice_card_action(card: dict, action: str, value) -> dict:
             start_deep_scan(sd, mode="quick_mix", post_to_chat=True)
         elif choice_id == "done":
             approved = sum(1 for f in sess.get("findings") or [] if f.get("state") == "approve")
-            CH.say("note", f"Guided Review wrapped up ({approved} fix{'es' if approved != 1 else ''} approved). You can switch to Advanced layout or reopen any item anytime.")
+            wait = _waiting(sd, sess)
+            say = f"Guided Review wrapped up ({approved} fix{'es' if approved != 1 else ''} approved). "
+            if wait:
+                say += f"{wait} of them {'is' if wait == 1 else 'are'} not in your song yet: use the button at the top of Review. "
+            CH.say("note", say + "You can switch to Advanced layout or reopen any item anytime.")
             try:
                 from hypnomix.app import guidance as GD
                 GD.finished("fix", f"guided:{sd.name}")
