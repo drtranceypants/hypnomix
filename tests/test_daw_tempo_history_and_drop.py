@@ -176,6 +176,18 @@ SCENARIOS = {
       await HX.redo(); await settle(); out.redone = at();
       return out;
     """,
+    "typed_undo": r"""
+      const out = {}; const E = await fresh();
+      const at = () => [E.tempos.map((p) => p.bpm), HX.S.session.tempo, !!HX.S.session._userSetTempo, HX.S.history.map((h) => h.label), E.undo.length];
+      out.before = at();
+      await HX.tempo.setBpm(100); await settle(); out.typed = at();
+      await HX.tempo.setBpm(101); await HX.tempo.setBpm(102); await settle(); out.turned = at();   // a knob: many in a row
+      await HX.undo(); await settle(); out.undone = at();
+      await HX.redo(); await settle(); out.redone = at();
+      HX.S.history[0].t -= 5000; await HX.tempo.setBpm(140); await settle(); out.later = HX.S.history.map((h) => h.label);
+      out.refused = toasts.map((t) => t.msg).filter((m) => /Not undone|Not redone/.test(m));
+      return out;
+    """,
     "h2_import_undo": r"""
       const E = await fresh(); fakeApi(FIRST); const out = {};
       await HX.importAudio(['/x/loop95.wav'], { beat: 0 });
@@ -297,6 +309,17 @@ class Checks:
         self.assertIn("The beats stay on the music", r["toast"])
         self.assertEqual(r["undone"], [was, "4/4", []])
         self.assertEqual(r["redone"], r["done"])
+
+    def test_a_typed_tempo_can_be_undone(self):
+        """it was missing from the Undo list: the engine had the step, so Undo then refused every edit before it"""
+        r = self.run_js("typed_undo")
+        self.assertEqual(r["before"], [[120], 120, False, [], 0])
+        self.assertEqual(r["typed"], [[100], 100, True, ["Tempo: 100 BPM"], 1])
+        self.assertEqual(r["turned"], [[102], 102, True, ["Tempo: 102 BPM"], 3])
+        self.assertEqual(r["undone"], r["before"])
+        self.assertEqual(r["redone"], r["turned"])
+        self.assertEqual(r["later"], ["Tempo: 102 BPM", "Tempo: 140 BPM"])
+        self.assertEqual(r["refused"], [])
 
     def test_h2_one_undo_takes_back_the_import_and_its_tempo(self):
         r = self.run_js("h2_import_undo")

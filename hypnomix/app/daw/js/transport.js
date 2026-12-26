@@ -1076,6 +1076,8 @@
       if (busy()) { applyLocalBpm(before); return false; }
       /* chosen from the moment it is typed: an automatic tempo still on its way (js/regions.js) must not replace it */
       const chosen = S.session, wasChosen = !!chosen._userSetTempo;
+      const edit = !fromEmptyDrop && HX.tempoEdit ? HX.tempoEdit({ tempo: before, userSetTempo: wasChosen }) : null;
+      let sent = null;
       if (!fromEmptyDrop) chosen._userSetTempo = true;
       try {
         let pts = [];
@@ -1087,7 +1089,7 @@
         const curBB = recordAtPlayhead ? playheadWholeBarBeat(before) : null;
         if (recordAtPlayhead && curBB && (curBB.bar > 1 || curBB.beat > 1)) {
           /* Arrangement Record: write a tempo change at the playhead bar/beat without overwriting bar 1|1|0 */
-          await HX.mcp.call('tempo_set_points', {
+          sent = await HX.mcp.call('tempo_set_points', {
             points: [{ bar: curBB.bar, beat: curBB.beat, bpm }],
             mode: 'replace-range',
           });
@@ -1101,21 +1103,23 @@
           const b = at.bbt || { bar: 1, beat: 1 };
           const point = { bar: b.bar || 1, beat: b.beat || 1, bpm };
           if (at.ramped && typeof at.bpmEnd === 'number') point.bpm_end = at.bpmEnd;
-          await HX.mcp.call('tempo_set_points', { points: [point], mode: 'replace-range' });
+          sent = await HX.mcp.call('tempo_set_points', { points: [point], mode: 'replace-range' });
           applyLocalBpm(bpm);
           HX.toast('Tempo set to ' + bpm.toFixed(2) + ' BPM from bar ' + point.bar + ' (this song has more than one tempo: only the one at the playhead changed)', 4200);
         } else {
-          await HX.mcp.call('tempo_set_points', {
+          sent = await HX.mcp.call('tempo_set_points', {
             points: [{ bar: 1, beat: 1, bpm }],
             mode: 'replace-all',
           });
           applyLocalBpm(bpm);
         }
         if (!fromEmptyDrop && S.session) S.session._userSetTempo = true;
+        if (edit) edit.sent('Tempo: ' + Math.round(bpm * 100) / 100 + ' BPM', sent, 'set tempo map');
         if (HX.sync && HX.sync.state && HX.sync.state.linkEnabled && HX.sync.canLinkTempo()) {
           HX.sync.setLinkTempo(bpm).catch(() => {});
         }
         await HX.tempo.settle();
+        if (edit) edit.shown();
         if (HX.auto && HX.auto.tempo && HX.auto.tempo.shown) HX.auto.loadTempo().catch(() => {});
         return true;
       } catch (e) {
@@ -1171,11 +1175,14 @@
           return false;
         }
       }
+      const edit = !fromEmptyDrop && HX.tempoEdit ? HX.tempoEdit({ userSetMeter: wasChosen }) : null;
       try {
-        await HX.mcp.call('tempo_set_meter', { bar, divisions_per_bar: num, note_value: den });
+        const sent = await HX.mcp.call('tempo_set_meter', { bar, divisions_per_bar: num, note_value: den });
         if (bar === home) applyLocalMeter(num, den);
         if (!fromEmptyDrop && S.session) S.session._userSetMeter = true;
+        if (edit) edit.sent('Time signature: ' + num + '/' + den + (bar > home ? ' at bar ' + bar : ''), sent, 'set meter');
         await reloadTempoGrid();
+        if (edit) edit.shown();
         if (bar > home) HX.toast('Time signature set to ' + num + ' / ' + den + ' at bar ' + bar, 3000);
         return true;
       } catch (e) {
