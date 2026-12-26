@@ -425,6 +425,25 @@ class InstallTests(Base):
                 fn("ace-step-1.5")
 
 
+class LoudnessTests(unittest.TestCase):
+    def test_a_few_high_hits_do_not_make_the_whole_remix_quiet(self):
+        t = np.arange(4 * SR) / SR
+        ref = np.stack([0.3 * np.sin(2 * np.pi * 220 * t)] * 2, 1).astype(np.float32)
+        y = 0.1 * ref
+        for at in range(SR // 2, len(y), SR):                       # one hit a second, 9 dB over what the file can hold
+            y[at:at + 96] = 0.25 * np.hanning(96)[:, None]
+        rms = lambda x: 20 * np.log10(np.sqrt(np.mean(np.square(x, dtype=np.float64))))
+        out = A._loud_as(y.astype(np.float32), ref)
+        self.assertLessEqual(float(np.max(np.abs(out))), A.PEAK + 1e-4)
+        self.assertLess(abs(rms(out) - rms(ref)), 3.5)              # 9 dB softer before
+        self.assertLess(float(np.max(np.abs(out[:SR // 4] / np.maximum(np.abs(y[:SR // 4]), 1e-6)))), 12)
+
+    def test_what_fits_is_only_set_to_the_clips_level(self):
+        t = np.arange(SR) / SR
+        y = np.stack([0.1 * np.sin(2 * np.pi * 220 * t)] * 2, 1).astype(np.float32)
+        np.testing.assert_allclose(A._loud_as(y, 3 * y), 3 * y, atol=1e-5)
+
+
 class RegistryTests(unittest.TestCase):
     def test_the_native_engine_is_offered_first(self):
         self.assertEqual(list(M.REGISTRY), ["ace-step-native", "ace-step-1.5"])
