@@ -19,7 +19,7 @@ TOOLS = json.loads((ROOT / "tests" / "fixtures" / "engine_tools_0.6.2.json").rea
 # commands of older or later engines. Each use asks first whether the engine has it and does something else when not.
 ONLY_WHEN_THERE = {
     "plugin_add": "live.js addPlugin: the shipped engine gets plugin_add_by_plugin_id",
-    "region_set_clip_envelope": "clip_envelopes.js: automation_write, region_set_pitch",
+    "region_set_clip_envelope": "clip_envelopes.js: only the gain is offered",
     "scene_cancel": "clips.js: the clips are taken back one by one",
     "cue_cancel": "clips.js: cue_unbang",
     "midi_list_ports": "io_routing.js: midi_ports_list",

@@ -25,7 +25,7 @@ run(async () => {
 });
 """)
         self.assertEqual(r["practice"], ["gain", "pan", "transpose", "filter", "modulation", "dev:0:0"])
-        self.assertEqual(r["engine"], ["gain", "pan", "transpose", "dev:0:0"])
+        self.assertEqual(r["engine"], ["gain"])                  # one pitch per clip; pan and effects belong to the track's lanes
         self.assertIn("filter", r["drawn"])                      # one drawn earlier can still be seen and cleared
 
     def test_the_routing_menus_show_only_what_the_engine_can_do(self):

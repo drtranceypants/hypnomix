@@ -3175,7 +3175,7 @@
     let prSideTab = 'notes';
     const notesPane = h('div.clip-pane.on', null, prBar);
     const envPane = h('div.clip-pane.clip-pane-env');
-    if (HX.clipEnv && HX.clipEnv.mount) HX.clipEnv.mount(envPane, t, c);
+    const hasEnv = !!(HX.clipEnv && HX.clipEnv.mount && HX.clipEnv.mount(envPane, t, c));   // nothing to draw: this engine keeps no line for the notes of a clip
     const sideTabBtns = [];
     const setPrTab = (id) => {
       prSideTab = id;
@@ -3197,8 +3197,8 @@
     };
     const sideTabs = h('div.clip-side-tabs', { role: 'tablist', 'aria-label': 'MIDI clip tabs' },
       mkTab('notes', 'Notes'),
-      HX.clipEnv ? mkTab('env', 'Envelopes') : null);
-    const side = h('div.pr-side', null, clipHdr, sideTabs, h('div.clip-panes', null, notesPane, HX.clipEnv ? envPane : null));
+      hasEnv ? mkTab('env', 'Envelopes') : null);
+    const side = h('div.pr-side', null, clipHdr, sideTabs, h('div.clip-panes', null, notesPane, hasEnv ? envPane : null));
 
     const prTopBar = h('div.pr-top-bar', { role: 'toolbar', 'aria-label': 'Piano roll view controls' },
       h('div.pr-cluster', { role: 'group', 'aria-label': 'Preview and scale' }, auditionBtn, scaleHiBtn, HX.prChords && HX.prChords.button ? HX.prChords.button(() => { state.dirty = true; draw(); }) : null),

@@ -119,7 +119,10 @@
     const mult = shape === 'linear' ? 1.0 : S_PEAK;
     return (mult * Math.abs(dv)) / MAX_SLOPE;
   }
-  function sCurve(pts) {
+  /* the engine joins two points along its own curve, neither straight in dB nor an S: both shapes are written as many
+     short steps, so what is heard is the line that is drawn */
+  function sCurve(pts) { return steps(pts, false); }
+  function steps(pts, straight) {
     if (!pts || !pts.length) return [];
     const out = [{ t: pts[0].t, db: pts[0].db }];
     for (let i = 1; i < pts.length; i++) {
@@ -131,7 +134,7 @@
         const f = k / n;
         out.push({
           t: a.t + dt * f,
-          db: a.db + (dv * (1 - Math.cos(Math.PI * f))) / 2,
+          db: a.db + dv * (straight ? f : (1 - Math.cos(Math.PI * f)) / 2),
         });
       }
     }
@@ -196,7 +199,7 @@
   /* ── engine serialization: [sample_offset, linear_gain] ── */
   function toEnginePoints(pts, shape) {
     const sh = shape || 's_curve';
-    const dense = sh === 'linear' ? clonePts(pts) : sCurve(pts);
+    const dense = steps(pts, sh === 'linear');
     const sr = sampleRate();
     return dense.map((p) => [
       Math.max(0, Math.round(p.t * sr)),
@@ -264,23 +267,33 @@
     return HX.clamp(x / Math.max(1, w), 0, 1) * dur;
   }
 
+  function envelopeOp(t, c, prev, prevShape, next, sh) {
+    return {
+      trackId: t.id,
+      param: 'regionEnvelope',
+      key: c.id,
+      before: { points: clonePts(prev), shape: prevShape, enginePoints: toEnginePoints(prev, prevShape) },
+      after: { points: clonePts(next), shape: sh, enginePoints: toEnginePoints(next, sh) },
+    };
+  }
+  /* the op alone, for a line drawn in the Env tab (js/clip_envelopes.js) */
+  function opFor(t, c, afterPts, shape) {
+    const dur = clipDurSec(c);
+    return envelopeOp(t, c, normalizePts(getPoints(c), dur), c.envelopeShape || 's_curve', normalizePts(afterPts, dur), shape || 's_curve');
+  }
+
   /* ── commit helper: one undo step and one region_set_envelope call per gesture ── */
   function commitEnvelope(t, c, beforePts, afterPts, shape, label) {
     const dur = clipDurSec(c);
     const sh = shape || c.envelopeShape || 's_curve';
     const next = normalizePts(afterPts, dur);
     const prev = normalizePts(beforePts, dur);
+    const prevShape = c.envelopeShape || sh;
     c.envelope = next;
     c.envelopeShape = sh;
     c.envelopeActive = next.some((p) => Math.abs(p.db) > 1e-6);
     remember(c);
-    const op = {
-      trackId: t.id,
-      param: 'regionEnvelope',
-      key: c.id,
-      before: { points: clonePts(prev), shape: sh, enginePoints: toEnginePoints(prev, sh) },
-      after: { points: clonePts(next), shape: sh, enginePoints: toEnginePoints(next, sh) },
-    };
+    const op = envelopeOp(t, c, prev, prevShape, next, sh);
     if (HX.commit) {
       const fail = (e) => {
         if (HX.log) HX.log('err', 'envelope commit · ' + ((e && e.message) || e));
@@ -858,6 +871,7 @@
     getOriginal,
     remember,
     commitEnvelope,
+    op: opFor,
     deleteSelected,
     resetEnvelope,
     buildPresetPoints,

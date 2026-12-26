@@ -1,11 +1,10 @@
 /* HypnoDAW · Ableton Live 12 style Clip Envelopes / Per-Clip Modulation.
    Per-clip envelope data model:
      clip.envelopes[target] = { linked: true, lengthBeats: 4, shape: 's_curve'|'linear', points: [{ beat, value }] }
-   Supports built-in targets (gain, pan, transpose), extra clip targets (filter, modulation),
-   and track device parameters (dev:<deviceIndex>:<paramIndex>), Linked vs. Unlinked independent loop length,
-   S-curve default interpolation for Gain/Volume (Linear selectable), full Ableton range (-48 to +12 dB),
-   breakpoint add/move/delete/clear, evalAt(env, beat), and single-step undo via HX.commit
-   (wiring gain envelopes to region_set_envelope when the engine is connected). */
+   A clip of the open song offers only what the engine plays as drawn: the gain of an audio clip. It is the same line as
+   the one over the waveform (js/envelope.js), written once with one Undo. Pitch over time, pan and the controls of
+   effects are not offered there: the engine keeps one pitch for a clip, and pan and effects belong to the track's
+   automation lanes. Without the engine every target can be tried (gain, pan, transpose, filter, modulation, devices). */
 (function () {
   'use strict';
   const HX = window.HX;
@@ -50,30 +49,13 @@
     return isLegacySub060() ? 6 : 12;
   }
 
-  function maxLinearGain() {
-    return isLegacySub060() ? 2.0 : 4.0;
-  }
-
-  function canWriteAutomation() {
-    return !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.has === 'function'
-      && (HX.mcp.has('region_set_clip_envelope') || HX.mcp.has('automation_write')));
-  }
-
-  function canWriteTranspose() {
-    return !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.has === 'function'
-      && (HX.mcp.has('region_set_clip_envelope') || HX.mcp.has('region_set_pitch')));
-  }
-
+  /* transpose, pan and device lines are only true with an engine that takes them for the clip itself */
   function isEngineBacked(targetId) {
-    if (targetId === 'gain') return true;
-    if (targetId === 'pan' || (typeof targetId === 'string' && targetId.indexOf('dev:') === 0)) {
-      return canWriteAutomation();
-    }
-    if (targetId === 'transpose') return canWriteTranspose();
-    if (HX.mcp && HX.mcp.connected && typeof HX.mcp.has === 'function' && HX.mcp.has('region_set_clip_envelope')) {
-      return true;
-    }
-    return false;
+    return targetId === 'gain' || hasClipLines();
+  }
+
+  function hasClipLines() {
+    return !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.has === 'function' && HX.mcp.has('region_set_clip_envelope'));
   }
 
   function engineCapabilityLabel(targetId) {
@@ -82,30 +64,7 @@
         ? 'Engine-backed (Gain · +6 dB max on Engine <0.6.0)'
         : 'Engine-backed (Gain · -48..+12 dB)';
     }
-    if (targetId === 'pan' || (typeof targetId === 'string' && targetId.indexOf('dev:') === 0)) {
-      return canWriteAutomation() ? 'Engine-backed (Clip-scoped automation)' : PREVIEW_ONLY_LABEL;
-    }
-    if (targetId === 'transpose') {
-      return canWriteTranspose() ? 'Engine-backed (Clip pitch)' : PREVIEW_ONLY_LABEL;
-    }
     return isEngineBacked(targetId) ? 'Engine-backed (Clip envelope)' : PREVIEW_ONLY_LABEL;
-  }
-
-  function automationControlFor(track, targetId) {
-    if (targetId === 'pan') return 'pan_azimuth';
-    if (typeof targetId === 'string' && targetId.indexOf('dev:') === 0) {
-      const parts = targetId.split(':');
-      const di = parseInt(parts[1], 10);
-      const pi = parseInt(parts[2], 10);
-      const d = track && Array.isArray(track.devices) ? track.devices[di] : null;
-      const p = d && Array.isArray(d.params) ? d.params[pi] : null;
-      if (d && p) {
-        const plugIdx = d.index != null ? d.index : di;
-        const paramIdx = p.realIndex != null ? p.realIndex : pi;
-        return 'plugin:' + plugIdx + ':' + paramIdx;
-      }
-    }
-    return null;
   }
 
   function clamp(v, lo, hi) {
@@ -174,7 +133,10 @@
     const all = base.concat(extra, devs);
     /* a clip of the open song: only what this engine really plays, and an envelope drawn earlier, so it can be seen and cleared */
     if (!(HX.mcp && HX.mcp.connected && clip && clip.real)) return all;
-    return all.filter((x) => { const e = get(clip, x.id); return isEngineBacked(x.id) || !!(e && e.points && e.points.length); });
+    return all.filter((x) => {
+      const e = get(clip, x.id);
+      return (x.id === 'gain' ? clip.kind !== 'midi' : isEngineBacked(x.id)) || !!(e && e.points && e.points.length);
+    });
   }
 
   function targetSpec(track, clip, targetId) {
@@ -182,13 +144,54 @@
     return all.find((x) => x.id === targetId) || BUILTIN_TARGETS[0];
   }
 
+  /* ── the gain line of a clip of the open song is the line over its waveform (js/envelope.js) ── */
+  const sharesGain = (clip, targetId) => !!(targetId === 'gain' && clip && clip.real && clip.kind !== 'midi' && HX.envelope && HX.mcp && HX.mcp.connected);
+  const secOf = (b) => (HX.beatsToSec ? HX.beatsToSec(b) : (b * 60) / ((HX.S && HX.S.session && HX.S.session.tempo) || 120));
+
+  /* the line as js/envelope.js keeps it: seconds in the clip and dB, held to both ends, a loop of its own written out */
+  function gainLine(env, clip) {
+    const pts = sortPoints(env && env.points);
+    if (!pts.length) return [];
+    const len = clipLenBeats(clip), out = [];
+    const add = (beat, db) => out.push({ t: Math.round(secOf(beat) * 1e6) / 1e6, db });
+    const L = env.linked === false ? effectiveLength(env, clip) : len;
+    const first = pts[0].value, last = pts[pts.length - 1].value, gap = Math.min(0.01, L / 100);
+    for (let off = 0; off < len - 1e-6; off += L) {
+      const end = Math.min(L, len - off);
+      if (pts[0].beat > 0) add(off, first);
+      for (const p of pts) if (p.beat <= end + 1e-9 && (off + L >= len - 1e-6 || p.beat < L - gap)) add(off + p.beat, p.value);
+      if (off + L < len - 1e-6) add(off + L - gap, evalAt(env, L - gap));          // then the next round starts at its first point
+      else if (last !== undefined && pts[pts.length - 1].beat < end) add(off + end, last);
+      else if (pts[pts.length - 1].beat > end + 1e-9) add(off + end, evalAt(env, Math.max(0, end - 1e-9)));
+    }
+    return out;
+  }
+  const sameLine = (a, b) => a.length === b.length && a.every((p, i) => Math.abs(p.t - b[i].t) < 2e-3 && Math.abs(p.db - b[i].db) < 0.02);
+  function adoptGain(clip) {
+    const line = HX.envelope.getPoints(clip), flat = line.every((p) => Math.abs(p.db) < 1e-6);
+    const mine = clip.envelopes && clip.envelopes.gain;
+    if (mine) {
+      const drawn = gainLine(mine, clip);
+      if (drawn.length ? sameLine(drawn, line) : flat) return;
+    }
+    if (!mine && flat) return;
+    if (!clip.envelopes || typeof clip.envelopes !== 'object') clip.envelopes = {};
+    const perBeat = secOf(1) || 0.5;
+    clip.envelopes.gain = {
+      linked: true, lengthBeats: clipLenBeats(clip), shape: clip.envelopeShape === 'linear' ? 'linear' : 's_curve',
+      points: flat ? [] : line.map((p) => ({ beat: Math.round((p.t / perBeat) * 1000) / 1000, value: p.db })),
+    };
+  }
+
   function get(clip, targetId) {
+    if (sharesGain(clip, targetId)) adoptGain(clip);
     if (!clip || !clip.envelopes || !targetId) return null;
     return clip.envelopes[targetId] || null;
   }
 
   function ensure(clip, targetId) {
     if (!clip) return { linked: true, lengthBeats: 4, shape: defaultShapeFor(targetId), points: [] };
+    if (sharesGain(clip, targetId)) adoptGain(clip);
     if (!clip.envelopes || typeof clip.envelopes !== 'object') clip.envelopes = {};
     if (!clip.envelopes[targetId]) {
       clip.envelopes[targetId] = {
@@ -308,76 +311,6 @@
     return last.value;
   }
 
-  /* Convert a gain clip envelope to engine region_set_envelope points: [[sample, linearGain], ...].
-     Supports full -48..+12 dB (0..4.0 linear) on Engine 0.6.0; safely clamps to +6 dB (2.0 linear) on <0.6.0 engines. */
-  function toEnginePoints(env, clip) {
-    if (!env || !Array.isArray(env.points) || !env.points.length) return [];
-    const sr = (HX.S && HX.S.session && HX.S.session.sampleRate) || 48000;
-    const beatsToSec = HX.beatsToSec || ((b) => (b * 60) / ((HX.S && HX.S.session && HX.S.session.tempo) || 120));
-    const dbToGain = HX.dbToGain || ((db) => Math.pow(10, db / 20));
-    const maxLin = maxLinearGain();
-    const gainOf = (db) => (db <= SILENCE_DB ? 0 : Math.min(maxLin, Math.round(dbToGain(db) * 1000000) / 1000000));
-    const len = clipLenBeats(clip);
-    const pts = sortPoints(env.points);
-    if (env.linked !== false) {
-      return pts.map((p) => [
-        Math.max(0, Math.round(beatsToSec(clamp(p.beat, 0, len)) * sr)),
-        gainOf(p.value),
-      ]);
-    }
-    /* Unlinked: tile the independent loop across the clip's duration for the engine */
-    const L = effectiveLength(env, clip);
-    const out = [];
-    const reps = Math.max(1, Math.ceil(len / L));
-    for (let r = 0; r < reps; r++) {
-      const off = r * L;
-      for (let i = 0; i < pts.length; i++) {
-        const b = off + pts[i].beat;
-        if (b > len + 1e-6) break;
-        out.push([
-          Math.max(0, Math.round(beatsToSec(clamp(b, 0, len)) * sr)),
-          gainOf(pts[i].value),
-        ]);
-      }
-    }
-    return out;
-  }
-
-  /* Convert a non-gain clip envelope into clip-scoped session-time points for automation_write */
-  function toSessionAutomationPoints(env, clip, targetId) {
-    if (!env || !Array.isArray(env.points) || !env.points.length || !clip) return [];
-    const beatsToSec = HX.beatsToSec || ((b) => (b * 60) / ((HX.S && HX.S.session && HX.S.session.tempo) || 120));
-    const startBeat = Number(clip.start) || 0;
-    const len = clipLenBeats(clip);
-    const pts = sortPoints(env.points);
-    const mapVal = (val) => {
-      /* pan_azimuth in engine automation_write uses 0..1 (0 = L, 0.5 = C, 1 = R) */
-      if (targetId === 'pan') return Math.round(((clamp(val, -1, 1) + 1) * 0.5) * 10000) / 10000;
-      return val;
-    };
-    if (env.linked !== false) {
-      return pts.map((p) => ({
-        time: Math.max(0, Math.round(beatsToSec(startBeat + clamp(p.beat, 0, len)) * 10000) / 10000),
-        value: mapVal(p.value),
-      }));
-    }
-    const L = effectiveLength(env, clip);
-    const out = [];
-    const reps = Math.max(1, Math.ceil(len / L));
-    for (let r = 0; r < reps; r++) {
-      const off = r * L;
-      for (let i = 0; i < pts.length; i++) {
-        const b = off + pts[i].beat;
-        if (b > len + 1e-6) break;
-        out.push({
-          time: Math.max(0, Math.round(beatsToSec(startBeat + clamp(b, 0, len)) * 10000) / 10000),
-          value: mapVal(pts[i].value),
-        });
-      }
-    }
-    return out;
-  }
-
   /* Register HX.opHandlers.clipEnvelope for single-step reversible undo via HX.commit */
   HX.opHandlers = HX.opHandlers || {};
   HX.opHandlers.clipEnvelope = {
@@ -396,60 +329,19 @@
         f.clip.envelopes[op.target] = cloneEnv(v);
       }
     },
+    /* the gain is written by the regionEnvelope op of the same step (commit below); this one keeps the drawing */
     send(op, v) {
       const f = HX.findClip && HX.findClip(op.key);
       const clip = f && f.clip;
-      const track = f && f.track;
-      if (op.target === 'gain') {
-        if (!HX.mcp || !HX.mcp.connected || !clip || !clip.real) {
-          if (HX.log) HX.log('mock', 'region_set_envelope ' + JSON.stringify({ region_id: op.key, target: op.target, points: toEnginePoints(v, clip) }));
-          return Promise.resolve();
-        }
-        if (HX.mcp.has && !HX.mcp.has('region_set_envelope')) return Promise.resolve();
-        return HX.mcp.call('region_set_envelope', {
-          region_id: op.key,
-          points: toEnginePoints(v, clip),
-        });
-      }
-      /* Non-gain clip envelopes on Engine 0.6.0+ (gated on explicit HX.mcp.has capability) */
-      if (!HX.mcp || !HX.mcp.connected || !clip || !clip.real || typeof HX.mcp.has !== 'function') {
-        return Promise.resolve();
-      }
-      if (HX.mcp.has('region_set_clip_envelope')) {
-        return HX.mcp.call('region_set_clip_envelope', {
-          region_id: op.key,
-          target: op.target,
-          linked: v ? v.linked !== false : true,
-          length_beats: v ? effectiveLength(v, clip) : clipLenBeats(clip),
-          shape: effectiveShape(v, op.target),
-          points: (v && Array.isArray(v.points)) ? v.points : [],
-        });
-      }
-      if (op.target === 'transpose' && HX.mcp.has('region_set_pitch')) {
-        const pts = (v && Array.isArray(v.points)) ? v.points : [];
-        const avgSt = pts.length ? (pts.reduce((s, p) => s + Number(p.value || 0), 0) / pts.length) : 0;
-        const st = clamp(Math.round(avgSt), -48, 48);
-        const ct = clamp(Math.round((avgSt - st) * 100), -50, 50);
-        return HX.mcp.call('region_set_pitch', { region_id: op.key, semitones: st, cents: ct });
-      }
-      const ctrl = automationControlFor(track, op.target);
-      if (ctrl && track && track.id && HX.mcp.has('automation_write')) {
-        const beatsToSec = HX.beatsToSec || ((b) => (b * 60) / ((HX.S && HX.S.session && HX.S.session.tempo) || 120));
-        const startSec = Math.max(0, beatsToSec(Number(clip.start) || 0));
-        const endSec = Math.max(startSec + 0.01, beatsToSec((Number(clip.start) || 0) + clipLenBeats(clip)));
-        const pts = toSessionAutomationPoints(v, clip, op.target);
-        return HX.mcp.call('automation_write', {
-          track_id: String(track.id),
-          control: ctrl,
-          mode: 'replace-range',
-          start: startSec,
-          end: endSec,
-          guard: true,
-          curve: effectiveShape(v, op.target) === 's_curve' ? 's_curve' : 'linear',
-          points: pts,
-        });
-      }
-      return Promise.resolve();
+      if (op.target === 'gain' || !clip || !clip.real || !hasClipLines()) return Promise.resolve();
+      return HX.mcp.call('region_set_clip_envelope', {
+        region_id: op.key,
+        target: op.target,
+        linked: v ? v.linked !== false : true,
+        length_beats: v ? effectiveLength(v, clip) : clipLenBeats(clip),
+        shape: effectiveShape(v, op.target),
+        points: (v && Array.isArray(v.points)) ? v.points : [],
+      });
     },
   };
 
@@ -466,7 +358,9 @@
       after,
     };
     const lbl = label || ('Clip envelope (' + targetId + ') · ' + (clip.name || clip.id));
-    if (HX.commit) return HX.commit(lbl, [op]);
+    const ops = [op];
+    if (sharesGain(clip, targetId)) ops.push(HX.envelope.op(track, clip, gainLine(after, clip), effectiveShape(after, targetId)));
+    if (HX.commit) return HX.commit(lbl, ops);
     HX.opHandlers.clipEnvelope.apply(op, after);
     return Promise.resolve();
   }
@@ -569,6 +463,7 @@
     if (!container || !clip || typeof document === 'undefined') return null;
     const h = HX.h;
     const targets = uiTargetsFor(track, clip);
+    if (!targets.length) return null;
     let activeTarget = selectedTargetByClip[clip.id] || 'gain';
     if (!targets.some((x) => x.id === activeTarget)) activeTarget = targets[0].id;
     selectedTargetByClip[clip.id] = activeTarget;
@@ -618,7 +513,7 @@
 
     const sel = h('select.clip-env-target', {
       'aria-label': 'Clip envelope target',
-      'data-info': 'Choose what the line you draw changes while this clip plays: its volume, its pan, its pitch or a control of an effect on the track',
+      'data-info': 'Choose what the line you draw changes while this clip plays: what the list offers is what you will hear',
       onchange: (e) => {
         activeTarget = e.target.value;
         selectedTargetByClip[clip.id] = activeTarget;
@@ -779,7 +674,10 @@
     svg.setAttribute('aria-label', 'Clip envelope editor (click or double-click to add breakpoint, drag to move, Shift-drag for fine precision, double-click a point to delete)');
 
     const readout = h('div.clip-env-readout.mono', null, '');
+    const elsewhere = HX.mcp && HX.mcp.connected && clip.real && !hasClipLines()
+      ? h('div.clip-env-hint', null, 'Pan and the controls of effects are drawn in the track’s automation lanes. The pitch of a clip is one value: Transpose, on the Audio tab.') : null;
     sec.append(pillRow, engineBadge, controls, svg, presetRow, readout);
+    if (elsewhere) sec.append(elsewhere);
     container.append(sec);
 
     let dragState = null;
@@ -1027,9 +925,7 @@
     isEngineBacked,
     isLegacySub060,
     maxGainDb,
-    maxLinearGain,
     engineCapabilityLabel,
-    automationControlFor,
     targetsFor,
     uiTargetsFor,
     targetSpec,
@@ -1046,8 +942,7 @@
     deletePoint,
     clear,
     evalAt,
-    toEnginePoints,
-    toSessionAutomationPoints,
+    gainLine,
     commit,
     mount,
   };
