@@ -342,7 +342,7 @@
     const target = demo.snapshots.find((s) => s.id === snapshotId);
     if (!target) return { ok: false, error: 'Snapshot not found' };
     const nowSec = Date.now() / 1000;
-    const said = String(target.summary || ''), head = 'Auto-backup before restoring ';     // a backup of a backup names the song's version once
+    const said = String(target.summary || ''), head = 'Auto-backup before restoring ';   /* a backup of a backup names the version once */
     const backup = {
       id: 'tt_demo_bak_' + Date.now(),
       timestamp: nowSec,
