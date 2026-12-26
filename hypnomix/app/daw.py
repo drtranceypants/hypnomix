@@ -4983,6 +4983,8 @@ def _expand_import_paths(payload):
                         sub = root / secrets.token_hex(6)
                     existing_wav = sub / f"{p_obj.stem}.wav"
                     if existing_wav.is_file() and existing_wav.stat().st_size > 44:
+                        with contextlib.suppress(OSError):
+                            os.utime(sub)          # in use again: tidy_uploads leaves it for another day
                         cur, hit = str(existing_wav), True
                     else:
                         sub.mkdir(mode=0o700, exist_ok=True)
@@ -9325,7 +9327,7 @@ UPLOAD_MAX = 4 << 30              # 4 GB: a long multitrack stem is a few hundre
 UPLOAD_KEEP = 24 * 3600           # uploads are only needed until the engine has copied them; older ones are removed
 
 
-UPLOAD_SUB = re.compile(r"[0-9a-f]{12}")           # the folders save_upload makes (secrets.token_hex(6)): the only ones it ever removes
+UPLOAD_SUB = re.compile(r"(?:tx_)?[0-9a-f]{12}")   # the folders save_upload and the import of an MP3 or M4A make: the only ones it ever removes
 UPLOAD_SPARE = 512 << 20          # free space kept beyond the file itself
 
 
