@@ -164,6 +164,40 @@ def _probe_dir_writable(folder_p):
         pass
 
 
+def cannot_write_why(folder, need=0):
+    """Why nothing can be written into the song's folder just now, in words for the person, or "" when it can be."""
+    try:
+        _probe_dir_writable(folder)
+        if shutil.disk_usage(folder).free < max(48 << 20, need):
+            return "The disk your song is on is full. Free some space, then try again. Keep HypnoDAW open until then."
+    except OSError as e:
+        if _is_space_disk_error(e):
+            return "The disk your song is on is full. Free some space, then try again. Keep HypnoDAW open until then."
+        if isinstance(e, FileNotFoundError):
+            return "The folder of your song is not there any more. If it is on another disk, connect it again."
+        if _is_permission_disk_error(e):
+            return f"The folder of your song is read-only: {folder}. Allow changes there, or use Save As."
+    return ""
+
+
+_WRITES_SONG = ("session_save", "session_save_as", "session_save_snapshot", "session_import_audio")
+_VAGUE = re.compile(r"Failed to save session state|Import failed for every file(?: \(unreadable or unsupported audio\))?")
+
+
+def _say_write_error(payload, raw, session):
+    """The engine says "Failed to save session state", and "unreadable or unsupported audio" for good files, when the disk
+    is full or read-only: the reason goes there instead."""
+    text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw or "")
+    if not session or not _VAGUE.search(text) or not any(_calls_tool(payload, t) for t in _WRITES_SONG):
+        return raw
+    need = 0                                       # an import needs room for its WAVs: twice the files, at least
+    with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
+        msg = json.loads(payload) if isinstance(payload, (bytes, bytearray, str)) else payload
+        need = 2 * sum(os.path.getsize(p) for p in msg["params"]["arguments"].get("paths") or [])
+    why = cannot_write_why(Path(session).parent, need)
+    return _VAGUE.sub(lambda _m: json.dumps(why)[1:-1], text).encode() if why else raw
+
+
 def conf_path():
     """daw.json in the HypnoMix home (HYPNOMIX_HOME, read now so a test or a second copy has its own)."""
     return Path(os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix").expanduser() / "daw.json"
@@ -1540,6 +1574,7 @@ def autosave_handle(body):
         res = autosave_write(main_p, auto_p)
         if not res.get("saved"):
             return 200, {"ok": True, "saved": False, "skipped" if res["reason"] == "exporting" else "reason": res["reason"],
+                         "why": cannot_write_why(main_p.parent) if res["reason"] in ("disk_full", "read_only", "autosave_failed") else "",
                          **autosave_info(sp)}
         ENGINE._autosave_live = True
         ENGINE._last_autosave_at = time.time()
@@ -4346,7 +4381,7 @@ class Engine:
             self._remember_click(payload, raw)
         if self._meters_wanted and self.dirty:
             self._switch_meters()
-        return code, raw
+        return code, _say_write_error(payload, raw, self.session)
 
     def _rpc_send_batch(self, url, batch, timeout, edits0):
         """A JSON-RPC batch, sent one message at a time under ONE deadline for the whole batch (never N x timeout).

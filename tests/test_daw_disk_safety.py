@@ -871,5 +871,42 @@ class ArrangerSpeedParityTests(unittest.TestCase):
             self.assertLess(elapsed, 15.0)
 
 
+class TestTheReasonIsSaid(unittest.TestCase):
+    """The engine only says "Failed to save session state", and "unreadable or unsupported audio" for good files."""
+    SAVE = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "session_save", "arguments": {}}})
+    REFUSED = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"isError": True, "content": [
+        {"type": "text", "text": "Failed to save session state"}]}}).encode()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="hypnomix-")
+        self.addCleanup(tmp.cleanup)
+        self.song = Path(tmp.name) / 'My "song"' / "s.ardour" if os.name != "nt" else Path(tmp.name) / "My song" / "s.ardour"
+        self.song.parent.mkdir()
+
+    def said(self, payload, raw):
+        return json.loads(DW._say_write_error(payload, raw, str(self.song)))
+
+    def test_full_disk(self):
+        with mock.patch.object(DW.shutil, "disk_usage", return_value=mock.Mock(free=3_000_000)):
+            text = self.said(self.SAVE, self.REFUSED)["result"]["content"][0]["text"]
+            self.assertIn("is full", text)
+            wav = self.song.parent / "take.wav"
+            wav.write_bytes(b"x")
+            imp = self.SAVE.replace("session_save", "session_import_audio").replace('"arguments": {}', '"arguments": ' + json.dumps({"paths": [str(wav)]}))
+            err = json.dumps({"id": 1, "error": {"code": -32000, "message": "Import failed for every file (unreadable or unsupported audio)"}}).encode()
+            msg = self.said(imp, err)["error"]["message"]
+            self.assertIn("is full", msg)
+            self.assertNotIn("unreadable", msg)
+
+    def test_folder_that_is_gone_or_read_only(self):
+        with mock.patch.object(DW, "_probe_dir_writable", side_effect=PermissionError(errno.EACCES, "no")):
+            self.assertIn("read-only", self.said(self.SAVE, self.REFUSED)["result"]["content"][0]["text"])
+        self.song.parent.rmdir()
+        self.assertIn("not there any more", self.said(self.SAVE, self.REFUSED)["result"]["content"][0]["text"])
+
+    def test_nothing_wrong_with_the_disk_keeps_the_engines_words(self):
+        self.assertEqual(DW._say_write_error(self.SAVE, self.REFUSED, str(self.song)), self.REFUSED)
+
+
 if __name__ == "__main__":
     unittest.main()
