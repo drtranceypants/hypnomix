@@ -414,7 +414,7 @@ async function decide(c, what) {
     else await ask('POST', 'review/' + place(c), {approve: what === 'approve'});
   } catch (e) { return say(e.message, 'bad'); }
   Z.raw = ''; await refresh();
-  if (what === 'approve') say('Version ' + c.version + ' is approved.', '', ['Undo', () => decide(c, 'unapprove')]);
+  if (what === 'approve') say('Version ' + c.version + ' is approved' + ((versionOf(c) || {}).isDefault ? ' and plays first from now on.' : '.'), '', ['Undo', () => decide(c, 'unapprove')]);
   else if (what === 'default') say('Version ' + c.version + ' plays first from now on.', '', had && had !== c.version ? ['Undo', () => decide({slug: c.slug, letter: c.letter, version: had}, 'default')] : null);
   else say('Version ' + c.version + ' waits for your OK again.');
 }
@@ -498,7 +498,7 @@ async function send() {
     const note = said && b.timed && b.t != null ? 'At ' + clock(b.t) + ': ' + said : said;
     await ask('POST', 'jobs', {kind: b.kind, slug: b.c.slug, letter: b.c.letter, version: b.c.version, note, commentIds: ids}, {'Idempotency-Key': b.key});
     closeBox(); await refresh();
-    say(Z.agent && Z.agent.ready ? 'Sent. You can keep listening.' : 'Your order is kept. It starts once the AI agent is switched on.');
+    say(Z.agent && Z.agent.ready ? 'Sent. You can keep listening.' : Z.agent && Z.agent.found === false ? 'Your order is kept.' : 'Your order is kept. It starts once the AI agent is switched on.');
   } catch (e) { b.busy = false; b.error = e.message; b.key += '1'; drawBox(); }
 }
 async function agent(on, how) {
@@ -669,7 +669,7 @@ const transport = () => '<div class="ls-tr">' + btn('prev', I.prev, {cls: 'ls-ba
   btn('next', I.next, {cls: 'ls-bare ls-ic', name: 'Next', tip: 'Next (Shift + right arrow)'}) + '</div>';
 const scrub = k => `<div class="ls-seek"><span data-t>0:00</span><input type="range" data-seek data-k="${k}" min="0" max="1" step="0.1" value="0" aria-label="Place in the song"><span data-d>0:00</span></div>`;
 const ink = hex => { const n = parseInt(String(hex).slice(1), 16); return ((n >> 16) * 299 + (n >> 8 & 255) * 587 + (n & 255) * 114) / 1000 > 140 ? '#140d02' : '#ffffff'; };
-const state = (v, r) => (v.pending ? ' <span class="ls-chip ls-w">Waiting for your OK</span>' : v.isDefault && r.versions.length > 1 ? ' <span class="ls-chip" title="This version plays first">Default</span>' : v.approved ? ' <span class="ls-chip">Approved</span>' : '');
+const state = (v, r) => (v.pending ? ' <span class="ls-chip ls-w">Waiting for your OK</span>' : (v.approved ? ' <span class="ls-chip">Approved</span>' : '') + (v.isDefault && r.versions.length > 1 ? ' <span class="ls-chip" title="This version plays first">Default</span>' : ''));
 const many = (n, one, more) => n + ' ' + (n === 1 ? one : more || one + 's');
 
 function drawHead() {
@@ -685,14 +685,15 @@ function drawFolder() {
     '<div class="ls-line">' + (Z.canChoose ? btn('choose', 'Choose another folder', {cls: 'ls-main1'}) : '') + (f.standard ? '' : btn('standard', 'Back to the usual folder')) + btn('addfile', 'Add a song') + btn('folders', 'Close', {k: 'closefolder', cls: 'ls-bare'}) + '</div></div>';
 }
 function drawOrders() {
+  const a = Z.agent || {}, why = a.ready ? 'It starts in a moment.' : a.found === false ? 'It waits: ' + (a.program || 'T3 Code') + ' was not found on this computer.' : 'It waits: starting an AI agent is off.';
   const recent = Date.now() - 3 * 86400000;
   return Z.jobs.filter(j => isOpen(j) || (!Z.hidden.includes(j.id) && Date.parse(j.doneAt || j.createdAt) > recent)).slice(0, 5).map(j => {
     const what = j.kind === 'next' ? 'a new remix' : 'next version of ' + j.remixName, made = 'v' + j.resultVersion;
     const how = j.status === 'done' ? (j.resultNote || 'It is ready.') : j.status === 'failed' ? (j.error || 'It could not be done.')
-      : j.status === 'claimed' ? (j.progress || 'The AI agent is at work.') : j.error || (Z.agent && Z.agent.ready ? 'It starts in a moment.' : 'It waits: starting an AI agent is off.');
+      : j.status === 'claimed' ? (j.progress || 'The AI agent is at work.') : j.error || why;
     return `<div data-job="${esc(j.id)}" data-status="${esc(j.status)}">${j.status === 'claimed' ? '<span class="ls-spin"></span>' : ''}<div class="ls-t"><b>${esc(j.song)}</b>: ${esc(what)}<br><span class="${j.status === 'failed' ? 'ls-bad' : 'ls-soft'}">${esc(how)}</span></div>` +
       (j.status === 'done' && j.resultVersion ? btn('result', I.play + 'Play new ' + esc(made), {c: j.id, cls: 'ls-main1'}) : '') +
-      (j.status === 'pending' ? (Z.agent && Z.agent.ready ? '' : btn('agentbox', 'Switch it on…', {c: j.id})) + btn('takeback', 'Take it back', {c: j.id, cls: 'ls-bare'}) : '') +
+      (j.status === 'pending' ? (a.ready || a.found === false ? '' : btn('agentbox', 'Switch it on…', {c: j.id})) + btn('takeback', 'Take it back', {c: j.id, cls: 'ls-bare'}) : '') +
       (isOpen(j) ? '' : btn('hide', I.x, {c: j.id, cls: 'ls-bare ls-ic', name: 'Hide this order'})) + '</div>';
   }).join('');
 }

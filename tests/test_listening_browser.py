@@ -369,6 +369,8 @@ class Zone(Library, unittest.TestCase):
         p.click(".ls-side >> text=Approve")
         p.wait_for_selector("#ls-toast >> text=approved")
         self.assertIn("Approved", p.inner_text(".ls-side"))
+        p.click("#ls-toast >> text=Undo")
+        p.wait_for_selector(".ls-side >> text=Waiting for your OK")
 
     def test_the_agent_can_be_switched_on_from_the_order_box_with_a_folder(self):
         self.library()
@@ -406,6 +408,8 @@ class Zone(Library, unittest.TestCase):
         self.fine(p, "phone-order-empty")
         p.fill("#ls-box textarea", "Warmer")
         p.click("#ls-box >> text=Send >> nth=-1")
+        self.assertIn("was not found", p.inner_text("[data-job]"))       # so there is no switch to offer
+        self.assertEqual(p.locator("[data-job] >> text=Switch it on").count(), 0)
         p.click("[data-job] >> text=Take it back")
         p.wait_for_selector("[data-job]", state="detached")
         self.assertEqual(self.ok("GET", "jobs")["jobs"], [])
