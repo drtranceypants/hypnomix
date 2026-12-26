@@ -1542,6 +1542,7 @@
         state.notice = '';
         render();
         try {
+          const stillThere = HX.songParts.stillThere();
           const sources = await collectSessionAudioSources();
           const hostAudioPaths = [];
           const seenHost = new Set();
@@ -1616,6 +1617,7 @@
           /* level with the song's own parts or a little under them; the judge that heard them together has the last word */
           const judged = (res.release_gate && res.release_gate.fader_db) || {};
           const position = Math.round(origin * (Number(S.session.sampleRate || S.session.sr) || 48000));
+          if (!stillThere()) throw new Error(HX.songParts.CHANGED);
           await asOneStep(label, async (E) => {
             const routes = async () => (((await HX.mcp.call('tracks_list', {}, { quiet: true })) || {}).tracks || []).map((tr) => ({ id: String(tr.id), name: String(tr.name || '') }));
             const has = (tool) => Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes(tool);
@@ -1633,6 +1635,7 @@
               const db = [st && judged[st.role], st && st.fader_db].find((v) => typeof v === 'number' && Number.isFinite(v));
               if (db !== undefined && has('track_set_fader_db')) await E.call('track_set_fader_db', { id: tr.id, db });
               if (st && st.name && has('track_rename')) { try { await E.call('track_rename', { id: tr.id, newName: st.name }); } catch (_) {} }
+              if (st) await HX.songParts.nameClips(E, tr.id, st.name);
               if (st && st.muted_by_default && has('track_set_mute')) await E.call('track_set_mute', { id: tr.id, value: true });
             }
           });
@@ -2936,7 +2939,7 @@
     render();
     const ctx = getSessionContext();
     try {
-      const data = await apiPost('/api/daw/generate/selection', {
+      const p = {
         ...contextIds(),
         start_bar: Math.max(1, Number(sg.start_bar) || 1),
         end_bar: Math.max(Number(sg.start_bar) || 1, Number(sg.end_bar) || 4),
@@ -2950,7 +2953,9 @@
         beats_per_bar: beatsPerBar(),
         root: ctx.root,
         scale: ctx.scale,
-      });
+      };
+      if (HX.aiPrompt && HX.aiPrompt.hearSelection) Object.assign(p, await HX.aiPrompt.hearSelection(p));
+      const data = await apiPost('/api/daw/generate/selection', p);
       if (!data || !data.ok) throw new Error((data && data.error) || 'Selection generation failed');
       sg.result = data;
       return data;
@@ -3111,6 +3116,7 @@
               type: 'button',
               onclick: () => applySelectionTakeLane(lane),
             }, '+ Take Lane')))) : null,
+        lanes.length && ai && ai.followedNote && ai.followedNote(sg.result) ? h('div.gs-hint', null, ai.followedNote(sg.result).trim()) : null,
         lanes.length ? renderHumanFeedbackRow('selection_generate', sg.result.action_id || 'sel_take', {
           role: sg.role,
           genre: sg.genre_preset,

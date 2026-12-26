@@ -318,5 +318,85 @@
     }
   }
 
-  HX.songParts = { clips, notes, grid, bbt, rulerBehind, noteImport, section, levels, loudness, heard, kindOf, folder, regionFiles, MAX_CLIPS };
+  /* What the song plays in some of its bars, for a new part written to exactly those: { bar_chords, drum_groove } counted
+     from the first of them (daw_remix.analyze_song), {} when there is nothing to listen to. A take made before is not the
+     song. The same bars of an unchanged song are heard once. */
+  const TAKE_RX = /^AI (Drums|Bass|Guitar|Keys|Synth|Percussion|Sample Loop|One-Shot) · Bars /;
+  let lastHeard = { key: '', got: null };
+  async function hear(fromBar, toBar, opt) {
+    const o = opt || {};
+    if (!HX.api || typeof HX.api.post !== 'function' || !canAsk()) return {};
+    try {
+      const sess = (HX.S && HX.S.session) || {};
+      const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
+      const own = num(sess.tempo) > 0 ? num(sess.tempo) : 120;
+      const bpb = num(o.beatsPerBar) || 4;
+      const tm = HX.grid && HX.grid.map && typeof HX.grid.get === 'function' ? HX.grid.get() : null;
+      const q0 = tm ? tm.barToBeat(fromBar) : (fromBar - 1) * bpb;
+      const beats = tm ? tm.barToBeat(toBar + 1) - q0 : (toBar + 1 - fromBar) * bpb;
+      const bars = Math.max(4, Math.min(64, Math.ceil(beats / 4 - 1e-6)));      /* four beats each, as the server counts */
+      const origin = tm ? tm.beatToSec(q0) : (q0 * 60) / own;
+      const at = Array.from({ length: bars * 4 + 1 }, (_, b) => Math.round((tm ? tm.beatToSec(q0 + b) - origin : (b * 60) / own) * 1e4) / 1e4);
+      const bpm = tm ? Math.round((6000 * 4 * bars) / at[bars * 4]) / 100 : own;
+      const steady = at.every((t, b) => Math.abs(t - (b * 60) / bpm) <= STEADY_S);
+      const grid = { origin, bpm };
+      const skip = (tr) => TAKE_RX.test(String(tr.name || '')) || !!tr.nonDestructiveTakeLane;
+      const ends = origin + at[bars * 4];
+      const host_mix = (await clips(tracks, { sr: num(sess.sampleRate) || num(sess.sr) || 48000, bpm: own, skip, grid }))
+        .filter((c) => c.start_s < ends - origin && (c.length_s == null || c.start_s + c.length_s > 0));
+      const midi = await notes(tracks, { skip, grid, bucket: (tr) => {
+        const n = String(tr.name || '');
+        return tr.drumRack || /drum|kick|snare|hat|perc|kit|beat|tom|cym/i.test(n) ? 'drums' : (VOCAL_RX.test(n) ? '' : 'harmony');
+      } });
+      const near = (list) => (list || []).filter((n) => n.start < bars * 4);
+      const harmony = near(midi.harmony), drums = near(midi.drums);
+      if (!host_mix.length && !harmony.length && !drums.length) return {};
+      const body = { bpm, bars, cap_bars: true, conform_tempo: false, root: o.root, scale: o.scale,
+        host_mix: host_mix.length ? host_mix : undefined, song_beats: steady ? undefined : at,
+        harmonic_midi_notes: harmony.length ? harmony : undefined, drum_midi_notes: drums.length ? drums : undefined };
+      const key = JSON.stringify(body);
+      if (lastHeard.key !== key) {
+        const res = await HX.api.post('/api/daw/remix/analyze', body);
+        const bp = (res && res.blueprint) || res || {};
+        const said = !!(host_mix.length || harmony.length) && Array.isArray(bp.bar_chords) && (bp.detected_from_audio || harmony.length);
+        lastHeard = { key, got: { bar_chords: said ? bp.bar_chords : undefined,
+          drum_groove: bp.drum_groove && bp.drum_groove.has_user_drums ? bp.drum_groove : undefined } };
+      }
+      return lastHeard.got;
+    } catch (e) {
+      if (HX.log) HX.log('warn', 'The song could not be listened to: ' + (e && e.message ? e.message : e));
+      return {};
+    }
+  }
+
+  /* An imported clip is called after its file; it gets the part's name, as its track has. A read of the engine, then E.call
+     (an engine job's), so the names belong to the same undo step. */
+  async function nameClips(E, trackId, name) {
+    if (!name || !HX.mcp || typeof HX.mcp.has !== 'function' || !HX.mcp.has('region/rename')) return;
+    try {
+      const got = await HX.mcp.call('track_get_regions', { id: trackId }, { quiet: true });
+      for (const rg of (got && got.regions) || []) {
+        if (rg && rg.regionId != null && rg.name !== name) await E.call('region/rename', { region_id: String(rg.regionId), name });
+      }
+    } catch (_) {}      /* a clip with its file's name still plays */
+  }
+
+  /* Making a part takes minutes, and the song may be another one by then (another song opened, an import undone). Taken before
+     the work starts, the answer says whether what was listened to is still there. */
+  function stillThere() {
+    const now = () => {
+      const s = (HX.S && HX.S.session) || {};
+      return { path: s.path, tempo: num(s.tempo), tracks: Array.isArray(s.tracks) ? s.tracks : [] };
+    };
+    const was = now();
+    const ids = was.tracks.filter((t) => t && (t.clips || []).length && !/^R\d+ · /.test(String(t.name || ''))).map((t) => String(t.id));
+    return () => {
+      const is = now();
+      const have = new Set(is.tracks.filter((t) => t && (t.clips || []).length).map((t) => String(t.id)));
+      return is.path === was.path && is.tempo === was.tempo && ids.every((id) => have.has(id));
+    };
+  }
+  const CHANGED = 'The song changed while the new parts were being made, so nothing was added. Press the button again.';
+
+  HX.songParts = { hear, nameClips, stillThere, CHANGED, clips, notes, grid, bbt, rulerBehind, noteImport, section, levels, loudness, heard, kindOf, folder, regionFiles, MAX_CLIPS };
 })();

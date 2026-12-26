@@ -177,7 +177,7 @@
 
   const DEFAULT_TECHNIQUES = [
     { id: 'reverse_pad_swells', label: 'Reverse Pad Swells', desc: 'Beat-synced reversed pad blooms into every bar.' },
-    { id: 'reverse_guitar_swells', label: 'Reverse Guitar Swells', desc: 'Warm reversed guitar swells with soft tape edges.' },
+    { id: 'reverse_guitar_swells', label: 'Reverse Guitar / Melody Swells', desc: 'Your guitar, or your keys when there is no guitar, reversed with soft tape edges.' },
     { id: 'guitar_chops', label: 'Guitar / Melody Chops', desc: 'Resequences guitar & melody phrases locked to chords.' },
     { id: 'beat_shifted_layers', label: 'Beat-Shifted Overdubs', desc: 'Wide stereo layer shifted back 1-2 beats for fresh rhythm.' },
     { id: 'vocal_chops', label: 'Vocal & Harmony Loops', desc: 'Reverbed lead + all harmony phrase echoes in transitions.' },
@@ -732,6 +732,7 @@
     try {
       const res = await HX.api.post('/api/chat/memory', {
         action: 'guide_next',
+        mark: false,      /* opening the page is not asking: the question stays until it is answered or a remix is made without an answer */
         kind: 'remix',
         request: String(state.prefs.custom_prompt || '').trim(),
         context: detectSongContext(),
@@ -1952,6 +1953,7 @@
               track_id: tid,
               position_samples: posSamples,
             }, { timeoutMs: 60000 });
+            await HX.songParts.nameClips(E, tid, st.name);
           } catch (_) {
             await dropTrack(tid);   /* no empty track where a part of the remix should be */
             continue;
@@ -2091,6 +2093,7 @@
     render();
 
     try {
+      const stillThere = HX.songParts.stillThere();
       const sources = await collectAllSessionAudioSources();
       const payload = buildRequestPayload(sources, startBar, version);
 
@@ -2192,6 +2195,7 @@
         /* the whole remix is one step of the undo list, and one that fails half way leaves nothing behind */
         const inQueue = typeof HX.serial === 'function' ? HX.serial : (fn) => fn();
         resultCounts = await inQueue(async () => {
+          if (!stillThere()) throw new Error(HX.songParts.CHANGED);
           const job = HX.engineJob ? await HX.engineJob.begin() : null;
           let got;
           try {
@@ -2260,6 +2264,7 @@
       if (HX.api && HX.api.inApp) {
         HX.api.post('/api/chat/memory', {
           action: 'guide_finished',
+          asked: state.guideQuestion ? state.guideQuestion.id : undefined,
           kind: 'remix',
           session: state.guideSession,
           has: detectSongContext().has || [],
@@ -2269,7 +2274,8 @@
         }).catch(() => {});
       }
     } catch (err) {
-      state.notice = 'Remix generation failed: ' + (err && err.message ? err.message : String(err));
+      const why = err && err.message ? err.message : String(err);
+      state.notice = why === HX.songParts.CHANGED ? why : 'Remix generation failed: ' + why;
       state.noticeKind = 'err';
     } finally {
       state.busy = false;
