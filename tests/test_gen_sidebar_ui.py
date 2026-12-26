@@ -6,6 +6,8 @@ import re
 import shutil
 import subprocess
 import unittest
+from hypnomix.app import daw_track_fx as TF
+from hypnomix.app.daw_remix import build_track_fx_transform_plan
 from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -455,6 +457,8 @@ async function runScenario() {
         scenario = """
 const mcpCalls = [];
 const warnLogs = [];
+const chains = {}, setTo = [];
+const FX = __FX__;
 let loadFromEngineCalled = 0;
 
 window.HX.log = (level, msg) => {
@@ -485,9 +489,26 @@ window.HX.mcp = {
           { name: 'FILT-R', pluginId: 'vst3:filtr' },
           { name: 'ValhallaSupermassive', uniqueId: 'au:supermassive', type: 'au' },
           { name: 'GATE-12', pluginId: 'vst3:gate12' },
-        ],
+          { name: 'Wolf Shaper', pluginId: 'lv2:wolf-shaper' },
+        ].concat(FX.devices.map((d) => ({ name: d.name, pluginId: d.pluginId, isInstrument: false }))),
       };
     }
+    /* the app's effects as the engine describes them; the chorus of this one takes no settings */
+    if (tool === 'plugin_add_by_plugin_id') {
+      const on = (chains[args.id] = chains[args.id] || []);
+      on.push(args.pluginId);
+      return { id: args.id, pluginIndex: on.length };
+    }
+    if (tool === 'plugin_get_description') {
+      const uri = chains[args.id][args.pluginIndex - 1];
+      return { parameters: Object.keys(FX.controls[uri]).map((name, index) => ({ index, name })) };
+    }
+    if (tool === 'plugin_set_parameter_by_index_value') {
+      const uri = chains[args.id][args.pluginIndex - 1];
+      if (/chorus/.test(uri)) throw new Error('refused');
+      setTo.push([args.id, uri.split(':').pop(), Object.keys(FX.controls[uri])[args.parameterIndex], args.value]);
+    }
+    if (tool === 'plugin_remove') chains[args.id] = chains[args.id].filter((_, k) => k !== args.pluginIndex - 1);
     if (tool === 'track_add_midi') {
       if (args.name === 'Dubstep Drums') {
         return { created: { route: { id: 'tr-drums-1' }, instrument: { processor_id: 'proc-sf2-1' } } };
@@ -512,8 +533,10 @@ window.HX.mcp = {
     if (tool === 'automation_list') {
       return {
         controls: [
-          { id: 'ctrl-cutoff', name: 'Filter Cutoff' },
-          { id: 'ctrl-mix', name: 'Wet Mix' },
+          { id: 'ctrl-filter-mix', name: 'Hypnomix Filter: Mix' },
+          { id: 'ctrl-cutoff', name: 'Hypnomix Filter: Frequency' },
+          { id: 'ctrl-boom', name: 'HypnoMix Drum Buss: Boom Freq' },
+          { id: 'ctrl-mix', name: 'Hypnomix Reverb: Dry/Wet' },
         ],
       };
     }
@@ -569,6 +592,10 @@ async function fetch(url, opts) {
         palette: { synths: { 'Equator2': true, 'Surge XT': true }, models: { 'ACE-Step 1.5': false } },
       }),
     };
+  }
+  if (url === '/api/daw/remix/transform_existing_fx') {
+    const plan = Object.assign({}, FX.plan, { tracks_transformed: FX.plan.tracks_transformed.filter((x) => body.tracks.some((y) => y.id === x.track_id)) });
+    return { ok: true, status: 200, json: async () => plan, text: async () => JSON.stringify(plan) };
   }
   if (url === '/api/daw/sounds/kit') {
     if (!body || !/^gen:(kit:[a-z]+|drums:[a-z-]+)$/.test(body.id || '')) {
@@ -641,7 +668,7 @@ async function runScenario() {
     createdCount,
     loadFromEngineCalled,
     noticeText,
-    warnLogs,
+    warnLogs, chains, setTo,
     kitRequests: fetchLog.filter(f => f.url === '/api/daw/sounds/kit').map(f => f.body),
     mcpCalls,
     tipText,
@@ -652,7 +679,11 @@ async function runScenario() {
   }));
 }
 """
-        res = _run_node_harness(scenario)
+        devices = [{"name": name, "pluginId": pid} for name, pid in TF.DEVICES.values()]
+        fx = {"devices": devices, "controls": json.loads((ROOT / "tests" / "fixtures" / "device_controls_0.6.2.json").read_text(encoding="utf-8")),
+              "plan": build_track_fx_transform_plan({"genre": "dubstep", "available_plugins": devices, "tracks": [
+                  {"id": "wobble", "name": "Bass"}, {"id": "pad", "name": "Pad"}, {"id": "riser", "name": "Pad"}, {"id": "drums", "name": "Drums"}]})}
+        res = _run_node_harness(scenario.replace("__FX__", json.dumps(fx)))
         self.assertEqual(res["createdCount"], 4)
         self.assertEqual(res["loadFromEngineCalled"], 1)
 
@@ -694,17 +725,20 @@ async function runScenario() {
         self.assertEqual([e["bar"] for e in wob_evs], [2, 9])
         self.assertTrue(all(e["channel"] == 1 for e in wob_evs))
 
-        # 4. FX plugins added (BassRift, FILT-R, ValhallaSupermassive, GATE-12)
-        fx_id_calls = [c for c in res["mcpCalls"] if c["tool"] in ("plugin_add_by_plugin_id", "plugin_add_by_unique_id")]
-        added_ids = {c["args"].get("pluginId") or c["args"].get("uniqueId") for c in fx_id_calls}
-        self.assertIn("vst3:bassrift", added_ids)
-        self.assertIn("vst3:filtr", added_ids)
-        self.assertIn("au:supermassive", added_ids)
-        self.assertIn("vst3:gate12", added_ids)
+        # 4. Each part gets the app's own effects, each with settings; one that takes none is taken out again. Nothing goes in at its
+        #    start settings: a shaper that does nothing, a filter that stays half closed.
+        self.assertEqual(res["chains"]["tr-wobble-3"], ["lv2:urn:hypnomix:filter", "lv2:urn:hypnomix:saturator", "lv2:urn:hypnomix:utility"])
+        self.assertEqual(res["chains"]["tr-pad-4"], ["lv2:urn:hypnomix:filter", "lv2:urn:hypnomix:reverb", "lv2:urn:hypnomix:utility"])
+        self.assertIn(["tr-wobble-3", "saturator", "Drive", 9], res["setTo"])
+        self.assertIn(["tr-pad-4", "reverb", "Decay Time", 3.8], res["setTo"])
+        for track, chain in res["chains"].items():
+            for uri in chain:
+                self.assertTrue(any(s[0] == track and s[1] == uri.rsplit(":", 1)[1] for s in res["setTo"]), f"{uri} on {track} is at its start settings")
+        self.assertIn("Hypnomix Chorus could not be put on Atmospheric Pad", res["noticeText"])
 
         # 5. Automation written AND error surfaced as warning in state.notice + HX.log
         auto_calls = [c for c in res["mcpCalls"] if c["tool"] == "automation_write"]
-        self.assertGreaterEqual(len(auto_calls), 4)
+        self.assertEqual({c["args"]["control"] for c in auto_calls}, {"ctrl-cutoff", "ctrl-mix"})
         self.assertIn("simulated mix automation failure", res["noticeText"])
         self.assertTrue(any("simulated mix automation failure" in w for w in res["warnLogs"]))
 
@@ -1062,7 +1096,7 @@ async function runScenario() {
         self.assertIn("Your drum tracks stay as you played them", res["updatedHint"])
         self.assertEqual(res["modeAfterClick"], "ai_sets_groove")
         self.assertEqual(res["buildMode"], "ai_sets_groove")
-        self.assertIn("1 of your drum tracks steps back in the drops", res["noticeText"])
+        self.assertIn("1 drum track of yours steps back in the drops", res["noticeText"])
 
         # the drums that are in the song step back in the drop, by the rules every level line is held to (the plan's -6 dB
         # in straight steps was refused by the app each time), and get no plug-in
