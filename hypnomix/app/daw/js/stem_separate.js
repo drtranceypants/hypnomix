@@ -327,8 +327,20 @@
     return tracks.find(function (t) { return t && t.id === id; }) || null;
   }
 
-  function setEngineMute(id, value) {
-    return HX.mcp.call('track_set_mute', { id: id, value: !!value });
+  /* What goes quiet under the new tracks: the original track, or only the clip when the track plays other clips too
+     (they have no new track to stand in for them, so they must stay heard). */
+  function muteOriginal(op, value) {
+    return op.clipOnly
+      ? HX.mcp.call('region_mute', { region_id: op.srcClipId, muted: !!value })
+      : HX.mcp.call('track_set_mute', { id: op.srcTrackId, value: !!value });
+  }
+
+  function clipOf(track, id) {
+    return (id && track && track.clips || []).find(function (c) { return c && c.id === id; }) || null;
+  }
+
+  function playsOtherClips(track, id) {
+    return !!clipOf(track, id) && track.clips.some(function (c) { return c && c.id !== id && !c.muted; });
   }
 
   async function reloadTracks() {
@@ -391,8 +403,14 @@
         }
         /* Non-destructive workflow: keep the original human track intact and muted above its stem stack */
         if (srcTrack && op.preserveParent !== false) {
-          if (op.prevSrcMute === undefined) op.prevSrcMute = !!srcTrack.mute;
-          srcTrack.mute = true;
+          if (op.prevSrcMute === undefined) {
+            op.prevSrcMute = !!srcTrack.mute;
+            op.clipOnly = playsOtherClips(srcTrack, op.srcClipId) && (!(HX.mcp && HX.mcp.connected) || mcpAccepts('region_mute'));
+            if (op.clipOnly) op.prevClipMute = !!clipOf(srcTrack, op.srcClipId).muted;
+          }
+          const srcClip = op.clipOnly ? clipOf(srcTrack, op.srcClipId) : null;
+          if (srcClip) srcClip.muted = true;
+          else if (!op.clipOnly) srcTrack.mute = true;
           srcTrack.stemStackOpen = true;
         }
         const toInsert = v.filter(function (tr) {
@@ -412,7 +430,9 @@
         }
         if (op.srcTrackId && op.prevSrcMute !== undefined) {
           const srcTrack = tracks.find(function (t) { return t && t.id === op.srcTrackId; });
-          if (srcTrack) srcTrack.mute = !!op.prevSrcMute;
+          const srcClip = op.clipOnly ? clipOf(srcTrack, op.srcClipId) : null;
+          if (srcClip) srcClip.muted = !!op.prevClipMute;
+          else if (srcTrack && !op.clipOnly) srcTrack.mute = !!op.prevSrcMute;
         }
         if (op.srcTrackId && typeof HX.select === 'function') {
           HX.select(op.srcTrackId, op.srcClipId || null);
@@ -439,10 +459,10 @@
       if (Array.isArray(v) && v.length) {
         /* The original is muted in the engine first: the stems never play on top of it, and reading the session
            again keeps it muted. A track that was muted already is left alone, now and on Undo. */
-        const wantMute = !!op.srcTrackId && op.preserveParent !== false && op.prevSrcMute === false;
+        const wantMute = !!op.srcTrackId && op.preserveParent !== false && (op.clipOnly ? op.prevClipMute : op.prevSrcMute) === false;
         op.srcMuteSent = false;
-        if (wantMute && mcpAccepts('track_set_mute')) {
-          await setEngineMute(op.srcTrackId, true);
+        if (wantMute && mcpAccepts(op.clipOnly ? 'region_mute' : 'track_set_mute')) {
+          await muteOriginal(op, true);
           op.srcMuteSent = true;
         } else if (wantMute) {
           const src = findTrack(op.srcTrackId);
@@ -458,7 +478,7 @@
             try { await HX.mcp.call('track_remove', { track_id: createdIds[i], confirm: true }); } catch (_) {}
           }
           if (op.srcMuteSent) {
-            try { await setEngineMute(op.srcTrackId, false); op.srcMuteSent = false; } catch (_) {}
+            try { await muteOriginal(op, false); op.srcMuteSent = false; } catch (_) {}
           }
           await reloadTracks();
           throw e;
@@ -469,7 +489,7 @@
       } else if (Array.isArray(op.after) && op.after.length) {
         if (!mcpAccepts('track_remove')) throw new Error('this engine cannot remove the added tracks');
         const unmuted = !!op.srcMuteSent;
-        if (unmuted) await setEngineMute(op.srcTrackId, false);
+        if (unmuted) await muteOriginal(op, false);
         try {
           for (let i = op.after.length - 1; i >= 0; i--) {
             const tr = op.after[i];
@@ -481,7 +501,7 @@
         } catch (e) {
           /* some stems are still there, so this is not undone: the original stays muted under them */
           if (unmuted) {
-            try { await setEngineMute(op.srcTrackId, true); } catch (_) {}
+            try { await muteOriginal(op, true); } catch (_) {}
           }
           await reloadTracks();
           throw e;
@@ -952,6 +972,20 @@
       pickerEl.parentNode.removeChild(pickerEl);
     }
     pickerEl = null;
+    document.removeEventListener('keydown', onPickerKey, true);
+    document.removeEventListener('pointerdown', onPickerOutside, true);
+  }
+
+  /* Escape closes the picker, and so does a click anywhere else: it must not stay over the song or another view */
+  function onPickerKey(e) {
+    if (e.key !== 'Escape' || !pickerEl || (HX.topMenuOpen && HX.topMenuOpen())) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeModeSelector();
+  }
+
+  function onPickerOutside(e) {
+    if (pickerEl && !pickerEl.contains(e.target)) closeModeSelector();
   }
 
   function renderModeSelector(containerEl, opts) {
@@ -1065,6 +1099,9 @@
     modal.appendChild(body);
     document.body.appendChild(modal);
     pickerEl = modal;
+    document.addEventListener('keydown', onPickerKey, true);
+    document.addEventListener('pointerdown', onPickerOutside, true);
+    closeBtn.focus({ preventScroll: true });
     return modal;
   }
 

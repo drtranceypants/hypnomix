@@ -922,6 +922,15 @@ class VoiceConvertRegressions(VoiceConvertCase):
         assert len(names) == 50
         assert not any(Path(n).exists() for n in names)
 
+    def test_the_new_take_is_called_after_the_vocal_in_the_song(self) -> None:
+        vc_home = self.vc_home
+        def name(**extra: object) -> str:
+            return Path(DVC.build_voice_convert_plan(_seed_body(vc_home, **extra), base_dir=vc_home)["output_path"]).name
+        self.assertRegex(name(take_name="Lead Vocal.2"), r"^Lead Vocal\.2 - new voice [0-9a-f]{8}\.wav$")
+        self.assertRegex(name(), r"^take - new voice [0-9a-f]{8}\.wav$")
+        self.assertRegex(name(take_name="../A/B: C?"), r"^A B C - new voice [0-9a-f]{8}\.wav$")     # never another folder
+        self.assertLessEqual(len(name(take_name="x" * 400)), 120)
+
     def test_voice_convert_defaults_come_from_the_songs_profile(self) -> None:
         vc_home = self.vc_home
         ids = {"artist_id": "nick", "project_id": "/Songs/夜の歌"}

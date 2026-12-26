@@ -1511,6 +1511,34 @@ __BODY__
         self.assertEqual(out["set"], [[tool, track, value] for track in ("eng-101", "eng-102")
                                       for tool, value in (("track_set_fader_db", -7.5), ("track_set_pan", 0.25))])
 
+    def test_a_split_of_one_clip_leaves_the_tracks_other_clips_heard(self):
+        out = self._live_split(r"""
+  HX.mcp.tools.push('region_mute');
+  const second = { id: 'c2', name: 'Lead Guitar.2', kind: 'audio', start: 8, len: 8, path: '/a/take.wav' };
+  HX.reloadKeepingHistory = async () => { HX.S.session.tracks = page(); HX.track('src').clips = [clip, second]; };
+  const call = HX.mcp.call, regions = [];
+  HX.mcp.call = (name, a) => { if (name === 'region_mute') regions.push([a.region_id, a.muted]); return call(name, a); };
+  await HX.reloadKeepingHistory();
+  await split();
+  out.split = [srcMutes(), !!clip.muted, !!second.muted, HX.S.session.tracks.length];
+  await HX.undo();
+  out.undone = [srcMutes(), !!clip.muted, !!second.muted, HX.S.session.tracks.length];
+  second.muted = true;                                  /* nothing else is heard on the track: the track is muted */
+  await split();
+  out.alone = [srcMutes(), !!clip.muted];
+  out.regions = regions;
+""")
+        self.assertEqual(out["split"], [[False, False], True, False, 3])
+        self.assertEqual(out["undone"], [[False, False], False, False, 1])
+        self.assertEqual(out["alone"], [[True, True], False])
+        self.assertEqual(out["regions"], [["c1", True], ["c1", False]])
+
+    def test_the_split_picker_closes_with_escape_or_a_click_elsewhere(self):
+        js = (DAW_JS_DIR / "stem_separate.js").read_text(encoding="utf-8")
+        for event, handler in (("keydown", "onPickerKey"), ("pointerdown", "onPickerOutside")):
+            for verb in ("add", "remove"):
+                self.assertIn(f"document.{verb}EventListener('{event}', {handler}, true)", js)
+
     def test_a_track_muted_by_the_person_stays_muted_after_undo(self):
         out = self._live_split(r"""
   engine[0].mute = true;

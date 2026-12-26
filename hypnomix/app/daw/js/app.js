@@ -6478,7 +6478,7 @@
         st.beat = Number(st.clip.start) || 0;
       }
       const body = {
-        backend: st.backend, source_audio_path: source,
+        backend: st.backend, source_audio_path: source, take_name: st.clip ? st.clip.name || '' : '',
         keep_human_vibrato: Number(vibrato.inp.value) / 100, keep_human_breath: Number(breath.inp.value) / 100,
         pitch_shift_semitones: Number(pitch.value) || 0,
       };
@@ -6487,7 +6487,13 @@
         const r = await HX.api.post('/api/daw/voice-convert/run', body);
         if (!r || !r.output_path) throw new Error((r && r.error) || 'no new take was made');
         doneMsg = 'New take saved as ' + fileName(r.output_path) + '. Your original vocal is untouched.';
-        if (HX.mcp.connected && HX.importAudio) await HX.importAudio([r.output_path], { beat: st.beat });
+        const now = st.clip && HX.mcp.connected && HX.findClip ? HX.findClip(st.clip.id) : null;   // where the clip is by now
+        if (now) {
+          const made = await HX.stemSeparate.addCompanionTrack(now.track, now.clip,
+            { path: r.output_path, name: (now.clip.name || now.track.name || 'Vocal') + ' · New Voice', label: 'New Voice' }, 'Voice Convert');
+          if (!made) throw new Error('the song refused the new track');
+          doneMsg = 'The new voice is on its own track. Your original is still there, muted: unmute it to hear both. One Undo takes the new track away.';
+        } else if (HX.mcp.connected && HX.importAudio) await HX.importAudio([r.output_path], { beat: st.beat });
       } catch (e) { failed = String((e && e.message) || e); }
       st.busy = false;
       const msg = failed ? (doneMsg ? doneMsg + ' It could not be added to the session: ' : 'Could not convert the vocal: ') + failed : doneMsg;
