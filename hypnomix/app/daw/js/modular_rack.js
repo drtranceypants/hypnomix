@@ -2828,7 +2828,7 @@
     const audio = getAudio();
     if (!audio) return;
     if (S && S.session && Number.isFinite(Number(S.session.tempo))) {
-      const bpm = clamp(Number(S.session.tempo), 40, 240);
+      const bpm = clamp(Number((HX.grid && HX.grid.playedTempo ? HX.grid.playedTempo() : HX.S.session.tempo)), 40, 240);
       safeSetParam('seq', 'bpm', bpm, false);
       if (uiRefs && uiRefs.bpmVal) uiRefs.bpmVal.textContent = String(Math.round(bpm));
     }

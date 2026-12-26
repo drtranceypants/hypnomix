@@ -681,7 +681,7 @@
 
   function getEffectiveBpm() {
     if (state.modules.seq.sync && HX.S && HX.S.session && Number.isFinite(Number(HX.S.session.tempo))) {
-      return clamp(HX.S.session.tempo, 40, 220);
+      return clamp((HX.grid && HX.grid.playedTempo ? HX.grid.playedTempo() : HX.S.session.tempo), 40, 220);
     }
     return clamp(state.modules.seq.bpm, 40, 220);
   }

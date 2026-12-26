@@ -1078,7 +1078,7 @@
   const mcpOn = () => !!(HX.mcp && HX.mcp.connected);
   /* the app's real globals: HX.S (store.js: session, ui) and HX.T (transport.js: playing) */
   const sess = () => (HX.S && HX.S.session) || null;
-  const tempo = () => (sess() && sess().tempo) || 124;
+  const tempo = () => (sess() && (HX.grid && HX.grid.playedTempo ? HX.grid.playedTempo() : sess().tempo)) || 124;
   /* HX.pos() counts quarter notes: one bar is num × 4/den of them (6/8 → 3) */
   const barBeats = () => { const g = sess() && sess().sig; return g && g[0] && g[1] ? g[0] * (4 / g[1]) : 4; };
   const mcpHas = (n) => mcpOn() && HX.mcp.has(n);

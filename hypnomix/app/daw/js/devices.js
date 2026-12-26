@@ -4142,10 +4142,11 @@
         ]);
       },
     }, 'M');
+    const clipBeats = (len) => (HX.noteLen ? HX.noteLen(c.start, len) : len);      /* bars are counted in the music, not on the view's axis */
     const clipHdr = h('div.clip-card-hdr', { style: { '--c': t.color || 'var(--acc)' } },
       h('i.clip-dot'),
       h('b.clip-card-name', { title: c.name }, c.name),
-      h('span.clip-len-tag', null, (c.len / 4).toFixed(1) + 'b'),
+      h('span.clip-len-tag', null, (clipBeats(c.len) / 4).toFixed(1) + 'b'),
       clipMuteBtn,
       h('button.clip-play-btn', {
         type: 'button', 'aria-label': 'Audition clip from start',
@@ -4175,7 +4176,7 @@
           loopHalfBtn,
           loopDoubleBtn,
           loopRepInp,
-          h('small.clip-rep-lbl', null, loopOn ? ('×' + ((loopBase * loopReps) / 4).toFixed(1) + 'b') : '×')) : null,
+          h('small.clip-rep-lbl', null, loopOn ? ('×' + (clipBeats(loopBase * loopReps) / 4).toFixed(1) + 'b') : '×')) : null,
         c.kind === 'audio' ? h('div.clip-box-row.clip-warp-row', null,
           warpToggleBtn) : null),
       h('div.clip-box.clip-grid2', null,
@@ -4186,7 +4187,7 @@
         h('div.clip-field.clip-field-stack', null, h('span.clip-lbl', null, 'Fade In'), fadeInCtl),
         h('div.clip-field.clip-field-stack', null, h('span.clip-lbl', null, 'Fade Out'), fadeOutCtl),
         h('div.clip-field.clip-field-stack', null, h('span.clip-lbl', null, 'Start'), h('span.clip-ro', null, HX.bbtStr(c.start))),
-        h('div.clip-field.clip-field-stack', null, h('span.clip-lbl', null, 'Length'), h('span.clip-ro', null, (c.len / 4).toFixed(2) + ' bars')),
+        h('div.clip-field.clip-field-stack', null, h('span.clip-lbl', null, 'Length'), h('span.clip-ro', null, (clipBeats(c.len) / 4).toFixed(2) + ' bars')),
         h('div.clip-field.clip-field-wide', null, h('span.clip-lbl', null, 'Source'), h('span.clip-ro', { title: c.source || 'HypnoDAW region' }, c.source || 'HypnoDAW region'))),
       h('div.props.clip-extra-props', null,
         HX.warpctl ? HX.warpctl.rows(t, c) : [],

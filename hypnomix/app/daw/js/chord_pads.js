@@ -211,7 +211,7 @@
     if (state.playingSeq) { stopProgressionPlay(); render(); return; }
     if (!state.progression.length) return;
     const pads = buildPadChords();
-    const rawBpm = Number(HX.S && HX.S.session && HX.S.session.tempo);
+    const rawBpm = Number(HX.S && HX.S.session && (HX.grid && HX.grid.playedTempo ? HX.grid.playedTempo() : HX.S.session.tempo));
     const bpm = Number.isFinite(rawBpm) && rawBpm > 0 ? rawBpm : 120;          // never NaN: a NaN delay fires at once
     const bars = Number.isFinite(Number(state.barsPerChord)) && Number(state.barsPerChord) > 0 ? Number(state.barsPerChord) : 1;
     /* a quick audition at half the bar's length (two beats a chord in 4/4, a beat and a half in 3/4) */

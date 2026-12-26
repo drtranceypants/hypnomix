@@ -196,6 +196,10 @@
       }
     }
     const pos = typeof HX.pos === 'function' ? Number(HX.pos()) : 0;
+    if (HX.grid && HX.grid.many && HX.grid.many()) {      /* the bars of a song with several tempos are not all as long */
+      const bar = Math.floor(HX.barOf(Number.isFinite(pos) ? pos : 0) + 0.001);
+      return { startBeat: HX.barStart(bar), endBeat: HX.barStart(bar + 4) };
+    }
     const startBeat = Number.isFinite(pos) ? Math.max(0, Math.floor(pos / 4) * 4) : 0;
     return { startBeat, endBeat: startBeat + 16 };
   }

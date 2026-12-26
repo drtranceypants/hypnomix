@@ -1217,7 +1217,7 @@
   function buildPortValues(targetTrack) {
     const c = Object.assign({}, state);
     KNOBS.forEach(k => { c[k.id] = effectiveVal(k.id); });
-    return portsFromCfg(c, (sess() && (sess().tempo || sess().bpm)) || state.bpm || 140, effectiveApplyToIdx(targetTrack));
+    return portsFromCfg(c, (sess() && ((HX.grid && HX.grid.playedTempo && HX.grid.playedTempo()) || sess().tempo || sess().bpm)) || state.bpm || 140, effectiveApplyToIdx(targetTrack));
   }
 
   /* one push at a time: a knob drag asks on every pointer move, and overlapping pushes would flood the engine with
@@ -1667,7 +1667,7 @@
       /* the first frame's time can be a little before performance.now(): never a negative step */
       const dt = Math.max(0, Math.min(0.1, (ts - lastTs) / 1000));
       lastTs = ts;
-      const rawBpm = Number((sess() && (sess().tempo || sess().bpm)) || state.bpm || 140);
+      const rawBpm = Number((sess() && ((HX.grid && HX.grid.playedTempo && HX.grid.playedTempo()) || sess().tempo || sess().bpm)) || state.bpm || 140);
       const bpm = Number.isFinite(rawBpm) && rawBpm > 0 ? rawBpm : 140;
       if (!Number.isFinite(state._liveBeat)) state._liveBeat = 0;   /* a NaN beat would stick for good */
       const playing = !!((HX.T && HX.T.playing) || (HX.S && HX.S.transport && HX.S.transport.playing));

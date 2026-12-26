@@ -693,11 +693,12 @@
     if (!CT.chords.length) return false;
     const o = Object.assign({}, MIDI_DEFAULT, opts || midiOptions());
     try {
-      const r = await api('POST', '/api/daw/chord-track/midi', { chords: asCounted(CT.chords), bpm: tempo(), voicing: o.voicing, pattern: o.pattern, rate: o.rate, comp_style: o.comp_style, octave: o.octave, velocity: o.velocity, humanise: o.humanise });
+      const r = await api('POST', '/api/daw/chord-track/midi', { chords: asCounted(CT.chords), bpm: HX.tempoOf ? HX.tempoOf(CT.chords[0].start_beat, CT.chords.reduce((m, c) => Math.max(m, c.start_beat + c.duration_beats), 0) - CT.chords[0].start_beat) : tempo(), voicing: o.voicing, pattern: o.pattern, rate: o.rate, comp_style: o.comp_style, octave: o.octave, velocity: o.velocity, humanise: o.humanise });
       const notes = ((r && r.notes) || []).map((n, i) => ({ noteId: 'chord-' + i, t: n.start_beat, len: n.duration_beats, pitch: n.pitch, vel: n.velocity }));
       if (!notes.length) { HX.toast && HX.toast('There are no notes to send.', 3000); return false; }
       const end = CT.chords.reduce((m, c) => Math.max(m, c.start_beat + c.duration_beats), 0);
-      const len = Math.max(4, Math.ceil(end / 4) * 4);
+      /* the clip ends on a bar line of the song */
+      const len = HX.grid && HX.grid.many && HX.grid.many() ? HX.barStart(Math.max(2, Math.ceil(HX.barOf(end) - 1e-3))) : Math.max(4, Math.ceil(end / 4) * 4);
       if (HX.engineJob && HX.engineJob.able() && HX.songParts) return await sendLive(notes, len);
       await HX.addTrack('midi');
       let tr = HX.track && S.ui && S.ui.trackId ? HX.track(S.ui.trackId) : null;

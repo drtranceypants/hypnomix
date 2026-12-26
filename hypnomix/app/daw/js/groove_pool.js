@@ -293,7 +293,10 @@
     const sr = sessionNumber('sampleRate', 48000);
     const bpm = sessionNumber('tempo', 120);
     const spb = (60 / bpm) * sr;
-    const lenBeats = Math.max(0.25, Number(clip.len) || 4);
+    /* the groove's steps are beats of the music; the markers lie on the view's axis, as the clip does (js/tempogrid.js) */
+    const G = HX.grid && HX.grid.many && HX.grid.many() ? HX.grid : null, at = Number(clip.start) || 0;
+    const viewBeat = (b) => (G ? Number(G.viewLen(at, b).toFixed(6)) : b);
+    const lenBeats = Math.max(0.25, (G ? G.noteLen(at, Number(clip.len) || 4) : Number(clip.len)) || 4);
     const nSteps = Math.max(1, Math.ceil(lenBeats / stepBeats));
     const markers = [];
     let prevTarget = -1;
@@ -305,10 +308,10 @@
       const tgtBeat = Number(Math.max(prevTarget + MIN_LEN, srcBeat + shift).toFixed(6));
       prevTarget = tgtBeat;
       markers.push({
-        source_sample: Math.round(srcBeat * spb),
-        source_beat: srcBeat,
-        target_beat: tgtBeat,
-        target_sample: Math.round(tgtBeat * spb),
+        source_sample: Math.round(viewBeat(srcBeat) * spb),
+        source_beat: viewBeat(srcBeat),
+        target_beat: viewBeat(tgtBeat),
+        target_sample: Math.round(viewBeat(tgtBeat) * spb),
       });
     }
     return markers;
@@ -381,7 +384,7 @@
         const src = HX.stemSeparate && HX.stemSeparate.clipFile ? await HX.stemSeparate.clipFile(c) : { path: c.sourcePath };
         const res = !src.path ? null : await HX.api.post('/api/daw/groove/extract', {
           audio_path: src.path,
-          bpm: sessionNumber('tempo', 120),
+          bpm: HX.tempoOf ? HX.tempoOf(c.start, c.len) || 120 : sessionNumber('tempo', 120),
           base: '1/16',
           bars: 1,
           name: 'Groove · ' + (c.name || 'Audio'),
@@ -402,7 +405,7 @@
             const sec = typeof item === 'number'
               ? item
               : (obj && typeof obj.time === 'number' ? obj.time : (obj && typeof obj.sample === 'number' ? obj.sample / sr : 0));
-            const beat = obj && typeof obj.beat === 'number' ? obj.beat : (sec * bpm / 60);
+            const beat = obj && typeof obj.beat === 'number' ? obj.beat : (HX.noteLen ? HX.noteLen(c.start, sec * bpm / 60) : sec * bpm / 60);
             const strength = (obj && typeof obj.strength === 'number') ? obj.strength : 0.8;
             return { t: Math.max(0, num(beat, 0)), vel: clamp(Math.round(50 + strength * 75), 20, 127) };
           });
@@ -417,7 +420,7 @@
         c.warpMarkers.forEach((m) => {
           if (!m) return;
           const bt = typeof m.target_beat === 'number' ? m.target_beat : (typeof m.source_beat === 'number' ? m.source_beat : null);
-          if (bt != null) pseudo.push({ t: Math.max(0, bt), vel: 100 });
+          if (bt != null) pseudo.push({ t: Math.max(0, HX.noteLen ? HX.noteLen(c.start, bt) : bt), vel: 100 });
         });
       } else {
         const pk = (HX.peaks && typeof HX.peaks.get === 'function' ? HX.peaks.get(c.id) : null) || c.peaks;
@@ -427,7 +430,7 @@
           for (let i = 1; i < arr.length - 1; i++) {
             const v = Math.abs(arr[i] || 0);
             if (v > 0.18 && v >= Math.abs(arr[i - 1] || 0) * 1.28 && v >= Math.abs(arr[i + 1] || 0)) {
-              pseudo.push({ t: (i / arr.length) * lenB, vel: clamp(Math.round(40 + v * 85), 20, 127) });
+              pseudo.push({ t: HX.noteLen ? HX.noteLen(c.start, (i / arr.length) * lenB) : (i / arr.length) * lenB, vel: clamp(Math.round(40 + v * 85), 20, 127) });
             }
           }
         }

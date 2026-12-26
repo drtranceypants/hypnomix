@@ -112,7 +112,7 @@
     // A malformed meter (string "6/8", 0, NaN) made bpb NaN and the repeat interval fall back silently;
     // non-4/4 meters are in quarter-note beats (6/8 → 3, 7/8 → 3.5).
     const bpb = Math.max(1, (Number.isFinite(num) && num > 0 ? num : 4) * (4 / (Number.isFinite(den) && den > 0 ? den : 4)));
-    const bpm = (S.session && Number.isFinite(Number(S.session.tempo)) && S.session.tempo > 0) ? Number(S.session.tempo) : 120;
+    const bpm = (S.session && Number.isFinite(Number(S.session.tempo)) && S.session.tempo > 0) ? Number((HX.grid && HX.grid.playedTempo ? HX.grid.playedTempo() : S.session.tempo)) : 120;
     return Math.max(60, Math.round((L.quantizeToBeats(effQ === 'none' ? 'sixteenth' : effQ, bpb) * 60000) / bpm));
   }
 

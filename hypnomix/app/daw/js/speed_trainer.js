@@ -37,6 +37,13 @@
 
   const keyLabel = (k) => (typeof HX.prettyKey === 'function' ? HX.prettyKey(k) : k);
 
+  /* A song with a tempo map has no single tempo to slow down: setting one would change only the bar at the playhead. */
+  function manyTempos() {
+    if (!(HX.grid && HX.grid.many && HX.grid.many())) return false;
+    if (HX.toast) HX.toast('This song has more than one tempo. The speed trainer works in songs that keep one tempo.', 4200);
+    return true;
+  }
+
   /* Returns false when the value is not a real tempo (never send NaN to the engine). */
   function applyBpm(bpm) {
     const n = Number(bpm);
@@ -85,6 +92,7 @@
   function setPracticePct(pct) {
     const p = Number(pct);
     if (!Number.isFinite(p) || p <= 0) return;
+    if (manyTempos()) return;
     stopRamp();
     captureSongBpm();
     state.activePct = p;
@@ -149,6 +157,7 @@
   }
 
   function startRamp() {
+    if (manyTempos()) return;
     state.running = false;
     captureSongBpm();
     state.startBpm = Math.max(20, Math.min(280, Number(startInp && startInp.value) || Math.round(state.songBpm * 0.75)));
@@ -172,6 +181,7 @@
 
   function restoreSongBpm() {
     stopRamp();
+    if (manyTempos()) return;
     captureSongBpm();
     state.activePct = 100;
     applyBpm(state.songBpm);

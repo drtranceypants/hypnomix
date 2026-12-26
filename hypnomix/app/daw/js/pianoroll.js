@@ -1044,9 +1044,13 @@
     return ops;
   }
 
+  /* how long a clip is in the beats its notes count: with a tempo map not the length it has on the view's axis */
+  const noteSpan = (c) => (HX.noteLen ? HX.noteLen(c.start, c.len) : c.len);
+  const viewSpan = (c, beats) => (HX.viewLen ? HX.viewLen(c.start, beats) : beats);
+
   function duplicateWholeClip(f) {
     const c = f.clip;
-    const span = Math.max(MIN_LEN, Number(c.len) || 0);
+    const span = Math.max(MIN_LEN, Number(noteSpan(c)) || 0);
     const before = cloneNotes(c.notes);
     const canLanes = canWriteLanes(c);
     const added = (c.notes || []).map((n, idx) => {
@@ -1059,7 +1063,7 @@
     state.selected = new Set(added.map((n) => n.noteId));
     const ops = [];
     if (H.regionTrim) {
-      ops.push({ trackId: f.track.id, param: 'regionTrim', key: c.id, before: { start: c.start, len: c.len }, after: { start: c.start, len: c.len + span } });
+      ops.push({ trackId: f.track.id, param: 'regionTrim', key: c.id, before: { start: c.start, len: c.len }, after: { start: c.start, len: viewSpan(c, noteSpan(c) + span) } });
     }
     ops.push({
       trackId: f.track.id,
@@ -1125,7 +1129,7 @@
     const next = cloneNotes(c.notes).concat(added);
     state.selected = new Set(added.map((n) => n.noteId));
     const maxDupEnd = added.reduce((m, n) => Math.max(m, n.t + n.len), 0);
-    const curLen = Number(c.len) || 0;
+    const curLen = Number(noteSpan(c)) || 0;
     const preOps = [];
     if (H.regionTrim && Number.isFinite(maxDupEnd) && maxDupEnd > curLen + 1e-6 && maxDupEnd <= Math.max(4096, curLen * 4)) {
       preOps.push({
@@ -1133,7 +1137,7 @@
         param: 'regionTrim',
         key: c.id,
         before: { start: c.start, len: c.len },
-        after: { start: c.start, len: Math.max(curLen, maxDupEnd) },
+        after: { start: c.start, len: viewSpan(c, Math.max(curLen, maxDupEnd)) },
       });
     }
     return commitGesture(f.track, c, 'Duplicate notes', before, { added, afterNotes: next, preOps, extraOps: laneOps(f, c, before, next, added) });
@@ -1270,7 +1274,7 @@
     const gw = state.gridCv.clientWidth || 400;
     const gh = state.gridCv.clientHeight || 140;
     const notes = c.notes || [];
-    const maxEnd = Math.max(c.len || 4, notes.reduce((m, n) => Math.max(m, n.t + n.len), 0));
+    const maxEnd = Math.max(noteSpan(c) || 4, notes.reduce((m, n) => Math.max(m, n.t + n.len), 0));
     state.zoom = Math.max(16, Math.min(240, (gw - 16) / Math.max(1, maxEnd)));
     state.scrollX = 0;
     if (notes.length) {
@@ -1315,10 +1319,11 @@
     }
     const L = S && S.session && S.session.loop;
     const clipStart = (c && c.start) || 0;
-    const clipLen = (c && c.len) || 4;
+    const clipLen = (c && noteSpan(c)) || 4;
+    const rel = (b) => (HX.noteLen ? HX.noteLen(clipStart, b - clipStart) : b - clipStart);
     if (L && L.on && typeof L.start === 'number' && typeof L.end === 'number' && L.end > L.start) {
-      const relStart = Math.max(0, L.start - clipStart);
-      const relEnd = Math.min(clipLen, L.end - clipStart);
+      const relStart = Math.max(0, rel(L.start));
+      const relEnd = Math.min(clipLen, rel(L.end));
       if (relEnd > relStart + 1e-6) {
         return { start: relStart, lengthBeats: relEnd - relStart };
       }
@@ -1338,9 +1343,9 @@
     const sel = selectedNotes(c);
     const useSel = sel.length > 0;
     const target = useSel ? sel : (c.notes || []);
-    const tempo = (S && S.session && S.session.tempo) || 120;
+    const tempo = (S && S.session && (HX.tempoOf ? HX.tempoOf(c.start, c.len) : S.session.tempo)) || 120;
     const isGen = toolName === 'generateRhythm' || toolName === 'generateSeed' || toolName === 'generateShape' || toolName === 'generateStacks';
-    const range = isGen ? generatorRange(c, sel) : { start: 0, lengthBeats: c.len || 4 };
+    const range = isGen ? generatorRange(c, sel) : { start: 0, lengthBeats: noteSpan(c) || 4 };
     const o = Object.assign({
       tempo,
       root: state.scaleRoot,
@@ -1453,7 +1458,7 @@
   function maxScrollX() {
     const f = currentPair();
     const c = f && f.clip;
-    let end = (c && c.len > 0) ? c.len : 4;
+    let end = (c && c.len > 0) ? noteSpan(c) : 4;
     const ns = c && c.notes;
     if (Array.isArray(ns)) {
       for (let i = 0; i < ns.length; i++) { const n = ns[i]; const e = n ? (Number(n.t) || 0) + (Number(n.len) || 0) : 0; if (e > end) end = e; }
@@ -3598,9 +3603,9 @@
       if (!ph) return;
       const f = framePairNow();
       if (f) {
-        const rel = beat - f.clip.start;
+        const rel = HX.noteLen ? HX.noteLen(f.clip.start, beat - f.clip.start) : beat - f.clip.start;
         const tx = 'translateX(' + Math.round(xOfBeat(rel)) + 'px)';
-        const op = (rel >= 0 && rel <= f.clip.len) ? '1' : '0';
+        const op = (rel >= 0 && rel <= noteSpan(f.clip)) ? '1' : '0';
         if (ph._tx !== tx) { ph._tx = tx; ph.style.transform = tx; }
         if (ph._op !== op) { ph._op = op; ph.style.opacity = op; }
       }

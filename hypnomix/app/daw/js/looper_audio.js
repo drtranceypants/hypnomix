@@ -1220,7 +1220,7 @@
 
     function getTempo() {
       if (HX.S && HX.S.session && Number(HX.S.session.tempo) >= 30) {
-        config.tempo = clamp(HX.S.session.tempo, 30, 300);
+        config.tempo = clamp((HX.grid && HX.grid.playedTempo ? HX.grid.playedTempo() : HX.S.session.tempo), 30, 300);
       }
       return config.tempo;
     }
