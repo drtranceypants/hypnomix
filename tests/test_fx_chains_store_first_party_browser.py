@@ -369,6 +369,27 @@ class FxChainsAndFirstPartyBrowser(unittest.TestCase):
                 finally:
                     browser.close()
 
+    def test_a_search_puts_the_plugin_of_that_name_first(self):
+        """"nam" is in "dynamics" too: the recommended compressors stood before Neural Amp Modeler (NAM)."""
+        from playwright.sync_api import sync_playwright
+        items = [{"id": "squash", "name": "Squash", "kind": "effect", "formats": ["VST3"], "about": "Tames dynamics.",
+                  "plugin_type": "Compressor & Dynamics", "tags": [], "pick": True, "order": 90},
+                 {"id": "nam", "name": "Neural Amp Modeler (NAM)", "kind": "effect", "formats": ["VST3"], "about": "Plays amps.",
+                  "plugin_type": "Distortion & Saturation", "tags": [], "order": 29}]
+        with sync_playwright() as p:
+            browser, page, errs, _ = self._page(p, 1280, 800, "dark")
+            try:
+                page.route("**/api/store/state", lambda r: r.fulfill(json=dict(STORE, items=items)))
+                page.evaluate("() => HX.openAppOverlay('store')")
+                page.wait_for_selector("[data-store-id=nam]", timeout=5000)
+                order = "() => Array.from(document.querySelectorAll('[data-store-id]')).map(c => c.dataset.storeId)"
+                self.assertEqual(page.evaluate(order), ["squash", "nam"])
+                page.fill("input.hx-ov-search", "NAM")
+                self.assertEqual(page.evaluate(order), ["nam", "squash"])
+                self.assertEqual(errs, [])
+            finally:
+                browser.close()
+
     def test_store_made_by_hypnomix(self):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:

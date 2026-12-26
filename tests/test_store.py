@@ -2032,6 +2032,9 @@ ST.data = JSON.parse(__raw);
 const best = stSortItems(ST.data.items, ST.data);
 ST.sort = 'popular';   // an old saved choice falls back to the default
 const old = stSortItems(ST.data.items, ST.data);
+ST.sort = 'best'; ST.q = 'nam';   // "nam" is in "dynamics" too: the plug-in of that name comes first
+const named = stSortItems(ST.data.items.filter(it => stMatch(it, ST.data)), ST.data);
+ST.q = '';
 ST.data.items.find(x => x.id === 'qpitch').user_rating = 5;
 ST.sort = 'stars';
 const mine = stSortItems(ST.data.items, ST.data);
@@ -2042,6 +2045,7 @@ const byTypeHtml = storeList();
 __result = JSON.stringify({{
   bestFirst: best[0].id,
   oldFirst: old[0].id,
+  namedFirst: named[0].id,
   mineFirst: mine[0].id,
   filled: (card.match(/st-star on/g) || []).length,
   hasNumber: /[0-9][.][0-9]/.test(card),
@@ -2078,6 +2082,7 @@ console.log(ctx.__result);
             out = json.loads(r.stdout.strip())
             self.assertEqual(out["bestFirst"], "surge-xt")
             self.assertEqual(out["oldFirst"], out["bestFirst"])
+            self.assertEqual(out["namedFirst"], "neural-amp-modeler")
             self.assertEqual(out["mineFirst"], "qpitch")
             self.assertEqual(out["filled"], 5)
             self.assertFalse(out["hasNumber"])
