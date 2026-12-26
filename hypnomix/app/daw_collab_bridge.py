@@ -2383,6 +2383,7 @@ class LanGuestServer(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
     allow_reuse_address = False                              # on Windows that would let another program share the port
+    request_queue_size = 64                                  # may wait to be taken: a few phones open six each (core/serve.py)
 
     def __init__(self, address: tuple[str, int], bridge: CollabBridgeManager) -> None:
         self.bridge = bridge

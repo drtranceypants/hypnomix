@@ -1873,6 +1873,8 @@ class HypnoRemixHandler(BaseHTTPRequestHandler):
 
 
 class _Server(ThreadingHTTPServer):
+    request_queue_size = 128        # connections that may wait; with Python's own 5 a busy computer resets some (core/serve.py)
+
     def server_bind(self) -> None:
         # HTTPServer's own asks for this computer's name, which can take half a minute with a slow resolver. Nothing here uses it.
         socketserver.TCPServer.server_bind(self)

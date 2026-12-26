@@ -135,6 +135,38 @@ class TestServerBreakItFixes(unittest.TestCase):
         # Trailing dots/spaces are stripped cleanly on Windows
         self.assertFalse(SV.safe("my song... ").endswith((".", " ")))
 
+    def test_forty_connections_can_wait_while_the_app_is_busy(self):
+        """Pages open six connections each. With room for five to wait, macOS reset or stalled the others on a busy computer,
+        and a page came up with a script missing (seen in a CI run: 'HX.mountBrowser is not a function')."""
+        from http.server import BaseHTTPRequestHandler
+        from hypnomix.app import daw_collab_bridge as CB
+        from hypnomix.app.hypnoremix_m4l import hypnoremix_server as HR
+        from hypnomix.core.serve import LocalServer
+
+        class Quiet(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                self.send_response(204)
+                self.end_headers()
+
+        self.assertGreaterEqual(HR._Server.request_queue_size, 40)
+        self.assertGreaterEqual(CB.LanGuestServer.request_queue_size, 40)
+        srv, clients = LocalServer(("127.0.0.1", 0), Quiet), []       # listening, but nobody takes a connection yet
+        try:
+            for i in range(40):
+                clients.append(socket.create_connection(srv.server_address[:2], timeout=5))
+                clients[-1].sendall(b"GET / HTTP/1.0\r\n\r\n")
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            for c in clients:
+                self.assertIn(b" 204 ", c.recv(200))
+            srv.shutdown()
+        finally:
+            for c in clients:
+                c.close()
+            srv.server_close()
+
     def test_audio_range_handling_rfc9110(self):
         """GET /audio must handle suffix ranges, ranges that end before they start, out-of-bounds, and 0-byte WAVs per RFC 9110."""
         from hypnomix.app import server as SV

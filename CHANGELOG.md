@@ -117,6 +117,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took
   about two seconds each time, and the page looked again every three.
 - **A music model you just added is noticed at once on Windows**, too.
+- **The app opens whole on a busy computer.** When many of its files were asked for at once, some could be held up for
+  seconds or get lost, and a panel stayed empty until you reloaded.
 - **Escape closes the panel you are in.** While the offer of the first tour was on the screen, the key answered the offer
   with "Not now" and the panel stayed open.
 

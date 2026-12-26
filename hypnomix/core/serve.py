@@ -17,6 +17,10 @@ def _windows():
 
 
 class LocalServer(ThreadingHTTPServer):
+    # How many connections may wait to be taken. Python's own 5 is too few: a page opens six at once, and on a busy
+    # computer the rest hung for seconds or were reset (seen on macOS), so a page came up with a script missing.
+    request_queue_size = 128
+
     def __init__(self, *args, **kw):
         self.allow_reuse_address = not _windows()        # read by server_bind, which the base class calls from here
         super().__init__(*args, **kw)
