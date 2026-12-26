@@ -1129,6 +1129,32 @@ class VoiceConvertRegressions(VoiceConvertCase):
         assert res["output_path"] == str(vc_home / "new_take.wav")
         assert (vc_home / "new_take.wav").stat().st_size > 0
 
+    def test_an_engine_with_its_own_python_environment_is_found_and_run_in_it(self) -> None:
+        """The installed app's own Python has no torch and takes no packages: the engine's .venv must count."""
+        import venv
+        vc_home, monkeypatch = self.vc_home, self.monkeypatch
+        monkeypatch.setattr(DVC, "_has_module", lambda name: False)
+        script = _FAKE_RENDER + "import os, torch\nassert 'PYTHONPATH' not in os.environ\n"
+        script += "render(os.path.join(sys.argv[sys.argv.index('--output') + 1], 'vc.wav'))\n"
+        seed = _install_seed_vc(vc_home, script)
+
+        def cap() -> dict:
+            return DVC.detect_voice_convert_capabilities(base_dir=vc_home)["backends"]["seed_vc"]
+
+        assert not cap()["available"]
+        assert any(".venv" in step and str(seed) in cap()["setup_steps"][1] for step in cap()["setup_steps"])
+        venv.create(seed / ".venv", with_pip=False, symlinks=sys.platform != "win32")
+        assert not cap()["available"], "an empty environment is not an engine"
+        site = next((seed / ".venv").rglob("site-packages"))
+        for name in ("torch", "soundfile"):
+            (site / f"{name}.py").write_text("", encoding="utf-8")
+        monkeypatch.setenv("PYTHONPATH", str(vc_home))
+        assert cap()["available"], cap()["missing_dependencies"]
+        code, res = DVC.convert_voice(_seed_body(vc_home, output_path=str(vc_home / "own.wav")), base_dir=vc_home)
+        assert code == 200, res.get("error")
+        assert Path(res["command_preview"][0]).is_relative_to(seed / ".venv")
+        assert (vc_home / "own.wav").stat().st_size > 0
+
     def test_a_file_that_appears_while_rendering_is_kept(self) -> None:
         vc_home = self.vc_home
         target = vc_home / "wanted.wav"

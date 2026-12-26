@@ -31,6 +31,17 @@ teaser: Voice conversion changes who seems to be singing and keeps how it was su
   <p>Both are free projects made by other people. HypnoMix never downloads or installs them on its own.</p>
 </div>
 
+<h3 class="sub-h">Set up a voice engine</h3>
+<div class="prose paper">
+  <p>You do this once, in the Terminal. Open <b>Setup instructions</b> in the Voice Convert window: it names the exact folder on your computer and what is still missing.</p>
+  <ol>
+    <li>Put the engine in the folder the window names.</li>
+    <li>Make a Python environment called <code>.venv</code> inside that folder, and install the engine's packages there. HypnoDAW runs the engine with that Python. Packages you install anywhere else are not found.</li>
+    <li>For Seed-VC, run it once yourself so it fetches its model files. For RVC, put your <code>.pth</code> voice in the folder.</li>
+    <li>Close Voice Convert and open it again. The box at the top now says the engine is ready.</li>
+  </ol>
+</div>
+
 <h3 class="sub-h">What it keeps from your singing</h3>
 <div class="prose paper">
   <ul>
