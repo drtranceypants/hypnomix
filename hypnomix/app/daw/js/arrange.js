@@ -5713,10 +5713,14 @@
     const btn = HX.$('#importBtn'), r = btn.getBoundingClientRect();
     const sel = HX.track(S.ui.trackId);
     const onto = sel && sel.real && sel.kind === 'audio' ? sel : null;
+    /* an empty song whose playhead has moved (Play was tried first): the first files belong at its start, not in the middle of nowhere */
+    const atStart = HX.pos() > 0.01 && !HX.allTracks().some((t) => (t.clips || []).length);
     const ta = h('textarea', { rows: 4, spellcheck: 'false', placeholder: '/path/to/Song/Vocals.wav\n(one path a line)', style: { resize: 'vertical', background: 'var(--bg0)', border: '1px solid var(--line2)', borderRadius: 'var(--r2)', padding: '6px', color: 'var(--tx0)', font: '500 var(--fs-xs)/1.5 var(--mono)', outline: 'none' } });
     const where = h('select', { style: { background: 'var(--bg0)', color: 'var(--tx0)', border: '1px solid var(--line2)', borderRadius: 'var(--r2)', height: '24px' } },
+      atStart ? h('option', { value: 'start' }, 'New tracks, at the start of the song') : null,
       h('option', { value: 'new' }, 'New tracks, at the playhead'),
       onto ? h('option', { value: 'onto' }, 'Onto ' + onto.name + ', at the playhead') : h('option', { value: 'new', disabled: true }, '(select an audio track to import onto it)'));
+    const beatFor = () => (where.value === 'start' ? 0 : HX.pos());
     const err = h('p.err');
     const go = h('button.btn.imp-go', null, 'Import');
     const pick = h('input', { type: 'file', multiple: true, accept: 'audio/*,.wav,.wave,.aif,.aiff,.flac,.mp3,.m4a,.m4b,.aac,.ogg,.opus,.wma,.caf,.mp4,.webm', style: { display: 'none' } });
@@ -5739,7 +5743,7 @@
       if (!HX.mcp.connected) { err.textContent = 'Importing needs the engine: connect first'; return; }
       go.disabled = choose.disabled = true;
       try {
-        const res = await importFiles(list, { trackId: where.value === 'onto' && onto ? onto.id : null, beat: HX.pos() });
+        const res = await importFiles(list, { trackId: where.value === 'onto' && onto ? onto.id : null, beat: beatFor() });
         if (res && res.imported && res.imported.length) close();
       } finally { go.disabled = choose.disabled = false; }
     };
@@ -5759,7 +5763,7 @@
       go.disabled = true; go.textContent = 'Importing…';
       try {
         const beforeIds = new Set((HX.allTracks ? HX.allTracks() : []).flatMap((trk) => (trk.clips || []).map((c) => c.id)));
-        const res = await HX.importAudio(paths, { trackId: where.value === 'onto' && onto ? onto.id : null, beat: HX.pos(), deferFadeoutWarn: true });
+        const res = await HX.importAudio(paths, { trackId: where.value === 'onto' && onto ? onto.id : null, beat: beatFor(), deferFadeoutWarn: true });
         reportImport(res);
         if (res && res.imported && res.imported.length) { warnImportedAfterMasterFade(beforeIds); close(); }
         else err.textContent = 'Nothing imported' + (res && res.failed && res.failed.length ? ': ' + HX.cleanEngineError(res.failed[0].error || res.failed[0].reason || JSON.stringify(res.failed[0])) : '');

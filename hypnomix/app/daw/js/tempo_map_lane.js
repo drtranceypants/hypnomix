@@ -997,7 +997,7 @@
     const sub = state.busy ? 'Analyzing…'
       : state.live.active ? ('Live ' + state.live.bpm.toFixed(1) + ' BPM · ' + (state.live.frozen ? 'Locked' : state.live.feel))
       : m ? ((m.steady ? (m.bpm + ' BPM · fixed') : ('~' + Math.round(m.bpm) + ' BPM · follows')) + ' · ' + m.bars.filter((b) => b.kind === 'bar').length + ' bars')
-      : 'Not mapped yet';
+      : songHasMap() ? 'In your song' : 'Not mapped yet';
     return [h('div.th.tempo-map', {
       style: { height: LANE_H + 'px' },
       role: 'group',
@@ -1026,6 +1026,9 @@
     return barEl;
   }
 
+  /* the bars of the open song already follow a recording (applied before it was opened again), though nothing was mapped here since */
+  const songHasMap = () => !!(HX.grid && HX.grid.map && HX.grid.map.tempos.length > 1);
+
   function renderBar() {
     const el = ensureBarMounted();
     if (!el) return;
@@ -1036,7 +1039,7 @@
     const m = state.map;
     const summaryText = state.busy ? 'Mapping tempo…'
       : m ? ((m.steady ? (m.bpm + ' BPM') : ('~' + Math.round(m.bpm) + ' BPM')) + (m.wander_pct ? (' · ±' + (m.wander_pct / 2).toFixed(1) + '%') : ''))
-      : 'No tempo map yet';
+      : songHasMap() ? 'Your song has its tempo map' : 'No tempo map yet';
     const badgeCls = state.live.active
       ? (state.live.frozen ? 'tm-badge.is-frozen' : 'tm-badge.is-live')
       : (m ? (m.steady ? 'tm-badge.is-steady' : 'tm-badge.is-follow') : 'tm-badge');
@@ -1144,6 +1147,7 @@
       if (state.map && state.of !== sessionId()) clearMap();   // another song was opened: its bars are not these
       if (state.shown) refreshArrange();
     });
+    HX.on('grid-read', () => { if (state.shown) renderBar(); });      // the bars of the session are known again after it was read
     HX.on('tempo-change', () => { if (state.shown) renderBar(); });   // applied, taken back or replaced: the button says which
     HX.on('chat-card-action', (ev) => {
       if (!ev || !ev.card || ev.actionId !== 'apply') return;

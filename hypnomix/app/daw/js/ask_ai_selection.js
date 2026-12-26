@@ -32,7 +32,9 @@
   }
 
   function beatsPerBar(bar) {
-    if (HX.grid && HX.grid.map && HX.grid.barLength) return HX.grid.barLength(bar || 1);
+    /* a song that starts before its first whole bar has a short bar 1: a part is written in the bars after it */
+    const from = HX.grid && HX.grid.pickup && HX.grid.pickup() ? 2 : 1;
+    if (HX.grid && HX.grid.map && HX.grid.barLength) return HX.grid.barLength(Math.max(bar || 1, from));
     const sess = (HX.S && HX.S.session) || {};
     const m = Array.isArray(sess.meter) ? sess.meter : [4, 4];
     const num = Math.max(1, Number(m[0]) || 4);
@@ -53,7 +55,7 @@
   function buildContextSummary(ctx) {
     const sess = (HX.S && HX.S.session) || {};
     const bpm = Math.round(Number(sess.tempo) || 120);
-    const key = sess.key ? safeLabel(sess.key) + (sess.scale ? (' ' + safeLabel(sess.scale)) : '') : '';
+    const key = sess.key && !sess._keyDefault ? safeLabel(sess.key) + (sess.scale ? (' ' + safeLabel(sess.scale)) : '') : '';
     const badges = [];
     const lines = [];
     let title = 'Ask AI About Selection';

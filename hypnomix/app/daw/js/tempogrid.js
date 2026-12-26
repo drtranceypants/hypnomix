@@ -192,6 +192,6 @@
   HX.noteToView = G.noteToView = (at, t) => (G.map ? G.view(G.music(at) + t) - at : t);
   HX.viewToNote = G.viewToNote = (at, d) => (G.map ? G.music(at + d) - G.music(at) : d);
 
-  HX.on('session', () => { G.set(null); G.load(); });
+  HX.on('session', () => { G.set(null); G.load().then(() => HX.emit('grid-read')); });
   HX.on('assistant', (x) => { if (x && x.what === 'answered' && x.how === 'approved' && S.session) setTimeout(() => G.load(), 400); });
 })();

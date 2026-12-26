@@ -6411,7 +6411,7 @@
     const ts = S.ui.timeSel, lp = S.session && S.session.loop;
     if (ts && ts.end > ts.start + 1e-6) return { startBeat: ts.start, endBeat: ts.end };
     if (lp && lp.on && lp.end > lp.start) return { startBeat: lp.start, endBeat: lp.end };
-    return { startBeat: 0, endBeat: Math.max(16, Math.min(128, Number(S.session && S.session.lengthBeats) || 32)) };
+    return { startBeat: HX.grid && HX.grid.pickup && HX.grid.pickup() ? HX.barStart(2) : 0, endBeat: Math.max(16, Math.min(128, Number(S.session && S.session.lengthBeats) || 32)) };
   }
   const missing = (what) => { HX.toast(what + ' could not be loaded. Reload the page and try again.', 5000); return null; };
   HX.studioTools = {

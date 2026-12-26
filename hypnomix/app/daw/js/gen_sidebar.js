@@ -386,7 +386,9 @@
 
   /* Bar length in quarter-note beats: 6/8 is 3, 7/8 is 3.5 */
   function beatsPerBar(bar) {
-    if (HX.grid && HX.grid.map && HX.grid.barLength) return HX.grid.barLength(bar || 1);
+    /* a song that starts before its first whole bar has a short bar 1: a part is written in the bars after it */
+    const from = HX.grid && HX.grid.pickup && HX.grid.pickup() ? 2 : 1;
+    if (HX.grid && HX.grid.map && HX.grid.barLength) return HX.grid.barLength(Math.max(bar || 1, from));
     const m = HX.S && HX.S.session && HX.S.session.meter;
     const num = Array.isArray(m) && Number(m[0]) > 0 ? Number(m[0]) : 4;
     const den = Array.isArray(m) && Number(m[1]) > 0 ? Number(m[1]) : 4;
