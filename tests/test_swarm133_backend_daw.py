@@ -607,9 +607,47 @@ class TestGenerateAndRemixNumericAndWindowsHardening(unittest.TestCase):
                  mock.patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
                  mock.patch.object(DAA, "get_local_ai_audio_status", return_value=fake_status), \
                  mock.patch.object(DAA.subprocess, "run", side_effect=fake_ai_run):
-                DAA.render_local_ai_audio_stem({"genre": "dubstep", "target_bpm": 140, "bars": 4}, out_dir=td)
+                DAA.render_local_ai_audio_stem({"genre": "dubstep", "target_bpm": 140, "bars": 4}, out_dir=td, licence_read=True)
             self.assertEqual(len(ai_run_kw), 1)
             self.assertEqual(ai_run_kw[0].get("creationflags"), 0x08000000)
+
+
+class TestMusicGenLicenceComesFirst(unittest.TestCase):
+    """MusicGen's weights may not be used commercially: the person reads that before anything is downloaded."""
+
+    STATUS = {"ok": True, "experimental": True, "any_ready": True, "models_root": "x",
+              "models": [{"id": "musicgen_melody", "name": "MusicGen-Melody", "installed": True, "python": "python_ml"}]}
+
+    def _render(self, td, **kw):
+        runs = []
+
+        def fake_run(cmd, **_kw):
+            runs.append(cmd)
+            raise RuntimeError("stopped before running")
+
+        with mock.patch.object(DAA, "get_local_ai_audio_status", return_value=self.STATUS), \
+             mock.patch.object(DAA.subprocess, "run", side_effect=fake_run):
+            return DAA.render_local_ai_audio_stem({"genre": "dubstep"}, out_dir=str(Path(td) / "out"), **kw), runs
+
+    def test_nothing_runs_until_the_licence_was_read(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-") as td:
+            for kw in ({}, {"licence_read": False}, {"licence_read": "no"}):
+                r, runs = self._render(td, **kw)
+                self.assertEqual((r["ok"], r.get("needs_licence"), runs), (False, True, []))
+                self.assertIn("may not be used commercially", r["message"])
+                self.assertIn("CC-BY-NC-4.0", r["message"])
+                self.assertFalse((Path(td) / "out").exists())
+
+    def test_the_fetched_revision_is_pinned_and_named_in_the_notices(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-") as td:
+            _r, runs = self._render(td, licence_read=True)
+        code = runs[0][2]
+        compile(code, "musicgen", "exec")
+        self.assertEqual(code.count("from_pretrained("), 2)
+        self.assertEqual(code.count(f"from_pretrained('facebook/musicgen-melody', revision='{DAA.MUSICGEN_REVISION}')"), 2)
+        notices = (REPO / "THIRD_PARTY.md").read_text(encoding="utf-8")
+        self.assertIn(DAA.MUSICGEN_REVISION, notices)
+        self.assertIn("MusicGen-Melody**, the model: **CC-BY-NC-4.0, no commercial use**", notices)
 
 
 class TestMacAppSwiftFallbackPath(unittest.TestCase):

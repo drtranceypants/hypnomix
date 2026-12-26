@@ -620,7 +620,7 @@ def get_status(daw_name: str | None = None) -> dict[str, Any]:
             "kind": "local-audio",
             "ready": musicgen,
             "tag": "ready" if musicgen else "optional local weights",
-            "desc": "Melody- and rhythm-conditioned local audio loop & instrument overdub model (~2.8 GB weights in ~/.hypnomix/models/musicgen).",
+            "desc": "Melody- and rhythm-conditioned local audio loop & instrument overdub model (~2.8 GB weights in ~/.hypnomix/models/musicgen). Its weights may not be used commercially (CC-BY-NC-4.0).",
         },
         # Google Lyria is hidden until a real Gemini/Lyria audio call is wired in;
         # listing it showed "cloud · ready" for a path that only ever returned MIDI.

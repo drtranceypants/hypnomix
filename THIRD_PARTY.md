@@ -165,5 +165,10 @@ programs' terms apply to them.
   - **acestep.cpp** (<https://github.com/ServeurpersoCom/acestep.cpp>, commit `dea01b490beb0a58dfd6d4b8d37bfb8392236176`, with the
     patch in `packaging/acestep/`) and **GGML** in it: MIT. The small libraries inside it are listed in the notices file.
   - **Qwen3-Embedding-0.6B**, the text encoder: Apache 2.0, by Alibaba Cloud.
+- **MusicGen-Melody**, the model: **CC-BY-NC-4.0, no commercial use**, by Meta AI
+  (<https://huggingface.co/facebook/musicgen-melody>, revision `68d653a95788ec0d2b0abccab22c0b3a200c2d90`). An experimental option
+  of the remix renderer with no button on the page. It is never part of an installer; it is fetched only when the person has
+  the Python packages for it (`transformers`, Apache 2.0) and has said that they read this licence. Music made with it must not
+  be used commercially.
 - **ACE-Step 1.5, Python version** (`https://github.com/ace-step/ACE-Step-1.5`) — MIT, by ACE-Step. Installed from its makers only when
   the person asks.

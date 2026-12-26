@@ -54,7 +54,7 @@ LOCAL_AI_MODELS: list[dict[str, Any]] = [
     {
         "id": "musicgen_melody",
         "name": "MusicGen-Melody (Transformers)",
-        "license": "CC-BY-NC-4.0 / MIT code",
+        "license": "CC-BY-NC-4.0 weights (no commercial use) / MIT code",
         "pkg": "transformers",
         "model_dirs": ["musicgen-melody", "musicgen"],
         "vram_gb": 6,
@@ -72,6 +72,21 @@ LOCAL_AI_MODELS: list[dict[str, Any]] = [
         "install_cmd": "pip install torch diffusers transformers accelerate",
     },
 ]
+
+
+# The one revision that is fetched, so the files cannot change under us.
+MUSICGEN_REPO = "facebook/musicgen-melody"
+MUSICGEN_REVISION = "68d653a95788ec0d2b0abccab22c0b3a200c2d90"
+MUSICGEN_LICENCE = {
+    "model": "MusicGen-Melody, by Meta AI",
+    "licence": "CC-BY-NC-4.0",
+    "url": "https://creativecommons.org/licenses/by-nc/4.0/",
+    "text": (
+        "The MusicGen-Melody model may not be used commercially: its licence is CC-BY-NC-4.0 "
+        "(Creative Commons, credit the makers, no commercial use). Do not use it for music you sell, release for money "
+        "or make for a client. The first run downloads the model from Hugging Face, several GB."
+    ),
+}
 
 
 def _python_has_module(py_exe: str, mod: str) -> bool:
@@ -213,8 +228,12 @@ def render_local_ai_audio_stem(
     model_id: str = "musicgen_melody",
     out_dir: str | None = None,
     sr: int | None = None,
+    licence_read: bool = False,
 ) -> dict[str, Any]:
-    """Run local audio-conditioned AI generation when installed, else return setup status cleanly."""
+    """Run local audio-conditioned AI generation when installed, else return setup status cleanly.
+
+    MusicGen's weights may not be used commercially: without `licence_read` nothing is fetched or run, and the answer
+    holds the licence for the person to read first."""
     remix = remix if isinstance(remix, dict) else {}
     try:
         sr = int(sr) if sr else _DEFAULT_SR
@@ -254,6 +273,18 @@ def render_local_ai_audio_stem(
             "message": f"{chosen['name']} CLI bridge ready; download weights into {MODELS_ROOT} to run offline.",
         }
 
+    if licence_read is not True:
+        return {
+            "ok": False,
+            "needs_licence": True,
+            "experimental": True,
+            "model": chosen["id"],
+            "prompt": prompt,
+            "licence": dict(MUSICGEN_LICENCE),
+            "message": MUSICGEN_LICENCE["text"] + " Nothing was downloaded. To go on, the person must have read this; "
+                       "then send the request again with licence_read set to true.",
+        }
+
     if out_dir:
         stem_dir = Path(str(out_dir))
         try:
@@ -291,8 +322,8 @@ def render_local_ai_audio_stem(
             "import torch, torchaudio, soundfile as sf, numpy as np\n"
             "from transformers import AutoProcessor, MusicgenMelodyForConditionalGeneration\n"
             "device = 'mps' if torch.backends.mps.is_available() else 'cpu'\n"
-            "proc = AutoProcessor.from_pretrained('facebook/musicgen-melody')\n"
-            "model = MusicgenMelodyForConditionalGeneration.from_pretrained('facebook/musicgen-melody').to(device)\n"
+            f"proc = AutoProcessor.from_pretrained({MUSICGEN_REPO!r}, revision={MUSICGEN_REVISION!r})\n"
+            f"model = MusicgenMelodyForConditionalGeneration.from_pretrained({MUSICGEN_REPO!r}, revision={MUSICGEN_REVISION!r}).to(device)\n"
             f"prompt = {prompt!r}\n"
             f"host_p = {str(host_audio_path or '')!r}\n"
             "if host_p:\n"
