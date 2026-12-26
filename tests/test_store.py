@@ -845,6 +845,34 @@ class Safety(unittest.TestCase):
         self.assertTrue(I.supported())                                                  # a test root makes it available anywhere
         self.assertIn("macOS only for now", cli.__doc__)
 
+    def test_a_mac_plugin_is_never_put_into_a_windows_or_linux_folder(self):
+        """The catalogue's plug-in downloads are the publishers' Mac files: elsewhere the Store names the page instead."""
+        from hypnomix.app import store as ST
+        items = C.load()["items"]
+        for system in ("win32", "linux"):
+            with self.subTest(system), mock.patch.dict(os.environ, {"HYPNOMIX_STORE_ROOT": ""}), \
+                    mock.patch.object(I.sys, "platform", system), mock.patch.object(I, "resolve") as asked, \
+                    mock.patch.object(I, "download") as fetched:
+                for item in (C.get("surge-xt"), C.get("cardinal")):            # an archive of bundles, and an installer
+                    with self.assertRaises(I.StoreError) as said:
+                        I.install(item)
+                    self.assertIn(item["homepage"], str(said.exception))
+                    self.assertIn("for the Mac", str(said.exception))
+                    code, answer = ST.handle_post("/api/store/install", {"id": item["id"]})
+                    self.assertEqual(code, 400)
+                    self.assertIn("for the Mac", answer["error"])
+                asked.assert_not_called()
+                fetched.assert_not_called()
+                st = ST.state()
+                self.assertTrue(st["supported"])
+                self.assertEqual(st["platform_note"], I.SOUNDS_ONLY_NOTE)
+                here = {it["id"] for it in st["items"] if it["here"]}
+                self.assertEqual(here, {it["id"] for it in items if it["method"] in ("content", "page")})
+        with mock.patch.dict(os.environ, {"HYPNOMIX_STORE_ROOT": ""}), mock.patch.object(I.sys, "platform", "darwin"):
+            st = ST.state()
+            self.assertTrue(all(it["here"] for it in st["items"]))
+            self.assertEqual(st["platform_note"], "")
+
 
 class Loopback(unittest.TestCase):
     """The real download code against an HTTPS server on this computer (self-signed, nothing leaves the machine)."""

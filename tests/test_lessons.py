@@ -100,7 +100,8 @@ class Structure(unittest.TestCase):
     def test_more_points_at_things_that_exist(self):
         from hypnomix import cli
         step_ids = {s["id"] for _, s in all_steps()}
-        wiki_ids = {a["id"] for a in wiki.local()}
+        titles = {a["id"]: a["title"] for a in wiki.local()}
+        wiki_ids = set(titles)
         for _, s in all_steps():
             for m in s.get("more") or []:
                 if m.startswith("step:"):
@@ -109,6 +110,7 @@ class Structure(unittest.TestCase):
                     self.assertIn(m.split()[1], cli.COMMANDS, f"{s['id']}: more {m}")
                 else:
                     self.assertIn(m, wiki_ids, f"{s['id']}: more {m}")
+                    self.assertEqual(T.wiki_titles().get(m), titles[m], f"{s['id']}: a link shows the article's title")
 
     def test_commands_named_in_the_text_exist(self):
         from hypnomix import cli

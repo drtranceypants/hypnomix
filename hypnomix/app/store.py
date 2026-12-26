@@ -5,8 +5,9 @@ runs one install or uninstall at a time in the background, reports its progress 
 is installed asks the HypnoDAW engine (if one is connected over MCP) to rescan its plug-ins, when the engine has a
 tool for that. The engine's MCP surface has none yet, so the page says to rescan in the DAW (or restart it).
 
-macOS only for now: on another system the page says so (state() carries supported and platform_note) and installs
-nothing. A download with no sha256 to check it against is not installed until the page sends "unverified": true,
+Sounds install on macOS, Windows and Linux. The plug-in downloads in the catalogue are Mac files: on another system the page
+says so (state() carries platform_note, and each item says in "here" whether it can be installed on this computer) and
+offers the publisher's page instead. A download with no sha256 to check it against is not installed until the page sends "unverified": true,
 which it does only after the person confirms, in plain words, that it is not verified. A running job can be cancelled.
 """
 import json
@@ -112,7 +113,7 @@ def _job(item_id, action, fn):
 
 def start_install(item_id, replace=False, unverified=False):
     it = C.get(item_id)
-    I.check_platform()
+    I.check_item(it)
 
     def go(prog, cancel):
         e = I.install(it, confirm_overwrite=replace, progress=prog, confirm_unverified=unverified, cancel=cancel)
@@ -172,6 +173,7 @@ def enrich_item(it, ratings=None):
         order=C.order_of(it),
         pick=C.is_pick(it),
         user_rating=ratings.get(it["id"]),
+        here=I.item_supported(it),
     )
 
 
@@ -206,6 +208,13 @@ def rate_item(item_id, stars):
     )
 
 
+def platform_note(items):
+    """What the page says at the top about this computer: nothing on a Mac, where everything can be installed."""
+    if not I.supported():
+        return I.PLATFORM_NOTE
+    return "" if all(it["here"] for it in items) else I.SOUNDS_ONLY_NOTE
+
+
 def state():
     data = C.load()
     st = I.status(data["items"])
@@ -213,7 +222,7 @@ def state():
     items = [enrich_item(it, ratings) for it in data["items"]]
     return dict(version=data["version"], left_out=data.get("left_out", []), items=items, status=st,
                 first_party=list(data.get("first_party", [])),
-                supported=I.supported(), platform_note="" if I.supported() else I.PLATFORM_NOTE,
+                supported=I.supported(), platform_note=platform_note(items),
                 kinds=list(C.KINDS), plugin_types=list(C.PLUGIN_TYPES), ratings=ratings,
                 formats=sorted({f for it in data["items"] for f in it["formats"]}),
                 licences=sorted({it["licence"] for it in data["items"] if it["licence"].lower() != "freeware"}), jobs=JOBS,

@@ -13,7 +13,7 @@ Strict quality & honesty gate (never pushes paid, mediocre, or silently unavaila
   1. Free only by default (never suggests a paid plug-in without explicitly marking ``paid=True``)
   2. ``order >= min_order`` (default 66 / 100): the makers' own list order ("our pick" items come first); no votes or ratings
   3. Platform-compatible (on Apple-silicon Macs requires ``macos_arm64 is True``; on Windows/Linux
-     flags that one-click Store installs are Mac-only so nothing unavailable is offered silently)
+     says that the Store's plug-in downloads are Mac-only, so nothing unavailable is offered silently)
   4. Direct-installable method (``bundles``, ``pkg``, ``content``) unless ``allow_page=True``
   5. Not already installed locally (deduplicated against engine scanned plug-ins + store manifest)
 """
@@ -130,7 +130,7 @@ def _detect_platform(override: str | None = None) -> str:
 
 
 def _store_install_supported(plat: str) -> bool:
-    """One-click Store installs (hypnomix.store.install) are macOS-only for now."""
+    """Whether the Store can install plug-ins here: the catalogue's plug-in downloads are Mac files (its sounds install anywhere)."""
     return plat in ("macos_arm64", "macos_x64")
 
 
@@ -172,7 +172,7 @@ def _availability_info(item: dict[str, Any], plat: str) -> tuple[bool, str]:
     if _is_paid_item(item):
         return False, "Paid third-party plug-in (not included; build with built-in tools instead)."
     if not _store_install_supported(plat):
-        return False, "Store one-click install is Mac-only for now; use built-in tools or install manually."
+        return False, "The Store's plug-in downloads are Mac-only for now; use built-in tools, or get it from its publisher's page."
     if method == "page":
         return False, "Publisher website download only (no one-click Store install)."
     if method == "pkg":
@@ -394,7 +394,8 @@ def recommend_for_intent(
     already_installed.sort(key=lambda x: (x["fit_score"], x["pick"], x["order"]), reverse=True)
 
     cap = max(1, min(10, int(limit or 3)))
-    platform_note = "" if store_ok else "HypnoMix Store one-click installs are Mac-only for now; built-in tools work offline on every system."
+    platform_note = "" if store_ok else ("The Store's plug-in downloads are Mac-only for now (its sounds install on every system); "
+                                          "built-in tools work offline on every system.")
     return {
         "ok": True,
         "feature": feat_key,

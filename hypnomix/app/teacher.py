@@ -18,6 +18,7 @@ tour); "az" the complete course, A to Z, of which 101 is a subset. The DAW and t
 ~/.hypnomix/teacher.json. The same lessons are the wiki's "Make a song from scratch" articles (wiki_md), so the app
 and the website always teach the same thing: change them here and the wiki follows.
 """
+import functools
 import json
 import random
 import re
@@ -652,7 +653,7 @@ def state(daw=None, level=None):
     return dict(daw=daw, daws=DAWS, level=level, levels=LEVELS, teach=bool(lv), mode=mode,
                 chapters=steps(daw, level) if daw else [],
                 done=sorted(p.get(daw, {}).get("done", [])) if daw else [], at=p.get(daw, {}).get("at", "") if daw else "",
-                recording=REC)
+                wiki=wiki_titles() if daw else {}, recording=REC)
 
 
 def mark(daw, sid, done=True, at=None, level=None):
@@ -731,6 +732,31 @@ WIKI_GROUP = {"live": "DAW: Ableton Live", "reaper": "DAW: REAPER", "ardour": "D
 URL = "https://hypnomix.bradfieldenterprises.org/wiki/#"
 
 
+@functools.lru_cache(maxsize=1)
+def wiki_titles():
+    """The title of every wiki article a lesson links to under "Read next" (id -> title): people read titles, not ids. Read
+    from the article files and the guides themselves, never through wiki.local(), which builds its courses from here."""
+    from hypnomix.app import wiki, wiki_md
+    wanted = {m for ch in CHAPTERS for s in ch["steps"] for m in (s.get("more") or [])
+              if not m.startswith(("step:", "hypnomix "))}
+    out = {}
+    try:
+        for f in wiki.doc_files():                                     # docs/LIVE.md is the article "live"
+            if f.stem.lower().replace("_", "-") in wanted:
+                d = wiki_md.doc_article(f)
+                out[d["id"]] = d["title"]
+        for f in wiki.guide_files():
+            g = wiki_md.article(f)
+            out[g["id"]] = g["title"]
+        for f in (Path(wiki.HERE) / "articles").glob("*.html"):       # an article file wins over a guide of the same id
+            if re.sub(r"^\d+-", "", f.stem) in wanted:
+                a = wiki.parse(f)
+                out[a["id"]] = a["title"]
+    except (OSError, ValueError, KeyError):                            # a missing file costs a title, never the lesson
+        pass
+    return {k: v for k, v in out.items() if k in wanted}
+
+
 def _more_html(items, daw):
     """`more`: a lesson (step:ID), a wiki article (its id) or a command (hypnomix NAME) -> a short line of links."""
     where = {s["id"]: ch["id"] for ch in CHAPTERS for s in ch["steps"]}
@@ -742,7 +768,7 @@ def _more_html(items, daw):
         elif m.startswith("hypnomix "):
             out.append(f"<code>{_esc(m)}</code>")
         elif not m.startswith("step:"):
-            out.append(f'<a data-wiki="{_esc(m)}" href="#">{_esc(m)}</a>')
+            out.append(f'<a data-wiki="{_esc(m)}" href="#">{_esc(wiki_titles().get(m, m))}</a>')
     return '<p><b>Read next:</b> ' + " · ".join(out) + "</p>" if out else ""
 
 

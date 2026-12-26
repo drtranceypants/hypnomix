@@ -132,6 +132,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   split it into stems, turn it into notes, cut it into slices or remix it. **HypnoJam** opens from there too.
 
 ### Changed
+- **Setup, the first Wiki page, the guides and the course tell what the app really does:** record, write parts, remix, sample,
+  jam, mix, master, learn and share. **What HypnoDAW can do** (or HypnoMix) shows it on one page with a button to each part, and
+  eight new short lessons cover the big new features.
 - The Store shows your own stars and our picks. The earlier rating and popularity numbers were our own estimates, not votes, so they are gone.
 - **Reading an open Ableton Live set is much faster.** `hypnomix live snapshot`, `restore`, `tracks` and `params` ask for
   all the values together and not one at a time. With 30 tracks and two returns a snapshot takes about half a second where
@@ -158,6 +161,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Menu entries that did nothing or left your song:** Create → AI Compose / Add Instrument Part and Open Full Compose Studio
   now open when Generative Music is switched off, and Tools → Free Plug-In Store opens over your song.
 - **Setup is no longer hidden behind an open side panel** in HypnoDAW.
+- **On Windows and Linux the Store no longer copies a Mac plug-in into your plug-in folder,** where it could never load. The
+  sounds install as before, and each plug-in has a button to its publisher's page.
 - **The keyboard focus stays where it was** when the top bar rearranges its buttons, for example after the text size changes.
 - **An open HypnoDAW window is found on a busy computer too.** The app gave up after a second and a half.
 - **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took

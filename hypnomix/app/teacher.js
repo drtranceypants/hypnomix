@@ -134,7 +134,7 @@ function quizHTML(s) {
 function moreHTML(more) {
   const names = {}; (T.st.chapters || []).forEach(c => c.steps.forEach(s => { names[s.id] = s.title; }));
   const links = more.map(m => m.startsWith('step:') ? `<a href="#" data-tjump="${esc(m.slice(5))}">${esc(names[m.slice(5)] || m.slice(5))}</a>`
-    : m.startsWith('hypnomix ') ? `<code>${esc(m)}</code>` : `<a data-wiki="${esc(m)}" href="#">${esc(m)}</a>`);
+    : m.startsWith('hypnomix ') ? `<code>${esc(m)}</code>` : `<a data-wiki="${esc(m)}" href="#">${esc((T.st.wiki || {})[m] || m)}</a>`);
   return `<div class="more"><b>Read next:</b> ${links.join(' ')}</div>`;
 }
 

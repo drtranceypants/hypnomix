@@ -568,7 +568,7 @@ class Documented(unittest.TestCase):
         in_table = set(re.findall(r"\bHYPNOMIX_[A-Z][A-Z0-9_]*", table))
         self.assertEqual(sorted(n for n in names if n not in in_table), [], "the names must be in the environment table itself")
 
-    def test_the_store_says_it_is_mac_only(self):
+    def test_the_store_says_its_plugins_are_mac_only(self):
         for rel in ("docs/APP.md", "hypnomix/app/wiki/articles/18-store.html", "README.md"):
             self.assertRegex(squash(read(rel)), r"(?i)\bMac only\b|macOS only|only on (a )?Mac", rel)
         from hypnomix.store import cli as store_cli
