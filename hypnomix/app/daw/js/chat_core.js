@@ -181,6 +181,16 @@
       || (d.run && store.run && d.run !== store.run)
       || (typeof d.total === 'number' && d.total < store.total)
       || (d.id && store.id && d.id !== store.id);
+    /* The dock and this store read the chat on their own. An answer that begins after what is here (the dock had the
+       first ten messages, this store none yet) would leave them out for good: read the whole chat instead. */
+    if (!fullReset && typeof d.total === 'number' && Array.isArray(d.items)
+        && d.total - d.items.length > (needReset ? 0 : store.items.length)) {
+      if (!store.catchingUp) {
+        store.catchingUp = true;
+        Promise.resolve(sync(true)).finally(() => { store.catchingUp = false; });
+      }
+      return { addedIds: [], changedIds: [], reset: false };
+    }
     if (needReset) {
       store.items = [];
       store.byId = Object.create(null);
