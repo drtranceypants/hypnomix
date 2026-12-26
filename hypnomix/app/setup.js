@@ -230,16 +230,23 @@ let bannerPlaceObs = null;
 function placeDawBanner() {
   const b = document.getElementById('su-banner');
   if (!b || b.hidden || !b.getBoundingClientRect) return;
-  b.style.bottom = ''; b.style.right = '';
+  b.style.bottom = ''; b.style.right = ''; b.style.visibility = '';
+  const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+  const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+  const gap = 8;
+  /* The Gen AI panel fills the right edge: the card goes to its left, and waits while the panel leaves no room there. */
+  const gen = document.getElementById('genSidebar'), gr = gen && !gen.hidden && gen.getBoundingClientRect ? gen.getBoundingClientRect() : null;
+  if (gr && gr.width > 0 && gr.height > 0) {
+    const w = b.getBoundingClientRect().width;
+    if (gr.left - w - gap >= 8) b.style.right = Math.round(vw - gr.left + gap) + 'px';
+    else { b.style.visibility = 'hidden'; return; }
+  }
   const as = document.getElementById('assistant');
   if (!as || !as.getBoundingClientRect) return;
   const ar = as.getBoundingClientRect(), br = b.getBoundingClientRect();
   const cs = getComputedStyle(as);
   if (!(ar.width > 0 && ar.height > 0) || cs.display === 'none' || cs.visibility === 'hidden') return;
   if (!(br.left < ar.right && br.right > ar.left && br.top < ar.bottom && br.bottom > ar.top)) return;
-  const vw = window.innerWidth || document.documentElement.clientWidth || 0;
-  const vh = window.innerHeight || document.documentElement.clientHeight || 0;
-  const gap = 8;
   if (ar.top - br.height - gap >= 56) b.style.bottom = Math.round(vh - ar.top + gap) + 'px';          // above it (clear of the top bars)
   else if (ar.left - br.width - gap >= 8) b.style.right = Math.round(vw - ar.left + gap) + 'px';     // beside it
 }
@@ -254,6 +261,8 @@ function watchBannerPlace() {
   const mo = (typeof MutationObserver === 'function') ? new MutationObserver(again) : null;
   if (mo) {
     if (as) mo.observe(as, { attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+    const app = document.getElementById('app');
+    if (app) mo.observe(app, { attributes: true, attributeFilter: ['class'] });      // gen-open: the Gen AI panel came or went
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-layout-mode', 'class'] });
   }
   bannerPlaceObs = { ro, mo, again };
