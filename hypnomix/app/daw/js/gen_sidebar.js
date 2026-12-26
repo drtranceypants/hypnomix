@@ -2326,7 +2326,7 @@
       }
     });
     state.remix = null;
-    state.notice = 'Loaded preset “' + preset.name + '” — click One-Click Auto-Remix to apply.';
+    state.notice = 'Loaded preset “' + preset.name + '” — click ' + (state.prefs.delivery_mode === 'transform_existing_fx' ? 'One-Click Transform FX' : 'One-Click Auto-Remix') + ' to apply.';
     render();
     return true;
   }

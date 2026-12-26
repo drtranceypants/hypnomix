@@ -3318,7 +3318,14 @@
   DK.canMake = () => DK.ready() && hasTools('track_add_midi');
   DK.isDrums = (t) => /(^|[^a-z])(drums?|kit|kick|snare|hats?|hi-?hat|claps?|perc(ussion)?|toms?|cymbals?|beat|808)([^a-z]|$)/i.test(t.name || '');
   DK.silent = (t) => !!(t && t.real && t.kind === 'midi' && !t.devices.length);
-  const procId = (r) => (r && (r.processor_id != null ? r.processor_id : r.processorId != null ? r.processorId : r.instrument && r.instrument.processor_id != null ? r.instrument.processor_id : r.id));
+  /* the app names the player as { uri, name }, the engine takes one name; the engine answers { trackId, instrument: { processorId } } */
+  const player = (k) => { const i = k && k.instrument; return String((i && typeof i === 'object' ? i.uri || i.pluginId || i.name : i) || ''); };
+  const procId = (r) => {
+    const i = (r && r.instrument) || {};
+    const id = [r && r.processorId, r && r.processor_id, i.processorId, i.processor_id].find((x) => x != null);
+    if (id == null) throw new Error('the engine could not put the drum kit player on the track');
+    return String(id);
+  };
   /* give one silent MIDI track a kit (the Clean Kit unless one is named) */
   DK.give = async function (t, kitId, quiet) {
     if (!DK.silent(t)) return false;
@@ -3326,26 +3333,40 @@
     if (HX.editBlocked && HX.editBlocked()) { if (!quiet) HX.toast(HX.editBlocked(), 3200); return false; }
     try {
       const k = await HX.api.post('/api/daw/sounds/kit', kitId ? { id: kitId } : {});
-      const r = await HX.mcp.call('instrument_set', { track_id: t.id, instrument: k.instrument });
+      const r = await HX.mcp.call('instrument_set', { track_id: t.id, instrument: player(k) });
       await HX.mcp.call('sf2_load', { track_id: t.id, processor_id: procId(r), path: k.path });
       if (!quiet) HX.toast(t.name + ' now plays the ' + k.name, 3600);
       return true;
     } catch (e) { HX.log('err', 'drum kit · ' + e.message); if (!quiet) HX.toast('No kit added: ' + e.message, 4200); return false; }
   };
   /* a click on a silent MIDI track's "no instrument" line (arrange.js) */
-  /* an instrument or a new track is no step of the engine's undo list: what was done before can still be undone */
+  /* an instrument is no step of the engine's undo list: what was done before can still be undone */
   const reread = () => (HX.reloadKeepingHistory ? HX.reloadKeepingHistory() : HX.loadFromEngine());
   DK.giveAndShow = async function (t) { if (await DK.give(t)) await reread(); };
   /* double-click on a kit in Drums: a new drum track that plays it */
   DK.newTrack = async function (it) {
     if (!DK.canMake()) return HX.toast('A drum track that plays a kit waits for the next engine', 4200);
     if (HX.editBlocked && HX.editBlocked()) return HX.toast(HX.editBlocked(), 3200);
-    try {
+    const make = async (call) => {
       const k = await HX.api.post('/api/daw/sounds/kit', { id: it.id });
-      const r = await HX.mcp.call('track_add_midi', { name: k.name, instrument: k.instrument });
-      const tid = r && (r.track_id != null ? r.track_id : r.id != null ? r.id : r.track && r.track.id);
-      await HX.mcp.call('sf2_load', { track_id: tid, processor_id: procId(r), path: k.path });
-      await reread();
+      const r = await call('track_add_midi', { name: k.name, instrument: player(k) });
+      await call('sf2_load', { track_id: String(r.trackId != null ? r.trackId : r.track_id != null ? r.track_id : r.id), processor_id: procId(r), path: k.path });
+      return k;
+    };
+    const work = async () => {
+      const job = HX.engineJob && HX.engineJob.begin ? await HX.engineJob.begin() : null;
+      if (!job) { const k = await make((n, a) => HX.mcp.call(n, a)); await reread(); return k; }
+      try {
+        const k = await make(job.call);
+        await job.finish('New drum track: ' + k.name, { redo: (again) => make(again.call) });
+        return k;
+      } catch (e) { await job.drop(); throw e; }
+    };
+    try {
+      if (HX.preserveHistoryWindow) HX.preserveHistoryWindow(6000);
+      const k = await (HX.serial ? HX.serial(work) : work());
+      const t = HX.allTracks().filter((x) => x && x.kind === 'midi' && String(x.name).startsWith(k.name)).pop();
+      if (t && HX.select) HX.select(t.id);
       HX.toast('New drum track: ' + k.name + '. Draw notes on it and they play the kit.', 4600);
     } catch (e) { HX.log('err', 'drum kit · ' + e.message); HX.toast('No drum track: ' + e.message, 4200); }
   };

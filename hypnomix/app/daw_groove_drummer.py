@@ -387,7 +387,8 @@ def apply_song_to_engine(
         if not kit_loaded and kit_info.get("sf2_path") and "instrument_set" in avail_tools and "sf2_load" in avail_tools:
             ok_i, r_i = _engine_call(eng, "instrument_set", {"track_id": track_id, "instrument": FLUIDSYNTH_URI})
             if ok_i:
-                pid = r_i.get("processor_id") or r_i.get("processorId")
+                player = r_i.get("instrument") if isinstance(r_i.get("instrument"), dict) else {}
+                pid = r_i.get("processor_id") or r_i.get("processorId") or player.get("processorId")
                 arg_sf2 = {"track_id": track_id, "path": kit_info["sf2_path"]}
                 if pid is not None:
                     arg_sf2["processor_id"] = str(pid)

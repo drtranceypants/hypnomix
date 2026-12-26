@@ -292,6 +292,42 @@ class ThePage(unittest.TestCase):
         self.assertIn("names.every((n) => HX.mcp.tools.includes(n))", br)
 
 
+class AKitOnATrack(unittest.TestCase):
+    """a kit in the Library, double-clicked, with the names engine 0.6.2 really uses: it answers { trackId,
+    instrument: { processorId } } and takes the player's name as text (given { uri, name } it makes a silent track)"""
+    def test_a_new_drum_track_plays_the_kit_and_is_one_undo(self):
+        from tests import _pagejs
+        src = (ROOT / "js" / "browser.js").read_text(encoding="utf-8")
+        part = "const DK = (HX.drumKit" + src.split("const DK = (HX.drumKit", 1)[1].split("/* after another program's project", 1)[0]
+        r = _pagejs.run(self, """
+P.load(['util.js', 'store.js', 'engine_job.js']);
+const toasts = []; HX.toast = (m) => toasts.push(m); HX.select = () => {}; HX.log = () => {};
+HX.reloadKeepingHistory = async () => {};
+HX.S.session = { tempo: 120, sampleRate: 48000, tracks: [], returns: [], master: { id: 'master' }, sig: [4, 4] };
+HX.S.history = [{ label: 'before', ops: [] }]; HX.S.future = [];
+HX.api = { post: async () => ({ path: '/kits/clean.sf2', name: 'Clean Kit', instrument: { uri: 'urn:test:player', name: 'player' } }) };
+const S = HX.S;
+""" + part + """
+const seen = () => ({ tracks: E.tracks.map((t) => [t.name, t.instrument]), labels: HX.S.history.map((h) => h.label) });
+run(async () => {
+  await DK.newTrack({ id: 'gen:kit:clean' });
+  const made = seen(), sf2 = E.callsOf('sf2_load').map((c) => c.args), pid = E.tracks[0].plugins[0].processorId, tid = E.tracks[0].id;
+  const entry = HX.S.history[HX.S.history.length - 1];
+  await entry.undo(); const undone = E.tracks.length;
+  await entry.redo(); const redone = seen().tracks;
+  let silent = '';
+  try { procId({ trackId: '9', instrument: null }); } catch (e) { silent = e.message; }
+  out({ made, sf2, pid: String(pid), tid: String(tid), undone, redone, silent, toasts });
+});
+""")
+        self.assertEqual(r["made"], {"tracks": [["Clean Kit", "urn:test:player"]], "labels": ["before", "New drum track: Clean Kit"]})
+        self.assertEqual(r["sf2"], [{"track_id": r["tid"], "processor_id": r["pid"], "path": "/kits/clean.sf2"}])
+        self.assertEqual((r["undone"], r["redone"]), (0, [["Clean Kit", "urn:test:player"]]))
+        self.assertIn("could not put the drum kit player", r["silent"])
+        self.assertTrue(r["toasts"][0].startswith("New drum track: Clean Kit"))
+        self.assertIn("{ track_id: t.id, instrument: player(k) }", src)       # and on a silent track that is there already
+
+
 class AKitAsAnInstrument(Base):
     def test_a_built_in_kit_is_written_once_as_a_soundfont_on_the_drum_keys(self):
         import struct
