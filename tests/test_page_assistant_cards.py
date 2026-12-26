@@ -103,6 +103,10 @@ class TestAssistantCardsWithoutAI(unittest.TestCase):
                                    timeout=20000)
             if page.locator("#su-banner .su-b-x").count():
                 page.locator("#su-banner .su-b-x").click()
+            # the page's first look at the server's (empty) conversation is over, and no later one takes the card below away
+            page.wait_for_function("() => !!window.HX.realAssistant.run", timeout=30000)
+            page.route("**/api/chat/state*", lambda route: route.abort())
+            page.wait_for_timeout(400)
             self.assertFalse(page.evaluate("() => !!window.HX.realAssistant.on"), "this test is about the page with no AI connected")
 
             before = page.evaluate("() => (window.HX.setAssistantTab('chat'), [...document.querySelector('.as-body').children].length)")

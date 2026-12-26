@@ -2,6 +2,7 @@
 added from the guided setup, a moment goes along with a message, orders are in both places, two windows keep each other up to
 date. The AI is a stand-in, the songs are short test tones, and nothing goes to the network."""
 import json
+import time
 import unittest
 from unittest import mock
 
@@ -180,8 +181,10 @@ class Together(Library, unittest.TestCase):
               if (!t.getClientRects().length) return false; const b = t.getBoundingClientRect();
               return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1; }""")
             self.assertFalse(covered, size)
-            job = self.ok("GET", "jobs")["jobs"][0]["id"]
-            self.desk.fail(job, "No.")
+            end = time.monotonic() + 15                             # the message of the round before may still be there: wait for the new order
+            while (job := self.ok("GET", "jobs")["jobs"][0])["status"] != "pending" and time.monotonic() < end:
+                time.sleep(0.05)
+            self.desk.fail(job["id"], "No.")
             p.evaluate("Listening.refresh()")
         self.assertEqual(self.errors, [])
 
