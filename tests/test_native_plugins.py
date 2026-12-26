@@ -654,7 +654,7 @@ class PackagingTests(unittest.TestCase):
         self.assertIn('HYPNOMIX_LOOSE_PLUGINS', dmg)                        # no second loose copy unless asked for
         self.assertIn('"$App\\plugins"', ps1)
         self.assertIn("jobs:\n  # HypnoMix's own plug-ins", yml)
-        for job in ("native-mac:", "native-windows:", "needs: [native-mac]", "needs: [native-windows]",
+        for job in ("native-mac:", "native-windows:", "needs: [native-mac, acestep]", "needs: [native-windows, acestep]",
                     "native-plugins-mac", "native-plugins-windows", "tools/build_native_plugins.sh universal",
                     "build_native_plugins.ps1"):
             self.assertIn(job, yml)

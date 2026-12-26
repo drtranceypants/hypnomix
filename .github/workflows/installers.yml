@@ -77,6 +77,11 @@ jobs:
           path: build/native-plugins
           if-no-files-found: error
 
+  # The program that runs the AI Arranger's music model (acestep.cpp, MIT; packaging/acestep), built and started on each system.
+  # The model itself is never in an installer: people download it in the app.
+  acestep:
+    uses: ./.github/workflows/acestep-native.yml
+
   native-windows:
     runs-on: ${{ vars.WIN_RUNNER || 'windows-latest' }}
     timeout-minutes: 60
@@ -135,7 +140,7 @@ jobs:
           if-no-files-found: error
 
   mac:
-    needs: [native-mac]
+    needs: [native-mac, acestep]
     # Defaults to GitHub's hosted Apple-silicon macOS 15 runner (less congested than macos-latest / macos-26);
     # set repo variable MAC_RUNNER (e.g. "self-hosted") to route builds to a local Apple-silicon Mac.
     runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
@@ -167,6 +172,11 @@ jobs:
         with:
           name: native-plugins-mac
           path: build/native-plugins
+      - name: Get the music model's program built above
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ace-server-mac-${{ matrix.arch }}
+          path: build/ace-zip
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         with:
           enable-cache: true
@@ -208,6 +218,11 @@ jobs:
           # the plug-ins go inside the app (Contents/Resources/plugins); always present now, so a missing folder is an error
           test -f build/native-plugins/manifest.json || { echo "::error::the built plug-ins are missing"; exit 1; }
           args+=(--bundle-native-plugins "build/native-plugins")
+          # the music model's program goes into Contents/Resources/bin/acestep, unpacked only when its checksum is right
+          zip="ace-server-mac-$ARCH.zip"
+          python3 packaging/acestep/fetch_or_build.py --zip "build/ace-zip/$zip" --dest build/ace \
+            --sha256 "$(awk -v f="$zip" '$2 == f { print $1 }' "build/ace-zip/SHA256SUMS-mac-$ARCH.txt")"
+          args+=(--ace-server "build/ace/acestep")
           packaging/mac/build_dmg.sh "${args[@]}"
       - name: Crash smoke test with the built app's own Python
         env:
@@ -224,6 +239,10 @@ jobs:
           # files, so it also runs where the app itself cannot (no Rosetta).
           app="$PWD/packaging/build/mac-$ARCH-$EDITION/dmg/Hypnomix.app"
           python3 native/hypnoamp/check_installed.py --arch "$ARCH" --static-only "$app"
+          # HARD GATE: so is the music model's program, with its licences. The acestep job started it on a Mac of its own kind.
+          ace="$app/Contents/Resources/bin/acestep"
+          test -x "$ace/ace-server" && test -s "$ace/LICENCES.txt" || { echo "::error::the music model's program is missing"; exit 1; }
+          if [ "$ARCH" = "$(uname -m)" ]; then python3 packaging/acestep/smoke.py "$ace/ace-server"; fi
           if [ "$ARCH" != "$(uname -m)" ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
             echo "::warning::Crash smoke SKIPPED: cross-arch $ARCH build on $(uname -m) without Rosetta"
             exit 0
@@ -232,6 +251,7 @@ jobs:
           # the app's own Rubber Band (Resources/bin) must be the one it finds, with its GPL text beside it
           "$py" -c "from hypnomix.core import tools; p = tools.rubberband_path(); print('rubberband:', p); assert p and '/Contents/Resources/bin/' in p"
           test -f "$(dirname "$py")/../../licenses/rubberband/COPYING" || { echo "::error::Rubber Band's GPL text is missing"; exit 1; }
+          "$py" -c "from hypnomix.app import ace_native as N; p = N.find_program(); print('ace-server:', p); assert p and '/Contents/Resources/bin/acestep/' in p"
           # HARD GATE: the app's own Python loads that library and a preview says "engine": "hypnoamp-native", not the NumPy fallback
           python3 native/hypnoamp/check_installed.py --arch "$ARCH" "$app"
           # the smoke script itself uses only the standard library; the commands run in the bundled Python
@@ -256,7 +276,7 @@ jobs:
   # TODO(windows): run tools/smoke_cli.py --quick --python <the built app's python.exe> once the installer layout of the
   # bundled Python is pinned down; until then the Windows build is covered by the tests workflow and the smoke in publish-release.
   windows:
-    needs: [native-windows]
+    needs: [native-windows, acestep]
     # Defaults to GitHub's hosted Windows runner; set repo variable WIN_RUNNER (e.g. "self-hosted") if desired.
     runs-on: ${{ vars.WIN_RUNNER || 'windows-latest' }}
     timeout-minutes: 75
@@ -271,6 +291,11 @@ jobs:
         with:
           name: native-plugins-windows
           path: build/native-plugins
+      - name: Get the music model's program built above
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ace-server-windows-x64
+          path: build/ace-zip
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         with:
           enable-cache: true
@@ -303,6 +328,11 @@ jobs:
           } else {
             Write-Host "::warning title=Windows plug-ins::No native plug-ins built for Windows; this installer leaves them out."
           }
+          # the music model's program goes into {app}\bin\acestep, unpacked only when its checksum is right
+          $aceSha = ((Get-Content "build\ace-zip\SHA256SUMS-windows-x64.txt" -Raw).Trim() -split "\s+")[0]
+          python packaging\acestep\fetch_or_build.py --zip "build\ace-zip\ace-server-windows-x64.zip" --sha256 $aceSha --dest build\ace
+          if ($LASTEXITCODE) { throw "the music model's program could not be unpacked" }
+          $buildArgs["AceServerDir"] = "build\ace\acestep"
           ./packaging/windows/build.ps1 @buildArgs
       - name: Smoke test (silent install, the app answers, uninstall)
         shell: pwsh
@@ -338,6 +368,13 @@ jobs:
           # "engine": "hypnoamp-native", not the NumPy fallback
           python "$env:GITHUB_WORKSPACE\native\hypnoamp\check_installed.py" "$env:RUNNER_TEMP\hx"
           if ($LASTEXITCODE) { throw "the installed app has no working HypnoAmp library (hypnoamp-native)" }
+          # HARD GATE: the music model's program is installed with its licences, starts, and is the one the app finds
+          $ace = "$env:RUNNER_TEMP\hx\bin\acestep"
+          if (-not (Test-Path "$ace\LICENCES.txt")) { throw "the licences of the music model's program are missing" }
+          python "$env:GITHUB_WORKSPACE\packaging\acestep\smoke.py" "$ace\ace-server.exe"
+          if ($LASTEXITCODE) { throw "the installed app's music model program does not start" }
+          & "$env:RUNNER_TEMP\hx\python\python.exe" -c "from hypnomix.app import ace_native as N; import os; p = N.find_program(); print('ace-server:', p); assert p and os.path.join('hx', 'bin', 'acestep') in p"
+          if ($LASTEXITCODE) { throw "the installed app does not find its own music model program" }
           python "$env:GITHUB_WORKSPACE\tools\smoke_cli.py" --quick --python "$env:RUNNER_TEMP\hx\python\python.exe" --require-rubberband
           if ($LASTEXITCODE) { throw "Windows CLI crash smoke test failed" }
           $tokPath = "$env:USERPROFILE\.hypnomix\app-token"

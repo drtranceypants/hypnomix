@@ -13,6 +13,9 @@
 #   -NativePluginsDir <dir> or HYPNOMIX_NATIVE_PLUGINS_DIR=<dir>
 #     Puts the native plug-ins (from tools\build_native_plugins.ps1) in <app>\plugins\{CLAP,VST3}; the app offers to install them
 #     <dir>\lib\hypnoamp.dll, the compiled amp engine (native\hypnoamp), goes beside the app's own code
+#   -AceServerDir <dir>
+#     Puts the AI Arranger's music program (ace-server.exe, its DLLs and LICENCES.txt, made by packaging\acestep\fetch_or_build.py)
+#     in <app>\bin\acestep
 #
 # Needs uv (https://docs.astral.sh/uv/) and Inno Setup 6 (iscc.exe; preinstalled on GitHub's Windows runners).
 # Optional signing: set HYPNOMIX_SIGNTOOL to a full signtool command line, e.g.
@@ -22,7 +25,8 @@ param(
   [string]$Edition = "standalone",
   [string]$EngineArchive = "",
   [string]$EngineKit = "",
-  [string]$NativePluginsDir = $env:HYPNOMIX_NATIVE_PLUGINS_DIR
+  [string]$NativePluginsDir = $env:HYPNOMIX_NATIVE_PLUGINS_DIR,
+  [string]$AceServerDir = ""
 )
 $ErrorActionPreference = "Stop"
 $PyVer = if ($env:HYPNOMIX_PYTHON) { $env:HYPNOMIX_PYTHON } else { "3.12" }
@@ -145,6 +149,21 @@ if ($HypnoAmpDll -and (Test-Path $HypnoAmpDll -PathType Leaf)) {
   Write-Host "-- no HypnoAmp library given: amp previews in this app use the slower NumPy version"
 }
 # <<< hypnoamp-stage
+
+# >>> acestep-stage (tests/test_acestep_packaging.py runs this block on its own)
+# The program that runs the AI Arranger's music model, with its DLLs, gets a folder of its own, where
+# hypnomix\app\ace_native.py looks first. Without it the app says that the program is missing, so installers.yml checks each app.
+if ($AceServerDir) {
+  Write-Host "-- the AI Arranger's music program (acestep.cpp)"
+  foreach ($Need in "ace-server.exe", "LICENCES.txt") {
+    if (-not (Test-Path "$AceServerDir\$Need" -PathType Leaf)) { throw "no $Need in $AceServerDir" }
+  }
+  New-Item -ItemType Directory -Force -Path "$App\bin\acestep" | Out-Null
+  Copy-Item -Force "$AceServerDir\ace-server.exe", "$AceServerDir\*.dll", "$AceServerDir\LICENCES.txt" "$App\bin\acestep\"
+} else {
+  Write-Host "-- no ace-server given: the AI Arranger in this app cannot run its music model"
+}
+# <<< acestep-stage
 
 Write-Host "-- removing Mac leftovers (._* AppleDouble, .DS_Store, __MACOSX) from the install folder"
 # Engine kits and plug-in folders packed on a Mac can carry them; on Windows they are junk files the installer would copy

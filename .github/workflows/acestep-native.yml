@@ -1,11 +1,14 @@
 name: Build the native ACE-Step program (acestep.cpp)
 
 # Builds `ace-server` from one fixed commit of acestep.cpp plus the patch in packaging/acestep/, starts it without a model
-# and keeps the results with their checksums. It downloads no model and publishes nothing.
+# and keeps the results with their checksums. It downloads no model and publishes nothing. installers.yml calls it and puts
+# the results into the installers.
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
+    branches: ['**']                   # not tags: there the installers workflow builds it
     paths:
       - 'packaging/acestep/**'
       - '.github/workflows/acestep-native.yml'
@@ -18,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: acestep-native-${{ github.ref }}
+  group: acestep-native-${{ github.workflow }}-${{ github.ref }}      # called by installers.yml, the name is "installers"
   cancel-in-progress: true
 
 jobs:

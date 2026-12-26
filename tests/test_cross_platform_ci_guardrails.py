@@ -380,6 +380,12 @@ class Workflows(unittest.TestCase):
                 self.assertIn("permissions", doc, "say what the workflow's token may do")
                 self.assertTrue(doc.get("jobs"))
                 for job, spec in doc["jobs"].items():
+                    if "uses" in spec:
+                        # the whole job is another workflow of this repository, checked under its own name
+                        called = re.fullmatch(r"\./\.github/workflows/([\w-]+\.yml)", spec["uses"])
+                        self.assertTrue(called and (WORKFLOWS / called.group(1)).is_file(), f"{job}: {spec['uses']}")
+                        self.assertNotIn("steps", spec, job)
+                        continue
                     self.assertTrue(spec.get("runs-on"), job)
                     self.assertTrue(spec.get("steps"), job)
                     for step in spec["steps"]:

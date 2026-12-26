@@ -13,6 +13,8 @@
 #                                                             # Hypnomix.app/Contents/Resources/plugins/{CLAP,VST3,Components}
 #                                                             # (and DIR/lib/libhypnoamp.dylib, the amp engine, beside the app's code)
 #   packaging/mac/build_dmg.sh --hypnoamp-lib FILE           # that amp engine from another place (built from native/hypnoamp)
+#   packaging/mac/build_dmg.sh --ace-server DIR              # the AI Arranger's music program: DIR/ace-server and DIR/LICENCES.txt,
+#                                                             # made by packaging/acestep/fetch_or_build.py for the same processor
 #
 # Optional native plug-ins staging (zero effect when unset):
 #   HYPNOMIX_NATIVE_PLUGINS_DIR=/path/to/plugins   same as --bundle-native-plugins (plug-ins go INSIDE the app; the app offers to install them)
@@ -26,7 +28,7 @@
 #                                                               with: xcrun notarytool store-credentials hypnomix
 #   HYPNOMIX_NOTARY_KEYCHAIN=FILE                                the keychain that profile is in (default: the login keychain)
 set -euo pipefail
-arch="" appout="" edition="standalone" engine_kit="" engine_archive="" native_plugins_dir="${HYPNOMIX_NATIVE_PLUGINS_DIR:-}" hypnoamp_lib=""
+arch="" appout="" edition="standalone" engine_kit="" engine_archive="" native_plugins_dir="${HYPNOMIX_NATIVE_PLUGINS_DIR:-}" hypnoamp_lib="" ace_dir=""
 here="$(cd "$(dirname "$0")" && pwd)"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -50,7 +52,9 @@ while [ $# -gt 0 ]; do
     --bundle-native-plugins=*) native_plugins_dir="${1#--bundle-native-plugins=}"; shift ;;
     --hypnoamp-lib) hypnoamp_lib="${2:?--hypnoamp-lib needs a file}"; shift 2 ;;
     --hypnoamp-lib=*) hypnoamp_lib="${1#--hypnoamp-lib=}"; shift ;;
-    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+    --ace-server) ace_dir="${2:?--ace-server needs a folder}"; shift 2 ;;
+    --ace-server=*) ace_dir="${1#--ace-server=}"; shift ;;
+    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
     -*) echo "unknown option $1"; exit 1 ;;
     *) arch="$1"; shift ;;
   esac
@@ -146,6 +150,19 @@ stage_hypnoamp_into_app() {
   echo "   $dst/libhypnoamp.dylib"
 }
 # <<< hypnoamp-stage
+# >>> acestep-stage (tests/test_acestep_packaging.py runs this block on its own)
+# The program that runs the AI Arranger's music model gets a folder of its own, where hypnomix/app/ace_native.py looks first.
+# Without it the app says that the program is missing, so installers.yml checks each app.
+stage_ace_server_into_app() {
+  local from="$1" dst="$2/acestep"
+  [ -f "$from/ace-server" ] || { echo "no ace-server in $from"; return 1; }
+  [ -s "$from/LICENCES.txt" ] || { echo "no LICENCES.txt in $from"; return 1; }
+  mkdir -p "$dst"
+  cp "$from/ace-server" "$from/LICENCES.txt" "$dst/"
+  chmod 755 "$dst/ace-server"
+  echo "   $dst/ace-server"
+}
+# <<< acestep-stage
 arch="${arch:-$(uname -m)}"
 case "$arch" in arm64|aarch64) arch=arm64; pyarch=aarch64; target=arm64-apple-macos12; plat=aarch64-apple-darwin ;;
                 x86_64)        pyarch=x86_64; target=x86_64-apple-macos12; plat=x86_64-apple-darwin ;;
@@ -285,6 +302,13 @@ if [ -n "$hypnoamp_lib" ]; then
   stage_hypnoamp_into_app "$hypnoamp_lib" "$res/python/lib" || exit 1
 else
   echo "-- no HypnoAmp library given: amp previews in this app use the slower NumPy version"
+fi
+
+if [ -n "$ace_dir" ]; then
+  echo "-- the AI Arranger's music program (acestep.cpp)"      # before the slice check and the signing below, too
+  stage_ace_server_into_app "$ace_dir" "$res/bin" || exit 1
+else
+  echo "-- no ace-server given: the AI Arranger in this app cannot run its music model"
 fi
 
 echo "-- verifying macOS minimum OS and $arch slices"
