@@ -636,7 +636,11 @@ def execute(
                 lyrics_text=p.get("lyrics_text"),
                 allow_asr=bool(p.get("allow_asr", True)),
             )
-            if sess_dir and sess_dir.is_dir() and bool(p.get("save", True)):
+            if sess_dir and sess_dir.is_dir() and bool(p.get("save", True)) and DLY.load(sess_dir).get("lines"):
+                # a scan runs without a yes, so it never takes the place of lyrics that are there (somebody may have put them right)
+                res["saved"] = False
+                res["note"] = "This song has lyrics already, and they were left as they are. lyrics_save replaces them, after the person's yes."
+            elif sess_dir and sess_dir.is_dir() and bool(p.get("save", True)):
                 saved = DLY.save(
                     sess_dir,
                     res["lines"],
