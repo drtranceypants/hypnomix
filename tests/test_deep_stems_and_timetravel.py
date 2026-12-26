@@ -1312,6 +1312,20 @@ __BODY__
                     self.assertEqual(out["practice"], [True, True, 0])       # practice snapshots never go to the app
                     self.assertNotIn("session_dir", out["opened"] + out["all"])
 
+    def test_the_milestone_you_just_saved_can_be_restored(self):
+        """Save a milestone, try something bold, go back: the newest milestone's button works too."""
+        out = self._live_page(r"""
+  const snap = { id: 'tt_1', summary: 'Before', trigger: 'manual', timestamp_12h: '8:00 PM' };
+  reply = (m, url) => url.includes('/list') ? { ok: true, snapshots: [snap], active_id: 'tt_1' } : { ok: true, active_id: 'tt_1' };
+  const D = HX.timeTravelDrawer;
+  await D.open();
+  const drawer = document.body.children.find((c) => c.id === 'hxMixSnaps');
+  const btn = drawer.querySelectorAll('[data-action]').find((b) => b.getAttribute('data-action') === 'tt-restore-tt_1');
+  out.label = textOf(btn).trim();
+  out.disabled = !!btn.disabled || btn.getAttribute('disabled') !== null;
+""")
+        self.assertEqual((out["label"], out["disabled"]), ("Restore", False))
+
     def test_the_drawer_shows_failures_and_keeps_the_typed_name(self):
         out = self._live_page(r"""
   const D = HX.timeTravelDrawer;
