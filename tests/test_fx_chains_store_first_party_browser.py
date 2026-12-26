@@ -423,6 +423,13 @@ class FxChainsAndFirstPartyBrowser(unittest.TestCase):
                     page.fill("input.hx-ov-search", "hypnoboard")
                     self.assertNotIn("No matching", page.locator(".hx-ov-grid").inner_text())
                     page.fill("input.hx-ov-search", "")
+                    # the counts on the type buttons follow the search, as in the Store tab
+                    types = "() => [...document.querySelectorAll('.hx-store-pill'), document.querySelector('.hx-store-sel').options[0]].map(b => b.textContent)"
+                    self.assertEqual(page.evaluate(types), ["All Types (1)", "Synth (1)", "All Types (1)"])
+                    page.fill("input.hx-ov-search", "reverb")
+                    self.assertEqual(page.evaluate(types), ["All Types (0)", "All Types (0)"])
+                    page.fill("input.hx-ov-search", "")
+                    self.assertEqual(page.evaluate(types), ["All Types (1)", "Synth (1)", "All Types (1)"])
                     # the button opens the guided setup at its Extras step
                     page.evaluate("() => { window.__setupAt = null; window.openSetup = (a) => { window.__setupAt = a; }; }")
                     page.locator(".hx-fp-card button:has-text('Open in Setup')").first.click()

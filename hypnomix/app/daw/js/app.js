@@ -2219,7 +2219,7 @@
         });
         const typeSel = HX.h('select.hx-ov-sel.hx-store-sel', {
           'aria-label': 'Filter by plugin type',
-          onchange: (e) => { typeFilter = e.target.value; drawPills(); draw(); },
+          onchange: (e) => { typeFilter = e.target.value; draw(); },
         },
           HX.h('option', { value: 'all' }, 'All Types (' + items.length + ')'),
           ...availableTypes.map((pt) => HX.h('option', { value: pt }, pt + ' (' + (typeCounts[pt] || 0) + ')')));
@@ -2234,17 +2234,29 @@
         const grid = HX.h('div.hx-ov-grid');
         const fpSec = HX.storeFirstParty ? HX.storeFirstParty.build(data) : null;   // "Made by HypnoMix" (js/store_first_party.js)
 
-        function drawPills() {
+        const hayOf = new Map();
+        function found(it, words) {               // does it pass the search? (the type is left out: the type buttons count with it)
+          if (!words.length) return true;
+          let hay = hayOf.get(it);
+          if (hay == null) hayOf.set(it, hay = (String(it.name || '') + ' ' + getPType(it) + ' ' + String(it.kind || '') + ' ' + String(it.about || it.what || it.summary || '') + ' ' + String(it.vendor || it.creator || '') + ' ' + (Array.isArray(it.formats) ? it.formats.join(' ') : '') + ' ' + (Array.isArray(it.tags) ? it.tags.join(' ') : '')).toLowerCase());
+          return words.every((w) => hay.includes(w));
+        }
+        /* each count says how many that type would show with the search as it is, as in the Store tab */
+        function drawPills(words) {
+          const counts = Object.create(null);
+          let all = 0;
+          items.forEach((it) => { if (found(it, words)) { const pt = getPType(it); counts[pt] = (counts[pt] || 0) + 1; all++; } });
+          Array.from(typeSel.options).forEach((o) => { o.textContent = (o.value === 'all' ? 'All Types (' + all : o.value + ' (' + (counts[o.value] || 0)) + ')'; });
           pills.replaceChildren();
           pills.append(HX.h('button.hx-ov-pill.hx-store-pill' + (typeFilter === 'all' ? '.on' : ''), {
             type: 'button',
-            onclick: () => { typeFilter = 'all'; typeSel.value = 'all'; drawPills(); draw(); },
-          }, 'All Types (' + items.length + ')'));
-          availableTypes.forEach((pt) => {
+            onclick: () => { typeFilter = 'all'; typeSel.value = 'all'; draw(); },
+          }, 'All Types (' + all + ')'));
+          availableTypes.filter((pt) => counts[pt] || pt === typeFilter).forEach((pt) => {
             pills.append(HX.h('button.hx-ov-pill.hx-store-pill' + (pt === typeFilter ? '.on' : ''), {
               type: 'button',
-              onclick: () => { typeFilter = pt; typeSel.value = pt; drawPills(); draw(); },
-            }, pt + ' (' + (typeCounts[pt] || 0) + ')'));
+              onclick: () => { typeFilter = pt; typeSel.value = pt; draw(); },
+            }, pt + ' (' + (counts[pt] || 0) + ')'));
           });
         }
 
@@ -2412,12 +2424,11 @@
           grid.replaceChildren();
           cards.clear();
           const words = query ? query.split(/\s+/).filter(Boolean) : [];
+          drawPills(words);
           const filtered = items.filter((it) => {
             const ptype = getPType(it);
             if (typeFilter !== 'all' && ptype !== typeFilter) return false;
-            if (!words.length) return true;
-            const hay = (String(it.name || '') + ' ' + ptype + ' ' + String(it.kind || '') + ' ' + String(it.about || it.what || it.summary || '') + ' ' + String(it.vendor || it.creator || '') + ' ' + (Array.isArray(it.formats) ? it.formats.join(' ') : '') + ' ' + (Array.isArray(it.tags) ? it.tags.join(' ') : '')).toLowerCase();
-            return words.every((w) => hay.includes(w));
+            return found(it, words);
           });
           const sorted = sortList(filtered);
           const fpShown = fpSec ? fpSec.filter(words, typeFilter) : 0;
@@ -2444,7 +2455,6 @@
             sorted.forEach((it) => grid.append(buildCard(it)));
           }
         }
-        drawPills();
         draw();
         pane.replaceChildren(HX.h('div.hx-ov-toolbar', null, searchIn, typeSel, sortSel, countMeta), ...(fpSec ? [fpSec.el] : []), pills, grid);
       }
