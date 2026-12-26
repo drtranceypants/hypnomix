@@ -42,6 +42,8 @@ ALLOWED_ROOT_SUBDIRS = ("app", "core", "create", "ears", "engineer", "live", "lo
 ALLOWED_EXTENSIONS = {".py", ".js", ".css", ".html", ".json"}
 MAX_HOTFIX_FILES = 24
 MAX_FILE_BYTES = 1024 * 1024  # 1 MB per file
+HOTFIX_MAX_AGE = dt.timedelta(days=7)
+HOTFIX_CLOCK_SLACK = dt.timedelta(days=1)   # the clocks of two computers are never the same
 
 _SECRET_KEY_RE = re.compile(r"(token|secret|api[_-]?key|password|passwd|auth|cookie|bearer|private[_-]?key|cred)", re.I)
 _SECRET_VAL_RE = re.compile(r"(sk-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]+)")
@@ -317,6 +319,20 @@ def verify_hotfix_bundle(
 
     if not isinstance(manifest, dict) or manifest.get("schema") != "hypnomix-hotfix-v1":
         return False, "unsupported hotfix schema", None
+
+    # A signature never runs out, so an old repair could be sent again years later and put old files back.
+    need = str(manifest.get("min_version") or "").strip()
+    if need and _update.vkey(need) > _update.vkey(_update.current()):
+        return False, f"this repair needs version {need} or newer; update the app first", None
+    try:
+        made = dt.datetime.fromisoformat(str(manifest.get("created_at") or "").replace("Z", "+00:00"))
+        age = dt.datetime.now(dt.timezone.utc) - (made if made.tzinfo else made.replace(tzinfo=dt.timezone.utc))
+    except (ValueError, OverflowError):
+        return False, "this repair does not say when it was made", None
+    if age > HOTFIX_MAX_AGE:
+        return False, f"this repair is more than {HOTFIX_MAX_AGE.days} days old; ask for a new one", None
+    if age < -HOTFIX_CLOCK_SLACK:
+        return False, "this repair is dated in the future; check the date and time of this computer", None
 
     entries = manifest.get("files")
     if not isinstance(entries, list) or not entries or len(entries) > MAX_HOTFIX_FILES:

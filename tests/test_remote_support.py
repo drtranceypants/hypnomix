@@ -1,4 +1,5 @@
 import base64
+import datetime as dt
 import inspect
 import json
 import os
@@ -35,6 +36,31 @@ class TestRemoteSupport(unittest.TestCase):
         for hidden, line in zip(("xxxx", "someone@", "123456", home), clean):
             self.assertNotIn(hidden, line)
         self.assertIn("take 1.wav", clean[-1])                     # the helper still sees which file it was
+
+    def test_a_signed_repair_runs_out_and_can_need_a_newer_app(self):
+        """The signature alone would let anybody send an old repair again, long after a release has fixed more."""
+        seed = bytes(range(32))
+        pub_hex = _ed25519.public_key(seed).hex()
+
+        def verdict(min_version="", **changed):
+            bundle = RS.build_signed_hotfix_bundle({"hypnomix/app/x.py": b"A = 1\n"}, summary="s", private_seed_hex=seed.hex(),
+                                                   min_version=min_version)
+            if changed:
+                text = json.dumps({**json.loads(bundle["manifest_json"]), **changed})
+                bundle = dict(bundle, manifest_json=text, signature_hex=_ed25519.sign(seed, text.encode("utf-8")).hex())
+            ok, err, _ = RS.verify_hotfix_bundle(bundle, public_key_hex=pub_hex)
+            return "" if ok else err
+
+        now = dt.datetime.now(dt.timezone.utc)
+        self.assertEqual(verdict(), "")
+        self.assertEqual(verdict(min_version=RS._update.current()), "")
+        self.assertEqual(verdict(created_at=(now - dt.timedelta(days=6)).isoformat()), "")
+        self.assertEqual(verdict(created_at=(now + dt.timedelta(hours=2)).isoformat()), "", "a clock that is a bit behind")
+        self.assertIn("needs version 99.0", verdict(min_version="99.0"))
+        self.assertIn("days old", verdict(created_at=(now - dt.timedelta(days=8)).isoformat()))
+        self.assertIn("in the future", verdict(created_at=(now + dt.timedelta(days=30)).isoformat()))
+        for odd in ("", "yesterday", None, 5):
+            self.assertIn("when it was made", verdict(created_at=odd), odd)
 
     def test_signed_hotfix_verify_apply_and_revert_roundtrip(self):
         seed = bytes(range(32))

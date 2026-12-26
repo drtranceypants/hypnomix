@@ -102,7 +102,8 @@ def cmd_push(args: argparse.Namespace) -> int:
             rel = raw_f
         files_map[rel] = p.read_bytes()
 
-    bundle = RS.build_signed_hotfix_bundle(files_map, summary=args.summary, private_seed_hex=seed_hex)
+    bundle = RS.build_signed_hotfix_bundle(files_map, summary=args.summary, private_seed_hex=seed_hex,
+                                             min_version=args.min_version)
     res = _req(args.relay, "POST", f"/api/support/hotfix?code={code}", tok, body=bundle)
     print(json.dumps(res, indent=2))
     return 0
@@ -173,6 +174,7 @@ def main() -> int:
     p_push.add_argument("code")
     p_push.add_argument("--key-file", required=True, help="Path to 64-char hex Ed25519 private seed")
     p_push.add_argument("--summary", required=True, help="Short plain-English description shown to the user")
+    p_push.add_argument("--min-version", default="", help="Refuse it on an app older than this version")
     p_push.add_argument("files", nargs="+", help="Modified files under hypnomix/ to include in the hotfix")
     p_push.set_defaults(func=cmd_push)
 
