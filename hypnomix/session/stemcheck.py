@@ -4,7 +4,7 @@
 Reads a delivered stems folder (and its stems.json, if present) plus a mix file, lines them up by
 start offset, adds the stems up, subtracts that from the mix, and reports the leftover in dB both
 overall and per song section. Works for stems from any DAW, including stems exported by Live,
-REAPER or HypnoMix Studio.
+REAPER or HypnoDAW.
 
 When the stems do not null cleanly, it names the likely cause in plain words:
   - sample_rate: a stem has a different sample rate from the mix

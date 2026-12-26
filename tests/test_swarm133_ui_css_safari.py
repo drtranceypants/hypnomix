@@ -1,4 +1,4 @@
-"""Regression tests for HypnoMix Studio UI contrast, responsive layout, record CSS, and Safari 15.6.1 fallbacks."""
+"""Regression tests for HypnoDAW UI contrast, responsive layout, record CSS, and Safari 15.6.1 fallbacks."""
 from __future__ import annotations
 
 import json

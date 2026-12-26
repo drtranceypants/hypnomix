@@ -1,5 +1,5 @@
 """Packaging for the DAW: the engine kit checks (licence, source notice, builder's path) in the shell script and in the
-add-on's Python twin, the quit and first-launch wiring of the Mac app, the plain wording about HypnoMix Studio as an add-on
+add-on's Python twin, the quit and first-launch wiring of the Mac app, the plain wording about HypnoDAW as an add-on
 (one app, one installer, the DAW added from Setup), and the pages' claims."""
 import getpass, os, re, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
@@ -137,7 +137,7 @@ class KitChecks(unittest.TestCase):
         (Path(self.td.name) / "x").mkdir()
         code, out = self.check(Path(self.td.name) / "x")
         self.assertEqual(code, 1)
-        self.assertIn("not a HypnoMix Studio engine kit", out)
+        self.assertIn("not a HypnoDAW engine kit", out)
 
     def test_the_archive_script_refuses_before_writing_anything(self):
         """A kit with no licence stops it before an archive is made or a folder created."""
@@ -351,7 +351,7 @@ class DownloadWording(unittest.TestCase):
     def test_dual_installer_scripts_enforce_kit_validation_and_mic_wording(self):
         sh = (ROOT / "packaging/mac/build_dmg.sh").read_text(encoding="utf-8")
         self.assertIn("NSMicrophoneUsageDescription</key><string>$mictext", sh)
-        self.assertRegex(sh, r'mictext="[^"]*(?:HypnoMix Studio|HypnoDAW)[^"]*records')
+        self.assertRegex(sh, r'mictext="[^"]*HypnoDAW[^"]*records')
         self.assertNotIn("HypnomixEdition", sh)
         self.assertIn("fetch_engine_kit.py", sh)
         self.assertIn("check_kit.sh", sh)
@@ -371,14 +371,14 @@ class DownloadWording(unittest.TestCase):
         js = (ROOT / "hypnomix/app/setup.js").read_text(encoding="utf-8")
         for gone in ("pickDownload", "Which Hypnomix do you want", "data-edition"):
             self.assertNotIn(gone, js)
-        self.assertIn("Add HypnoMix Studio", js)
+        self.assertIn("Add HypnoDAW", js)
         self.assertIn("data-engine", js)
 
     def test_the_licence_is_stated_where_the_engine_is_described(self):
         for f in ("THIRD_PARTY.md", "packaging/README.md", "hypnomix/app/wiki/articles/20-install.html", "hypnomix/app/wiki/articles/18-setup.html"):
             t = " ".join(re.sub(r"<[^>]+>", " ", (ROOT / f).read_text(encoding="utf-8")).split())
             self.assertRegex(t, r"GNU General Public License", f)
-            self.assertRegex(t, r"(?:HypnoMix Studio|HypnoDAW)" if "/wiki/" in f else r"Ardour", f)      # Ardour is named only where the disclosure belongs
+            self.assertRegex(t, r"HypnoDAW" if "/wiki/" in f else r"Ardour", f)      # Ardour is named only where the disclosure belongs
             self.assertIn("github.com/drtranceypants/hypnomix-daw", t, f)                     # the engine's public source
             self.assertNotRegex(t, r"https?://[^\s\"')]*(engine|daw)[^\s\"')]*source", f)        # no invented source address
 

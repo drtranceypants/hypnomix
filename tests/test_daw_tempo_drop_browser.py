@@ -27,7 +27,8 @@ if str(ROOT) not in sys.path:
 import numpy as np
 import soundfile as sf
 
-from tests.test_browser_chaos_and_perf_v170 import HAVE_PW, INIT, REQUIRED, SET_THEME_JS, sync_playwright  # noqa: E402
+from tests import _browserjob  # noqa: E402
+from tests.test_browser_chaos_and_perf_v170 import HAVE_PW, INIT, REQUIRED, SET_THEME_JS  # noqa: E402
 
 
 def _synth_beats_wav(path: Path, bpm_fn, dur_s: float = 16.0, sr: int = 22050, bpb: int = 4):
@@ -61,6 +62,7 @@ class TempoDropAndMapBrowserQA(unittest.TestCase):
         if not HAVE_PW:
             raise AssertionError("Playwright cannot be imported")
         from tests.test_api_fuzz_and_auth_v170 import AppServer
+        cls.pw, cls.browser = _browserjob.start_chrome()
         cls.srv = AppServer()
         cls.tmp = tempfile.TemporaryDirectory(prefix="hx-tempo-browser-")
         cls.wav = _synth_beats_wav(
@@ -69,19 +71,6 @@ class TempoDropAndMapBrowserQA(unittest.TestCase):
             dur_s=16.0,
             sr=22050,
         )
-        cls.pw = sync_playwright().start()
-        cls.browser = None
-        for how in ({"channel": "chrome"}, {}):
-            try:
-                cls.browser = cls.pw.chromium.launch(headless=True, **how)
-                break
-            except Exception:
-                pass
-        if cls.browser is None:
-            cls.pw.stop()
-            cls.srv.close()
-            cls.tmp.cleanup()
-            raise unittest.SkipTest("real Chrome / Chromium could not launch")
 
     @classmethod
     def tearDownClass(cls):

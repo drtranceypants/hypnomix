@@ -1,7 +1,7 @@
-"""Live devices carried into a HypnoMix Studio session by `als2ardour` (and `hypnomix import` of a .als): the stock
-devices that HypnoMix Studio's own plug-ins can take with their settings.
+"""Live devices carried into a HypnoDAW session by `als2ardour` (and `hypnomix import` of a .als): the stock
+devices that HypnoDAW's own plug-ins can take with their settings.
 
-    Live device        HypnoMix Studio              carried
+    Live device        HypnoDAW              carried
     EQ Eight           ACE EQ (one per channel)     low cut on the High Pass band, high cut on the Low Pass band
                                                     (12 or 48 dB/oct, as Live's 12 / 48), low shelf (L), up to four
                                                     bells (1-4, width in octaves from Q), high shelf (H), Gain (as
@@ -45,10 +45,10 @@ multi-chain parallel racks). A value outside the plug-in's range is set to the n
 switched off in Live comes across switched off (the plug-in deactivated). Automation of a carried device's controls
 is not carried (its own setting is), and says so. Every other device is listed as before.
 
-The plug-ins' controls are written by their port symbols and numbers (the LV2 descriptions in HypnoMix Studio's
+The plug-ins' controls are written by their port symbols and numbers (the LV2 descriptions in HypnoDAW's
 `libs/plugins`), together with the values the session reader (`project/ardour.py`) reads. The new controls (ACE EQ's
 High Pass / Low Pass, ACE Compressor's Range / Auto Release / Mix) are written only when a device needs them, so a
-HypnoMix Studio from before them loads the rest as it is (and ignores those, which the report says).
+HypnoDAW from before them loads the rest as it is (and ignores those, which the report says).
 """
 import math
 import re
@@ -198,7 +198,7 @@ HX_MULTIBAND_PORTS = [
     (32, "high_solo", "High Solo", 0, 0, 1, True),
     (33, "high_bypass", "High Bypass", 0, 0, 1, True),
 ]
-# the controls a HypnoMix Studio from before ACE EQ's cuts and ACE Compressor's extras does not have: written only when used
+# the controls a HypnoDAW from before ACE EQ's cuts and ACE Compressor's extras does not have: written only when used
 NEW_CONTROLS = {"High Pass", "High Pass Frequency", "High Pass Slope", "Low Pass", "Low Pass Frequency",
                 "Low Pass Slope", "Range", "Auto Release", "Mix"}
 HX_DELAY_PORTS = [
@@ -2252,7 +2252,7 @@ def chain(track_el, live_major=None, automated=(), tempo=None):
         plans += ps
         new = sorted({k for p in ps for k in p.uses_new})
         if new:
-            notes = notes + ["needs a HypnoMix Studio whose plug-in has " + ", ".join(new) + " (an older one ignores them)"]
+            notes = notes + ["needs a HypnoDAW whose plug-in has " + ", ".join(new) + " (an older one ignores them)"]
         entries.append(dict(label=label, carried=True, to=" + ".join(p.name for p in ps), summary=summary, notes=notes, tag=d.tag))
     return plans, entries
 

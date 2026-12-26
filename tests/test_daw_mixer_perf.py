@@ -1,4 +1,4 @@
-"""Regression tests for HypnoMix Studio Mixer performance optimizations:
+"""Regression tests for HypnoDAW Mixer performance optimizations:
 1. In-place `devOn` insert update (no full `render()` DOM wipe or sibling strip rebuild).
 2. `syncTrackLatencyBadge` signature caching (no repeated `innerHTML` / `style.display` writes on `select`).
 3. `syncStripGrid` reflow-safe ordering (batch removals first, single read pass, writes after reads, guarded `scrollTop`).

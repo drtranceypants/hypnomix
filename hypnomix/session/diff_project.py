@@ -1,11 +1,11 @@
-"""What changed between two REAPER projects (.rpp) or two HypnoMix Studio sessions (.ardour).
+"""What changed between two REAPER projects (.rpp) or two HypnoDAW sessions (.ardour).
 
 Reads both through the shared project model (`hypnomix.project.load`), changes neither, and returns the same
 `{track, what, before, after, where}` rows as `hypnomix.session.diff` for Live sets.
 
 Compared: tempo and tempo map, time signature, tracks added / removed / renamed / reordered, fader, pan, mute,
 plug-ins added / removed / switched on or off and readable parameter values (ReaComp and ReaEQ in REAPER; ACE
-and HypnoMix plug-in controls in HypnoMix Studio), clips (start, length, gain, fades, takes, stretch markers,
+and HypnoMix plug-in controls in HypnoDAW), clips (start, length, gain, fades, takes, stretch markers,
 clip gain envelopes) and track automation envelopes.
 """
 import math

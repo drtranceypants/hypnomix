@@ -5,7 +5,7 @@ whether you'd like teacher mode: hypnomix/app/teacher.py, a guided course: a tou
 already engineer, or a 101 crash course for people new to audio), and sets that up. There are two installers per
 platform: HypnoDAW (the full desktop DAW, bundling its verified engine so the Studio tab opens immediately) and
 HypnoMix (Plugin Suite and DAW companion — pure MIT, where HypnoDAW remains an optional add-on in Setup). Choosing it shows what it is, and only the
-button "Add HypnoMix Studio" fetches it (hypnomix/app/engine_addon.py; the address and the SHA-256 come from the manifest
+button "Add HypnoDAW" fetches it (hypnomix/app/engine_addon.py; the address and the SHA-256 come from the manifest
 shipped inside the app, never from a request). The engine is for Apple-silicon Macs, with a beta for Intel Macs and Windows (marked "beta" in the manifest and on
 the page); where no archive is published for the computer it says so and the choice is remembered:
   app       just the app: you click through scan → review → apply. No AI, no account, free
@@ -199,7 +199,7 @@ def live_status():
 
 
 DAWS = [
-    dict(id="hypnomix", title="HypnoMix Studio", note="the DAW built in: an optional add-on (the next step says whether it can be added on this computer)"),
+    dict(id="hypnomix", title="HypnoDAW", note="the DAW built in: an optional add-on (the next step says whether it can be added on this computer)"),
     dict(id="live", title="Ableton Live", note="the most depth: HypnoMix reads, fixes and drives Live 11 and 12"),
     dict(id="reaper", title="REAPER", note="reads and writes projects, and drives the open REAPER through its bridge"),
     dict(id="other", title="Something else", note="any other DAW: export your tracks and scan the folder"),

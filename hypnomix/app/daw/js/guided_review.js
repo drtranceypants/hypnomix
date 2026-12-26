@@ -198,6 +198,7 @@
       try {
         const aud = new Audio(sideObj.url);
         G.abAudio = aud;
+        aud.onended = () => { if (G.abAudio === aud) stopAB(); };
         if (HX.chatCards && HX.chatCards.usePreviewVolume) HX.chatCards.usePreviewVolume(aud);
         const p = aud.play();
         if (p && typeof p.catch === 'function') p.catch(() => {});

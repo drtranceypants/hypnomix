@@ -1,4 +1,4 @@
-"""What HypnoMix Studio knows about a plug-in beyond what the engine's MCP surface says.
+"""What HypnoDAW knows about a plug-in beyond what the engine's MCP surface says.
 
 The engine's `plugin_get_description` gives each control's label, range, flags and menu entries, but not its unit,
 its default, its group or the plug-in's presets, and `plugin_list_available` gives every LV2 plug-in the category
@@ -508,6 +508,9 @@ KNOWN = {
     "unracked": [("unracked", "modular synth")],
     "intersect": [("intersect", "sample slicer")],
     "neuralnote": [("neuralnote", "audio-to-MIDI transcription")],
+    "neural-amp-modeler": [("neuralampmodeler", "amp captures"), ("neural amp modeler", "amp captures")],
+    "openhorn": [("openhorn", "wind instrument synth")],
+    "vorago": [("vorago", "drone synth")],
 }
 
 # A plug-in's own category, in the words its format uses (LV2 class local names, the VST3 sub-categories, the AU

@@ -378,14 +378,14 @@ class Routes(unittest.TestCase):
             self.assertIn(word, js)
 
     def test_setup_has_one_app_and_hypnomix_daw_is_a_choice_of_daw_not_a_download(self):
-        """No "which download" step: the DAW question lists HypnoMix Studio; choosing it saves it and downloads nothing; a stale
+        """No "which download" step: the DAW question lists HypnoDAW; choosing it saves it and downloads nothing; a stale
         "edition" in a request is ignored and never stored."""
         tok = self.S.TOKEN
         code, s = call(self.base, "/api/setup/state")
         self.assertNotIn("downloads", s)
         self.assertNotIn("installed", s)
         self.assertEqual([d["id"] for d in s["daws"]], ["hypnomix", "live", "reaper", "other"])
-        self.assertEqual(next(d for d in s["daws"] if d["id"] == "hypnomix")["title"], "HypnoMix Studio")
+        self.assertEqual(next(d for d in s["daws"] if d["id"] == "hypnomix")["title"], "HypnoDAW")
         code, r = call(self.base, "/api/setup/daw", {"daw": "hypnomix", "edition": "full"}, tok)
         self.assertEqual((code, r), (200, {"daw": "hypnomix", "teach_level": ""}))
         self.assertNotIn("edition", SU.load())
@@ -478,7 +478,7 @@ class Wiki(unittest.TestCase):
     def test_courses_are_wiki_articles_under_their_daw(self):
         from hypnomix.app import wiki
         arts = {a["id"]: a for a in wiki.local()}
-        for d, g in (("live", "DAW: Ableton Live"), ("reaper", "DAW: REAPER"), ("ardour", "DAW: HypnoMix Studio")):
+        for d, g in (("live", "DAW: Ableton Live"), ("reaper", "DAW: REAPER"), ("ardour", "DAW: HypnoDAW")):
             self.assertEqual(arts[f"learn-{d}"]["group"], g)
             self.assertEqual(arts[f"tour-{d}"]["group"], g)
         self.assertIn("teacher", arts)
@@ -521,12 +521,12 @@ class TeacherQA(unittest.TestCase):
         self.assertIn("teachMark", line)
 
     def test_c7_no_the_hypnomix_studio_noun(self):
-        """c7: HypnoMix Studio is a name, not 'the HypnoMix Studio'."""
+        """c7: HypnoDAW is a name, not 'the HypnoDAW'."""
         root = Path(__file__).resolve().parents[1]
         for rel in ("hypnomix/app/teacher.js", "hypnomix/app/wiki/articles/18-daw.html",
                     "hypnomix/app/wiki/articles/18-daw-tour.html", "README.md"):
             txt = (root / rel).read_text(encoding="utf-8")
-            self.assertNotIn("the HypnoMix Studio", txt, rel)
+            self.assertNotIn("the HypnoDAW", txt, rel)
 
 
 class BadRequestsAndOddPaths(unittest.TestCase):

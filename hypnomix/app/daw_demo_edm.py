@@ -1,4 +1,4 @@
-"""Generative EDM demo session builder for HypnoMix Studio.
+"""Generative EDM demo session builder for HypnoDAW.
 
 Synthesizes a 16-bar, 128 BPM, F# minor (`F#m - D - A - E`) progressive EDM track
 ("Midnight_Pulse_EDM") as 7 stereo 24-bit/48 kHz WAV stems with LV2 studio plug-ins,

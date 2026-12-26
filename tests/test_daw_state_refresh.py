@@ -1,4 +1,4 @@
-"""HypnoMix Studio's page after a recording and after a scan (r16 fix-state-refresh): a take shows on the Arrangement
+"""HypnoDAW's page after a recording and after a scan (r16 fix-state-refresh): a take shows on the Arrangement
 when the recording stops (the armed tracks are read again, no view switch needed), Save and scan clears the unsaved dot,
 and the Snapshots list hears of a snapshot the moment Apply has written it.
 

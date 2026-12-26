@@ -54,7 +54,7 @@ _VALID_XML_ROOTS = frozenset({"song", "project", "band", "arrangement", "documen
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 # Common built-in .band effect names (both full spellings and the 11-char binary insert field cuts)
-# mapped to HypnoMix Studio's built-in LV2 stand-ins. Stand-ins without verified binary parameter
+# mapped to HypnoDAW's built-in LV2 stand-ins. Stand-ins without verified binary parameter
 # layouts arrive switched off at their defaults so nothing unverified alters the sound.
 BAND_STOCK_STAND_INS = {
     # EQ
@@ -208,7 +208,7 @@ def _carry_band_plugin(x):
 
 
 def _needs_transcode(path, container):
-    """True when `path` is valid audio that libsndfile / HypnoMix Studio cannot open natively (e.g. .m4a, ALAC/AAC .caf)."""
+    """True when `path` is valid audio that libsndfile / HypnoDAW cannot open natively (e.g. .m4a, ALAC/AAC .caf)."""
     if container in _COMPRESSED_CONTAINERS:
         return True
     try:
@@ -276,7 +276,7 @@ class _AudioPreparer:
             if not self._warned_missing_ffmpeg:
                 self._warned_missing_ffmpeg = True
                 self.warnings.append(
-                    f"{p.name}: compressed audio ({container}) needs ffmpeg to transcode for HypnoMix Studio playback, "
+                    f"{p.name}: compressed audio ({container}) needs ffmpeg to transcode for HypnoDAW playback, "
                     f"but ffmpeg was not found"
                 )
             self._cache[key] = rp
@@ -335,7 +335,7 @@ class _AudioPreparer:
             return rp
 
         self.warnings.append(
-            f"{p.name}: transcoded from compressed audio ({container}) to WAV for playback in HypnoMix Studio"
+            f"{p.name}: transcoded from compressed audio ({container}) to WAV for playback in HypnoDAW"
         )
         self._cache[key] = dest
         return dest

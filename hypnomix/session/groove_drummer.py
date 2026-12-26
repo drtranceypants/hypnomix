@@ -1,4 +1,4 @@
-"""Session Groove Drummer & Seed Groove DNA Engine for HypnoMix Studio and Live.
+"""Session Groove Drummer & Seed Groove DNA Engine for HypnoDAW and Live.
 
 Generates multi-section drum arrangements (Intro, Verse, Pre-Chorus, Chorus,
 Bridge, Outro) with:
@@ -1587,7 +1587,7 @@ def generate_song(
 
     Returns `{ok, style, style_label, bpm, total_bars, total_beats, sections, clips, locators, seed_dna_summary}`.
     Each clip has `{index, name, role, start_bar, bars, start_beat, length_beats, color, live_color, notes}`,
-    where `notes` are clip-relative `[{pitch, start_time, duration, velocity}]` ready for both HypnoMix Studio
+    where `notes` are clip-relative `[{pitch, start_time, duration, velocity}]` ready for both HypnoDAW
     and Live 11/12's `clip.call("add_new_notes", {"notes": ...})`.
     """
     style_key = str(style or "indie_pocket").strip()

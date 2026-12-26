@@ -12,7 +12,7 @@
     hypnomix chords sheet.json --set "5: Am" --set "6.3: F/C" --out DIR        correct a lead sheet: the fix goes into a NEW sheet
 
 WHAT IT READS. A recording (WAV, AIFF, FLAC, MP3...: a mix, or the stems of a song), a Live set (.als) for its MIDI clips and its
-tempo map, a MIDI file, a REAPER project (its tempo map, a ramp too) or a HypnoMix Studio session (its steady tempo only): give the recording too, a lead sheet to fill or
+tempo map, a MIDI file, a REAPER project (its tempo map, a ramp too) or a HypnoDAW session (its steady tempo only): give the recording too, a lead sheet to fill or
 correct, and a chord chart typed by you. The bar lines come from the lead sheet when you give one, else from the set or the file,
 else from a beat-tracked recording (a few seconds). With stems the beat is followed in the file named like a mix if there is one,
 else in the sum of all the files, so a bass stem with no hits cannot stop it. Give --bpm when the beat is wrongly followed.
@@ -717,13 +717,13 @@ def _no_beat_error(path, bpm):
 
 
 def track_beats(path, bpb, bpm):
-    """The beat tracker's reading of a recording (see session/beats.py track), or None when it finds no beat and a tempo was given."""
+    """The beat tracker's reading of a recording (see session/beats.py track_hits), or None when it finds no beat and a tempo was given."""
     import warnings
     from hypnomix.session import beats as B
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            return B.track(path, bpb=int(bpb), bpm=bpm)
+            return B.track_hits(path, bpb=int(bpb), bpm=bpm)
     except ValueError:
         if bpm:
             return None
@@ -1662,7 +1662,7 @@ def build_parser():
     ap = out.parser("chords", __doc__, PARAMS, PRESETS, takes=1)
     ap.add_argument("sources", nargs="*", metavar="SOURCE",
                     help="a recording (or the stems of one, or a folder of stems), a Live set (.als), a MIDI file, a REAPER project or a "
-                         "HypnoMix Studio session, or a lead sheet (sheet.json) to fill or correct")
+                         "HypnoDAW session, or a lead sheet (sheet.json) to fill or correct")
     ap.add_argument("--typed", default=None, metavar="CHART", help="a chord chart you typed, like '| Am | F | C | G |' or 'Am F C G'")
     ap.add_argument("--typed-start", type=int, default=1, metavar="BAR", help="the bar the first typed bar goes on (default 1)")
     ap.add_argument("--cycle", action="store_true", help="repeat the typed chart to fill the rest of the song")

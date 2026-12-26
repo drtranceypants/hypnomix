@@ -1,4 +1,4 @@
-"""The plug-in checklist's Apply and Undo against a REAL private HypnoMix Studio engine (silent dummy audio backend,
+"""The plug-in checklist's Apply and Undo against a REAL private HypnoDAW engine (silent dummy audio backend,
 its own port and home folder; a Studio you have open is never touched). Skipped when the engine is not installed."""
 import hashlib
 import json

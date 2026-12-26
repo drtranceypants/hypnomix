@@ -2,7 +2,7 @@ ardour {
 	["type"] = "dsp",
 	name = "HypnoMix Genre FX",
 	category = "Effect",
-	author = "HypnoMix Studio",
+	author = "HypnoDAW",
 	license = "MIT",
 	description = [[Genre effects chain with a built-in automation engine. Pick a genre and the plug-in sets a filter, drive, crush, modulation, tremolo, gate, delay, reverb, pump, glue, width and tape chain tuned for it. A program then moves those settings over a phrase (sweeps, call and response, delay throws, tape stops) so the song keeps evolving. Effects only: it never adds notes and never shifts pitch. Keep Lows leaves everything under the split frequency untouched and mono.]]
 }

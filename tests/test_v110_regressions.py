@@ -6,7 +6,7 @@ Covers:
     `<session>/interchange/`; Auto Scenes writes slices only under `<session>/auto_scenes/`.
   - Owner #1: Live Studio engine does not crash (SIGSEGV) when recording Session
     cues into the Arrangement while audio tracks have internal sends to a return bus.
-  - Owner #2: A HypnoMix Studio session snapshot with filled cue slots still plays
+  - Owner #2: A HypnoDAW session snapshot with filled cue slots still plays
     its Arrangement audio (track and master meters are not stuck at -inf), both on
     initial load and after `session_save` + engine restart.
 

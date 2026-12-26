@@ -1,4 +1,4 @@
-"""HypnoMix Studio's Mixer state (r16 fix-mixer-state): a group bus's solo and mute set and clear its members together,
+"""HypnoDAW's Mixer state (r16 fix-mixer-state): a group bus's solo and mute set and clear its members together,
 a poll that was asked before a change made here never puts the old state back, Group... right after Ungroup lists the
 freed tracks, and the strips say less than they hide (two-line names, no arm on a bus).
 

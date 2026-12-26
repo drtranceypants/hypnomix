@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "2026.12.12",
+  "version": "2026.12.25",
   "about": "The HypnoMix store's catalogue: free plug-ins, instruments and sample content from their publishers' own download pages. Each source was checked on the publisher's site or GitHub releases API when it was added. GitHub sources are resolved when you install, to the newest release asset matching the pattern, and checked against the sha256 GitHub publishes for it (when it publishes one). An item with no fingerprint to check against is installed only after a second, plain-words confirmation that it is not verified. To add an item, copy an entry, fill every field, and run python -m unittest tests.test_store.",
   "left_out": [
     {
@@ -51,14 +51,14 @@
       ],
       "macos_arm64": true,
       "homepage": "https://surge-synthesizer.github.io/",
-      "about": "A big hybrid synth (subtractive, wavetable, FM) with a full multi-effects section and thousands of presets.",
+      "about": "A big hybrid synth (subtractive, wavetable with Lua scripting, FM) with a full multi-effects section and thousands of presets.",
       "source": {
         "type": "github",
-        "repo": "surge-synthesizer/releases-xt",
+        "repo": "surge-synthesizer/surge",
         "asset": "^surge-xt-macos-[0-9.]+-pluginsonly\\.zip$"
       },
       "method": "bundles",
-      "size": "190 MB",
+      "size": "146 MB",
       "mpe": true,
       "mpe_note": "The manual documents MPE: switch it on with the MPE button in the header and right-click it to set the bend range; per-note bend, pressure and slide then work as voice modulators.",
       "category": "synth",
@@ -72,7 +72,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Synth",
       "rating": 4.9,
@@ -113,7 +113,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Synth",
       "rating": 4.5,
@@ -153,7 +153,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Synth",
       "rating": 4.3,
@@ -193,7 +193,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Synth",
       "rating": 4.0,
@@ -234,7 +234,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Synth",
       "rating": 4.1,
@@ -274,7 +274,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Synth",
       "rating": 4.1,
@@ -314,7 +314,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 4.0,
@@ -358,7 +358,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Synth",
       "rating": 4.4,
@@ -400,7 +400,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Multi-FX & Modular",
       "rating": 4.8,
@@ -441,7 +441,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Synth",
       "rating": 4.7,
@@ -484,7 +484,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Multi-FX & Modular",
       "rating": 4.8,
@@ -523,7 +523,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Analyzer & Utility",
       "rating": 3.8,
@@ -561,7 +561,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Synth",
       "rating": 4.6,
@@ -597,7 +597,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Synth",
       "rating": 4.7,
@@ -635,7 +635,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Synth",
       "rating": 4.6,
@@ -674,7 +674,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 4.3,
@@ -713,7 +713,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 4.7,
@@ -751,7 +751,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 4.5,
@@ -789,7 +789,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 4.2,
@@ -830,7 +830,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Multi-FX & Modular",
       "rating": 4.8,
@@ -867,7 +867,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Reverb & Space",
       "rating": 4.8,
@@ -904,7 +904,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
       "rating": 4.8,
@@ -940,7 +940,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Delay & Echo",
       "rating": 4.5,
@@ -978,7 +978,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
       "rating": 4.6,
@@ -1014,7 +1014,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Compressor & Dynamics",
       "rating": 4.4,
@@ -1051,7 +1051,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Modulation & Stereo",
       "rating": 4.5,
@@ -1090,7 +1090,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Reverb & Space",
       "rating": 4.4,
@@ -1128,7 +1128,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Delay & Echo",
       "rating": 4.5,
@@ -1164,7 +1164,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "EQ & Filter",
       "rating": 4.4,
@@ -1201,7 +1201,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
       "rating": 4.6,
@@ -1240,7 +1240,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "EQ & Filter",
       "rating": 4.8,
@@ -1278,7 +1278,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Compressor & Dynamics",
       "rating": 4.5,
@@ -1320,7 +1320,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Limiter & Mastering",
       "rating": 4.5,
@@ -1358,7 +1358,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
       "rating": 4.2,
@@ -1396,7 +1396,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Vocal & Pitch",
       "rating": 4.4,
@@ -1433,7 +1433,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Vocal & Pitch",
       "rating": 3.9,
@@ -1471,7 +1471,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
       "rating": 4.6,
@@ -1505,7 +1505,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Vocal & Pitch",
       "rating": 3.6,
@@ -1542,7 +1542,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Vocal & Pitch",
       "rating": 4.0,
@@ -1583,7 +1583,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Multi-FX & Modular",
       "rating": 4.3,
@@ -1622,7 +1622,7 @@
       ],
       "daws": [
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
       "rating": 4.3,
@@ -1660,7 +1660,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Analyzer & Utility",
       "rating": 3.8,
@@ -1698,7 +1698,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 4.8,
@@ -1735,7 +1735,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 4.6,
@@ -1771,7 +1771,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Sample Pack & Loops",
       "rating": 4.5,
@@ -1808,7 +1808,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 4.3,
@@ -1844,7 +1844,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 4.3,
@@ -1880,7 +1880,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 4.4,
@@ -1915,7 +1915,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 4.0,
@@ -1952,7 +1952,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 4.1,
@@ -1988,7 +1988,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 3.9,
@@ -2025,7 +2025,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 4.1,
@@ -2062,7 +2062,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 4.0,
@@ -2099,7 +2099,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 3.8,
@@ -2135,7 +2135,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 4.0,
@@ -2173,7 +2173,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 3.9,
@@ -2209,7 +2209,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 4.1,
@@ -2246,7 +2246,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 4.1,
@@ -2282,7 +2282,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 3.9,
@@ -2319,7 +2319,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 3.8,
@@ -2357,7 +2357,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 4.2,
@@ -2395,7 +2395,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Drum Machine & Kits",
       "rating": 4.1,
@@ -2432,7 +2432,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 4.2,
@@ -2469,7 +2469,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 4.1,
@@ -2506,7 +2506,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 3.9,
@@ -2543,7 +2543,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 4.0,
@@ -2580,7 +2580,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 3.9,
@@ -2617,7 +2617,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 3.8,
@@ -2654,7 +2654,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 3.9,
@@ -2675,7 +2675,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "Decomposer",
       "licence": "freeware",
@@ -2712,7 +2712,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "TAL Software",
       "licence": "freeware",
@@ -2749,7 +2749,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "u-he",
       "licence": "freeware",
@@ -2786,7 +2786,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "u-he",
       "licence": "freeware",
@@ -2823,7 +2823,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "u-he",
       "licence": "freeware",
@@ -2861,7 +2861,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "Xfer Records",
       "licence": "freeware",
@@ -2898,7 +2898,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "Klanghelm",
       "licence": "freeware",
@@ -2935,7 +2935,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "Klanghelm",
       "licence": "freeware",
@@ -2973,7 +2973,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "Voxengo",
       "licence": "freeware",
@@ -3010,7 +3010,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "Youlean",
       "licence": "freeware",
@@ -3048,7 +3048,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "LoudMax project",
       "licence": "freeware",
@@ -3085,7 +3085,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "TAL Software",
       "licence": "freeware",
@@ -3124,7 +3124,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "TAL Software",
       "licence": "freeware",
@@ -3162,7 +3162,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "Tokyo Dawn Labs",
       "licence": "freeware",
@@ -3199,7 +3199,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "Tokyo Dawn Labs",
       "licence": "freeware",
@@ -3238,7 +3238,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "DrumGroovePro project",
       "licence": "GPL-3.0",
@@ -3277,7 +3277,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "orDrumbox Team",
       "licence": "MIT",
@@ -3316,7 +3316,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "Hydrogen project",
       "licence": "GPL-2.0-or-later",
@@ -3354,7 +3354,7 @@
       ],
       "daws": [
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "DrumGizmo project",
       "licence": "GPL-3.0",
@@ -3393,7 +3393,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "DISTRHO",
       "licence": "GPL-3.0",
@@ -3432,7 +3432,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "ValhallaDSP",
       "licence": "freeware",
@@ -3469,7 +3469,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "ValhallaDSP",
       "licence": "freeware",
@@ -3506,7 +3506,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "ValhallaDSP",
       "licence": "freeware",
@@ -3544,7 +3544,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "vendor": "Chaos Audio",
       "licence": "freeware",
@@ -3601,7 +3601,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Compressor & Dynamics",
       "rating": 4.6,
@@ -3642,7 +3642,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "EQ & Filter",
       "rating": 4.6,
@@ -3682,7 +3682,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "EQ & Filter",
       "rating": 4.6,
@@ -3724,7 +3724,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
       "rating": 4.6,
@@ -3765,7 +3765,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Reverb & Space",
       "rating": 4.6,
@@ -3805,7 +3805,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
       "rating": 4.6,
@@ -3844,7 +3844,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
       "rating": 4.6,
@@ -3883,7 +3883,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Limiter & Mastering",
       "size": "35 MB",
@@ -3922,7 +3922,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Distortion & Saturation",
       "size": "35 MB",
@@ -3962,7 +3962,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Multi-FX & Modular",
       "rating": 4.8,
@@ -4000,7 +4000,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Instrument & Sampler",
       "rating": 4.7,
@@ -4039,12 +4039,127 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ],
       "plugin_type": "Analyzer & Utility",
       "rating": 4.8,
       "popularity": 88,
       "reviews": 610
+    },
+    {
+      "id": "neural-amp-modeler",
+      "name": "Neural Amp Modeler (NAM)",
+      "kind": "effect",
+      "vendor": "Neural Amp Modeler project",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://www.neuralampmodeler.com/",
+      "about": "Plays neural-network captures (.nam files) of guitar and bass amps, pedals and preamps, with a noise gate, tone knobs and a slot for a cabinet file (IR). It comes without captures: you load your own or the ones other people share.",
+      "source": {
+        "type": "github",
+        "repo": "sdatkinson/NeuralAmpModelerPlugin",
+        "asset": "^NeuralAmpModeler-v[0-9.]+-mac\\.dmg$"
+      },
+      "method": "pkg",
+      "size": "11 MB",
+      "note": "A disk image with an installer that the maker has not signed, so macOS refuses it at first: approve it once in System Settings, Privacy and Security. It installs for all users, so Apple's Installer asks for your password.",
+      "category": "effect",
+      "tags": [
+        "amp",
+        "guitar",
+        "bass",
+        "neural",
+        "distortion",
+        "saturation",
+        "ir"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Distortion & Saturation"
+    },
+    {
+      "id": "openhorn",
+      "name": "OpenHorn",
+      "kind": "synth",
+      "vendor": "OpenHorn project",
+      "licence": "Apache-2.0",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/gazillion101/openhorn",
+      "about": "Wind instruments calculated from their air column, without samples: saxophones, clarinet, flutes, recorders, brass and a first try at bowed strings. Made for a MIDI wind controller; a keyboard works too.",
+      "source": {
+        "type": "github",
+        "repo": "gazillion101/openhorn",
+        "asset": "^OpenHorn-plugin-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "7 MB",
+      "note": "For Macs with Apple silicon only. The maker calls it a research preview, not a finished product.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "physical",
+        "wind",
+        "sax",
+        "brass"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Synth"
+    },
+    {
+      "id": "vorago",
+      "name": "Vorago",
+      "kind": "synth",
+      "vendor": "Krate Audio",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://krateaudio.com/",
+      "about": "A synth for slow, dark, evolving drones: clouds of overtones, sub tones and a cavernous reverb, steered by twelve macro knobs, with 42 factory presets.",
+      "source": {
+        "type": "url",
+        "url": "https://github.com/rolandzwaga/krate-audio/releases/download/vorago/v1.1.4/Vorago-1.1.4-macOS.pkg",
+        "version": "1.1.4",
+        "sha256": "54211fc1b3b82b188caa59189ac7cbe18abc8fac191d097f47fb1d456667ccd0"
+      },
+      "method": "pkg",
+      "size": "8 MB",
+      "note": "The maker has not signed the installer, so macOS refuses it at first: approve it once in System Settings, Privacy and Security. It installs for all users, so Apple's Installer asks for your password. This entry is pinned to version 1.1.4 and checked against its fingerprint; it does not move to a newer release by itself.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "ambient",
+        "drone",
+        "soundscape",
+        "texture"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Synth"
     }
   ],
   "first_party": [
@@ -4089,7 +4204,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ]
     },
     {
@@ -4130,7 +4245,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ]
     },
     {
@@ -4173,7 +4288,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ]
     },
     {
@@ -4213,7 +4328,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ]
     },
     {
@@ -4253,7 +4368,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ]
     },
     {
@@ -4293,7 +4408,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ]
     },
     {
@@ -4333,7 +4448,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ]
     },
     {
@@ -4371,7 +4486,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ]
     },
     {
@@ -4415,7 +4530,7 @@
       "daws": [
         "Ableton Live",
         "REAPER",
-        "HypnoMix Studio"
+        "HypnoDAW"
       ]
     }
   ]

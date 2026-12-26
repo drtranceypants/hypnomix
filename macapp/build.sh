@@ -46,14 +46,14 @@ cat > "$out/Contents/Info.plist" <<PLIST
   <key>NSAppleEventsUsageDescription</key><string>HypnoMix shows a file chooser so you can pick a song.</string>
   <key>NSDesktopFolderUsageDescription</key><string>HypnoMix reads and exports audio mixes, stems, and project files stored on your Desktop when you choose them.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>HypnoMix stores scan reviews and reads project files in your Documents folder.</string>
-  <key>NSMicrophoneUsageDescription</key><string>HypnoMix uses your microphone for AI Assistant Voice Mode and recording in HypnoMix Studio.</string>
+  <key>NSMicrophoneUsageDescription</key><string>HypnoMix uses your microphone for AI Assistant Voice Mode and recording in HypnoDAW.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>HypnoMix uses Apple Speech Recognition so you can talk to the AI Assistant in Voice Mode.</string>
   <key>HypnomixPython</key><string>$py</string>
 $doctypes
 </dict></plist>
 PLIST
 if [ -n "$kit" ]; then
-  [ -x "$kit/bin/hypnomix-engine" ] || { echo "$kit is not a HypnoMix Studio engine kit (no bin/hypnomix-engine)"; exit 1; }
+  [ -x "$kit/bin/hypnomix-engine" ] || { echo "$kit is not a HypnoDAW engine kit (no bin/hypnomix-engine)"; exit 1; }
   # a build for this Mac only: the licence and home-path checks only warn here. The result must never be given to anyone
   # (packaging/mac/build_engine_archive.sh refuses such a kit).
   . "$repo/packaging/mac/check_kit.sh"

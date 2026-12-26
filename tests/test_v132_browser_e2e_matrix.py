@@ -1,4 +1,4 @@
-"""HypnoMix Studio v1.3.2 Browser E2E, Visual, Responsive, Ergonomics & Safari 15.6 Matrix.
+"""HypnoDAW v1.3.2 Browser E2E, Visual, Responsive, Ergonomics & Safari 15.6 Matrix.
 
 Unconditional cross-platform tests (run in CI without Playwright or a real engine):
   - JS syntax check (`node --check`) across all Studio scripts.

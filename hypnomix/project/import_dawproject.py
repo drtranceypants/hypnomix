@@ -20,10 +20,10 @@ a zip: project.xml plus the audio. Read here:
               without MPE
   warps       audio whose warp markers make one straight line at the project's own speed is placed exactly; non-straight
               warps are stored as editable warp-map proposals (clips still play unstretched from their first marker
-              until applied in HypnoMix Studio, and the report lists them)
+              until applied in HypnoDAW, and the report lists them)
   tempo       the tempo, time signature and tempo automation (held and straight-line tempo changes); markers
   automation  mixer automation (volume, pan, mute and send volume; held or curved segments written as close linear runs)
-  devices     built-in Equalizer, Compressor, Limiter and NoiseGate are carried into HypnoMix Studio's own plug-ins
+  devices     built-in Equalizer, Compressor, Limiter and NoiseGate are carried into HypnoDAW's own plug-ins
               (ACE EQ, ACE Compressor, Hypnomix Limiter, ACE Expander); values out of range are clamped and listed,
               switched-off devices stay deactivated, and opaque plug-ins are listed by name, format and vendor
 """

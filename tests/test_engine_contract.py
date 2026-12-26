@@ -1,4 +1,4 @@
-"""Contract tests: the app's own engine-calling code against a REAL headless HypnoMix Studio engine.
+"""Contract tests: the app's own engine-calling code against a REAL headless HypnoDAW engine.
 
 Why: on 2026-12-20 the render stub check passed every test against a FAKE engine and missed every real stub. A real
 engine leaves a blocklisted plug-in out of a reopened session's "plugins" altogether (only engines after 0.6.1 list it

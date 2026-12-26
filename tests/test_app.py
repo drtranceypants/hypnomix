@@ -1188,7 +1188,7 @@ history: logged as v1 (`hypnomix history "x"`)
         self.assertEqual(listed["by_hand"], 1)
 
     def test_scan_summary_counts_by_hand_the_way_a_studio_session_review_does(self):
-        # a HypnoMix Studio session leaves set edits other than fades, cuts, dips and mixer moves by hand (applies_here)
+        # a HypnoDAW session leaves set edits other than fades, cuts, dips and mixer moves by hand (applies_here)
         sd = self.S.work() / "scan" / "ardour_count_test"
         sd.mkdir(parents=True, exist_ok=True)
         fs = [{"id": "s-1", "tool": "smooth", "kind": "edge", "severity": "low", "applies": "set", "track": "Vocal",
@@ -1721,7 +1721,7 @@ def RawGet(base, path):
 
 
 class Naming(unittest.TestCase):
-    """The words a person reads in the app: the product is HypnoMix, the third DAW is HypnoMix Studio, and the name of the
+    """The words a person reads in the app: the product is HypnoMix, the third DAW is HypnoDAW, and the name of the
     program under it appears in the one place the app discloses it (the add-on's card). Names that other programs look
     up (the devices, the REAPER effects) and the X-Hypnomix header are identifiers and stay as they are."""
     ROOT = Path(__file__).resolve().parent.parent / "hypnomix"
@@ -1749,10 +1749,10 @@ class Naming(unittest.TestCase):
 
     def test_the_daw_question_and_the_prompt_use_the_three_names(self):
         from hypnomix.app import chat as CH, setup as SU
-        self.assertEqual([d["title"] for d in SU.DAWS], ["HypnoMix Studio", "Ableton Live", "REAPER", "Something else"])
+        self.assertEqual([d["title"] for d in SU.DAWS], ["HypnoDAW", "Ableton Live", "REAPER", "Something else"])
         self.assertNotIn("Ardour", " ".join(d["note"] for d in SU.DAWS))
         prompt = CH.system_prompt().split("Reference (written for terminal agents")[0]
-        self.assertIn("HypnoMix Studio", prompt)
+        self.assertIn("HypnoDAW", prompt)
         self.assertNotRegex(prompt, r"\bArdour\b")
 
 

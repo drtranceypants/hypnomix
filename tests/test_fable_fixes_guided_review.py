@@ -190,16 +190,18 @@ class FolderTests(Base):
 
     def test_a_folder_that_has_a_commands_name_can_be_reviewed(self):
         was = os.getcwd()
-        self.addCleanup(os.chdir, was)
         os.chdir(self.root)
-        for name in ("quick", "start", "ab"):
-            Path(name).mkdir()
-            self.assertFalse(WREV._names_a_folder([name]), "an ordinary folder is no scan")
-            Path(name, "findings.json").write_text("{}", encoding="utf-8")
-            self.assertTrue(WREV._names_a_folder([name]))
-            self.assertTrue(WREV._names_a_folder([name, "--serve"]))
-            self.assertFalse(WREV._names_a_folder([name, "--json"]))
-            self.assertFalse(WREV._names_a_folder([name, str(self.root)]))
+        try:                        # not addCleanup: that comes after tearDown, and Windows deletes no folder somebody is in
+            for name in ("quick", "start", "ab"):
+                Path(name).mkdir()
+                self.assertFalse(WREV._names_a_folder([name]), "an ordinary folder is no scan")
+                Path(name, "findings.json").write_text("{}", encoding="utf-8")
+                self.assertTrue(WREV._names_a_folder([name]))
+                self.assertTrue(WREV._names_a_folder([name, "--serve"]))
+                self.assertFalse(WREV._names_a_folder([name, "--json"]))
+                self.assertFalse(WREV._names_a_folder([name, str(self.root)]))
+        finally:
+            os.chdir(was)
 
     def test_decisions_made_in_advanced_show_at_once(self):
         sd = _make_scan_dir(self.work_dir, findings=NINE)
@@ -476,7 +478,7 @@ class NewOrReturningTests(Base):
 
 class CardTests(Base):
     def test_ab_addresses_survive_any_folder_name(self):
-        sd = _make_scan_dir(self.work_dir, "Me & You #2 100%", findings=NINE, ab_manifest={"f3": {"a": "a & b.wav", "b": "b#.wav", "matched_db": 1.2}})
+        sd = _make_scan_dir(self.work_dir, "Salt & Sand #2 100%", findings=NINE, ab_manifest={"f3": {"a": "a & b.wav", "b": "b#.wav", "matched_db": 1.2}})
         (sd / "ab").mkdir()
         for n in ("a & b.wav", "b#.wav"):
             (sd / "ab" / n).write_bytes(b"RIFF" + n.encode())
@@ -549,7 +551,7 @@ class RealScanTests(Base):
     def scanned(self, src, *flags):
         d = S.scan_slot(src)[0]
         r = subprocess.run([sys.executable, "-m", "hypnomix.cli", "scan", str(src), "--out", str(d), *flags], env=S.cli_env(),
-                           cwd=REPO, capture_output=True, text=True, timeout=240)
+                           cwd=REPO, capture_output=True, text=True, encoding="utf-8", timeout=240)
         self.assertEqual(r.returncode, 0, r.stdout[-800:] + r.stderr[-800:])
         return Path(d)
 
@@ -562,7 +564,7 @@ class RealScanTests(Base):
         return path
 
     def test_quick_listen_measures_and_the_detached_scan_is_followed_from_another_program(self):
-        mix = self.tone(self.work_dir / "Me & You #2.wav", 1.3)
+        mix = self.tone(self.work_dir / "Salt & Sand #2.wav", 1.3)
         sd = self.scanned(mix, "--only", "recordings")
         first = json.loads(self.cli("start", str(sd), "--background", "--json"))
         self.assertNotIn(first["job"], GR._JOBS_BY_ID, "it is a program of its own")
@@ -573,7 +575,7 @@ class RealScanTests(Base):
 
         def status():
             r = subprocess.run([sys.executable, "-m", "hypnomix.cli", "review", "status", first["job"], "--json"], env=env, cwd=REPO,
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, encoding="utf-8", timeout=60)
             self.assertEqual(r.returncode, 0, r.stderr[-500:])
             st = json.loads(r.stdout)
             return st if st["state"] not in ("run", "paused") else None
@@ -631,7 +633,7 @@ class WorkerAndInputValidationTests(GuidedReviewBase):
         )
         for args, label in cases:
             r = subprocess.run([sys.executable, "-m", "hypnomix.app.guided_hooks", *args],
-                               capture_output=True, text=True, env=env, timeout=30)
+                               capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
             self.assertNotEqual(r.returncode, 0, f"{label}: expected failure, got {r.stdout} {r.stderr}")
         self.assertEqual(list(outside.iterdir()), [], "worker must not write inside a non-scan directory")
 

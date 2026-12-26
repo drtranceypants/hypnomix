@@ -27,7 +27,7 @@ Usage:
                      # swap sidechained Glue Compressors for Live's Compressor (same routing, lookahead on)
   hypnomix sidechain --trigger kick.wav --target bass.wav --bpm 92 [--style ...]   # any two files
   hypnomix sidechain SONG.rpp | SESSION.ardour [--style ...]
-                     # a REAPER project (ReaComp keyed by a send) or a HypnoMix Studio session (a compressor keyed
+                     # a REAPER project (ReaComp keyed by a send) or a HypnoDAW session (a compressor keyed
                      # from another track): the same measurement, listed as findings; --apply writes Live sets only
 
 Trigger audio: audio tracks are rendered straight from the set. MIDI tracks (drum racks, synths) need
@@ -69,7 +69,7 @@ GLUE_ATTACK = [0.01, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0]
 GLUE_RELEASE = [100.0, 200.0, 400.0, 600.0, 800.0, 1200.0, None]
 GLUE_RATIO = [2.0, 4.0, 10.0]
 GLUE_AUTO_MS = 300.0      # Auto release is program-dependent; modelled as a fixed 300 ms
-# ACE Compressor's Auto Release (HypnoMix Studio): two envelopes, the deeper wins. A fast one (the Attack setting, 50 ms
+# ACE Compressor's Auto Release (HypnoDAW): two envelopes, the deeper wins. A fast one (the Attack setting, 50 ms
 # release) and a slow one (350 ms attack, 1 s release): a short peak recovers fast, a long passage slowly
 ACE_AUTO_FAST_RELEASE_MS, ACE_AUTO_SLOW_ATTACK_MS, ACE_AUTO_SLOW_RELEASE_MS = 50.0, 350.0, 1000.0
 MODELS = ["Peak", "RMS", "Expand"]
@@ -530,7 +530,7 @@ def suggest(trig, hits, cur, style, decay, f0, gap_ms, beat_ms, is_vocal, active
         c["ratio"] = min(cur["ratio"], 6.0 if style == "clarity" else 10.0) \
             if cur["ratio"] >= 2 and style != "vocal-duck" and not cur.get("fresh") else s["ratio"]
     if cur.get("kind") == "ace":
-        # ACE Compressor (HypnoMix Studio): the suggestion's release is a real one, so Auto Release goes off; a Range that
+        # ACE Compressor (HypnoDAW): the suggestion's release is a real one, so Auto Release goes off; a Range that
         # would stop the duck short of the style's depth is lifted. Both are written only when they change
         extra = dict(cur.get("ace_extra") or {})
         if cur.get("auto_release"):
@@ -910,11 +910,11 @@ def main():
     src = Path(a.als)
     from hypnomix import project as PJ
     if PJ.daw_of(src) in ("ardour", "reaper"):
-        # ACE Compressor keyed from another track (Ardour / HypnoMix Studio), ReaComp listening to a send (REAPER)
+        # ACE Compressor keyed from another track (Ardour / HypnoDAW), ReaComp listening to a send (REAPER)
         from hypnomix.workflow import sidechain_project as SCP
         if a.apply:
             sys.exit("--apply writes Live sets; for this project run `hypnomix scan` and `fix` (REAPER), or set the "
-                     "suggested values in the device (HypnoMix Studio)")
+                     "suggested values in the device (HypnoDAW)")
         if a.use or a.stems or a.glue_to_compressor:
             sys.exit("--use, --stems and --glue-to-compressor are for Live sets: this project's own tracks are "
                      "rendered from the session")

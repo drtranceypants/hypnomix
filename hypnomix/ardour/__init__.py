@@ -1,4 +1,4 @@
-"""Bundled HypnoMix Studio Lua DSP plug-ins and kit sync helpers."""
+"""Bundled HypnoDAW Lua DSP plug-ins and kit sync helpers."""
 from hypnomix.ardour.install import (
     LUA_DSP_DIR,
     LUA_FILES,

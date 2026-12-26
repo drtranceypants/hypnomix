@@ -1,5 +1,5 @@
 """Space checks in `devices`: delay times against the song's tempo, and reverb low cuts (plus bass/kick notes),
-across Live (.als), REAPER (.rpp) and HypnoMix Studio (.ardour). Small synthetic fixtures, no DAW needed.
+across Live (.als), REAPER (.rpp) and HypnoDAW (.ardour). Small synthetic fixtures, no DAW needed.
 
 Also the Modular Rack's own space effects: the reverb's Decay knob (how long the tail takes to fall 60 dB) and the
 delay's Ping-Pong switch (repeats bounce left-right, or stay on their side), run against a stand-in sound card."""

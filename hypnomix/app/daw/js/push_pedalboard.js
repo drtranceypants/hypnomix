@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Guitar Pedalboard-Style 960x160 Push 3 LCD Renderer (window.HX.pushPedalboard)
+/* HypnoDAW · Guitar Pedalboard-Style 960x160 Push 3 LCD Renderer (window.HX.pushPedalboard)
  *
  * Renders pixel-crisp 960x160 stompbox & context-aware Push 3 LCD screens on HTML5 Canvas
  * with 1:1 parity against Python push_pedalboard.py:

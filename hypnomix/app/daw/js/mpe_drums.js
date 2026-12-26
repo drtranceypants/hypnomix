@@ -1,4 +1,4 @@
-/* HypnoMix Studio · 24-Pad Push 3 MPE Expressive Drum Kit Synthesizer (window.HX.mpeDrums)
+/* HypnoDAW · 24-Pad Push 3 MPE Expressive Drum Kit Synthesizer (window.HX.mpeDrums)
  *
  * Studio-grade WebAudio 3D MPE drum kit laid out specifically for Ableton Push 3's lower 3 pad rows
  * (rows 0, 1, 2 x 8 cols = 24 pads):

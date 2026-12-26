@@ -1,4 +1,4 @@
-/* HypnoMix Studio — DJ Mode Photorealistic Hardware Console & Mixer (window.HX.djHardware)
+/* HypnoDAW — DJ Mode Photorealistic Hardware Console & Mixer (window.HX.djHardware)
  * Clean-room Dual-Deck Hardware Console, Tactile Jog Wheels, Hot-Cue Pads,
  * Boutique Channel EQ/Filter Knobs, Crossfader, and P31 CRT + Segmented LED Metering.
  * Strict CSP-safe DOM construction (createElement / createElementNS + addEventListener only).

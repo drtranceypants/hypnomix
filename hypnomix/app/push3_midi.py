@@ -439,7 +439,7 @@ PUSH_MODES: Tuple[str, ...] = (
     "visualizer",
 )
 
-# Automatic mapping from HypnoMix Studio active view -> Push 3 mode
+# Automatic mapping from HypnoDAW active view -> Push 3 mode
 VIEW_TO_PUSH_MODE: Dict[str, str] = {
     "arrange": "pedalboard",
     "review": "review",
@@ -3324,7 +3324,7 @@ class Push3MidiBridge:
             return self.mode
 
     def sync_view_context(self, view_name: str) -> str:
-        """Context-aware auto-mode switching ONLY when HypnoMix Studio changes view."""
+        """Context-aware auto-mode switching ONLY when HypnoDAW changes view."""
         with self._lock:
             v = str(view_name or "").lower()
             if not v or v == self._last_view:

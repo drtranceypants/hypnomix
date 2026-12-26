@@ -22,6 +22,7 @@ import re
 import time
 from typing import Any
 
+from hypnomix.app import surge_wtscript as SWT
 from hypnomix.store import ai_registry as AIR
 
 # Built-in HypnoDAW & Hypno Suite device unique IDs
@@ -689,6 +690,24 @@ def generate_audition_notes(pattern_name: str | None, *, key: str = "C minor", r
     return out
 
 
+def _surge_script(prompt: str, name: str, arch: dict[str, Any], store_rec: dict[str, Any]) -> dict[str, Any] | None:
+    """The Surge XT wavetable script that goes with this instrument, as a preview: nothing is written here.
+
+    None for an effect, and when Surge XT is neither installed nor offered nor asked for."""
+    if arch["kind"] != "instrument_rack":
+        return None
+    status = SWT.surge_status()
+    asked = re.search(r"\b(surge|wavetables?|wtscript)\b", str(prompt or "").lower())
+    offered = any(o.get("id") == SWT.STORE_ID for o in store_rec.get("recommended") or [])
+    if status["state"] == "missing" and not (asked or offered):
+        return None
+    style = SWT.select_wtscript_style(str(prompt or "")[:SWT.MAX_PROMPT], otherwise=arch["name"])["id"]
+    made = SWT.generate_surge_wtscript(prompt, name=name, style=style)
+    made.pop("wtscript_xml")
+    return dict(made, surge=status, styles=SWT.list_wtscript_styles(),
+                store_install_supported=bool(store_rec.get("store_install_supported", False)))
+
+
 def plan_custom_device(
     prompt: str,
     *,
@@ -789,6 +808,7 @@ def plan_custom_device(
             "already_installed": store_rec.get("already_installed_matches") or [],
             "decline_option": "Build immediately with built-in / installed tools",
         },
+        "surge_wtscript": None if fast_mode else _surge_script(prompt, custom_name, arch, store_rec),
         "target_metrics": arch.get("target_metrics") or {},
     }
 
@@ -1243,6 +1263,11 @@ def handle(method: str, path: str, body: Any = None, *, engine: Any = None) -> t
                 key=str(b.get("key") or "C minor"),
             )
             return 200, res
+        if m == "POST" and path == ROOT + "/wtscript":
+            # The page picks a style and a name. It cannot send Lua or name a folder: see surge_wtscript.py.
+            make = SWT.save_surge_wtscript if b.get("save") is True else SWT.generate_surge_wtscript
+            return 200, make(b.get("prompt"), name=b.get("name"), style=b.get("style"), frames=b.get("frames"),
+                             hq=b.get("hq") is True)
         if m == "POST" and path == ROOT + "/build":
             res = build_custom_device(
                 b,
@@ -1252,6 +1277,8 @@ def handle(method: str, path: str, body: Any = None, *, engine: Any = None) -> t
             return 200, res
     except BuildFailed as e:
         return 422, dict({"ok": False, "built": False, "error": str(e)}, **e.report)
+    except SWT.SurgeNotReady as e:
+        return 422, {"ok": False, "error": str(e), "surge": e.status}
     except ValueError as e:
         return 400, {"ok": False, "error": str(e)}
     except Exception as e:

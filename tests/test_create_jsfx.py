@@ -23,6 +23,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import _cc                                                     # noqa: E402
 import create_fixtures as F                                    # noqa: E402
 
 try:
@@ -382,18 +383,7 @@ int main(int argc, char**argv){
 
 def compile_effect(jsfx, exe):
     """Translate one effect to C and build it with the machine's C compiler; returns False when there is no compiler."""
-    cc = None
-    for cand in ("cc", "clang", "gcc"):
-        p = shutil.which(cand)
-        if not p:
-            continue
-        try:
-            probe = subprocess.run([p, "--version"], capture_output=True, text=True, encoding="utf-8", timeout=10)
-            if probe.returncode == 0:
-                cc = p
-                break
-        except (OSError, subprocess.SubprocessError):
-            continue
+    cc = _cc.compiler()
     if not cc:
         return False
     cpath = str(exe) + ".c"
@@ -591,7 +581,7 @@ class StartingValues(unittest.TestCase):
                 self.assertGreaterEqual(s[name]["hi"], prm.max - 1e-9, f"{f} {name}")
 
 
-HAVE_CC = bool(shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")) and np is not None
+HAVE_CC = bool(_cc.compiler()) and np is not None
 SR = 48000
 
 

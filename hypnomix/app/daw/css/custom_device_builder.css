@@ -336,6 +336,49 @@
   font-size: 11px;
 }
 
+.cdb-wt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cdb-wt-grow {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.cdb-wt-select {
+  max-width: 100%;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line2, #374357);
+  background: var(--bg0, #0f1217);
+  color: var(--tx0, #f2f5fa);
+  font-size: 12px;
+  font-family: inherit;
+}
+.cdb-wt-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.cdb-wt-lua {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line, #283140);
+  background: var(--bg0, #0f1217);
+  color: var(--tx0, #f2f5fa);
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre;
+}
+.cdb-wt-note[hidden],
+.cdb-wt-lua[hidden] {
+  display: none;
+}
+
 .cdb-foot {
   display: flex;
   flex-wrap: wrap;
@@ -379,6 +422,7 @@
   color: var(--acc-ink, #140d02);
 }
 .cdb-btn.primary:hover:not(:disabled) {
+  background: var(--acc, #f5a623);
   filter: brightness(1.07);
 }
 .cdb-btn.ai {

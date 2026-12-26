@@ -713,7 +713,7 @@ window.addEventListener('storage', e => {
 });
 const OPTION_WORDS = {live: 'Ableton Live', reaper: 'REAPER', ardour: 'HypnoDAW', other: 'Another DAW'};      // the stored words for the DAW question, as people say them
 const optWord = (key, o) => key === 'tools.daw' && OPTION_WORDS[o] ? OPTION_WORDS[o] : String(o);
-const plainText = s => String(s == null ? '' : s).replace(' (live = Ableton Live, reaper = REAPER, ardour = HypnoMix Studio, other)', '').replace(' (they see it in `hypnomix prefs`)', ' (they can read your answers)').replace(' (the review page\'s own explanations are switched with review.teach)', ' (the review page has its own on / off for its explanations)').replace('`fix` refuses them by default', 'fixing refuses them by default').replace('`hypnomix plugins --save` fills it in', 'the plugins tool in Tools can fill it in');
+const plainText = s => String(s == null ? '' : s).replace(' (live = Ableton Live, reaper = REAPER, ardour = HypnoDAW, other)', '').replace(' (they see it in `hypnomix prefs`)', ' (they can read your answers)').replace(' (the review page\'s own explanations are switched with review.teach)', ' (the review page has its own on / off for its explanations)').replace('`fix` refuses them by default', 'fixing refuses them by default').replace('`hypnomix plugins --save` fills it in', 'the plugins tool in Tools can fill it in');
 async function prefsView() {
   const qs = await get('/api/prefs');
   return `<h1>Preferences</h1><p class="sub">Asked once. They shape what is proposed; taste calls are still always asked.</p>

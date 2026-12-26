@@ -1,6 +1,6 @@
-"""Live's Utility (StereoGain) and Limiter carried into a HypnoMix Studio session by `als2ardour`:
+"""Live's Utility (StereoGain) and Limiter carried into a HypnoDAW session by `als2ardour`:
 
-    Live device   HypnoMix Studio    carried
+    Live device   HypnoDAW    carried
     Utility       Hypnomix Utility   Gain, Width (0-200 %; a Mid/Side balance as the nearest Width, listed),
                                      Mono, Bass Mono + frequency, Phase Invert L / R, DC Filter, Mute, Balance;
                                      Channel mode Left / Right / Swap and Bass Mono audition are listed, not carried

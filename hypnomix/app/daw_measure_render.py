@@ -1,4 +1,4 @@
-"""Closed-loop mix render and objective audio measurement for HypnoMix Studio.
+"""Closed-loop mix render and objective audio measurement for HypnoDAW.
 
 Provides:
 - ``measure_audio_array(audio, sr)``: ITU-R BS.1770 Integrated / Short-Term max /
@@ -9,7 +9,7 @@ Provides:
   an audio file via ``hypnomix.core.dsp``.
 - ``render_and_measure(body, engine=None)``: validate excerpt bounds and measure
   either an explicit ``wav_path`` or a short temporary bounce from the connected
-  HypnoMix Studio engine (cleaned up unconditionally in ``finally``).
+  HypnoDAW engine (cleaned up unconditionally in ``finally``).
 """
 from __future__ import annotations
 
@@ -716,7 +716,7 @@ def render_and_measure(body: dict[str, Any] | None, engine: Any = None) -> tuple
         return 400, {
             "ok": False,
             "error": (
-                "No wav_path was provided and the HypnoMix Studio engine is not connected. "
+                "No wav_path was provided and the HypnoDAW engine is not connected. "
                 "Provide wav_path or start the engine to render and measure an excerpt."
             ),
         }

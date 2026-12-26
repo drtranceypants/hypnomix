@@ -1,4 +1,4 @@
-"""The DAW view's Review: the HypnoMix loop (scan, review, apply) on the session open in the HypnoMix Studio engine.
+"""The DAW view's Review: the HypnoMix loop (scan, review, apply) on the session open in the HypnoDAW engine.
 
   POST /api/dawreview/scan     {save?}: bounce the mix into the scan folder (session_export_mix + export_status), then
                                `hypnomix scan SESSION.ardour --mix` through the app's job runner (one job at a time;
@@ -27,7 +27,7 @@
                                adds a muted "<track> (A)" twin of every track it changed
   POST /api/dawreview/blind    {dir, id, picked: X|Y, was: A|B}: one blind choice into the scan's blind.json
   POST /api/dawreview/ab       {dir, id}: `hypnomix ab SCAN --ids ID` (the before / after pair, where `ab` can build
-                               one for a HypnoMix Studio session: repaired recordings; clip and mixer moves it cannot yet)
+                               one for a HypnoDAW session: repaired recordings; clip and mixer moves it cannot yet)
 
 Opening the new snapshot is the engine supervisor's own `POST /api/daw/open`, after the person's click.
 Nothing here changes or saves the open session without the person's click: a scan saves it only when its request says
@@ -754,7 +754,7 @@ def handling(f, ardour=True, names=None):
     op = (f.get("edit") or {}).get("op")
     if op in WRITTEN:
         return "written", "Apply writes this into the new snapshot"
-    return "manual", "a HypnoMix Studio session is written for fades, cuts, spikes, timing nudges, tuning, mixer moves, compressors, masking cuts and the MPE glide fix only: do this one by hand"
+    return "manual", "a HypnoDAW session is written for fades, cuts, spikes, timing nudges, tuning, mixer moves, compressors, masking cuts and the MPE glide fix only: do this one by hand"
 
 
 def applied_ids(log):
@@ -1244,7 +1244,7 @@ def ab_original(srv, session):
 
 
 def ab_state(d):
-    """The scan's A/B session for HypnoMix Studio (ab_ardour.json), and whether the engine has it open."""
+    """The scan's A/B session for HypnoDAW (ab_ardour.json), and whether the engine has it open."""
     from hypnomix.workflow import abset_ardour as AA
     spec = AA.load(d)
     if not spec:
@@ -1627,7 +1627,7 @@ def handle_post(srv, path, body):
         meta = atomic.load_json(f_json, {}, warn=False) or {}
         source = Path(str(meta.get("set") or ""))
         if source.suffix.lower() != ".ardour":
-            raise ValueError("this scan is not of a HypnoMix Studio session")
+            raise ValueError("this scan is not of a HypnoDAW session")
         out = out_for(source)
         scan_meta = atomic.load_json(d / "scan.json", {}, warn=False) or {}
         scan_mtime = scan_meta.get("set_mtime")
@@ -1842,7 +1842,7 @@ def handle_post(srv, path, body):
         meta = atomic.load_json(d / "findings.json", {}, warn=False) or {}
         source = Path(str(meta.get("set") or ""))
         if source.suffix.lower() != ".ardour":
-            raise ValueError("this scan is not of a HypnoMix Studio session")
+            raise ValueError("this scan is not of a HypnoDAW session")
         out = ab_out_for(source)
         srv.run_job("abset", f"A/B session: {source.name}",
                     [("Building the A/B snapshot (every proposed fix as a B)", ["abset", str(d), "--out", str(out)], True)],

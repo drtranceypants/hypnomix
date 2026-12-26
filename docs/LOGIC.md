@@ -3,7 +3,7 @@
 `hypnomix logic` reads the project that is open in the DAW whose projects are `.logicx` packages (a commercial DAW for
 Mac), live, and makes small approved mixer moves in it. It is a beta: built and unit-tested, with the limits below.
 HypnoMix's own reader of the saved package (`hypnomix import`, `hypnomix/project/import_logic.py`) stays what reads
-saved `.logicx` files into HypnoMix Studio — and in v1.3.2 carries installed third-party AU (or VST3 twin) software
+saved `.logicx` files into HypnoDAW — and in v1.3.2 carries installed third-party AU (or VST3 twin) software
 instruments and effects, trimmed MIDI region lengths with loop unrolling, region mute flags, overlapping crossfades
 (plus 10 ms de-click edge fades on raw splices), Track and Master Volume/Pan/Mute automation, matched Aux reverb return
 buses and sends (with 100%-wet HypnoMix Reverb stand-ins using preset decay times), and an automatic **Song Start**

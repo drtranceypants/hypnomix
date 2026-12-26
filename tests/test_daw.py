@@ -1439,10 +1439,10 @@ class Attach(unittest.TestCase):
         st = eng.start()
         self.assertEqual((st["state"], st["connected"]), ("stopped", False))
         self.assertIn("MCPHttp", st["error"])
-        # a beginner reads this under "Add HypnoMix Studio": what to do, in plain words, no program name or address
+        # a beginner reads this under "Add HypnoDAW": what to do, in plain words, no program name or address
         self.assertTrue(st["error"].startswith("HypnoDAW's audio engine is not on this computer yet. Add it in Setup"),
                         st["error"])
-        for jargon in ("hypnomix-engine", "127.0.0.1", "/mcp", "HypnoMix Studio"):
+        for jargon in ("hypnomix-engine", "127.0.0.1", "/mcp", "HypnoDAW"):
             self.assertNotIn(jargon, st["error"])
 
     def test_the_no_engine_note_goes_once_the_engine_is_added(self):
@@ -1833,7 +1833,7 @@ class Bridge(unittest.TestCase):
             self.assertTrue(wait(lambda: not CH.state()["busy"], 10))
         self.assertIn("daw_track_set_fader_db", seen["tools"])
         self.assertIn("list_songs", seen["tools"])
-        self.assertIn("HypnoMix Studio is open", seen["system"])
+        self.assertIn("HypnoDAW is open", seen["system"])
         self.assertIn('"called":"track_set_fader_db"', seen["after_approve"])
         self.assertIn("cancelled", seen["after_cancel"])
         sent = [c for c in self.engine_calls() if c["name"] == "track_set_fader_db"]

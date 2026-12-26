@@ -80,7 +80,7 @@ External and companion open-source audio tools and standards supported by HypnoM
 - [CLAP](https://github.com/free-audio/clap) (MIT) — open audio plug-in standard
 
 ## Embedded HypnoJam: Magenta RealTime 3 & Apple MLX (optional Apple Silicon sidecar)
-HypnoMix Studio's embedded **HypnoJam** live accompaniment mode (`hypnomix/app/daw_hypnojam.py`) talks over local loopback HTTP to an optional local sidecar (`hypnomix-mrt3d`, kept outside this MIT repository) that runs open-weights **Magenta RealTime 3 (MRT3)** locally on Apple Silicon:
+HypnoDAW's embedded **HypnoJam** live accompaniment mode (`hypnomix/app/daw_hypnojam.py`) talks over local loopback HTTP to an optional local sidecar (`hypnomix-mrt3d`, kept outside this MIT repository) that runs open-weights **Magenta RealTime 3 (MRT3)** locally on Apple Silicon:
 - **Magenta RealTime 3 (MRT3)** by the Google DeepMind Magenta Team — code under the **Apache License 2.0**, open model weights under **Creative Commons Attribution 4.0 International (CC-BY-4.0)**. Model card, code, and paper: https://magenta.withgoogle.com/mrt3 · https://github.com/magenta/magenta-realtime · https://arxiv.org/abs/2508.04651.
 - **Apple MLX** by Apple ML Research (`ml-explore`) — **MIT licence**, local Apple Silicon array/inference runtime: https://github.com/ml-explore/mlx.
 - **mrt.cpp** by Kev (`betweentwomidnights` / The Patch) — **MIT licence**, cross-platform GGML runtime for Magenta RealTime 3 (enabling optional local NVIDIA CUDA acceleration for `hypnomix-mrt3d-ggml` on Windows/Linux): https://github.com/betweentwomidnights/mrt.cpp.
@@ -135,7 +135,7 @@ The engine is a separate program, a rebranded fork of Ardour, under the **GNU Ge
 - Not checked yet, and said so in the docs: playback and recording through a real sound card, real MPE controllers, signing and
   notarising the engine, and Intel Macs.
 
-## Sounds in HypnoMix Studio's browser
+## Sounds in HypnoDAW's browser
 The built-in loops, kits and hits are synthesised by HypnoMix's own code (`hypnomix/app/daw_sounds.py`) when asked for:
 no recording by anyone else is in them, so they carry no licence of their own and are free to use in anything. A
 built-in kit written as a SoundFont file for a drum track is made the same way.

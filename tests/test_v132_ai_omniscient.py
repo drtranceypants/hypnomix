@@ -187,7 +187,7 @@ class TestChatStudioIntegration(unittest.TestCase):
 
     def test_system_prompt_and_tools_include_studio_guide_and_ui_actions(self):
         sp = CH.system_prompt()
-        self.assertIn("HypnoMix Studio UI Guide & Direct Actions", sp)
+        self.assertIn("HypnoDAW UI Guide & Direct Actions", sp)
         self.assertIn("studio_help", sp)
         self.assertIn("studio_ui_action", sp)
         # Outside Studio (Standalone main-app tab), studio_help is offered but studio_ui_action is hidden

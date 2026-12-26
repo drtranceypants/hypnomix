@@ -115,6 +115,101 @@ def track(path, bpb=4, bpm=None, downbeat=None, mult=1.0, meter=None, fixes=None
     )
 
 
+def track_hits(path, bpb=4, bpm=None, downbeat=None, mult=1.0):
+    """Follow the beat of a recording from its hits alone, one steady metre: what the chord sheet reads (create/chords.py).
+
+    track() asks tempo_solve, which always answers with whole bars, also where nothing marks the beat. The chord sheet has
+    to know when the hits do NOT carry the beat (few beats on a hit, a tempo that wanders), because it then takes the bar
+    lines from the chord changes instead. Its limits (TRACK_SNAP, SPREAD_OK) are set on this reading.
+
+    Returns a dict: beats (seconds), down (index of the first bar line in beats), bars (seconds of every
+    bar line), bar_bpm (tempo of each bar), bpm (median), lo / hi (slowest and fastest bar), wander_pct,
+    snapped (share of beats that sit on a real hit), downbeat_sure (0-1), duration.
+    bpm is a hint; mult 2 doubles the beat (half-time was found), 0.5 halves it."""
+    y, sr = load(path)
+    mono = mono_of(y)
+    dur = len(mono) / sr
+    yb = to_sr_b(mono, sr)
+    if len(yb) < 2 * 2048:                                # under ~0.2 s: nothing to follow (and librosa would fail)
+        raise ValueError("too short to follow a beat: is this file empty?")
+    env = flat(librosa.onset.onset_strength(y=yb, sr=SR_B, hop_length=HOP, aggregate=np.median))
+    if not np.any(env > 0):
+        raise ValueError("no hits found: is this file silent?")
+    # the tempo may wander: estimate it over time, smooth it, and let the beat tracker follow that curve
+    try:
+        local = librosa.feature.tempo(onset_envelope=env, sr=SR_B, hop_length=HOP, aggregate=None,
+                                      start_bpm=bpm or 110.0, std_bpm=0.5 if bpm else 1.0)
+        k = max(3, int(8.0 * SR_B / HOP) | 1)
+        from scipy.ndimage import median_filter
+        local = median_filter(local, size=k, mode="nearest")
+        _, frames = librosa.beat.beat_track(onset_envelope=env, sr=SR_B, hop_length=HOP, bpm=local,
+                                            tightness=80, trim=False)
+    except Exception:
+        _, frames = librosa.beat.beat_track(onset_envelope=env, sr=SR_B, hop_length=HOP,
+                                            start_bpm=bpm or 110.0, tightness=80, trim=False)
+    beats = np.asarray(frames, dtype=float) * HOP / SR_B
+    if len(beats) < 2 * bpb:
+        raise ValueError("too few beats found to build a tempo map (is this a rhythmic recording?)")
+    if mult >= 2:
+        mid = (beats[:-1] + beats[1:]) / 2
+        beats = np.sort(np.concatenate([beats, mid]))
+    elif mult <= 0.5:
+        beats = beats[::2]
+    # put each beat on the start of the hit it belongs to (a warp marker belongs on the transient)
+    on, strength = onset_times(mono, sr)
+    if len(on) and len(beats) > 4:                         # the tracker often starts a beat or two late: count back
+        per = float(np.median(np.diff(beats[:5])))
+        head = []
+        while beats[0] - per * (len(head) + 1) >= on[0] - 0.5 * per and len(head) < 8:
+            head.append(beats[0] - per * (len(head) + 1))
+        per = float(np.median(np.diff(beats[-5:])))
+        tail = []
+        while beats[-1] + per * (len(tail) + 1) <= on[-1] + 0.25 * per and len(tail) < 8:
+            tail.append(beats[-1] + per * (len(tail) + 1))
+        beats = np.concatenate([head[::-1], beats, tail])
+    snapped = 0
+    on_all = on
+    if len(on):
+        floor = np.percentile(strength, 40)
+        on = on[strength >= floor]
+        for i, b in enumerate(beats):
+            j = int(np.argmin(np.abs(on - b))) if len(on) else -1
+            if j >= 0 and abs(on[j] - b) <= SNAP:
+                beats[i] = on[j]
+                snapped += 1
+        snapped = sum(1 for b in beats if np.abs(on - b).min() < 1e-6 and on_all[0] - 0.2 <= b <= on_all[-1] + 0.2)
+        beats = beats[(beats >= on_all[0] - 0.2) & (beats <= on_all[-1] + 0.2)]   # no beats counted into silence
+    beats = np.maximum.accumulate(beats)
+    keep = np.concatenate([[True], np.diff(beats) > 0.08])
+    beats = beats[keep]
+    # which beat is "one": the phase with the most low-end (kick) weight, unless told
+    S = np.abs(librosa.stft(yb, n_fft=1024, hop_length=HOP))
+    low = S[: max(2, int(150 / (SR_B / 1024)))].sum(0)
+    fr = np.clip((beats * SR_B / HOP).astype(int), 0, len(low) - 1)
+    w = np.array([low[max(0, f - 3): f + 8].max() for f in fr])
+    if downbeat is not None:
+        down = int(np.argmin(np.abs(beats - downbeat)))
+        sure = 1.0
+    else:
+        score = np.array([w[p::bpb].mean() if len(w[p::bpb]) else 0 for p in range(bpb)])
+        down = int(np.argmax(score))
+        # kick on 1 and 3 looks the same both ways: a take usually starts on "one", so among the phases that
+        # score about as well, take the one whose first beat is the take's first hit
+        close = [p for p in range(bpb) if score[p] >= 0.85 * score[down] and p < len(beats)]
+        if len(close) > 1 and len(on_all):
+            down = min(close, key=lambda p: abs(beats[p] - on_all[0]))
+        rest = np.delete(score, down)
+        sure = float(np.clip((score[down] - rest.max()) / (score[down] + 1e-9) * 4, 0, 1)) if len(rest) else 1.0
+    bars = beats[down::bpb]
+    bar_bpm = bpb * 60.0 / np.diff(bars) if len(bars) > 1 else np.zeros(0)
+    med = float(np.median(60.0 / np.diff(beats)))
+    on_hit = np.array([bool(len(on)) and float(np.abs(on - b).min()) < 1e-6 for b in beats])
+    return dict(beats=beats, on_hit=on_hit, down=down % bpb, bars=bars, bar_bpm=bar_bpm, bpm=med, bpb=bpb,
+                lo=float(bar_bpm.min()) if len(bar_bpm) else med, hi=float(bar_bpm.max()) if len(bar_bpm) else med,
+                wander_pct=float((np.percentile(bar_bpm, 95) - np.percentile(bar_bpm, 5)) / med * 100) if len(bar_bpm) else 0.0,
+                snapped=snapped / max(1, len(beats)), downbeat_sure=sure, duration=dur)
+
+
 def click_track(n, sr, beats, down, bpb, level=0.35):
     """A click at every beat (higher on bar lines), to check a tempo map by ear."""
     out = np.zeros(n, dtype=np.float32)

@@ -1,4 +1,4 @@
-"""Tests for UI Zoom (100% default = --ui-scale 1.5, 70%–130% in 10% steps -> 1.05–1.95) in both HypnoMix and HypnoMix Studio."""
+"""Tests for UI Zoom (100% default = --ui-scale 1.5, 70%–130% in 10% steps -> 1.05–1.95) in both HypnoMix and HypnoDAW."""
 
 import json
 from pathlib import Path

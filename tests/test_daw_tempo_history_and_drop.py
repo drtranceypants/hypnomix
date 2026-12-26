@@ -18,8 +18,8 @@ import json
 import unittest
 from pathlib import Path
 
-from tests import _jscheck
-from tests.test_browser_chaos_and_perf_v170 import HAVE_PW, INIT, REQUIRED, sync_playwright
+from tests import _browserjob, _jscheck
+from tests.test_browser_chaos_and_perf_v170 import HAVE_PW, INIT, REQUIRED
 from tests.test_daw_arrange_batch3 import node_harness, run_node
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,7 +90,9 @@ window.FakeEngine = function () {
   };
   E.plug = () => {
     const M = HX.mcp;
-    M.connected = true; M.tools = E.tools; M.has = (n) => E.tools.includes(n); M.call = E.call;
+    // the page looks for the real engine every few seconds and says "not connected" when it finds none: never here
+    Object.defineProperty(M, 'connected', { get: () => true, set: () => {}, configurable: true });
+    M.tools = E.tools; M.has = (n) => E.tools.includes(n); M.call = E.call;
     M.sessionInfo = async () => ({ sessionName: E.name, sampleRate: E.sr, tempoBpm: E.tempos[0].bpm });
     M.tracksList = async () => ({ tracks: [{ id: 'm', name: 'Master', type: 'bus' }].concat(E.tracks.map((t) => ({ id: t.id, name: t.name, type: t.type }))) });
     M.trackInfo = async () => ({ plugins: [], sends: [] });
@@ -363,16 +365,8 @@ class InChrome(Checks, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from tests.test_api_fuzz_and_auth_v170 import AppServer
+        cls.pw, cls.browser = _browserjob.start_chrome(args=["--mute-audio"])
         cls.srv = AppServer()
-        cls.pw = sync_playwright().start()
-        try:
-            cls.browser = cls.pw.chromium.launch(headless=True, channel="chrome", args=["--mute-audio"])
-        except Exception as e:
-            cls.pw.stop()
-            cls.srv.close()
-            if REQUIRED:
-                raise
-            raise unittest.SkipTest(f"Google Chrome could not start: {str(e)[:120]}")
 
     @classmethod
     def tearDownClass(cls):

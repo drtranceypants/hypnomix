@@ -1,4 +1,4 @@
-"""Tests for the MIDI track MPE control on the HypnoMix Studio page and its server route.
+"""Tests for the MIDI track MPE control on the HypnoDAW page and its server route.
 
 Covers:
 - Server route GET /api/daw/mpe (presets from mpe_presets.py) and POST /api/daw/mpe (validation,

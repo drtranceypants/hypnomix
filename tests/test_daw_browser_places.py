@@ -310,7 +310,10 @@ tick(10).then(function () {
         i = arr.index("if (isBrowser) {")
         branch = arr[i:arr.index("return;\n      }", i)]
         self.assertIn("HX.browserDropFile(e.dataTransfer)", branch)
-        self.assertIn("HX.browserPlace(f, { trackId: tg.t && tg.t.id, beat: tg.beat })", branch)
+        self.assertIn("HX.browserPlace(f, dropOpts)", branch)
+        opts = arr[arr.rindex("const dropOpts = {", 0, i):i]          # the row and the beat it was dropped on go with it
+        self.assertIn("trackId: tg.t && tg.t.id", opts)
+        self.assertIn("beat: tg.beat", opts)
         self.assertNotIn(".path", branch)
 
     def test_drop_import_calls_session_import_audio_with_one_undo_step(self):

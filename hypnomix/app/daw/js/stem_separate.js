@@ -1,4 +1,4 @@
-/* HypnoMix Studio · 1-Click In-Timeline AI Stem Separation.
+/* HypnoDAW · 1-Click In-Timeline AI Stem Separation.
    Splits an audio clip into color-coded stem audio tracks aligned to clip.start
    in a single reversible undo step via HX.commit. Works both live through
    POST /api/daw/separate-stems + polling GET /api/daw/separate-stems/status

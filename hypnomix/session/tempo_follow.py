@@ -17,7 +17,7 @@ How it works (strictly causal):
      re-locks phase on the first strong transient when playing resumes.
 
 What the Studio engine and a Max for Live device will need to wrap this core:
-  - HypnoMix Studio engine (C++ / JUCE or Rust audio thread): run the 100 Hz flux + 512-sample FFT on a lock-free
+  - HypnoDAW engine (C++ / JUCE or Rust audio thread): run the 100 Hz flux + 512-sample FFT on a lock-free
     ring buffer off the audio callback (or every 10 ms hop in a worker thread), publish `(bpm, phase, locked)`
     atomically to the transport clock, expose `tight`/`relaxed` feel + `Freeze` toggle + `Record tempo map` capture.
   - Max for Live device: tap the track's audio stream in a `gen~` / `pfft~` or `node.script` / external wrapper

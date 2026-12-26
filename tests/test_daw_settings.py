@@ -1,4 +1,4 @@
-"""Unit tests for HypnoMix Studio Ableton Live-style Settings / Preferences Modal (⌘,)."""
+"""Unit tests for HypnoDAW Ableton Live-style Settings / Preferences Modal (⌘,)."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""HypnoMix Studio's plug-in panels and descriptions (hypnomix/app/daw_plugins.py, the page's live.js and devices.js).
+"""HypnoDAW's plug-in panels and descriptions (hypnomix/app/daw_plugins.py, the page's live.js and devices.js).
 
 What a plug-in is, in 1 to 3 words, comes from a table for the stock plug-ins, a table for the Store's catalogue,
 the plug-in's own category, a word of its name, or its kind, in that order, and never claims more than that. What

@@ -10,6 +10,7 @@ import argparse
 import io
 import json
 import re
+import socketserver
 import sys
 import threading
 import time
@@ -17,6 +18,13 @@ import urllib.parse
 import wave
 from array import array
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        """Without asking for this computer's name, which takes over half a minute on GitHub's Macs (see tests/_isolate.py)."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 JOBS, SEEN, LOCK = {}, [], threading.Lock()
 SR = 48000
@@ -153,4 +161,4 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int)
     a, _ = ap.parse_known_args()
     say("[Server] Listening on %s:%d" % (a.host, a.port))
-    ThreadingHTTPServer((a.host, a.port), H).serve_forever()
+    Server((a.host, a.port), H).serve_forever()

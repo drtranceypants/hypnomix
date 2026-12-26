@@ -1,4 +1,4 @@
-"""Tests for HypnoMix Studio Simple Mode, Unified Layout menu, and Complete Tools menu.
+"""Tests for HypnoDAW Simple Mode, Unified Layout menu, and Complete Tools menu.
 
 Verifies:
 - index.html wiring (simple_mode.css, emulator_gb.css, layout_mode.js after app.js,

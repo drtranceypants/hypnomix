@@ -472,7 +472,7 @@ class NotLiveSets(Tmp):
         code, text = hx(self.d, "audit", rpp)                        # audit reads REAPER projects too
         self.assertEqual(code, 0, text)
         self.assertIn("Song: 0 flags, 0 limiters before master", text)
-        code, text = hx(self.d, "sidechain", rpp)                    # sidechain reads REAPER projects and HypnoMix Studio sessions too
+        code, text = hx(self.d, "sidechain", rpp)                    # sidechain reads REAPER projects and HypnoDAW sessions too
         self.assertEqual((code, text.strip()), (0, "Song.rpp: 0 sidechained compressor(s)"))
 
     def test_masking_given_a_project_says_it_reads_a_folder_of_stems(self):

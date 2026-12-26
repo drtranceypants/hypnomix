@@ -1,4 +1,4 @@
-/* HypnoMix Studio — Genre Modes panel (HypnoMix Genre FX live rack)
+/* HypnoDAW — Genre Modes panel (HypnoMix Genre FX live rack)
  * One renderer for every genre in HX.GENRE_DATA. The plug-in is only inserted once the user turns the
  * panel's power on (off by default). Port numbers are fixed by the plug-in (see docs/design/genre-modes.md).
  */

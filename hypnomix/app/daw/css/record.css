@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Record mode styles */
+/* HypnoDAW · Record mode styles */
 .view-record { flex-direction: column; overflow: auto; padding: 16px; gap: 14px; }
 .rec-view { display: flex; flex-direction: column; gap: 14px; max-width: 1200px; width: 100%; margin: 0 auto; }
 

@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Global MIDI, Control Surface & Key Map (Ableton Live-style).
+/* HypnoDAW · Global MIDI, Control Surface & Key Map (Ableton Live-style).
  *
  * Exposes:
  *   - HX.midiMap : Shared Web MIDI manager, 6-slot Control Surface registry,

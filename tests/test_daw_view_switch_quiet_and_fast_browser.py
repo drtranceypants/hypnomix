@@ -1,4 +1,4 @@
-"""HypnoMix Studio view switching: quiet on the network when no Push controller is connected, and fast for DJ.
+"""HypnoDAW view switching: quiet on the network when no Push controller is connected, and fast for DJ.
 
 Real Chromium on the demo song (same set-up as tests/test_browser_chaos_and_perf_v170.py).
 
@@ -118,7 +118,9 @@ class ViewSwitchQuietAndFast(_base.BrowserChaosAndPerf):
         because every frame then takes that much longer to get its turn."""
         # GitHub's shared runners (CI=true there): 2x at least. On the 3-core macOS runner the same commit's medians went
         # from within budget (9:00 PM run) to 69-104 ms (9:51 PM run, 2026-12-19) with a quiet load average.
-        floor = 2 if os.environ.get("GITHUB_ACTIONS") == "true" else 1
+        # The Windows runners take 2.7 times as long as a laptop for every view (Arrange 57 ms here, 21 there, and DJ
+        # 146 against 50, on 2026-12-25): 2.5x.
+        floor = 1 if os.environ.get("GITHUB_ACTIONS") != "true" else 2.5 if sys.platform == "win32" else 2
         try:
             per_core = os.getloadavg()[0] / (os.cpu_count() or 1)
         except (OSError, AttributeError):

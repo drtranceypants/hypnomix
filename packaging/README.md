@@ -7,9 +7,9 @@ the `assistant` and `critique` extras, and an ffmpeg program. The GPL extras (`r
 
 | file | built by | what it is |
 |---|---|---|
-| `Hypnomix-<v>-mac-arm64.dmg` / `-mac-x86_64.dmg` | `packaging/mac/build_dmg.sh [arm64\|x86_64] --edition daw` | **HypnoDAW (DAW installer)**: drag-to-Applications disk image; `Hypnomix.app` bundles Python, ffmpeg, and the verified HypnoMix Studio engine (`Contents/Resources/engine/` with GPLv2 `COPYING` + `SOURCE.txt`) so Studio opens straight away |
+| `Hypnomix-<v>-mac-arm64.dmg` / `-mac-x86_64.dmg` | `packaging/mac/build_dmg.sh [arm64\|x86_64] --edition daw` | **HypnoDAW (DAW installer)**: drag-to-Applications disk image; `Hypnomix.app` bundles Python, ffmpeg, and the verified HypnoDAW engine (`Contents/Resources/engine/` with GPLv2 `COPYING` + `SOURCE.txt`) so Studio opens straight away |
 | `Hypnomix-Standalone-<v>-mac-arm64.dmg` / `-mac-x86_64.dmg` | `packaging/mac/build_dmg.sh [arm64\|x86_64] --edition standalone` | **HypnoMix (Plugin Suite and DAW companion)**: pure MIT drag-to-Applications disk image (no engine bundled) for Ableton Live, REAPER, or other DAW users; Studio can still be added later from Setup |
-| `HypnoMix-engine-<engine version>-<platform>.tar.gz` | `packaging/mac/build_engine_archive.sh KIT` | the **HypnoMix Studio engine archive**, uploaded to a release and both bundled into the DAW installers by `packaging/fetch_engine_kit.py` and offered on demand in Setup for HypnoMix installs |
+| `HypnoMix-engine-<engine version>-<platform>.tar.gz` | `packaging/mac/build_engine_archive.sh KIT` | the **HypnoDAW engine archive**, uploaded to a release and both bundled into the DAW installers by `packaging/fetch_engine_kit.py` and offered on demand in Setup for HypnoMix installs |
 | `Hypnomix-<v>-windows-x64-setup.exe` | `packaging/windows/build.ps1 -Edition daw` (on Windows; Inno Setup 6) | **HypnoDAW (DAW installer)**: per-user install to `%LOCALAPPDATA%\Programs\Hypnomix` with bundled `engine\` (GPLv2 `COPYING` + `SOURCE.txt`) so Studio opens straight away |
 | `Hypnomix-Standalone-<v>-windows-x64-setup.exe` | `packaging/windows/build.ps1 -Edition standalone` (on Windows; Inno Setup 6) | **HypnoMix (Plugin Suite and DAW companion)**: pure MIT per-user install (no engine bundled), Start menu entries, optional Live setup |
 
@@ -17,7 +17,7 @@ Output lands in `packaging/dist/` (ignored by git). Both Mac architectures build
 
 ## HypnoDAW installer, HypnoMix installer & the engine add-on
 
-There are **two separate installers per platform** (above): **HypnoDAW** (which bundles the verified engine so DAW users open straight into the Studio view with zero download step) and **HypnoMix** (the Plugin Suite and DAW companion: pure MIT, no engine bundled, for people who use Ableton Live, REAPER, or another DAW). The release asset names keep their old spelling (`Hypnomix-<v>-…` for HypnoDAW, `Hypnomix-Standalone-<v>-…` for HypnoMix) so the updater and old links still find them; what people see says HypnoDAW or HypnoMix. The DAW, built on Ardour, a free open-source DAW, is also available as an optional add-on inside HypnoMix (**Add HypnoMix Studio**, on a click in Setup, or with `hypnomix engine install --yes`). The engine archives — engine **0.6.2** on **Apple-silicon Macs** (`mac-arm64`, macOS 13 or later) and **0.6.2** as **beta** builds for **Intel Macs** (`mac-intel`, macOS 11 or later) and **Windows 10/11** (`windows-x64`) — are published on the HypnoMix release page, and `hypnomix/app/engine_addon.json` names each archive's address, size, and SHA-256. `packaging/fetch_engine_kit.py` fetches, SHA-256-verifies, safely unpacks, and runs `kit_problems()` before bundling the engine into the DAW installers. There is no engine for Linux yet: there the manifest names no archive, the app says "HypnoMix Studio is not available for <place> yet" and downloads nothing.
+There are **two separate installers per platform** (above): **HypnoDAW** (which bundles the verified engine so DAW users open straight into the Studio view with zero download step) and **HypnoMix** (the Plugin Suite and DAW companion: pure MIT, no engine bundled, for people who use Ableton Live, REAPER, or another DAW). The release asset names keep their old spelling (`Hypnomix-<v>-…` for HypnoDAW, `Hypnomix-Standalone-<v>-…` for HypnoMix) so the updater and old links still find them; what people see says HypnoDAW or HypnoMix. The DAW, built on Ardour, a free open-source DAW, is also available as an optional add-on inside HypnoMix (**Add HypnoDAW**, on a click in Setup, or with `hypnomix engine install --yes`). The engine archives — engine **0.6.2** on **Apple-silicon Macs** (`mac-arm64`, macOS 13 or later) and **0.6.2** as **beta** builds for **Intel Macs** (`mac-intel`, macOS 11 or later) and **Windows 10/11** (`windows-x64`) — are published on the HypnoMix release page, and `hypnomix/app/engine_addon.json` names each archive's address, size, and SHA-256. `packaging/fetch_engine_kit.py` fetches, SHA-256-verifies, safely unpacks, and runs `kit_problems()` before bundling the engine into the DAW installers. There is no engine for Linux yet: there the manifest names no archive, the app says "HypnoDAW is not available for <place> yet" and downloads nothing.
 
 **Licence.** The engine is a separate program under the GNU General Public License (version 2 or later), a rebranded
 fork of Ardour; HypnoMix stays MIT and contains none of its code. The app starts the engine as a process of its own and
@@ -70,12 +70,12 @@ the updater, the Assistant):
   configuring. The Studio tab appears when an engine is found. It reopens the session that was open last time (`daw.json`
   "last"); the first time there is none and the view says to make or open one.
 - The window (`macapp/Hypnomix.swift`) always has a **File** menu: **New Session…** (⌘N), **Open Session…** (⌘O) and
-  **Import Project…**. Its items are dimmed until HypnoMix Studio has been added. A test build made with
+  **Import Project…**. Its items are dimmed until HypnoDAW has been added. A test build made with
   `macapp/build.sh --daw KIT` carries a kit inside the app (`Contents/Resources/engine`) and opens on the DAW view; the
   supervisor still finds that kit for one more version, and nothing depends on it; the installer does not carry it.
 - Audio: CoreAudio on the Mac's default output (System Settings → Sound), with no input device, so macOS never holds
   the engine's start on the microphone question (to record, give `--input-device NAME` in `daw.json` "args"; the app's
-  microphone text says HypnoMix Studio records from the input you choose, as well as what the Assistant records). If no
+  microphone text says HypnoDAW records from the input you choose, as well as what the Assistant records). If no
   device starts, or the device never answers (seen with a loopback driver as the first device in the list), the engine
   is started again on the Dummy backend and the DAW view says so plainly: no sound, everything else works; Restart
   tries the device again. If another program changes the device's sample rate while a session is open, the engine sets
@@ -189,8 +189,8 @@ Unsigned installers work, but macOS Gatekeeper and Windows SmartScreen ask peopl
 ## What the app does on first run
 
 The app opens its **guided setup** (`hypnomix/app/setup.py` + `setup.js`): how you want to work (the app alone, an
-AI key, a local model, or a desktop AI app such as Claude Code), which DAW you use (Ableton Live, REAPER, HypnoMix Studio or
-something else: choosing HypnoMix Studio shows what the add-on is and an **Add HypnoMix Studio** button on an Apple-silicon
+AI key, a local model, or a desktop AI app such as Claude Code), which DAW you use (Ableton Live, REAPER, HypnoDAW or
+something else: choosing HypnoDAW shows what the add-on is and an **Add HypnoDAW** button on an Apple-silicon
 Mac (and on an Intel Mac or Windows, marked beta), or, where no archive is published for the computer (Linux), says it is not available there yet and
 remembers the choice; nothing is downloaded without that click), the provider and key, a connection test, the
 Ableton Live connection (`hypnomix install`, on a click), and for desktop AI apps a `hypnomix` command plus an
@@ -205,7 +205,7 @@ swaps `Hypnomix.app` in place and reopens it; on Windows it runs the setup with 
 (Inno Setup keeps the folder and tasks) and starts the launcher with `--quiet`. The helper logs to
 `~/.hypnomix/updates/update.log`. The helper waits for the app, the server and the audio engine to be gone (up to 45 s,
 longer than the engine's own stop) before it swaps the bundle, and **Install and restart** is refused while a DAW
-session has unsaved changes (see "HypnoMix Studio, the add-on"). The Windows CI job tests an in-place update after its smoke test. For a local
+session has unsaved changes (see "HypnoDAW, the add-on"). The Windows CI job tests an in-place update after its smoke test. For a local
 test beside a running copy, `HYPNOMIX_PORT` and `HYPNOMIX_UPDATE_URL` (a releases JSON) point the app elsewhere; while
 `HYPNOMIX_UPDATE_URL` is set, `http://127.0.0.1` and `http://localhost` addresses are also accepted, nothing else.
 

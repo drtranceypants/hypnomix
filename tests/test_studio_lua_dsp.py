@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integration and parity tests for HypnoMix Studio's bundled Lua DSP plug-ins
+"""Integration and parity tests for HypnoDAW's bundled Lua DSP plug-ins
 (HypnoMix Entrancer and HypnoMix Turnaround).
 
 Runs static bundling/metadata checks unconditionally and, when a local Studio engine kit

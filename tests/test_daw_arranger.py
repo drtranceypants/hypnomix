@@ -1,4 +1,4 @@
-"""Tests for HypnoMix Studio Arranger: toolbar button, slide-out panel, POST /api/daw/arranger,
+"""Tests for HypnoDAW Arranger: toolbar button, slide-out panel, POST /api/daw/arranger,
 Demo mock scan, audition loop-play, one-undo Send to Session (HX.commit), and Assistant tool."""
 import json
 import re

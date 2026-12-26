@@ -10,7 +10,7 @@ from unittest import mock
 from hypnomix.app import daw as DW
 
 REAPER_ERROR = (
-    "Generative AI tools are disabled for REAPER. Switch to HypnoMix Studio or Ableton Live."
+    "Generative AI tools are disabled for REAPER. Switch to HypnoDAW or Ableton Live."
 )
 
 

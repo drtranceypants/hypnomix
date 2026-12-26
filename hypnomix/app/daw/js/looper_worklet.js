@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Real-Time AudioWorklet Stereo Capture Processor (hx-looper-capture)
+/* HypnoDAW · Real-Time AudioWorklet Stereo Capture Processor (hx-looper-capture)
  *
  * Runs on the dedicated real-time audio rendering thread (128-sample CoreAudio quanta)
  * so Push 3 60Hz canvas packing and UI updates can NEVER cause audio dropouts, crackles,

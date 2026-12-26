@@ -116,9 +116,9 @@ def main():
         except OSError:
             ok = False
         if not ok:   # a missing or broken session is refused in one sentence, not met with the notice below
-            print(f"{Path(a.als).name}: not a readable HypnoMix Studio session.", file=sys.stderr)
+            print(f"{Path(a.als).name}: not a readable HypnoDAW session.", file=sys.stderr)
             sys.exit(2)
-        print("Tightening in HypnoMix Studio is by hand for now until warp handles land.")
+        print("Tightening in HypnoDAW is by hand for now until warp handles land.")
         return
     if not 0.1 <= a.strength <= 0.9:
         sys.exit("--strength must be between 0.1 and 0.9: a full snap to the grid takes the life out of a take")

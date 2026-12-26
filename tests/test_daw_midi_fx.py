@@ -1,4 +1,4 @@
-"""Tests for Ableton Live 12 MIDI Effects Rack (HX.midiFx) in HypnoMix Studio.
+"""Tests for Ableton Live 12 MIDI Effects Rack (HX.midiFx) in HypnoDAW.
 
 Runs hypnomix/app/daw/js/midi_fx.js in Node to verify:
 - All 6 built-in MIDI effects: Arpeggiator, Chord, Scale, Velocity, Note Length, Pitch

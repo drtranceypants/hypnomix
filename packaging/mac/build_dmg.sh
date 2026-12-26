@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the Mac installers:
-#   - HypnoMix (DAW, --edition daw):        Hypnomix-<version>-mac-<arch>.dmg — bundles the verified HypnoMix Studio
+#   - HypnoMix (DAW, --edition daw):        Hypnomix-<version>-mac-<arch>.dmg — bundles the verified HypnoDAW
 #     engine (built on Ardour, a separate program under the GNU General Public License, version 2 or later, with COPYING
 #     and SOURCE.txt) inside Hypnomix.app/Contents/Resources/engine so Studio opens immediately with zero download step.
 #   - HypnoMix Standalone (--edition standalone): Hypnomix-Standalone-<version>-mac-<arch>.dmg — pure MIT app for Ableton
@@ -262,7 +262,7 @@ echo "-- compiling Python files ahead (the app never writes inside itself)"
 # an Intel build made on Apple silicon runs its Python through Rosetta, or not at all: then it ships without .pyc
 
 if [ "$edition" = "daw" ]; then
-  echo "-- bundling HypnoMix Studio engine kit (darwin-$arch, separate GPLv2 program)"
+  echo "-- bundling HypnoDAW engine kit (darwin-$arch, separate GPLv2 program)"
   fetch_args=(--platform "darwin-$arch" --dest "$res/engine")
   [ -n "$engine_kit" ] && fetch_args+=(--kit "$engine_kit")
   [ -n "$engine_archive" ] && fetch_args+=(--archive "$engine_archive")

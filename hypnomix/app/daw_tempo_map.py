@@ -50,7 +50,7 @@ _MAX_CACHE = 12
 _PREVIEW_LOCK = threading.Lock()
 _PREVIEW_DIRS: list[Path] = []
 _MAX_PREVIEW_DIRS = 8
-_PREVIEW_PREFIX = "hypnomix-tempomap-preview-"
+_PREVIEW_PREFIX = "hypnomix-tempomap-preview-"      # the same words at mkdtemp below: Disk care's test reads them there
 _PREVIEW_FILES = frozenset({"click.wav", "dry.wav", "unsure.wav"})
 _ORPHAN_AGE_S = 24 * 3600.0
 _SWEPT = False
@@ -589,7 +589,7 @@ def handle_click_preview(body: dict) -> dict:
         click, y_unsure, spots = _fallback_click_and_unsure(y, sr, res, level=level)
     y_click = np.clip(y + click[:, None], -0.99, 0.99)
 
-    td = Path(tempfile.mkdtemp(prefix=_PREVIEW_PREFIX))
+    td = Path(tempfile.mkdtemp(prefix="hypnomix-tempomap-preview-"))
     with _PREVIEW_LOCK:
         _PREVIEW_DIRS.append(td)
         _prune_preview_dirs()

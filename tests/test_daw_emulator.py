@@ -1,4 +1,4 @@
-"""Tests for HypnoMix Studio DAW Emulator (GB-style, Ableton Live, PT-style, Logic-style).
+"""Tests for HypnoDAW DAW Emulator (GB-style, Ableton Live, PT-style, Logic-style).
 
 Verifies:
 - index.html wiring (CSS links, JS scripts, menu/status DOM, pre-paint hx_emulator restore)

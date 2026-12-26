@@ -795,7 +795,7 @@
     }
     if (it.importable) {
       if (!HX.api || !HX.api.inApp) {
-        HX.toast('Demo mode: importing ' + it.name + ' (' + (it.daw || it.ext) + ') into a new HypnoMix Studio session', 3400);
+        HX.toast('Demo mode: importing ' + it.name + ' (' + (it.daw || it.ext) + ') into a new HypnoDAW session', 3400);
         return;
       }
       if (HX.importProject) {
@@ -1020,7 +1020,7 @@
         const canAct = !!(proj.importable || proj.openable);
         const impBtn = canAct ? h('button.snap-go.br-imp-go', {
           type: 'button',
-          title: (proj.openable ? 'Open ' : 'Import ') + proj.name + ' directly in HypnoMix Studio now',
+          title: (proj.openable ? 'Open ' : 'Import ') + proj.name + ' directly in HypnoDAW now',
           onclick: (e) => {
             e.stopPropagation();
             if (cancelBtnEl) cancelBtnEl.click();
@@ -2610,7 +2610,7 @@
     if (!extProjects.length) {
       if (popCount) popCount.textContent = '';
       list.append(emptyCard('folder', 'No external DAW projects yet',
-        'Scan your computer for external DAW project files (.als, .logicx, .band, .ptx, .rpp, .dawproject, .flp, .bwproject, .song, .cpr, .aaf) to bring them into External Projects and import into a new HypnoMix Studio session.',
+        'Scan your computer for external DAW project files (.als, .logicx, .band, .ptx, .rpp, .dawproject, .flp, .bwproject, .song, .cpr, .aaf) to bring them into External Projects and import into a new HypnoDAW session.',
         [h('button.btn.primary', { type: 'button', onclick: () => askScanDawProjects() }, 'Scan DAW Projects…')]));
       return;
     }
@@ -2681,13 +2681,13 @@
         if (it.openable) {
           acts.append(h('button.snap-go.br-imp-go', {
             type: 'button',
-            title: 'Open ' + it.name + ' in HypnoMix Studio',
+            title: 'Open ' + it.name + ' in HypnoDAW',
             onclick: (e) => { e.stopPropagation(); openOrImportExtProject(it); },
           }, 'Open'));
         } else if (it.importable) {
           acts.append(h('button.snap-go.br-imp-go', {
             type: 'button',
-            title: 'Create a new HypnoMix Studio session imported from ' + it.name,
+            title: 'Create a new HypnoDAW session imported from ' + it.name,
             onclick: (e) => { e.stopPropagation(); openOrImportExtProject(it); },
           }, 'Import'));
         }
@@ -2707,7 +2707,7 @@
 
         const info = it.name + ' (' + dawLabel + ' ' + (it.ext || '') + ')'
           + (it.source_path ? ' · ' + it.source_path : '')
-          + (it.importable ? ' · double-click or click Import to create a HypnoMix Studio session' : it.openable ? ' · double-click or click Open' : '');
+          + (it.importable ? ' · double-click or click Import to create a HypnoDAW session' : it.openable ? ' · double-click or click Open' : '');
         const row = h('div.br-item.br-extproj-row' + (selItem === key ? '.sel' : '') + (it.exists === false ? '.off' : ''), {
           tabIndex: 0,
           role: 'button',

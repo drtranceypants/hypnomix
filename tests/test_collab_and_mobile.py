@@ -675,6 +675,25 @@ def _http(base: str, method: str, path: str, body: Any = None, headers: dict[str
         conn.close()
 
 
+def _own_address_answers(host: str) -> bool:
+    """Can a program on this computer reach the plainest server on this network address? A firewall can refuse it:
+    macOS lets the connection in and then hangs up on every program nobody has allowed yet."""
+    with socket.create_server((host, 0)) as door:
+        def answer() -> None:
+            try:
+                door.settimeout(10)
+                with door.accept()[0] as s:
+                    s.sendall(b"yes")
+            except OSError:
+                pass
+        threading.Thread(target=answer, daemon=True).start()
+        try:
+            with socket.create_connection(door.getsockname()[:2], timeout=10) as s:
+                return s.recv(3) != b""
+        except OSError:
+            return False
+
+
 HOST_ONLY = [
     ("GET", f"{API}/status"), ("GET", f"{API}/sessions"), ("GET", f"{API}/share"), ("POST", f"{API}/share"), ("POST", f"{API}/poll"),
     ("POST", f"{API}/watch"), ("POST", f"{API}/sessions/{{sid}}/song"), ("PATCH", f"{API}/sessions/{{sid}}/song"),
@@ -717,6 +736,9 @@ class StudioWifi(CollabCase):
         assert parts.port == mgr.lan_guest_port() != 0 and parts.path == "/daw/mobile.html" and "mode=lan" in parts.query
         assert res["qrSvg"] == bridge_mod.generate_qr_svg(link)
         assert mgr._guest.server_address[0] == parts.hostname, "it listens there and nowhere else"
+
+        if not _own_address_answers(parts.hostname):
+            self.skipTest(f"SKIPPED: this computer's firewall refuses every new program on {parts.hostname}, so the Wi-Fi link was NOT opened")
 
         # The page, from the very address in the QR code, and the files it loads
         code, page, headers = _http(base, "GET", f"{parts.path}?{parts.query}")

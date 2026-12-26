@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Piano Roll chord follow.
+/* HypnoDAW · Piano Roll chord follow.
    When the session has a Chord Track, the Piano Roll softly shades the chord tones of the chord under each beat
    and, when its own scale highlight is off, the scale tones of the song's key. The "Chords" button in the
    Piano Roll toolbar turns it on or off (on by default). With no Chord Track nothing is drawn, the button is

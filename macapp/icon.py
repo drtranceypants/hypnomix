@@ -10,7 +10,7 @@ try:
 except ImportError:
     sys.exit("Pillow is not installed: skipping the icon")
 
-# Solar Spectrum Glow palette (matches HypnoMix Studio UI rainbow spectrum)
+# Solar Spectrum Glow palette (matches HypnoDAW UI rainbow spectrum)
 PALETTE = (
     (0xF4, 0x3F, 0x5E),  # ruby rose
     (0xFB, 0x92, 0x3C),  # tangerine

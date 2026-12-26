@@ -1,4 +1,4 @@
-"""`hypnomix watch` for REAPER projects (.rpp) and HypnoMix Studio sessions (.ardour or session folder).
+"""`hypnomix watch` for REAPER projects (.rpp) and HypnoDAW sessions (.ardour or session folder).
 
 Everything is synthetic, in temporary folders. Run from the repo root:
   python -m unittest tests.test_watch_projects

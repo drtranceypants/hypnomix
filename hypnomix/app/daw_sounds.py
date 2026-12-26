@@ -1,4 +1,4 @@
-"""HypnoMix Studio's browser: what Sounds, Drums, Clips and Samples list, how an item is heard, and how it gets onto a track.
+"""HypnoDAW's browser: what Sounds, Drums, Clips and Samples list, how an item is heard, and how it gets onto a track.
 
 Three kinds of thing are listed, and nothing here downloads anything:
 

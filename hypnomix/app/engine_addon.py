@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""HypnoMix Studio as an add-on: the engine is fetched once, on a click, and only then.
+"""HypnoDAW as an add-on: the engine is fetched once, on a click, and only then.
 
-HypnoMix Studio is HypnoMix's own DAW. Its engine is a separate program under the
+HypnoDAW is HypnoMix's own DAW. Its engine is a separate program under the
 GNU General Public License (version 2 or later); HypnoMix itself is MIT and holds none of its code. There is one
 HypnoMix app and one installer for everyone: the engine is not inside them. It is published as an archive of its own
 for each platform and added from Setup (or with this command), only when you ask.
@@ -20,7 +20,7 @@ Where: <HypnoMix home>/engine/<version>/ (the home is ~/.hypnomix, or the folder
 SHA-256 come only from hypnomix/app/engine_addon.json, which ships inside this app; nothing in a request, a file on
 disk or an environment variable can name another address. The engine is published for Apple-silicon Macs
 (mac-arm64, macOS 13 or later), and as a beta for Intel Macs (macOS 11 or later) and Windows 10/11 64-bit: a platform
-marked "beta" in the manifest has not been tested on real hardware yet, and the app says so. Where the manifest names no archive for this computer, the command says "HypnoMix Studio is not available
+marked "beta" in the manifest has not been tested on real hardware yet, and the app says so. Where the manifest names no archive for this computer, the command says "HypnoDAW is not available
 for <place> yet" and fetches nothing. A failed or interrupted add leaves nothing
 half-added and can simply be run again. A newer app may name a newer engine: it says so, and adding it keeps the old one
 until the new one has run once, then removes the old one.
@@ -53,11 +53,11 @@ from pathlib import Path
 
 NAME = "hypnomix-engine"                       # the program, bin/hypnomix-engine inside a kit (also daw.NAME)
 MANIFEST = Path(__file__).with_name("engine_addon.json")
-NOT_YET = "HypnoMix Studio is not available yet."
-WHAT = ("HypnoMix Studio is HypnoMix's own DAW, built on Ardour, a free open-source DAW. It is fetched once from "
+NOT_YET = "HypnoDAW is not available yet."
+WHAT = ("HypnoDAW is HypnoMix's own DAW, built on Ardour, a free open-source DAW. It is fetched once from "
         "the project's release page and checked against a fingerprint before it is used, and it runs only while the DAW "
         "view is open. You can remove it any time.")
-LICENCE = ("HypnoMix Studio's engine is a separate program under the GNU General Public License (version 2 or later), "
+LICENCE = ("HypnoDAW's engine is a separate program under the GNU General Public License (version 2 or later), "
            "downloaded on its own; HypnoMix itself is MIT.")
 
 # limits (module level so a test can lower them)
@@ -172,7 +172,7 @@ def _addon_lock(create=True):
                     fh.close()
                 except OSError:
                     pass
-            raise AddonError("HypnoMix Studio is being added or removed right now: wait for it to finish.")
+            raise AddonError("HypnoDAW is being added or removed right now: wait for it to finish.")
         except FileNotFoundError:
             if fh is not None:
                 try:
@@ -194,9 +194,9 @@ def _addon_lock(create=True):
                     fh.close()
                 except OSError:
                     pass
-            raise AddonError(f"could not lock the HypnoMix Studio folder ({e.strerror or e})")
+            raise AddonError(f"could not lock the HypnoDAW folder ({e.strerror or e})")
     if fh is None:
-        raise AddonError("HypnoMix Studio is being added or removed right now: wait for it to finish.")
+        raise AddonError("HypnoDAW is being added or removed right now: wait for it to finish.")
     try:
         yield
     finally:
@@ -511,7 +511,7 @@ def _bundled_arm64_incompatible_with_os():
 
 
 def bundled_binary(check_os=True):
-    """Return the path to a HypnoMix Studio engine bundled inside the installed DAW app, or None.
+    """Return the path to a HypnoDAW engine bundled inside the installed DAW app, or None.
 
     When `check_os=True` (default), skips an arm64 macOS bundled engine on macOS < 13 so Apple-silicon
     Monterey Macs cleanly fall back to the macOS 11+ Intel (Rosetta) add-on instead of failing to launch.
@@ -778,22 +778,22 @@ def state():
     if not sup:
         msg = unavailable_message()
     elif bundled:
-        msg = f"HypnoMix Studio {cur} is built in and ready."
+        msg = f"HypnoDAW {cur} is built in and ready."
     elif e and current:
-        msg = f"HypnoMix Studio {cur} is added."
+        msg = f"HypnoDAW {cur} is added."
     elif e and rebuilt:
-        msg = (f"A rebuilt HypnoMix Studio {cur} has been published: the one added is not the file this version of HypnoMix names. "
+        msg = (f"A rebuilt HypnoDAW {cur} has been published: the one added is not the file this version of HypnoMix names. "
                "Add it to replace the old one.")
     elif e and downgrade:
-        msg = (f"This version of HypnoMix works with HypnoMix Studio engine {cur}, and a newer version ({have[0]}) is already added. "
+        msg = (f"This version of HypnoMix works with HypnoDAW engine {cur}, and a newer version ({have[0]}) is already added. "
                f"You can keep using {have[0]}, or add {cur} alongside it ({have[0]} is kept).")
     elif e and needs_update:
-        msg = (f"This version of HypnoMix works with HypnoMix Studio engine {cur}, and {have[0]} is what is added now. "
+        msg = (f"This version of HypnoMix works with HypnoDAW engine {cur}, and {have[0]} is what is added now. "
                "Add the new one: the old one is kept until the new one has run once.")
     elif e:
-        msg = "HypnoMix Studio is not added yet: it is fetched once, on your click, from the project's release page."
+        msg = "HypnoDAW is not added yet: it is fetched once, on your click, from the project's release page."
     elif have:
-        msg = f"HypnoMix Studio {selected_installed} is added."
+        msg = f"HypnoDAW {selected_installed} is added."
     else:
         msg = unavailable_message()
     beta = bool(e and e.get("beta"))
@@ -897,7 +897,7 @@ def kit_problems(kit, builder=False):
     for rel in required:
         p = kit / rel
         if not (p.is_file() and not p.is_symlink() and (rel.endswith(".exe") or os.access(p, os.X_OK))):
-            return [f"this is not a HypnoMix Studio engine kit (no {rel})"]
+            return [f"this is not a HypnoDAW engine kit (no {rel})"]
     try:
         lic = kit / "COPYING"
         if lic.is_symlink() or not lic.is_file() or lic.stat().st_size == 0 or not GPL_TEXT.search(lic.read_text(encoding="utf-8", errors="ignore")):
@@ -984,11 +984,11 @@ def _free(need, where):
 
 
 def install(progress=None, cancel=None):
-    """Add HypnoMix Studio for this computer -> state(). AddonError (one plain sentence) when it cannot be added; then
+    """Add HypnoDAW for this computer -> state(). AddonError (one plain sentence) when it cannot be added; then
     nothing is half-added and it can be run again. Needs the shipped manifest to name an archive for this platform; an
     engine already added and whole is left as it is."""
     if not LOCK.acquire(blocking=False):
-        raise AddonError("HypnoMix Studio is being added or removed right now: wait for it to finish.")
+        raise AddonError("HypnoDAW is being added or removed right now: wait for it to finish.")
     _INSTALL_DONE.clear()
     cancelled = [False]
 
@@ -1008,7 +1008,7 @@ def install(progress=None, cancel=None):
         if cancelled[0]:
             JOB.update(status="idle", got=0, size=0, error="")
         else:
-            JOB.update(status="error", error=str(e) if isinstance(e, AddonError) else f"adding HypnoMix Studio failed: {e}")
+            JOB.update(status="error", error=str(e) if isinstance(e, AddonError) else f"adding HypnoDAW failed: {e}")
         raise
     finally:
         _CANCEL.clear()
@@ -1036,7 +1036,7 @@ def _install(progress, cancel):
         JOB.update(status="done")                                   # already there, whole and the file the manifest names: nothing to fetch
         return
     if (final.exists() or final.is_symlink()) and (running() or _is_active_version(final)):
-        raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then add it again.")
+        raise AddonError("HypnoDAW is running: close the DAW view (or stop the engine there) first, then add it again.")
     if cancel and cancel():
         raise AddonError("cancelled: nothing was added")
     paths.private_dir(root())
@@ -1103,12 +1103,12 @@ def _install(progress, cancel):
             raise AddonError("cancelled: nothing was added")
         with _START_LOCK:
             if (final.exists() or final.is_symlink()) and (running() or _is_active_version(final)):
-                raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then add it again.")
+                raise AddonError("HypnoDAW is running: close the DAW view (or stop the engine there) first, then add it again.")
             JOB.update(status="installing")
             try:
                 _swap(kit, final)
             except OSError as e:
-                raise AddonError(f"Could not move HypnoMix Studio into place ({e.strerror or e}). Close any program using that folder and try again.") from e
+                raise AddonError(f"Could not move HypnoDAW into place ({e.strerror or e}). Close any program using that folder and try again.") from e
             JOB.update(status="done")
     finally:
         _rm(stage)
@@ -1120,7 +1120,7 @@ def _swap(kit, final):
     from hypnomix.core import atomic
     if final.exists() or final.is_symlink():
         if running() or _is_active_version(final):
-            raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then add it again.")
+            raise AddonError("HypnoDAW is running: close the DAW view (or stop the engine there) first, then add it again.")
         old = final.with_name(f".old-{secrets.token_hex(4)}")
         atomic.replace(final, old)
         try:
@@ -1142,7 +1142,7 @@ def start_install():
         if JOB["status"] in _BUSY:
             return state()
         if LOCK.locked() or _other_process_locked():
-            raise AddonError("HypnoMix Studio is being added or removed right now: wait for it to finish.")
+            raise AddonError("HypnoDAW is being added or removed right now: wait for it to finish.")
         e = entry()
         if not e:
             raise AddonError(unavailable_message())
@@ -1155,14 +1155,14 @@ def start_install():
             install()
         except BaseException as exc:
             if JOB["status"] in _BUSY:
-                JOB.update(status="error", error=str(exc) if isinstance(exc, AddonError) else f"adding HypnoMix Studio failed: {exc}")
+                JOB.update(status="error", error=str(exc) if isinstance(exc, AddonError) else f"adding HypnoDAW failed: {exc}")
         finally:
             _INSTALL_DONE.set()
     try:
         threading.Thread(target=run, daemon=True).start()
     except BaseException:
         _INSTALL_DONE.set()
-        JOB.update(status="error", error="adding HypnoMix Studio failed: could not start background task")
+        JOB.update(status="error", error="adding HypnoDAW failed: could not start background task")
         raise
     return state()
 
@@ -1180,18 +1180,18 @@ def cancel_install(wait=5.0):
 def remove():
     """Remove every engine this add-on put on the computer -> state(). Refused, with one sentence, while the engine runs."""
     if running():                                                       # say the real reason first (checked again under the lock)
-        raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then remove it.")
+        raise AddonError("HypnoDAW is running: close the DAW view (or stop the engine there) first, then remove it.")
     if not LOCK.acquire(blocking=False):
-        raise AddonError("HypnoMix Studio is being added or removed right now: wait for it to finish.")
+        raise AddonError("HypnoDAW is being added or removed right now: wait for it to finish.")
     try:
         if not root().exists():
             if running():
-                raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then remove it.")
+                raise AddonError("HypnoDAW is running: close the DAW view (or stop the engine there) first, then remove it.")
             JOB.update(status="idle", got=0, size=0, error="")
             return state()
         with _addon_lock(create=False):
             if running():                                               # from any process: the app's own, or the marker another process left
-                raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then remove it.")
+                raise AddonError("HypnoDAW is running: close the DAW view (or stop the engine there) first, then remove it.")
             try:
                 entries = list(root().iterdir())
             except OSError:
@@ -1370,7 +1370,7 @@ def _parser():
 
 def _report(s):
     print(s["message"])
-    print(f"  platform:   {s['platform'] or 'not one HypnoMix Studio is made for'}")
+    print(f"  platform:   {s['platform'] or 'not one HypnoDAW is made for'}")
     print(f"  engine:     {s['version'] or 'none named'}   added: {', '.join(s['versions']) or 'none'}")
     print(f"  where:      {s['where']}")
     if s["running"]:
@@ -1394,13 +1394,13 @@ def main():
         if not s["available"]:
             sys.exit(s["message"])
         if s["current"] and not a.yes:
-            print(f"HypnoMix Studio {s['version']} is already added in {s['where']}. Nothing to do.")
+            print(f"HypnoDAW {s['version']} is already added in {s['where']}. Nothing to do.")
             return
         e = entry()
         if not a.yes:
             from urllib.parse import urlsplit
             u = urlsplit(e["url"])
-            print(f"Would add HypnoMix Studio {s['version']} ({s['size_text']}):")
+            print(f"Would add HypnoDAW {s['version']} ({s['size_text']}):")
             print(f"  fetch      https://{u.hostname}{u.path}")
             print(f"  check      SHA-256 {e['sha256']}")
             print(f"  into       {s['where']}")
@@ -1418,13 +1418,13 @@ def main():
             install(progress=say)
         except AddonError as ex:
             sys.exit(str(ex))
-        print(f"HypnoMix Studio {s['version']} is added in {s['where']}.")
+        print(f"HypnoDAW {s['version']} is added in {s['where']}.")
         return
     if not s["versions"]:                                           # remove
-        print("HypnoMix Studio is not added: nothing to remove.")
+        print("HypnoDAW is not added: nothing to remove.")
         return
     if not a.yes:
-        print(f"Would remove HypnoMix Studio ({', '.join(s['versions'])}) from {root()}."
+        print(f"Would remove HypnoDAW ({', '.join(s['versions'])}) from {root()}."
               + (" The engine is running right now, so it would be refused: close the DAW view in the app first."
                  if s["running"] else " Close the DAW view in the app first: it is refused while the engine runs."))
         print("Nothing was changed. Run it again with --yes to remove it.")
@@ -1433,7 +1433,7 @@ def main():
         remove()
     except AddonError as ex:
         sys.exit(str(ex))
-    print("HypnoMix Studio is removed.")
+    print("HypnoDAW is removed.")
 
 
 if __name__ == "__main__":

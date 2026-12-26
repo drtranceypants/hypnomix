@@ -1,4 +1,4 @@
-"""HypnoMix Studio · Embedded Zero-Daemon HypnoJam (Magenta RealTime 3) Backend.
+"""HypnoDAW · Embedded Zero-Daemon HypnoJam (Magenta RealTime 3) Backend.
 
 Supervises the local Apple Silicon `hypnomix-mrt3d` accompaniment sidecar daemon
 and exposes the Studio HTTP routes:
@@ -1148,7 +1148,7 @@ def _extract_created_id(resp: dict[str, Any], engine: Any, fallback_name: str) -
 
 
 def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
-    """1-Click Zero-Feedback DAW Jam & Record Setup inside HypnoMix Studio."""
+    """1-Click Zero-Feedback DAW Jam & Record Setup inside HypnoDAW."""
     if body is None:
         body = {}
     if not isinstance(body, dict):
@@ -1211,7 +1211,7 @@ def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
             "armed": arm_record,
             "daemon": daemon_st,
             "steps": steps,
-            "note": "HypnoMix Studio engine is not connected; created local Demo routing.",
+            "note": "HypnoDAW engine is not connected; created local Demo routing.",
         }
 
     # Live connected engine: perform zero-feedback MCP setup
@@ -1411,7 +1411,7 @@ def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
 
             try:
                 _engine_mcp_call(eng, "track_set_rec_enable", {"id": rec_id, "value": True})
-                steps.append("Armed 'HypnoJam Rec' for recording — press Record in HypnoMix Studio to capture the jam.")
+                steps.append("Armed 'HypnoJam Rec' for recording — press Record in HypnoDAW to capture the jam.")
             except Exception as exc:
                 steps.append(f"Note: arm 'HypnoJam Rec' manually ({exc})")
 

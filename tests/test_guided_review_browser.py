@@ -9,7 +9,7 @@ Verifies in real Google Chrome (`channel="chrome"`, headless):
 6. Existing user (legacy localStorage) stays in Advanced layout with one-time dismissible 'Try guided Review' banner.
 7. Visual QA screenshots & DOM geometry checks at 1440px, 960px, and 200% zoom: 0 horizontal overflow, 0 clipped buttons.
 8. With a real scan folder: the chip shows the job's own percentage, Pause turns into Resume and back, Cancel and the end of the
-   scan clear it; A/B clips play from a folder named "Me & You #2"; "I prefer B" reaches Taste Memory and playing does not.
+   scan clear it; A/B clips play from a folder named "Salt & Sand #2"; "I prefer B" reaches Taste Memory and playing does not.
 9. The layout is known before the first paint and does not change afterwards.
 10. A drag left over from a chat card never takes a file dropped on a clip slot.
 
@@ -30,13 +30,12 @@ import wave
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from tests import _isolate
+from tests import _browserjob, _isolate
 
 
 @unittest.skipUnless(os.environ.get("HX_BROWSER_JOB") == "1", "set HX_BROWSER_JOB=1 to run real-Chrome browser QA")
 class GuidedReviewBrowserQA(unittest.TestCase):
     def setUp(self):
-        from playwright.sync_api import sync_playwright
         from hypnomix.app import chat as CH, guided_review as GR, server as S
 
         self.td = tempfile.TemporaryDirectory()
@@ -70,8 +69,7 @@ class GuidedReviewBrowserQA(unittest.TestCase):
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.port}"
 
-        self.pw = sync_playwright().start()
-        self.browser = self.pw.chromium.launch(channel="chrome", headless=True, args=["--mute-audio"])
+        self.pw, self.browser = _browserjob.start_chrome(args=["--mute-audio"])
 
     def tearDown(self):
         try:
@@ -152,6 +150,21 @@ class GuidedReviewBrowserQA(unittest.TestCase):
             page.wait_for_timeout(150)
             self.assertTrue(first_card.locator('button[data-card-action="undo"]').is_visible())
 
+            # The dock under it stays closed, whatever asks for the Assistant: opening it left an empty strip along the bottom
+            strip = """() => { const e = document.querySelector('.bottom-row'), s = document.getElementById('guidedReviewShell').getBoundingClientRect(),
+              f = document.querySelector('footer.status').getBoundingClientRect();
+              return { row: e ? e.getBoundingClientRect().height : 0, gap: Math.round(f.top - s.bottom) }; }"""
+            closed = page.evaluate(strip)
+            self.assertEqual(closed["row"], 0)
+            self.assertLessEqual(closed["gap"], 2, closed)
+            for asks in ("HX.toggleDock()", "HX.focusAssistant()", "HX.assistantAsk('what changed?')", "HX.layoutMode.set('advanced')",
+                         "HX.layoutMode.set('simple')", "document.getElementById('togAssistant').click()"):
+                page.evaluate("() => { document.activeElement && document.activeElement.blur(); " + asks + "; }")
+                page.wait_for_timeout(120)
+                self.assertEqual(page.evaluate(strip), closed, f"after {asks}")
+                if "focus" in asks or "togAssistant" in asks:
+                    self.assertTrue(page.evaluate("() => !!document.activeElement.closest('#grChatHost')"), f"{asks} goes to the chat in Review")
+
             # 4. Check geometry & capture 1440px Guided Review screenshot
             self._assert_no_overflow_or_clipping(page, "guided-1440")
             if shots_dir:
@@ -218,7 +231,7 @@ class GuidedReviewBrowserQA(unittest.TestCase):
             ctx.close()
 
     # ------------------------------------------------ with a real scan folder
-    def _scan(self, name="Me & You #2"):
+    def _scan(self, name="Salt & Sand #2"):
         sd = self.work_dir / "scan" / name
         (sd / "ab").mkdir(parents=True)
         rows = [{"id": "f1", "tool": "clicks", "track": "Lead Vox", "at_s": 5.0, "severity": "high", "problem": "Click at 0:05", "fix": "Repair it"},
@@ -234,7 +247,7 @@ class GuidedReviewBrowserQA(unittest.TestCase):
         """Review as it is with this scan open (no engine runs here, so the page itself would show the demo song)."""
         page.evaluate("""(dir) => {
           const real = HX.guidedReview.renderInto;
-          HX.guidedReview.renderInto = (el, ctx) => real(el, Object.assign({}, ctx, { dir, songName: 'Me & You #2' }));
+          HX.guidedReview.renderInto = (el, ctx) => real(el, Object.assign({}, ctx, { dir, songName: 'Salt & Sand #2' }));
           HX.guidedReview._state.layout = 'guided';
           HX.setView('review');
         }""", str(sd))
@@ -265,7 +278,8 @@ class GuidedReviewBrowserQA(unittest.TestCase):
                 at[0] = 63
                 self._chip(page, "Deep scan 63%")
                 hold = page.locator("#grDeepPause")
-                for _ in range(2):
+                self.assertEqual(hold.is_visible(), os.name != "nt")          # Windows has no signal that stops a process
+                for _ in range(2 if os.name != "nt" else 0):
                     self.assertEqual(hold.inner_text(), "Pause")
                     hold.click()
                     self._chip(page, r"\(paused\)[\s\S]*Resume")
@@ -306,7 +320,7 @@ class GuidedReviewBrowserQA(unittest.TestCase):
             self.assertFalse(card.locator('[data-ab-pick="b"]').is_visible())
             with page.expect_response(lambda r: "/audio?" in r.url) as got:
                 card.locator('[data-ab-side="b"]').click()
-            self.assertIn("Me%20%26%20You%20%232", got.value.url)
+            self.assertIn("Salt%20%26%20Sand%20%232", got.value.url)
             self.assertIn("b%231.wav", got.value.url)
             self.assertIn(got.value.status, (200, 206))
             page.wait_for_timeout(300)
@@ -316,6 +330,56 @@ class GuidedReviewBrowserQA(unittest.TestCase):
             self.assertEqual([(e["kind"], e["source"]) for e in TM.events()], [("ab_choice", "person")])
         finally:
             ctx.close()
+
+    def test_a_card_drawn_again_goes_on_where_the_old_one_was(self):
+        """The chat draws a card again whenever the server has news of it: on a slow computer "I prefer B" was gone
+        before the person could press it (Windows, December 25, 2026)."""
+        ctx, page = self._open_daw()
+        try:
+            out = page.evaluate("""async () => {
+              const card = (rev, b) => ({ id: 'again1', card: 'ab', state: 'open', rev, title: 'Harsh', actions: [{ id: 'change', label: 'Change it' }],
+                data: { guided_review: true, clips: true, finding_id: 'f1', scan_dir: '/nowhere', a: { url: '/a.wav' }, b: { url: b || '/b.wav' } } });
+              const act = { playAB: () => HX.chatCards.stopLocalAudio(), stopAB: () => {}, act: () => Promise.resolve() };
+              const host = document.body.appendChild(document.createElement('div'));
+              const q = (s) => host.querySelector(s);
+              const look = () => ({ b: q('[data-ab-side="b"]').getAttribute('aria-pressed'), asks: !q('.hx-ab-keep').hidden,
+                change: !q('.hx-ab-change').hidden, note: q('.hx-ab-change input[type="text"]').value, amount: q('.hx-ab-amt-val').textContent,
+                typing: document.activeElement === q('.hx-ab-change input[type="text"]'), said: q('.hx-ab-picked').textContent,
+                off: q('[data-ab-pick="b"]').disabled });
+              const again = async (rev, b) => { HX.chatCards.update(host.firstElementChild, card(rev, b), act); await new Promise((r) => setTimeout(r, 20)); return look(); };
+              const out = {}, kept = HX.guidedReview.pickAB;
+              host.append(HX.chatCards.render(card(1), act));
+              out.first = look();
+              q('[data-ab-side="b"]').click();
+              q('[data-card-action="change"]').click();
+              const inp = q('.hx-ab-change input[type="text"]');
+              inp.value = 'half as much'; inp.dispatchEvent(new Event('input'));
+              const amt = q('.hx-ab-amt-slider');
+              amt.value = '30'; amt.dispatchEvent(new Event('input'));
+              out.played = await again(2);
+              let answer; HX.guidedReview.pickAB = () => new Promise((r) => { answer = r; });
+              HX.chatCards.update(host.firstElementChild, card(3), act);
+              q('[data-ab-pick="b"]').click();
+              out.asking = await again(4);
+              answer(); await new Promise((r) => setTimeout(r, 20));
+              out.picked = look();
+              HX.chatCards.stopLocalAudio();
+              out.stopped = look();
+              out.newClips = await again(5, '/b2.wav');
+              HX.guidedReview.pickAB = kept; host.remove();
+              return out;
+            }""")
+        finally:
+            ctx.close()
+        fresh = {"b": "false", "asks": False, "change": False, "note": "", "amount": "65%", "typing": False, "said": "", "off": False}
+        kept = {"b": "true", "asks": True, "change": True, "note": "half as much", "amount": "30%", "typing": True, "said": "", "off": False}
+        self.assertEqual(out["first"], fresh)
+        self.assertEqual(out["played"], kept)
+        self.assertEqual({**out["asking"], "typing": True}, {**kept, "off": True})
+        self.assertEqual({**out["picked"], "typing": True}, {**kept, "off": True, "said": "Noted: you prefer B"})
+        self.assertEqual(out["stopped"]["b"], "false")
+        self.assertTrue(out["stopped"]["asks"])
+        self.assertEqual(out["newClips"], fresh)
 
     def test_the_layout_is_there_before_the_first_paint_and_stays(self):
         self._scan()                                            # someone who scanned songs before, in a browser that remembers nothing

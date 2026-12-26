@@ -5,14 +5,14 @@ A groove is a 1- or 2-bar template on a 16th-note grid: how far each 16th slot s
 behind the straight grid (in beats), and how loudly it is accented relative to the mean velocity.
 
 Sources for extraction:
-  - A MIDI clip in a Live set (.als), a REAPER project (.rpp), or a HypnoMix Studio region
+  - A MIDI clip in a Live set (.als), a REAPER project (.rpp), or a HypnoDAW region
     (--region ID, over the open engine)
   - An audio file (.wav, .flac, .aiff, .mp3, .m4a, .ogg): onsets are measured with librosa
 
 Targets for applying a groove:
   - A Live set (.als): writes a NEW .als with moved MIDI notes (original untouched)
   - A REAPER project (.rpp): writes a NEW .rpp with moved MIDI item notes (original untouched)
-  - HypnoMix Studio (--region ID): moves notes in the open engine with one midi_note_edit call
+  - HypnoDAW (--region ID): moves notes in the open engine with one midi_note_edit call
     (one undo step)
 
 Defaults are gentle (--timing 0.5, --velocity 0.5, --random 0.0) so the player's own feel stays
@@ -516,9 +516,9 @@ def apply_to_rpp(src, out_path, groove, track_name=None, timing=0.5, velocity=0.
     return moved_count
 
 
-# ---------------------------------------------------------------- HypnoMix Studio (engine)
+# ---------------------------------------------------------------- HypnoDAW (engine)
 def extract_from_studio(engine, region_id, bars=1, grid=DEFAULT_GRID, name=None):
-    """Extract a groove from a MIDI region in the open HypnoMix Studio engine."""
+    """Extract a groove from a MIDI region in the open HypnoDAW engine."""
     from hypnomix.project import engine_tools
 
     notes = engine_tools.midi_region_notes(engine, region_id)
@@ -528,7 +528,7 @@ def extract_from_studio(engine, region_id, bars=1, grid=DEFAULT_GRID, name=None)
 
 
 def apply_to_studio(engine, region_id, groove, timing=0.5, velocity=0.5, random=0.0, seed=None):
-    """Apply a groove to a MIDI region in the open HypnoMix Studio engine."""
+    """Apply a groove to a MIDI region in the open HypnoDAW engine."""
     from hypnomix.project import engine_tools
 
     notes = engine_tools.midi_region_notes(engine, region_id)
@@ -560,8 +560,8 @@ def main(argv=None):
     p_ext.add_argument("--track", help="track name filter (for .als / .rpp)")
     p_ext.add_argument("--bars", type=int, default=1, choices=[1, 2], help="groove length in bars (1 or 2, default 1)")
     p_ext.add_argument("--bpm", type=float, help="tempo in BPM (required for audio files)")
-    p_ext.add_argument("--region", help="HypnoMix Studio MIDI region id (reads from the open engine)")
-    p_ext.add_argument("--engine", help="HypnoMix Studio engine MCP URL")
+    p_ext.add_argument("--region", help="HypnoDAW MIDI region id (reads from the open engine)")
+    p_ext.add_argument("--engine", help="HypnoDAW engine MCP URL")
     p_ext.add_argument("--out", help="write groove JSON to this path instead of <HypnoMix home>/grooves/")
 
     p_app = sub.add_parser("apply", help="apply a saved groove to a .als, .rpp, or Studio region")
@@ -571,8 +571,8 @@ def main(argv=None):
     p_app.add_argument("--timing", type=float, default=0.5, help="timing strength 0..1 (default 0.5)")
     p_app.add_argument("--velocity", type=float, default=0.5, help="velocity accent strength 0..1 (default 0.5)")
     p_app.add_argument("--random", type=float, default=0.0, help="random timing humanisation 0..1 (default 0.0)")
-    p_app.add_argument("--region", help="HypnoMix Studio MIDI region id (writes to the open engine)")
-    p_app.add_argument("--engine", help="HypnoMix Studio engine MCP URL")
+    p_app.add_argument("--region", help="HypnoDAW MIDI region id (writes to the open engine)")
+    p_app.add_argument("--engine", help="HypnoDAW engine MCP URL")
     p_app.add_argument("--out", help="output .als or .rpp path (new file; original is never overwritten)")
 
     sub.add_parser("list", help="list saved grooves")

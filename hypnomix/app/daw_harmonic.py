@@ -1,4 +1,4 @@
-"""HypnoMix Studio · V4 SOTA Beat-Aligned Half-Bar Chord & Direct Bassline Extractor.
+"""HypnoDAW · V4 SOTA Beat-Aligned Half-Bar Chord & Direct Bassline Extractor.
 
 Pure ``numpy`` / ``scipy`` / ``librosa`` implementation with optional upgrades when
 ``beat_this`` (downbeat/beat tracking) or ``torchcrepe`` (neural bass pitch tracking)

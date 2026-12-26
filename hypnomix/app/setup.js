@@ -267,7 +267,7 @@ function showDawBanner(startHidden) {
     b.setAttribute('role', 'region');
     b.setAttribute('aria-label', 'HypnoMix guided setup');
     b.innerHTML = `<div class="su-b-head"><b>Welcome to HypnoMix</b><button type="button" class="su-b-x" data-su="skip" aria-label="Dismiss setup prompt">×</button></div>
-      <p>Two-minute guided setup for your DAW, AI assistant &amp; extras — or start using Studio right away.</p>
+      <p>Two-minute guided setup for your DAW, AI assistant &amp; extras — or start using HypnoDAW right away.</p>
       <div class="su-b-acts"><button type="button" class="su-b-go" data-su="open">Start setup</button><button type="button" class="su-b-skip" data-su="skip">Skip setup</button></div>`;
     document.body.appendChild(b);
   }
@@ -542,18 +542,18 @@ function dawStep() {
     ${r.found ? '' : '<div class="msg bad">REAPER wasn\'t found on this computer. Install it from reaper.fm, then come back.</div>'}`}${msgHtml()}
     <p class="small">Next time, start it from a terminal with <code>hypnomix reaper start</code>, or from this step. See Wiki → HypnoMix in REAPER.</p>`;
   }
-  if (daw === 'ardour') return `<h2>HypnoMix Studio</h2><p class="sub">Nothing to install for scanning.</p>
+  if (daw === 'ardour') return `<h2>HypnoDAW</h2><p class="sub">Nothing to install for scanning.</p>
     <p>HypnoMix reads HypnoDAW sessions (<code>.ardour</code>) and scans them: on the Songs tab, choose the session folder (or its <code>.ardour</code> file). In these pages the changes you approve are listed for you to make by hand.</p>
-    ${teach ? '<p>The Teacher tab shows you where to click in HypnoDAW for every step.</p>' : ''}<p class="small">See Wiki → HypnoMix Studio.</p>`;
+    ${teach ? '<p>The Teacher tab shows you where to click in HypnoDAW for every step.</p>' : ''}<p class="small">See Wiki → HypnoDAW.</p>`;
   if (daw === 'hypnomix') {
     if (U.engine && U.engine.bundled) {
-      return `<h2>HypnoMix Studio</h2><p class="sub">Built right into this HypnoMix installer — ready to record, mix, and master with no extra download.</p>
+      return `<h2>HypnoDAW</h2><p class="sub">Built right into this HypnoMix installer — ready to record, mix, and master with no extra download.</p>
       <div class="msg ok">HypnoDAW is included and ready to open.</div>${msgHtml()}
       <p class="small">${_esc(U.engine.licence)}</p>`;
     }
     const needAdd = !!(U.engine && U.engine.available && !U.engine.busy && !(U.engine.versions && U.engine.versions.length));
-    return `<h2>HypnoMix Studio${U.engine && U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px;vertical-align:middle">beta</span>' : ''}</h2><p class="sub">${_esc(engineWhat())}</p>
-    ${engineAct(true)}${needAdd ? '<div class="msg"><b>Click Add HypnoMix Studio above</b> to download and install the built-in DAW engine now — or click Next to add it later from <b>Setup → Extras</b>.</div>' : ''}${msgHtml()}
+    return `<h2>HypnoDAW${U.engine && U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px;vertical-align:middle">beta</span>' : ''}</h2><p class="sub">${_esc(engineWhat())}</p>
+    ${engineAct(true)}${needAdd ? '<div class="msg"><b>Click Add HypnoDAW above</b> to download and install the built-in DAW engine now — or click Next to add it later from <b>Setup → Extras</b>.</div>' : ''}${msgHtml()}
     <p class="small">${_esc(U.engine && U.engine.licence)} Remove it any time here (Setup → Extras). The Studio tab starts working once it is added.</p>`;
   }
   if (daw === 'other') return `<h2>Your DAW</h2><p class="sub">Nothing to install.</p>
@@ -614,7 +614,7 @@ function engineAct(rich) {
   }
   const rm = E.versions.length ? `<button class="act" style="background:transparent;color:var(--tx0,var(--ink,#f2f5fa));border:1px solid var(--line2,var(--line,#374357))" data-engine="remove" ${E.running ? 'disabled' : ''}>Remove HypnoDAW</button>${E.running ? ' <span class="small">Close the DAW view first: it is running.</span>' : ''}` : '';
   if (E.available && E.current) return `<div class="msg ok" style="margin:4px 0">${_esc(E.message)}</div>${err}${rm}`;
-  if (E.available) return `<p style="margin:4px 0">${_esc(E.message)}</p>${err}<button class="act" data-engine="install">${E.needs_update ? 'Update HypnoMix Studio' : 'Add HypnoMix Studio'}</button> ${rm}`;
+  if (E.available) return `<p style="margin:4px 0">${_esc(E.message)}</p>${err}<button class="act" data-engine="install">${E.needs_update ? 'Update HypnoDAW' : 'Add HypnoDAW'}</button> ${rm}`;
   if (E.supported === false) return `<p style="margin:4px 0">${_esc(E.message)}</p>${err}`;
   return `<p style="margin:4px 0">${_esc(E.message)}${rich ? ' Your choice is remembered, and nothing is downloaded. When one is published for this computer it is added from here, only when you click.' : ''}</p>${err}${rm}`;
 }

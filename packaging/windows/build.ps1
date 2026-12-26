@@ -1,6 +1,6 @@
 # Build the Windows installers:
 #   - HypnoMix (DAW, -Edition daw):             packaging\dist\Hypnomix-<version>-windows-x64-setup.exe
-#     Bundles the verified HypnoMix Studio engine (separate GPLv2 program, with COPYING and SOURCE.txt) inside engine\
+#     Bundles the verified HypnoDAW engine (separate GPLv2 program, with COPYING and SOURCE.txt) inside engine\
 #     so Studio opens straight away with zero download step.
 #   - HypnoMix Standalone (-Edition standalone): packaging\dist\Hypnomix-Standalone-<version>-windows-x64-setup.exe
 #     Pure MIT install (no engine inside) for Ableton Live, REAPER, or any other DAW; Studio can still be added later from Setup.
@@ -97,7 +97,7 @@ Get-ChildItem -Path "$App\python" -Recurse -Directory -Filter "__pycache__" | Re
 & $Py -m compileall -q -j 0 "$App\python\Lib" | Out-Null
 
 if ($Edition -eq "daw") {
-  Write-Host "-- bundling HypnoMix Studio engine kit (windows-x64, separate GPLv2 program)"
+  Write-Host "-- bundling HypnoDAW engine kit (windows-x64, separate GPLv2 program)"
   $FetchArgs = @("$Repo\packaging\fetch_engine_kit.py", "--platform", "windows-x64", "--dest", "$App\engine")
   if ($EngineKit) { $FetchArgs += @("--kit", $EngineKit) }
   if ($EngineArchive) { $FetchArgs += @("--archive", $EngineArchive) }

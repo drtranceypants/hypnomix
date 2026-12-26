@@ -1,4 +1,4 @@
-"""`hypnomix motion` on a HypnoMix Studio session: filter sweeps, as options, written as plug-in automation.
+"""`hypnomix motion` on a HypnoDAW session: filter sweeps, as options, written as plug-in automation.
 
   hypnomix motion SESSION.ardour [--mix MIX.wav] [--json OUT.json]                              the options
   hypnomix motion SESSION.ardour [--mix MIX.wav] --ids motion-1,motion-3 (--engine [URL] | --apply NEW.ardour)
@@ -20,7 +20,7 @@ moves are intent). A bus's filter is preferred (one sweep moves a whole group), 
 master that carries a track that is not a vocal: its plug-in automation is never written (it would move those tracks
 too), so motion skips it, says which buses it skipped and why, and uses the next filter (a bus of vocals only, else a
 track's). Filter moves are not level moves; the reverb and delay throws and swells of a Live set are, on sends, and
-motion does not write them in HypnoMix Studio (a throw is far steeper than the smooth-automation rules allow): make
+motion does not write them in HypnoDAW (a throw is far steeper than the smooth-automation rules allow): make
 those by hand.
 """
 import json

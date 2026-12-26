@@ -126,7 +126,8 @@ class TestSampleFlipStemsLandWithTheOtherStems(unittest.TestCase):
 
         fake_render = types.SimpleNamespace(render_remix_stems=lambda **kw: render_result(kw))
         body = {"remix": {"tracks": [{"role": "pad", "name": "Pad"}], "automation": [], "genre": "house"},
-                "techniques": ["reverse_pad_swells"], "render_engine": "python"}
+                "techniques": ["reverse_pad_swells"], "render_engine": "python",
+                "host_audio_paths": ["/song/guitar.wav"]}          # flips are cut from the song: with no audio none are asked for
         with mock.patch.object(DR, "DREN", fake_render), mock.patch.object(DSF, "render_sample_flip_stems", fake_flips):
             try:
                 DR.render_blended_stems(body)

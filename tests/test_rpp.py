@@ -454,7 +454,7 @@ class Reaper(unittest.TestCase):
         self.assertIn("cross", skipped[0][1])
 
     def test_timing_fix_text_names_the_sessions_daw(self):
-        """A REAPER project gets stretch markers written; a HypnoMix Studio session or a Live set is told how to do
+        """A REAPER project gets stretch markers written; a HypnoDAW session or a Live set is told how to do
         it by hand in its own DAW, never 'in REAPER'."""
         from unittest import mock
         from hypnomix.session import timing as TM
@@ -474,7 +474,7 @@ class Reaper(unittest.TestCase):
             texts[daw] = f["fix"]
         self.assertIn("with stretch markers", texts["reaper"])
         self.assertNotIn("REAPER", texts["reaper"].split("(")[0])
-        self.assertIn("in HypnoMix Studio", texts["ardour"])
+        self.assertIn("in HypnoDAW", texts["ardour"])
         self.assertNotIn("by hand", texts["ardour"])      # Studio nudges are written, not left by hand
         self.assertIn("by hand in Live", texts["live"])
         for daw in ("ardour", "live"):
@@ -483,8 +483,8 @@ class Reaper(unittest.TestCase):
         with mock.patch.object(TP, "fixable", return_value=None):
             tight = dict(issue, move=-0.2)                     # the hits either side are too close for it
             f = TP.findings(p, [(lead.name, lead, [hit])], [tight], notes)[0]
-        self.assertIn("nudge it by hand in HypnoMix Studio", f["fix"])
-        self.assertEqual(TP.daw_name(p), "HypnoMix Studio")
+        self.assertIn("nudge it by hand in HypnoDAW", f["fix"])
+        self.assertEqual(TP.daw_name(p), "HypnoDAW")
 
     def test_crlf_project_roundtrips_byte_for_byte(self):
         """REAPER writes CRLF line ends, on macOS too: a load + save must not change a single byte."""

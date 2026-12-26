@@ -1,4 +1,4 @@
-/* HypnoMix Studio — DJ Mode (The Entrancer live performance rack)
+/* HypnoDAW — DJ Mode (The Entrancer live performance rack)
  * Full-screen performance surface: 3-Band DJ Isolator EQ + Sub Protect,
  * 11 Entrancer Performance Knobs/Faders, 3 Master Faders (Warmth, Dry/Wet, Trance),
  * 8 Momentary/Latching Release FX pads, narrow Arrange/Session peek strip, and Web MIDI Learn on every control.

@@ -1,4 +1,4 @@
-"""Tests ensuring Simple mode is retired and HypnoMix Studio always runs in Full layout."""
+"""Tests ensuring Simple mode is retired and HypnoDAW always runs in Full layout."""
 import json, re, shutil, subprocess, unittest
 from pathlib import Path
 
@@ -38,6 +38,9 @@ class FullLayoutOnlyTests(unittest.TestCase):
             retired_list = ("setLayout", "readLayout", "saveLayout", "simpleHiddenFeatures", "syncSimpleNotice", "layoutSwitch")
             if p.name not in non_destructive_ui:
                 retired_list = ("isSimple",) + retired_list
+            if p.name in ("guided_review.js", "chat_suggest.js"):      # Review's own Guided / Advanced choice (2.3.0) hides nothing for good
+                retired_list = tuple(r for r in retired_list if r != "setLayout")
+                self.assertEqual(re.findall(r"HX\.setLayout\b", src), [], p.name)
             for retired in retired_list:
                 self.assertIsNone(re.search(rf"\b{retired}\b", src), f"{retired} still present in {p.name}")
 
@@ -189,6 +192,9 @@ runCase('phone_390', 390, 844, async (d, w, h) => {
     var sec = d.querySelector('.view-' + v);
     res.views[v] = { mainW: rect(d.getElementById('main')).w, viewW: rect(sec).w, viewH: rect(sec).h, docSw: d.documentElement.scrollWidth };
     if (v === 'review') {
+      d.defaultView.HX.guidedReview.setLayout('advanced', { localOnly: true });   /* measured above as it opens (guided); the scanner bar is in the Advanced layout */
+      await wait(120);
+      res.views['review-advanced'] = { mainW: rect(d.getElementById('main')).w, viewW: rect(sec).w, viewH: rect(sec).h, docSw: d.documentElement.scrollWidth };
       var rvBar = d.getElementById('rvGoogleListener');
       var rvWiki = d.getElementById('btnListenerWiki');
       var rvCtls = rvBar ? rvBar.querySelector('.rv-listener-ctls') : null;
@@ -219,6 +225,7 @@ runCase('tablet_1024', 1024, 700, async (d, w, h) => {
   var smBtn = d.getElementById('btnSimpleMode');
   if (smBtn && d.documentElement.dataset.layoutMode === 'simple') { smBtn.click(); await wait(120); }
   var rv1024 = null;
+  d.defaultView.HX.guidedReview.setLayout('advanced', { localOnly: true });
   d.querySelector('#viewTabs [data-view="review"]').click();
   await wait(120);
   var rvBar1024 = d.getElementById('rvGoogleListener');
@@ -265,6 +272,7 @@ runCase('desktop_1440', 1440, 900, async (d, w, h) => {
     await wait(40);
     popB = rect(pop).b;
   }
+  d.defaultView.HX.guidedReview.setLayout('advanced', { localOnly: true });
   d.querySelector('#viewTabs [data-view="review"]').click();
   await wait(120);
   var rvBar1440 = d.getElementById('rvGoogleListener');
@@ -339,6 +347,7 @@ async function waitReady(win) {
   await wait(120);
 }
 async function checkReview(d) {
+  d.defaultView.HX.guidedReview.setLayout('advanced', { localOnly: true });
   d.querySelector('#viewTabs [data-view="review"]').click();
   await wait(100);
   var res = {};

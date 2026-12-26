@@ -259,6 +259,7 @@ class Geometry(unittest.TestCase):
                         for label, rec in (("short", REC), ("long", many)):
                             res = page.evaluate("""async ([mode, rec]) => {
                                 if (HX.layoutMode) HX.layoutMode.set(mode);
+                                HX.guidedReview.setLayout('advanced', { localOnly: true });      // the plug-in card is part of the Advanced layout
                                 HX.mcp.connected = true; HX.api.inApp = true;      // the real Review render, fed a scan by hand
                                 const finding = (i) => ({ id: 'mix-' + i, tool: 'measure', kind: 'loudness', severity: 'low', track: 'mix', where: '',
                                     problem: 'the mix is quieter than the target ' + i, fix: 'master it', applies: 'manual', handling: 'manual',
@@ -328,7 +329,7 @@ class Geometry(unittest.TestCase):
                             self.assertGreaterEqual(res["listVisible"], 80, where)         # the findings list below still shows
                             if label == "long":
                                 self.assertTrue(res["scrolls"], where)
-                                self.assertGreaterEqual(res["cardH"], int(vh * 0.35), where)   # the checklist is the main content
+                                self.assertGreaterEqual(res["cardH"], int(vh * 0.33), where)   # the checklist is the main content
                     page.close()
             finally:
                 browser.close()

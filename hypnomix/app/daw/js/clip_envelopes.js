@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Ableton Live 12 style Clip Envelopes / Per-Clip Modulation.
+/* HypnoDAW · Ableton Live 12 style Clip Envelopes / Per-Clip Modulation.
    Per-clip envelope data model:
      clip.envelopes[target] = { linked: true, lengthBeats: 4, shape: 's_curve'|'linear', points: [{ beat, value }] }
    Supports built-in targets (gain, pan, transpose), extra clip targets (filter, modulation),

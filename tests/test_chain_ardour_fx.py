@@ -149,7 +149,7 @@ class FakeStudioMulti:
 
 
 def _make_session(path):
-    """Write a minimal valid HypnoMix Studio session XML with Lead, Drums, Bass, and Master routes."""
+    """Write a minimal valid HypnoDAW session XML with Lead, Drums, Bass, and Master routes."""
     xml = """<?xml version="1.0" encoding="UTF-8"?>
 <Session version="7003" name="Demo" sample-rate="48000">
   <TempoMap>

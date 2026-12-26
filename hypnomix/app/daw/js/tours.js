@@ -1,4 +1,4 @@
-/* HypnoMix Studio · the guided tours: DATA only. The engine that runs them is js/tour.js.
+/* HypnoDAW · the guided tours: DATA only. The engine that runs them is js/tour.js.
 
    Adding a tour is adding an object to `tours` below; nothing else needs to change.
 
@@ -455,19 +455,39 @@
         el.style.bottom = Math.min(minBottom, Math.max(8, nextBottom)) + 'px';
       }
       /* Final safety: if #browser is visible and still intersects on any layout, shift right of #browser */
-      if (browserR) {
-        const r2 = el.getBoundingClientRect();
-        const hits = r2.left < browserR.right && r2.right > browserR.left && r2.top < browserR.bottom && r2.bottom > browserR.top;
-        if (hits && vw - browserR.right >= 180) {
-          el.style.left = Math.round(browserR.right + 12) + 'px';
-          el.style.right = '12px';
-          el.style.width = 'auto';
-        }
+      const over = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      if (browserR && over(el.getBoundingClientRect(), browserR) && vw - browserR.right >= 180) {
+        el.style.left = Math.round(browserR.right + 12) + 'px';
+        el.style.right = '12px';
+        el.style.width = 'auto';
+      }
+      /* The chat is where a new person looks first: beside it, else above it, and only when there is no room at all over
+         its messages - never over the line they type in or its buttons. */
+      const chatR = [visRect('#assistant'), visRect('#grChatHost')].find((r) => r && over(el.getBoundingClientRect(), r));
+      if (!chatR) return;
+      const g = 12, h = el.getBoundingClientRect().height, leftEdge = (browserR && browserR.right < chatR.left ? browserR.right : 0) + g;
+      const spot = (left, width) => { el.style.left = Math.round(left) + 'px'; el.style.right = 'auto'; el.style.width = Math.round(width) + 'px'; };
+      const roomL = chatR.left - g - leftEdge, roomR = vw - g - chatR.right - g;
+      if (roomL >= 200) { const w = Math.min(312, roomL); spot(chatR.left - g - w, w); }
+      else if (roomR >= 200) spot(chatR.right + g, Math.min(312, roomR));
+      else if (chatR.top - g - topFloor >= h) el.style.bottom = Math.ceil(vh - chatR.top + g) + 'px';
+      else {
+        const line = visRect('#grChatHost .hx-chat-tray') || visRect('#grChatHost .hx-chat-composer') || visRect('#assistant .as-input');
+        const said = visRect('#grChatHost .hx-chat-stream');
+        const floor = line ? line.top - 8 : chatR.bottom - 8;
+        const under = Math.max(topFloor, Math.ceil(chatR.top) + 40);      // under the chat's own title line
+        const top = said && floor - h >= said.bottom + 8 ? floor - h : under;                    // the free room under the messages, when there is some
+        el.style.top = Math.round(top) + 'px';
+        el.style.bottom = 'auto';
+        el.style.maxHeight = Math.max(110, Math.floor(floor - top)) + 'px';
       }
     };
+    let offerTimer = 0;
     const syncOffer = () => {
       const el = document.querySelector && document.querySelector('.tour-offer');
       if (el) placeOffer(el);
+      if (el && !offerTimer && typeof setInterval === 'function') offerTimer = setInterval(syncOffer, 600);      // docks, views and a dragged chat move under it
+      else if (!el && offerTimer) { clearInterval(offerTimer); offerTimer = 0; }
     };
     document.addEventListener('focusin', (e) => {
       const offer = document.querySelector && document.querySelector('.tour-offer');
@@ -512,7 +532,7 @@
       });
     }
     if (HX && typeof HX.on === 'function') {
-      HX.on('layoutMode', () => { syncOffer(); setTimeout(syncOffer, 60); });
+      ['layoutMode', 'chat-dock', 'view'].forEach((ev) => HX.on(ev, () => { syncOffer(); setTimeout(syncOffer, 60); }));
     }
     HX._placeTourOffer = syncOffer;
   }

@@ -1,4 +1,4 @@
-"""Tests for HypnoMix Studio DJ Mode Photorealistic Hardware Console & Craft
+"""Tests for HypnoDAW DJ Mode Photorealistic Hardware Console & Craft
 (hypnomix/app/daw/js/dj_hardware.js + hypnomix/app/daw/css/dj_hardware.css).
 """
 import json

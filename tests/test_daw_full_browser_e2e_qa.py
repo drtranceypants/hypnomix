@@ -1,6 +1,6 @@
 """Layer 3 Pre-Deployment QA Gate: Real Headless Chrome Full-UI Click-Through & Multi-Viewport Geometry.
 
-Boots a REAL isolated HypnoMix Studio HTTP server (`hypnomix.app.server` in a temp `HYPNOMIX_HOME`,
+Boots a REAL isolated HypnoDAW HTTP server (`hypnomix.app.server` in a temp `HYPNOMIX_HOME`,
 backed by a real `hypnomix-engine` when `HYPNOMIX_TEST_ENGINE` is set, or an in-process strict-contract
 Engine 0.6.0 MCP server otherwise) and drives real headless Google Chrome via Playwright:
   1. Strict error budget — ANY error FAILS the test:
@@ -972,7 +972,7 @@ class TestDawFullBrowserE2EQa(unittest.TestCase):
                 fake_thread.start()
                 iso_env["HYPNOMIX_ENGINE_URL"] = f"http://127.0.0.1:{fake_port}/mcp"
 
-            # Boot real isolated HypnoMix Studio HTTP server
+            # Boot real isolated HypnoDAW HTTP server
             app_proc = subprocess.Popen(
                 [
                     sys.executable, "-u", "-m", "hypnomix.cli", "app",

@@ -1,6 +1,6 @@
-"""`hypnomix diff` on REAPER projects (.rpp) and HypnoMix Studio sessions (.ardour).
+"""`hypnomix diff` on REAPER projects (.rpp) and HypnoDAW sessions (.ardour).
 
-Everything is synthetic, in temporary folders; nothing here opens REAPER or HypnoMix Studio.
+Everything is synthetic, in temporary folders; nothing here opens REAPER or HypnoDAW.
 Run from the repo root:  python -m unittest tests.test_diff_project
 """
 import contextlib

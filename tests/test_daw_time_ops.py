@@ -1,4 +1,4 @@
-"""Tests for HypnoMix Studio Arrangement Time Editing (⌘I, ⇧⌘D, ⇧⌘⌫/Delete, ⇧⌘X, ⇧⌘V)."""
+"""Tests for HypnoDAW Arrangement Time Editing (⌘I, ⇧⌘D, ⇧⌘⌫/Delete, ⇧⌘X, ⇧⌘V)."""
 import json
 import shutil
 import subprocess

@@ -3,7 +3,7 @@
 
   hypnomix scan SET.als [--mix MIX.wav] [--ref INSTRUMENTAL.wav] [--out DIR] [--only GROUP ...]
   hypnomix scan SONG.rpp             (a REAPER project: see `hypnomix.workflow.scan_project` for its groups)
-  hypnomix scan SONG.ardour          (a HypnoMix Studio session, or its session folder: the same groups as REAPER; a folder with
+  hypnomix scan SONG.ardour          (a HypnoDAW session, or its session folder: the same groups as REAPER; a folder with
                                      several snapshots and none named like it is read from the newest, and it says so)
   hypnomix scan FOLDER               (raw recordings or exported stems, any DAW: no Live set needed)
   hypnomix scan SONG.wav|SONG.m4a|…  (any single audio file: wav, m4a, mp3, flac, aiff, aac, ogg, opus, wma, caf, mp4…)
@@ -56,7 +56,7 @@ A folder is measured file by file: --mix, --ref, --key, --like, --backing, --dee
 are not used for it (the scan says so, once on screen and once in REVIEW.md, and does not record them); --since and
 --quick are for a Live set. A file that cannot be measured (no audio, NaN samples, more than five channels) is a
 finding of its own, and is left out of the comparison of how the files sit together instead of stopping it. Anything
-that is not a Live set, a REAPER project, a HypnoMix Studio session, an audio file, or a folder of recordings, and any
+that is not a Live set, a REAPER project, a HypnoDAW session, an audio file, or a folder of recordings, and any
 project that cannot be read, ends in one plain sentence (before any scan folder is made). `--merge DIR` needs a folder
 a scan wrote.
 
@@ -377,7 +377,7 @@ def g_clips(als, od, a):
 
 
 def low_end_tracks(tracks, role):
-    """(bass tracks, drum tracks) among `tracks`, the way the REAPER and HypnoMix Studio scans choose them: what the track is CALLED
+    """(bass tracks, drum tracks) among `tracks`, the way the REAPER and HypnoDAW scans choose them: what the track is CALLED
     first (engineer.roles.by_name), and only when its name says nothing the sound-based label from `hypnomix name`. A
     kick-heavy track called "Drums" is drums, not the bass."""
     from hypnomix.engineer import roles as RO
@@ -1434,7 +1434,7 @@ def g_recordings_file(orig_path, work_path, od, a):
 
 
 def g_recordings_set(als, od, a):
-    """The folder scan's recordings check, on the audio files a Live set plays (the same one the REAPER and HypnoMix Studio scans
+    """The folder scan's recordings check, on the audio files a Live set plays (the same one the REAPER and HypnoDAW scans
     run), so hiss, DC offset, clipping and levels in the source files are not missed because the song is a set."""
     from hypnomix import project as PJ
     from hypnomix.workflow import scan_project as SP
@@ -2209,9 +2209,9 @@ def write_review(od, setp, findings, notes, meta, pref_lines=(), prefs=None):
     if rpp_:                                  # an Ardour session (REAPER returned above)
         L += ["## Apply", "", "```", f'hypnomix fix "{od}" --decide ID=approve,ID=skip      # record each decision',
               f'hypnomix fix "{od}" --approved --out "<Session> (fixed).ardour"   # apply only what was approved', "```",
-              "HypnoMix Studio session: `fix` writes approved fades, cuts, dips and mixer moves into ONE new .ardour snapshot "
+              "HypnoDAW session: `fix` writes approved fades, cuts, dips and mixer moves into ONE new .ardour snapshot "
               "next to the original, inside the same session folder. It is written and re-read by HypnoMix; not yet "
-              "opened in HypnoMix Studio. *Manual* items say what to change in HypnoMix Studio; *audio* items (dehiss, deess, "
+              "opened in HypnoDAW. *Manual* items say what to change in HypnoDAW; *audio* items (dehiss, deess, "
               "breaths) become new files with `hypnomix fix`, and you swap them in as new regions. Tuning and the other "
               "kinds are done by hand."]
         AT.write_text(od / "REVIEW.md", "\n".join(L) + "\n", backup=False)
@@ -2295,7 +2295,7 @@ def incremental_plan(als, od, prev, groups, a):
 
 
 def incremental_plan_project(path, od, prev, groups, a):
-    """Incremental `--since` plan for a REAPER project or HypnoMix Studio session, using per-group model signatures."""
+    """Incremental `--since` plan for a REAPER project or HypnoDAW session, using per-group model signatures."""
     from hypnomix import project as PJ
     from hypnomix.workflow import scan_project as SP
     prev = prev.resolve()
@@ -2390,7 +2390,7 @@ def incremental_decisions(od, since):
 
 # ---------------------------------------------------------------- main
 def _source_path(p):
-    """A project path in one form: a HypnoMix Studio session folder and the .ardour file inside it are the same source."""
+    """A project path in one form: a HypnoDAW session folder and the .ardour file inside it are the same source."""
     from hypnomix import project as PJ
     q = Path(str(p)).expanduser().resolve()
     inner = PJ.ardour_session(q)
@@ -2406,7 +2406,7 @@ def same_source(recorded, als):
 
 def scan_folder(custom, als, name=None):
     """The folder this scan writes into. A folder that already holds the scan of a DIFFERENT source ("Song.als" and
-    then a HypnoMix Studio session also called "Song") is never mixed with it: its decisions, fix log and history would
+    then a HypnoDAW session also called "Song") is never mixed with it: its decisions, fix log and history would
     be inherited by the wrong song. The next free "<name> (2)", "(3)" ... is used instead, and the person is told."""
     from hypnomix.core import paths
     als = Path(als)
@@ -2500,11 +2500,11 @@ def main():
     audio_file = als.is_file() and daw is None and AC.is_audio_file(als)
     # everything that can be refused is refused here, before a scan folder is made
     if not folder and not audio_file and daw is None:         # a single file that is neither a set, a project, nor audio
-        sys.exit(f"{als.name}: not something scan can read: give a Live set (.als), a REAPER project (.rpp), a HypnoMix Studio "
+        sys.exit(f"{als.name}: not something scan can read: give a Live set (.als), a REAPER project (.rpp), a HypnoDAW "
                  "session (.ardour, or its folder), an audio file, or a folder of recordings")
     if a.since and (folder or audio_file):
         what = "an audio file" if audio_file else "a folder of recordings"
-        sys.exit(f"--since is for a Live set (.als), REAPER project (.rpp) or HypnoMix Studio session (.ardour): "
+        sys.exit(f"--since is for a Live set (.als), REAPER project (.rpp) or HypnoDAW session (.ardour): "
                  f"{what} is scanned in full each time, so leave it out "
                  "(your decisions are kept by what each finding is about).")
     if folder and not audio_files(als):
@@ -2573,7 +2573,7 @@ def main():
         a.mix = a.ref = a.backing = a.key = None
     alts = PJ.ardour_alternatives(als) if daw == "ardour" else []
     if alts:
-        print(f"note: {als.name} holds several HypnoMix Studio snapshots and none is named like the folder: scanning the newest, "
+        print(f"note: {als.name} holds several HypnoDAW snapshots and none is named like the folder: scanning the newest, "
               f"{PJ.ardour_session(als).name} (the others: {', '.join(x.name for x in alts[:4])}); give a .ardour file to choose")
     od_existed = bool(a.out and Path(a.out).expanduser().exists())
     od = scan_folder(a.out, als)

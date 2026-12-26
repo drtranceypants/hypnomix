@@ -1,4 +1,4 @@
-"""Import a Live set (.als) into a NEW HypnoMix Studio session folder. The Live project is only read.
+"""Import a Live set (.als) into a NEW HypnoDAW session folder. The Live project is only read.
 
     hypnomix als2ardour SET.als OUTDIR [--sr 48000]
 
@@ -18,16 +18,16 @@ What is carried
   audio clips the Arrangement's main lane as regions: position, length, start in the file, clip gain, fades
               (Live's ~3 ms edge fades included), clip switched off -> region muted, looped clips unrolled into one
               region per pass, a clip volume envelope -> the region's gain envelope
-  audio files COPIED into interchange/<name>/audiofiles (split into one mono file per channel, as HypnoMix Studio's own
+  audio files COPIED into interchange/<name>/audiofiles (split into one mono file per channel, as HypnoDAW's own
               import does; a file at another sample rate is resampled). Nothing points back into the Live project
   warping     a clip whose warp markers make one straight line plays at one speed: at the set's own tempo it is
               carried exactly; at another speed it is carried as a stretched copy (Rubber Band, pitch kept), and
               said so. Clips with real warp markers (the timing bends between markers) still play along the straight
               line from their first to last marker (and are listed with how far that drifts from what Live plays),
               while storing the markers as an editable <WarpMap> proposal in frames of the original source (not
-              rendered on load; apply the warp map in HypnoMix Studio to hear the bends)
+              rendered on load; apply the warp map in HypnoDAW to hear the bends)
   MIDI clips  notes (one .mid file per clip, loops unrolled); the instrument is not carried
-  groups      a Live group becomes a HypnoMix Studio route group of its tracks, and a bus (its children feed it) when the
+  groups      a Live group becomes a HypnoDAW route group of its tracks, and a bus (its children feed it) when the
               group has devices, a fader, pan, sends or automation of its own; otherwise its tracks feed the
               master (or the group above) directly
   returns     buses, with an aux send from every track that sends to them at the same level (pre/post as Live)
@@ -231,7 +231,7 @@ def device_section(song):
         live = _join_names(_carried_device_names())
         studio = _join_names(AD.PLUGINS.keys())
         res += ["## Devices carried", "",
-                f"{live} come across as HypnoMix Studio's {studio}, in the same place in the chain, with their settings. "
+                f"{live} come across as HypnoDAW's {studio}, in the same place in the chain, with their settings. "
                 "Close to Live, not the same sound: compare by ear. What a plug-in could not take is listed under it.",
                 "", *out, ""]
     if plug:
@@ -751,7 +751,7 @@ def warp_span_metrics(markers, tempo, start_pos, span_beats, start_beat):
 
 
 def build_warp_map(pairs, region_pos_s, region_start_s, src_len_s, sr, pad_s=0.5):
-    """Build and validate a HypnoMix Studio WarpMap from [(source_s, timeline_s), ...].
+    """Build and validate a HypnoDAW WarpMap from [(source_s, timeline_s), ...].
     Returns (anchors, None) where anchors is [(natural_frame, source_frame), ...] with guard anchors
     outside the clip, or (None, reason) when a segment is outside 0.25x..4x or markers run backwards."""
     if not pairs or len(pairs) < 2:
@@ -3640,7 +3640,7 @@ class Writer:
 
         master = dict(song["main"], name="Master", ardour_name="Master", kind="master", colour=None,
                       rid=self.ids(), inputs={}, devices=[])
-        # devices HypnoMix Studio's own plug-ins can take (`als_devices.py`) and the installed VST3 / AU plug-ins
+        # devices HypnoDAW's own plug-ins can take (`als_devices.py`) and the installed VST3 / AU plug-ins
         # (`als_plugins.py`): planned per route, listed in the report. A MIDI track gets its chain only when it holds a
         # plug-in instrument (the rest of a MIDI track's devices are not carried).
         from hypnomix.project import als_devices as AD
@@ -4084,9 +4084,9 @@ def report_md(song, w, f, sr):
             where = ", ".join(f"{bar(a[0])} to {bar(b[0])} ({a[1]:g} to {b[1]:g} BPM)" for a, b in tp.ramps[:12])
             L += [f"Tempo ramps ({where}{', ...' if len(tp.ramps) > 12 else ''}) are written as runs of small constant "
                   f"tempos ({len(segs)} tempo points in all), each exact in time at its ends, so the tempo map agrees "
-                  f"with itself and MIDI regions (which HypnoMix Studio keeps in beats) follow the same clock as the audio. "
+                  f"with itself and MIDI regions (which HypnoDAW keeps in beats) follow the same clock as the audio. "
                   f"Inside a ramp the written tempo differs from Live's smooth curve: a point between two steps can be "
-                  f"up to {tp.ramp_error(segs):.2f} ms from where Live has it. This was not opened in HypnoMix Studio itself; "
+                  f"up to {tp.ramp_error(segs):.2f} ms from where Live has it. This was not opened in HypnoDAW itself; "
                   f"check MIDI regions that follow a ramp."]
         L += [""]
     L += device_section(song)
@@ -4094,12 +4094,12 @@ def report_md(song, w, f, sr):
           f"- **Devices are not carried**, except {_join_names(_carried_device_names())} and the installed VST3 and "
           "AU plug-ins (above). Each track's Live devices are listed below; no equivalent was guessed. Until the rest is rebuilt the "
           "session will not sound like the Live mix.",
-          "- **Pan law:** Live's pan and HypnoMix Studio's stereo panner differ off-centre; positions are carried as they "
+          "- **Pan law:** Live's pan and HypnoDAW's stereo panner differ off-centre; positions are carried as they "
           "are (centred tracks are identical).",
           "- Take lanes, Session-view clips and device automation are not carried (counts below).",
           "- **MIDI tracks** carry their notes but no instrument (and so no sends yet): load one and add the sends. "
           "Only a track whose instrument is an installed VST3 or AU plug-in (above) has it, and its sends.",
-          "- **Automation** keeps every point; between points HypnoMix Studio's curve can differ a little from Live's.",
+          "- **Automation** keeps every point; between points HypnoDAW's curve can differ a little from Live's.",
           "- **Clip volume envelopes** become region gain envelopes (Live's value read as a gain factor); this has "
           "not been checked against Live's own playback yet.",
           "- **Master output:** if you hear nothing when it opens, connect the Master to your outputs once "
@@ -4230,9 +4230,9 @@ def report_md(song, w, f, sr):
         L += [f"- {x['where']}: plays at x{x['rate']:.4f}" for x in w.report["warped"]] + [""]
     if w.report["warp_carried"]:
         L += [f"**Warp maps stored as editable proposals ({len(w.report['warp_carried'])}):** stored on the region "
-              "as `<WarpMap>` in frames of the original source, with guard anchors outside the clip. HypnoMix Studio "
+              "as `<WarpMap>` in frames of the original source, with guard anchors outside the clip. HypnoDAW "
               "does not render imported warp maps on load, so these clips still play along the straight line from "
-              "their first to last marker until you apply the warp map in HypnoMix Studio.", ""]
+              "their first to last marker until you apply the warp map in HypnoDAW.", ""]
         L += [f"- {x['where']}: {x['markers']} markers" for x in w.report["warp_carried"]] + [""]
     if w.report["bent"]:
         L += [f"**Real warp markers: played along a straight line ({len(w.report['bent'])}).** These play along the "
@@ -4393,7 +4393,7 @@ def main(argv=None):
             print(f"  ! {n} {label} (listed in the report)")
     carried = sum(1 for tr in w.song["tracks"] for e in tr.get("device_entries", []) if e["carried"]) + \
         sum(1 for e in w.song.get("main_entries", []) if e["carried"])
-    print(f"  {carried} device(s) carried as HypnoMix Studio plug-ins ({', '.join(_carried_device_names())}) or "
+    print(f"  {carried} device(s) carried as HypnoDAW plug-ins ({', '.join(_carried_device_names())}) or "
           "as the same installed VST3 / AU plug-in; every other device is listed in the report, not carried")
 
 

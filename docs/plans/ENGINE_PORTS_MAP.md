@@ -1,8 +1,8 @@
-# HypnoMix Studio Engine Ports Map: Intel Mac and Windows
+# HypnoDAW Engine Ports Map: Intel Mac and Windows
 
 Engineering plan for `docs/ROADMAP.md:210-213` (item 6: "next is an engine for Intel Macs and Windows").
 
-Today, HypnoMix Studio ships a single engine add-on archive: `mac-arm64` (`hypnomix/app/engine_addon.json:6-10`, ~29.5 MB `.tar.gz`, ~105 MB unpacked). Intel Macs (`mac-intel`) and Windows (`windows-x64`) are already recognised by `platform_key()` (`hypnomix/app/engine_addon.py:114-123`) and `PLATFORMS` (`hypnomix/app/engine_addon.py:70`), but have no manifest entries yet (`hypnomix/app/engine_addon.json:5-11`), so Setup reports that HypnoMix Studio is not available there yet (`hypnomix/app/engine_addon.py:136-144`).
+Today, HypnoDAW ships a single engine add-on archive: `mac-arm64` (`hypnomix/app/engine_addon.json:6-10`, ~29.5 MB `.tar.gz`, ~105 MB unpacked). Intel Macs (`mac-intel`) and Windows (`windows-x64`) are already recognised by `platform_key()` (`hypnomix/app/engine_addon.py:114-123`) and `PLATFORMS` (`hypnomix/app/engine_addon.py:70`), but have no manifest entries yet (`hypnomix/app/engine_addon.json:5-11`), so Setup reports that HypnoDAW is not available there yet (`hypnomix/app/engine_addon.py:136-144`).
 
 All engine fork paths below are relative to the public engine repository (https://github.com/drtranceypants/hypnomix-daw, checked at `wt-round3`). All app paths are relative to this repository.
 

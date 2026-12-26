@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Live Ableton Push 3 Controller Bridge & 960x160 LCD Mirror (window.HX.push3)
+/* HypnoDAW · Live Ableton Push 3 Controller Bridge & 960x160 LCD Mirror (window.HX.push3)
  *
  * Provides:
  *   - Interactive docked Live 960x160 Push 3 LCD Mirror (preview & control pedalboard stompbox
@@ -4264,7 +4264,7 @@
       className: 'p3-btn' + (st.autoSwitch ? ' is-active' : ''),
       'aria-pressed': String(st.autoSwitch),
       text: 'Auto-Mode',
-      title: 'Automatically switch Push 3 mode when changing HypnoMix Studio views',
+      title: 'Automatically switch Push 3 mode when changing HypnoDAW views',
       onclick: () => {
         st.autoSwitch = !st.autoSwitch;
         writeBool(LS_AUTO_MODE, st.autoSwitch);
@@ -4636,7 +4636,7 @@
       type: 'button',
       className: 'p3-btn p3-btn-looper',
       text: 'Open Looper View',
-      title: 'Switch HypnoMix Studio directly to the dedicated Looper View',
+      title: 'Switch HypnoDAW directly to the dedicated Looper View',
       onclick: () => {
         if (typeof HX.setView === 'function') HX.setView('looper');
       },

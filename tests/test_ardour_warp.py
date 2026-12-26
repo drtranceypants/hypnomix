@@ -1,4 +1,4 @@
-"""HypnoMix Studio sessions: the reader takes a region's live warp (the "warp" property: follows the tempo or not, its
+"""HypnoDAW sessions: the reader takes a region's live warp (the "warp" property: follows the tempo or not, its
 mode, its anchors) and a warp rendered into files (a WarpMap child); a live warp's anchors become stretch markers the
 checks' renders follow, and a region that follows the tempo is marked as bent timing."""
 import tempfile

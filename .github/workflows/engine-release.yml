@@ -1,4 +1,4 @@
-# Builds the four HypnoMix Studio engine add-on kits (darwin-arm64, darwin-x86_64, windows-x64, linux-x86_64),
+# Builds the four HypnoDAW engine add-on kits (darwin-arm64, darwin-x86_64, windows-x64, linux-x86_64),
 # fills in hypnomix/app/engine_addon.json with url, size, sha256 and signature, and attaches the kits to a
 # DRAFT GitHub release only.
 #
@@ -355,6 +355,6 @@ jobs:
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --draft --title "HypnoMix $TAG (engine kits draft)" \
-              --notes "Draft release carrying the four HypnoMix Studio engine kits and generated engine_addon.json. Review and publish manually."
+              --notes "Draft release carrying the four HypnoDAW engine kits and generated engine_addon.json. Review and publish manually."
           fi
           gh release upload "$TAG" dist/HypnoMix-engine-*.tar.gz dist/engine_addon.json --clobber

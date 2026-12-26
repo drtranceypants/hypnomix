@@ -3,7 +3,7 @@
 Every clip of a scene must have the exact same sample length (round(bars * 4 * 60 / tempo * sr)) and start at the
 same arrangement beat, silent tracks are left out of a scene, repeated sections collapse into one scene, and the
 arrangement order points every section of the song back at its scene. A fake project (tracks + render) stands in
-for a HypnoMix Studio session, so no engine and no real audio are needed.
+for a HypnoDAW session, so no engine and no real audio are needed.
 """
 import json
 import math

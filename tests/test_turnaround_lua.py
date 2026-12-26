@@ -1,4 +1,4 @@
-"""Unit tests for the HypnoMix Studio Turnaround Lua DSP plug-in."""
+"""Unit tests for the HypnoDAW Turnaround Lua DSP plug-in."""
 import re
 import shutil
 import subprocess

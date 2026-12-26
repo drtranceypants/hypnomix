@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Slice to MIDI Track & Convert Audio to MIDI (Drums / Melody / Harmony).
+/* HypnoDAW · Slice to MIDI Track & Convert Audio to MIDI (Drums / Melody / Harmony).
    Ableton Live 12–style audio-to-MIDI workflows. Creates a new MIDI track + MIDI clip
    via HX.commit in a single reversible undo step, working in both Demo mode and live
    via POST /api/daw/audio-to-midi. */

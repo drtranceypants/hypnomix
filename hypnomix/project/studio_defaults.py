@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write a NEW copy of a HypnoMix Studio session (.ardour) with the HypnoMix default plug-ins on every track and Main.
+"""Write a NEW copy of a HypnoDAW session (.ardour) with the HypnoMix default plug-ins on every track and Main.
 
   hypnomix studiodefaults SESSION.ardour    new numbered copy next to the session
   hypnomix studiodefaults SESSION_DIR       the same, from the session folder
@@ -19,7 +19,7 @@ from pathlib import Path
 from hypnomix.project import als_devices as AD
 from hypnomix.project import ardour as AR
 
-# Hypnomix Limiter LV2 control inputs (same shape as als_devices.PLUGINS entries), as its .ttl in HypnoMix Studio's
+# Hypnomix Limiter LV2 control inputs (same shape as als_devices.PLUGINS entries), as its .ttl in HypnoDAW's
 # libs/plugins describes them: the plug-in's own defaults, so the copy starts exactly as one added from the menu.
 LIMITER_URI = "urn:hypnomix:limiter"
 LIMITER_PORTS = [
@@ -53,7 +53,7 @@ def _resolve_session(path):
         own = [x for x in hits if "(hypnomix defaults" not in x.stem]     # a renamed folder: never an earlier copy
         return (own or hits)[0]
     if p.suffix.lower() != ".ardour":
-        raise ValueError(f"{p.name}: not a HypnoMix Studio session (.ardour)")
+        raise ValueError(f"{p.name}: not a HypnoDAW session (.ardour)")
     return p
 
 
@@ -135,7 +135,7 @@ def _uri_of(name):
 
 
 def insert_defaults(path):
-    """Read a HypnoMix Studio session and write a new numbered copy with the default plug-ins inserted.
+    """Read a HypnoDAW session and write a new numbered copy with the default plug-ins inserted.
 
     Returns (output_path, added_count). Raises ValueError on a broken or unreadable session.
     """
@@ -146,7 +146,7 @@ def insert_defaults(path):
         raise ValueError(f"{src.name}: could not read the session ({e})") from e
     root = tree.getroot()
     if root.tag != "Session":
-        raise ValueError(f"{src.name}: not a HypnoMix Studio session")
+        raise ValueError(f"{src.name}: not a HypnoDAW session")
 
     ids = _id_counter(root)
     routes = root.find("Routes")
@@ -177,7 +177,7 @@ def insert_defaults(path):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="hypnomix studiodefaults", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("session", help="a HypnoMix Studio .ardour file or session folder")
+    ap.add_argument("session", help="a HypnoDAW .ardour file or session folder")
     a = ap.parse_args(argv)
     try:
         out, added = insert_defaults(a.session)

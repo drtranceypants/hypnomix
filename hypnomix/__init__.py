@@ -1,4 +1,4 @@
-"""HypnoMix: mixing and mastering help for Ableton Live, REAPER and HypnoMix Studio."""
+"""HypnoMix: mixing and mastering help for Ableton Live, REAPER and HypnoDAW."""
 import os
 
 __version__ = "2.3.0"

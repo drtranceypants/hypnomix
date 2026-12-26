@@ -1,4 +1,4 @@
-"""Authoritative HypnoMix Studio feature guide and validated UI action registry.
+"""Authoritative HypnoDAW feature guide and validated UI action registry.
 
 Used by:
 - ``hypnomix/app/chat.py`` to inject a compact Studio map into the AI system prompt,
@@ -11,7 +11,7 @@ import json
 import re
 
 # ---------------------------------------------------------------------------
-# Authoritative registry of HypnoMix Studio views, modes, tools, menus & keys
+# Authoritative registry of HypnoDAW views, modes, tools, menus & keys
 # ---------------------------------------------------------------------------
 STUDIO_FEATURES = (
     dict(
@@ -91,7 +91,7 @@ STUDIO_FEATURES = (
             "scan local projects", "find projects", "recent", "recent sets", "load song", "browse projects",
         ),
         summary=(
-            "Open the session picker to scan your computer for existing HypnoMix Studio (.ardour) "
+            "Open the session picker to scan your computer for existing HypnoDAW (.ardour) "
             "and compatible DAW projects (.als, .logicx, .band, .rpp, .dawproject, .mid), browse files, "
             "or drag and drop a project."
         ),
@@ -933,11 +933,11 @@ def find_features(query, limit=5):
 
 
 def search_guide(query, limit=5):
-    """Plain-English lookup of HypnoMix Studio features, menu paths, buttons, and shortcuts."""
+    """Plain-English lookup of HypnoDAW features, menu paths, buttons, and shortcuts."""
     matches = find_features(query, limit=limit)
     if not matches:
         return (
-            "No exact feature matched that wording. Main HypnoMix Studio areas:\n"
+            "No exact feature matched that wording. Main HypnoDAW areas:\n"
             "- Views: Arrange (⌘1), Session (⌘2), Mixer (⌘3), Review (⌘4), Record (⌘5), DJ (⌘6), Modular (⌘8), Looper (⌘9), Control Surface (⌥⇧P)\n"
             "- Modes: Simple / Advanced layout, DAW Emulators (HypnoMix Native, GB-style, Logic-style, PT-style, Ableton Live · ⇧⌘E)\n"
             "- Files: New Project, Open Existing Session / Scan Local Projects (⌘O), Import Project, Export Audio/Stems (⇧⌘R), Templates\n"
@@ -959,9 +959,9 @@ def search_guide(query, limit=5):
 
 
 def system_prompt_guide():
-    """Compact, token-efficient HypnoMix Studio UI map injected into the AI system prompt."""
+    """Compact, token-efficient HypnoDAW UI map injected into the AI system prompt."""
     return (
-        "HypnoMix Studio UI Guide & Direct Actions:\n"
+        "HypnoDAW UI Guide & Direct Actions:\n"
         "- Answering 'where is X?' / 'how do I Y?': give a short plain-English answer naming the exact menu path, "
         "button, and shortcut. Call studio_help(query) whenever you want to verify any Studio feature location.\n"
         "- Doing UI actions directly: when in Studio, call studio_ui_action(action, params) to switch views, "

@@ -1,10 +1,10 @@
-"""DAW mode: the HypnoMix Studio engine under the app, and the DAW view on top of it.
+"""DAW mode: the HypnoDAW engine under the app, and the DAW view on top of it.
 
   hypnomix app --daw                    open the DAW view first, and start (or find) the engine on the session
                                         it had open last time (daw.json "last"; none: File → New / Open Session)
   hypnomix app --daw --session S.ardour  ... and open that session in it
 
-The engine is HypnoMix Studio's audio engine (headless) with its MCP surface. The app finds it:
+The engine is HypnoDAW's audio engine (headless) with its MCP surface. The app finds it:
 
   1. HYPNOMIX_ENGINE (or HYPNOMIX_ENGINE_BIN), or "engine" in daw.json in the HypnoMix home (~/.hypnomix, or HYPNOMIX_HOME): the path of a `hypnomix-engine` program
   2. the add-on (for HypnoMix Standalone): <HypnoMix home>/engine/<the version engine_addon.json names>/bin/hypnomix-engine,
@@ -16,7 +16,7 @@ The engine is HypnoMix Studio's audio engine (headless) with its MCP surface. Th
 
 and runs it as `hypnomix-engine --port N [ARGS] -- SESSION_DIR SNAPSHOT` (or `--new -- SESSION_DIR/NAME NAME` for a
 new session; after the `--` a name can never be taken for an option) on a free port N, so it never collides with a
-HypnoMix Studio window on 4820, in a minimal environment (none of the app's own keys or tokens) and with the session's
+HypnoDAW window on 4820, in a minimal environment (none of the app's own keys or tokens) and with the session's
 folder as its working folder. ARGS: HYPNOMIX_ENGINE_ARGS, or
 "args" in daw.json (e.g. `-b "None (Dummy)"` with no audio interface). Without a `-b` there, the engine uses CoreAudio
 (on a Mac); if it cannot start any audio device, the supervisor starts it once more on the Dummy backend (no sound:
@@ -46,7 +46,7 @@ read-only session_list_snapshots), and the app reads it, before every stop, rest
 a save clears both. An engine that does not answer keeps the last answer it gave.
 One program is started, stopped or replaced at a time: a second request meanwhile is answered "busy" (409).
 
-Until the engine program exists, the app **attaches** to a HypnoMix Studio window that is already running
+Until the engine program exists, the app **attaches** to a HypnoDAW window that is already running
 with its MCP surface on (http://127.0.0.1:4820/mcp, HYPNOMIX_ENGINE_URL to change it). Attached, the app never
 stops or restarts that window, and opening a session is done in its own window.
 
@@ -432,7 +432,7 @@ _DAW_PROJECT_SPECS = {
     ".bwproject": (".bwproject Set", False, False),
     ".song": (".song Project", False, False),
     ".reason": (".reason Project", False, False),
-    ".ardour": ("HypnoMix Studio", False, True),
+    ".ardour": ("HypnoDAW", False, True),
 }
 _DAW_PACKAGE_EXTS = {".logicx", ".band"}
 _DAW_DEDICATED_FOLDER_EXTS = {
@@ -443,7 +443,7 @@ EXTERNAL_COPY_CAP_BYTES = 250 * 1024 * 1024
 
 
 def default_sessions_dir():
-    """Default folder where new HypnoMix Studio sessions live (~/Music/HypnoMix)."""
+    """Default folder where new HypnoDAW sessions live (~/Music/HypnoMix)."""
     return Path("~/Music/HypnoMix").expanduser()
 
 
@@ -2385,7 +2385,7 @@ def snapshot(path):
                 next((s for s in snaps if s.stem.lower() == p.name.lower()), snaps[0] if snaps else p),
             )
         if p.suffix.lower() != ".ardour" or not p.is_file():
-            raise ValueError(f"not a HypnoMix Studio session: {p}")
+            raise ValueError(f"not a HypnoDAW session: {p}")
     except (OSError, RuntimeError) as e:                        # a name too long for the disk, a home that cannot be found
         raise ValueError(f"not a usable session path ({getattr(e, 'strerror', None) or e})") from None
     return p
@@ -3039,7 +3039,7 @@ def write_safe_snapshot(session_path, strip_ids=None, mode="deactivate"):
     if p.is_dir():
         p = snapshot(p)
     if p.suffix.lower() != ".ardour" or not p.is_file():
-        raise ValueError(f"not a HypnoMix Studio session: {p}")
+        raise ValueError(f"not a HypnoDAW session: {p}")
     try:
         tree = ET.parse(p)
     except (ET.ParseError, OSError, UnicodeDecodeError) as e:
@@ -3615,7 +3615,7 @@ class Engine:
             self.start(wait=False, _restart_gen=new_gen)
 
     def attach(self):
-        """Use a HypnoMix Studio window that is already running (its MCP surface on), without owning it."""
+        """Use a HypnoDAW window that is already running (its MCP surface on), without owning it."""
         with self.lock:
             if self.mode == "engine" and self.proc and self.proc.poll() is None:
                 return self.status()
@@ -3749,7 +3749,7 @@ class Engine:
 
     def restart(self):
         if self.mode == "attached":
-            raise RuntimeError("attached to a HypnoMix Studio window the app did not start: restart it there")
+            raise RuntimeError("attached to a HypnoDAW window the app did not start: restart it there")
         _clear_m4l_pause()
         with self._transition():
             self._stop()
@@ -3773,7 +3773,7 @@ class Engine:
         kit_fixes = []
         if self.binary() is None:
             self.attach()
-            raise RuntimeError("attached to a HypnoMix Studio window: open the session in that window (Session → Open)")
+            raise RuntimeError("attached to a HypnoDAW window: open the session in that window (Session → Open)")
         prev = self.session if self.mode == "engine" else None
         with self._transition():
             self._stop()
@@ -3842,12 +3842,12 @@ class Engine:
                 try:
                     from hypnomix.app import engine_addon
                     s = engine_addon.state()
-                    how = "the Add HypnoMix Studio button is in Setup" if s["available"] else s["message"]
+                    how = "the Add HypnoDAW button is in Setup" if s["available"] else s["message"]
                 except Exception:
                     how = "see Setup"
                 raise RuntimeError("no engine is installed on this computer, so there is nothing to make a new session in "
-                                   f"(HypnoMix Studio: {how})")
-            raise RuntimeError("attached to a HypnoMix Studio window: make the new session in that window (Session → New)")
+                                   f"(HypnoDAW: {how})")
+            raise RuntimeError("attached to a HypnoDAW window: make the new session in that window (Session → New)")
         with self._transition():
             self._stop()
             spawned = self._spawn(new=new)
@@ -4322,7 +4322,7 @@ class Engine:
                 self._track(payload, edits0, None, None)
             if self.mode == "attached" and not self._imports:      # (an import in flight is slow, not gone)
                 self.mode, self.state = None, "stopped"
-                self.error = f"the HypnoMix Studio window at {url} stopped answering"
+                self.error = f"the HypnoDAW window at {url} stopped answering"
             return 502, _err(None, -32000, f"engine unreachable at {url}: {e}")
         self._track(payload, edits0, code, raw)
         if code == 200 and self._calls_session_sync_tool(payload):
@@ -4381,7 +4381,7 @@ class Engine:
                     self._track([item], self._edits, None, None)
                 if sent == 0 and self.mode == "attached" and not self._imports:
                     self.mode, self.state = None, "stopped"
-                    self.error = f"the HypnoMix Studio window at {url} stopped answering"
+                    self.error = f"the HypnoDAW window at {url} stopped answering"
                 if sent == 0:
                     return 502, _err(None, -32000, f"engine unreachable at {url}: {e}")
                 return partial(502, f"engine unreachable at {url} after {sent} of {total} messages: {e}")
@@ -4822,7 +4822,7 @@ class Engine:
         b = self.binary()
         with self.lock:
             if b and self.mode is None and self.error.startswith(NO_ENGINE_YET):
-                self.error = ""                           # HypnoMix Studio was added since that was said: it is no longer true
+                self.error = ""                           # HypnoDAW was added since that was said: it is no longer true
             pid = self.proc.pid if self.proc and self.proc.poll() is None else None
             sess = self.session
             running_sess = sess if (self.state == "running" and sess) else None
@@ -4995,7 +4995,7 @@ _PAUSE_OP_WAIT = 2.0                # how long the pause waits for a start/resta
 _PAUSE_SAVE_TIMEOUT = RPC_TIMEOUT   # the pre-pause save gets the same time as any other save call
 M4L_PAUSE_NOTICE = (
     "Studio engine paused automatically for Max for Live standalone mode (low CPU). "
-    "Click Start in HypnoMix Studio when you want the Studio engine again."
+    "Click Start in HypnoDAW when you want the Studio engine again."
 )
 M4L_PAUSE_SAVE_FAILED_NOTICE = (
     "Max for Live connected, but the Studio engine was NOT paused: saving the session first did not work. "
@@ -5008,7 +5008,7 @@ M4L_PAUSE_BUSY_NOTICE = (
 
 
 def _clear_m4l_pause():
-    """Clear Max for Live standalone pause flag when the user explicitly starts HypnoMix Studio."""
+    """Clear Max for Live standalone pause flag when the user explicitly starts HypnoDAW."""
     global _PAUSED_FOR_M4L
     if _PAUSED_FOR_M4L:
         _PAUSED_FOR_M4L = False
@@ -5497,8 +5497,8 @@ def static(rel):
 
 def available(probe=False):
     """Is DAW mode usable here: the app was started with --daw, or an engine program is found, or one is running or
-    attached? (With probe, a HypnoMix Studio window answering on the attach address counts too: a short look.) An app
-    that has not added HypnoMix Studio (Setup → Extras) and has no engine says no, so its page shows no Studio tab."""
+    attached? (With probe, a HypnoDAW window answering on the attach address counts too: a short look.) An app
+    that has not added HypnoDAW (Setup → Extras) and has no engine says no, so its page shows no Studio tab."""
     if STATE["daw"] or ENGINE.mode in ("engine", "attached") or find_engine() is not None:
         return True
     return bool(probe and is_engine(ENGINE.attach_url, timeout=0.4))
@@ -8264,7 +8264,7 @@ def _ai_params_hold_secret(params) -> bool:
 
 
 _REAPER_GENERATIVE_ERROR = (
-    "Generative AI tools are disabled for REAPER. Switch to HypnoMix Studio or Ableton Live."
+    "Generative AI tools are disabled for REAPER. Switch to HypnoDAW or Ableton Live."
 )
 
 

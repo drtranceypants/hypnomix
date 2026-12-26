@@ -59,6 +59,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -417,10 +418,10 @@ class BrowserChaosAndPerf(unittest.TestCase):
         ctx = get_engine(engine).new_context(viewport={"width": width, "height": height})
         self.addCleanup(ctx.close)
         page = ctx.new_page()
-        events = []
+        events, opened = [], time.monotonic()
         page.on("pageerror", lambda e: events.append(f"page error: {str(e)[:300]}"))
-        page.on("console", lambda m: m.type == "error" and events.append(
-            f"console.error: {m.text[:300]} ({(m.location or {}).get('url', '')[-60:]})"))
+        page.on("console", lambda m: m.type == "error" and events.append(     # with its second: a burst and a trickle differ
+            f"console.error: {m.text[:300]} ({(m.location or {}).get('url', '')[-60:]}) at {time.monotonic() - opened:.1f} s"))
         page.on("response", lambda r: r.status >= 500 and events.append(f"HTTP {r.status}: {r.url[-100:]}"))
         page.add_init_script(INIT.replace("null; /*__CFG__*/", json.dumps(cfg) + ";"))
         page.goto(self.srv.base + "/daw/", wait_until="load")
@@ -511,7 +512,7 @@ class BrowserChaosAndPerf(unittest.TestCase):
                 print(f"\n{where}: body background {bg}, {page.evaluate(NODES)}"
                       " page elements")
         self.assertTrue(self.srv.alive(), "the app server stopped:\n" + self.srv.log_text())
-        self.assertEqual(problems, [], "\n".join(problems[:60]))
+        self.assertEqual(problems, [], "\n".join(problems[:60]) + "\nthe app server said:\n" + self.srv.log_text())
 
     def test_escape_closes_the_view_menu(self):
         page, events = self.open_app(1440, 900)

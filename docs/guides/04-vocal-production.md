@@ -161,17 +161,17 @@ moves made since the scan can change it.
 hypnomix vocallevel "Song.als" --heard "solo exports/"              # each vocal track exported solo, as heard
 hypnomix vocallevel "Song.als" --renders "renders/" --melody "Harmony low"
 hypnomix vocallevel "Song.als" --heard "solo exports/" --apply "Song (levels).als"
-hypnomix vocallevel "Song/Song.ardour" --heard "solo exports/" --engine          # HypnoMix Studio: into the open session
+hypnomix vocallevel "Song/Song.ardour" --heard "solo exports/" --engine          # HypnoDAW: into the open session
 hypnomix vocallevel "Song/Song.ardour" --heard "solo exports/" --apply "Song (levels).ardour"
 ```
 
-In **HypnoMix Studio** the same moves become automation: each upper part's trims on its **trim** (at most 4 dB), the
+In **HypnoDAW** the same moves become automation: each upper part's trims on its **trim** (at most 4 dB), the
 line evening on the vocal group's bus fader when that bus carries only vocals (else on each vocal track's fader),
 every change one S-curve of about 1.2 s, never steeper than 7 dB/s, and no point more than 3 dB (a trim 4 dB) from
 the lane's original line: the line as it was before HypnoMix first wrote to it, kept in the session's folder
 (`hypnomix-original-lines.json`), so later writes and drags measure from the same line and never add up past it.
 `--engine` writes them into the session open in
-HypnoMix Studio (a single undo step for each track and control; the session shows as unsaved until you save it); `--apply NAME.ardour`
+HypnoDAW (a single undo step for each track and control; the session shows as unsaved until you save it); `--apply NAME.ardour`
 writes a new snapshot beside the session. A fader or trim that already plays automation is left alone and listed, and
 so is one whose level is not known (a fader at -inf: 0 dB is never assumed).
 
@@ -253,7 +253,7 @@ Both take `--report` to analyse without writing anything, and neither ever overw
 ```bash
 hypnomix clipmatch --als "Song.als" --track "Lead Vox"            # report only
 hypnomix clipmatch --als "Song.als" --track "Lead Vox" --apply    # sets Clip Gain in the open set
-hypnomix clipmatch --project "Song.rpp" --track "Lead Vox" --apply "Song (matched).rpp"  # REAPER or HypnoMix Studio (.ardour)
+hypnomix clipmatch --project "Song.rpp" --track "Lead Vox" --apply "Song (matched).rpp"  # REAPER or HypnoDAW (.ardour)
 ```
 
 Matches loudness while the part is sounding (not over the silence between phrases) and reports tone

@@ -2,7 +2,7 @@ ardour {
 	["type"] = "dsp",
 	name = "HypnoMix Dubstep",
 	category = "Effect",
-	author = "HypnoMix Studio",
+	author = "HypnoDAW",
 	license = "MIT",
 	description = [[Dubstep effects rig (v6). Takes the song's own bass, adds harmonics, and shapes it with drive, a tempo-synced wobble filter, a two-band vowel formant, an allpass disperser, tuned comb resonators and an OTT-style squash. It never changes the song's notes. A built-in 4-bar pattern sequencer changes the wobble rate, gate, vowel and voice (call and response) per note, and Answer Every can force a contrasting answer voice every half bar, bar or two bars. Vocal Room keeps the growl under the singer.]]
 }

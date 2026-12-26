@@ -1,4 +1,4 @@
-"""Keyboard accessibility checks for HypnoMix Studio:
+"""Keyboard accessibility checks for HypnoDAW:
 - Every <button> in index.html has an accessible name (aria-label, title, or text) via HTMLParser.
 - Top bar focus order follows visual order (viewTabs -> transport -> top-right) with no positive tabindex.
 - .connect-pop input has a visible :focus / :focus-visible style.

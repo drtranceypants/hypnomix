@@ -330,10 +330,7 @@
   align-items: center;
   gap: 6px;
   margin-top: 4px;
-  opacity: 0.78;
 }
-.hx-msg-actions:hover,
-.hx-msg-actions:focus-within { opacity: 1; }
 .hx-mini-btn {
   background: transparent;
   border: 1px solid var(--line);
@@ -386,7 +383,7 @@
   cursor: pointer;
 }
 .hx-think-head:hover { color: var(--tx0); }
-.hx-think-caret { font-size: 10px; opacity: 0.75; }
+.hx-think-caret { font-size: 10.5px; opacity: 0.75; }
 .hx-think-body {
   padding: 6px 10px 8px;
   border-top: 1px solid var(--line);
@@ -910,9 +907,10 @@
   .as-head .as-ptt-kbd { display: none; }
   .as-head .as-talk-cta { padding: 0 5px; }
   .as-head { gap: 3px; padding: 0 4px 0 6px; }
+  .as-head .t svg { display: none; }                                         /* the word before the star */
 }
 .as-head .as-ptt-kbd {
-  font-size: 9px;
+  font-size: 10.5px;
   opacity: 0.82;
   margin-left: 3px;
   padding: 0 3px;
@@ -922,6 +920,10 @@
 .app.as-left-dock .as-head .as-ptt-kbd,
 .app.as-right-dock .as-head .as-ptt-kbd {
   display: none;
+}
+/* A small chat window: the name of the panel is worth more than the shortcut (which is in the button's hint). */
+@container (max-width: 440px) {
+  .as-head .as-ptt-kbd { display: none; }
 }
 @container (max-width: 320px) {
   .hx-ab-sides { flex-direction: column; }
@@ -1193,10 +1195,12 @@
 }
 
 /* ── Guided Review Full-Window Shell & Advanced Layout Toggle (2.3.0) ── */
-.app.review-guided-full:not(.as-floating) .as-bottom-row,
+.app.review-guided-full:not(.as-floating) .bottom-row,
 .app.review-guided-full:not(.as-floating) #assistant {
   display: none !important;
 }
+/* The Welcome card would sit on this chat's Send button: it waits in the other views (Setup is in the top bar too). */
+.app.review-guided-full:not(.as-floating) ~ #su-banner { display: none !important; }
 .gr-shell {
   display: flex;
   flex-direction: column;

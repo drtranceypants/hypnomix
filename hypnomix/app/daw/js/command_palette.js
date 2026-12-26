@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Universal DAW Command Palette (⇧⌘P).
+/* HypnoDAW · Universal DAW Command Palette (⇧⌘P).
    Instant fuzzy search across DAW actions, views, layout emulators, themes,
    saved custom workspaces, session tracks, arrangement locators, and plugins.
    100% keyboard-accessible (↑/↓/Enter/Esc), focus-trapped, Safari 15.6.1 safe. */
@@ -92,7 +92,7 @@
     const emuDefs = (HX.emulator && Array.isArray(HX.emulator.EMULATORS) && HX.emulator.EMULATORS.length)
       ? HX.emulator.EMULATORS
       : [
-        { id: 'default', name: 'HypnoMix Native Layout', description: 'Default HypnoMix Studio chrome', badge: 'Native' },
+        { id: 'default', name: 'HypnoMix Native Layout', description: 'Default HypnoDAW chrome', badge: 'Native' },
         { id: 'ableton', name: 'Session-style Layout', description: 'Session/Arrange control bar & right-side track headers', badge: 'Session' },
         { id: 'logic', name: 'Logic-style Layout', description: 'Dual Channel Strip Inspector, glass LCD & Smart Controls', badge: 'Logic-style' },
         { id: 'pt', name: 'PT-style Layout', description: 'Edit/Mix tools, Smart Tool & dual-green counters', badge: 'PT-style' },

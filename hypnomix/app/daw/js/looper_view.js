@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Hardware Loop Station Console UI (window.HX.looperView)
+/* HypnoDAW · Hardware Loop Station Console UI (window.HX.looperView)
  * Boss RC-505 × TC Ditto ergonomics: 8 tactile circular loop wheels (2×4),
  * live 64-bin circular waveforms, spinning bar-phase progress rings,
  * 650ms hold-to-delete crimson countdown ring, <=320ms double-tap stop,

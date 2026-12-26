@@ -267,12 +267,12 @@ multiband width → warmth → clipper (punch / loud) → limiter (codec-safe ce
 - The stages run offline on files. `hypnomix chain` (building the chain in Live from stock devices) does not build the
   new stages yet. To master by ear inside Live instead, HypnomixMain on Main builds an editable rack of Live's own
   devices, matches the Limiter to your loudness target and saves your chain as a template (docs/LIVE.md, section 5).
-- `hypnomix chain master --ardour` builds the classic chain in an open HypnoMix Studio session over MCP: ACE EQ (the
+- `hypnomix chain master --ardour` builds the classic chain in an open HypnoDAW session over MCP: ACE EQ (the
   low cut on its own High Pass band, 12 or 48 dB/oct as EQ Eight's Low Cut 12 / 48, Butterworth; the tone on its shelves
   and bells), ACE Compressor (knee 6 dB; Glue's Range, Release Auto and Dry/Wet on its Range, Auto Release and Mix when
   the plan has them), Hypnomix Utility (bass mono, width), Hypnomix Saturator for the warmth stage (Analog Clip, the
   curve of the offline warmth; Soft Sine and Digital Clip map too, any other curve is listed and left out; drive, the
-  Live chain's output trim, mix) and Hypnomix Limiter (true peak, 4x oversampled). On an older HypnoMix Studio whose ACE EQ
+  Live chain's output trim, mix) and Hypnomix Limiter (true peak, 4x oversampled). On an older HypnoDAW whose ACE EQ
   has no cut bands the cut goes on a separate ACE High/Low Pass Filter, a build without Hypnomix Saturator leaves the
   warmth stage out, and both are said in the notes. `--verify` is not available there yet (it needs an export over MCP). `chain strips --ardour` (channel strips, return buses and post-fader aux sends, docs/ROADMAP.md) creates missing return buses with `buses_add`, adds sends with `track_add_send`, and is taken back out the same way on failure (sends removed, plug-ins removed, new buses removed). If a step fails part-way
   the build is taken back out (what this run added is removed, yours are switched on again; yours are only bypassed with

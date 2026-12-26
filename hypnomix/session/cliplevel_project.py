@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lower harmonies sitting too low in a REAPER (.rpp) or HypnoMix Studio (.ardour) project:
+"""Lower harmonies sitting too low in a REAPER (.rpp) or HypnoDAW (.ardour) project:
 propose raising single clips to match the rest of their track.
 
 Runs the same measurement and gentle limits as `hypnomix cliplevel` on a Live set, using the shared
@@ -84,7 +84,7 @@ def propose(proj_path, names_json=None, under=4.0, max_raise=6.0, lead_margin=1.
     from hypnomix.core import dsp
     p = PJ.load(proj_path)
     if p.daw not in ("reaper", "ardour"):
-        raise ValueError(f"{Path(proj_path).name}: expected a REAPER (.rpp) or HypnoMix Studio (.ardour) project")
+        raise ValueError(f"{Path(proj_path).name}: expected a REAPER (.rpp) or HypnoDAW (.ardour) project")
     lead, harm = vocal_roles_project(p, names_json)
     if len(harm) < 2:
         return [], dict(note="fewer than two harmony tracks: nothing to compare", daw=p.daw)

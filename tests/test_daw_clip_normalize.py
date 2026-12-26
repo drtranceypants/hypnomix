@@ -1,4 +1,4 @@
-"""Clip normalize in HypnoMix Studio (Clip view button + clip right-click menu + dialog):
+"""Clip normalize in HypnoDAW (Clip view button + clip right-click menu + dialog):
 calls region_normalize with { regionId, targetDb }, enforces -20..0 dBFS, cancel sends nothing,
 shows the vocallevel note only on vocal tracks, and records one engine undo step."""
 import json

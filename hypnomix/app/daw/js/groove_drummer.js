@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Groove Drummer (Virtual Session Drummer, Seed Groove DNA & Audio-to-Kit Slicer).
+/* HypnoDAW · Groove Drummer (Virtual Session Drummer, Seed Groove DNA & Audio-to-Kit Slicer).
    Self-contained Studio module:
      - Exposes HX.openGrooveDrummer() and HX.grooveDrummer
      - Auto-mounts "🥁 Groove Drummer" into the view toolbars directly below #transport (.arr-tools in Arrange View
@@ -1012,7 +1012,7 @@
       if (picked) await analyzeSeedFile(picked);
       return;
     }
-    state.errorMsg = 'File picker requires the HypnoMix Studio server.';
+    state.errorMsg = 'File picker requires the HypnoDAW server.';
     renderModal();
   }
 

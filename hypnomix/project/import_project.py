@@ -1,4 +1,4 @@
-"""Import a project from another DAW into a NEW HypnoMix Studio session folder. The project is only read.
+"""Import a project from another DAW into a NEW HypnoDAW session folder. The project is only read.
 
     hypnomix import PROJECT OUTDIR [--sr 48000] [--from KIND] [--allow-outside] [--session-info TXT]
 
@@ -9,7 +9,7 @@ PROJECT is any of these (the kind is found from the file itself, or named with -
   band        a .band project (a folder or zipped .band)  read natively: modern binary, root-level mobile binary, and
                                                           legacy XML / gzipped-XML packages (with compressed-audio
                                                           transcoding and freeze-file handling)
-  ptx         a .ptx / .ptf / .pts session                read by a reader that comes with the HypnoMix Studio add-on
+  ptx         a .ptx / .ptf / .pts session                read by a reader that comes with the HypnoDAW add-on
                                                           (Apple-silicon Macs, and a beta for Intel Macs and Windows): without it this kind cannot run
   dawproject  a .dawproject file: the open project format several DAWs save and open
   reaper      a .rpp project

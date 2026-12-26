@@ -1,4 +1,4 @@
-"""Tests for The Entrancer REAPER JSFX, HypnoMix Studio Lua DSP, installers, and wiki article."""
+"""Tests for The Entrancer REAPER JSFX, HypnoDAW Lua DSP, installers, and wiki article."""
 import io
 import json
 import os

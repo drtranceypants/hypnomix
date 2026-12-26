@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audio quality of HypnoMix Studio's bundled Lua effects: block-size independence and aliasing.
+"""Audio quality of HypnoDAW's bundled Lua effects: block-size independence and aliasing.
 
 LOCKED LIMITS. Add tests and cases freely. Never loosen a limit or change a test signal to make a change pass:
 fix the effect, or ask the owner.

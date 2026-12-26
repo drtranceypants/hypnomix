@@ -135,7 +135,7 @@ STOMPBOX_THEMES: Dict[str, Dict[str, Any]] = {
 
 VISUALIZER_STYLES: Tuple[str, ...] = ("spectrum", "spiral", "plasma", "vu", "ripple")
 
-# P31 Phosphor CRT palette (matches HypnoMix Studio's crt_meters.js)
+# P31 Phosphor CRT palette (matches HypnoDAW's crt_meters.js)
 P31_BG = (5, 13, 8)
 P31_GRID = (26, 92, 50)
 P31_CORE = (77, 255, 136)

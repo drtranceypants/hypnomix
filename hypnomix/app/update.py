@@ -28,7 +28,7 @@ What the check protects against, and what it does not
   app, which only shows the bundle is whole and unmodified since it was signed (ad hoc or not): it does not show who
   made it. If you want to inspect changes before updating, update from source with git pull.
 
-Two installers per platform (asset_name()): HypnoMix (with the HypnoMix Studio engine bundled inside) updates to
+Two installers per platform (asset_name()): HypnoMix (with the HypnoDAW engine bundled inside) updates to
 HypnoMix-<platform>, while HypnoMix Standalone (no bundled engine, for Live/REAPER/other DAWs) updates to
 HypnoMix-Standalone-<platform>. A release that does not carry this computer's matching installer is reported plainly
 (no_download) and nothing is offered. Install and restart is refused (HTTP 409) while the DAW session has unsaved
@@ -114,7 +114,7 @@ def kind():
 
 
 def bundled_engine():
-    """True when this installed app carries the HypnoMix Studio engine inside its bundle or install folder."""
+    """True when this installed app carries the HypnoDAW engine inside its bundle or install folder."""
     k = kind()
     if not k:
         return False

@@ -1,4 +1,4 @@
-"""hypnomix export-project: export a HypnoMix Studio session (.ardour) to .dawproject and .rpp and read it back."""
+"""hypnomix export-project: export a HypnoDAW session (.ardour) to .dawproject and .rpp and read it back."""
 import math
 import shutil
 import tempfile

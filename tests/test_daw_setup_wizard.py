@@ -309,7 +309,7 @@ function baseState() {
     teach_level: '',
     prices_checked: '2026-11',
     daws: [
-      { id: 'hypnomix', title: 'HypnoMix Studio', note: 'built in' },
+      { id: 'hypnomix', title: 'HypnoDAW', note: 'built in' },
       { id: 'live', title: 'Ableton Live', note: 'live' },
     ],
     modes: [{ id: 'app', title: 'Just the app', tag: 'free', what: 'scan', cost: '$0', pros: ['a'], cons: ['b'] }],

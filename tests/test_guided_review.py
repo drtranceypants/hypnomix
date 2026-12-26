@@ -99,7 +99,7 @@ class GuidedReviewBase(unittest.TestCase):
             GR._JOBS_BY_ID.clear()
         self.work_patch.stop()
         self.env_patch.stop()
-        self.td.cleanup()
+        _isolate.clean_up(self.td)
 
 
 class RankingMergeTests(GuidedReviewBase):

@@ -1,4 +1,4 @@
-"""Two things a person saw in HypnoMix Studio and read as broken:
+"""Two things a person saw in HypnoDAW and read as broken:
 
 1. Some faders "bounce back". While a control's automation plays, the engine keeps the control on its automation line
    and answers a hand move with no error and the old value; the page showed the move and the next read put it back.

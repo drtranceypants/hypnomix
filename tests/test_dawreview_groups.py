@@ -1,4 +1,4 @@
-"""DAW Review grouping, batch decisions, vocal-ride writes, and amount scaling in HypnoMix Studio (.ardour)."""
+"""DAW Review grouping, batch decisions, vocal-ride writes, and amount scaling in HypnoDAW (.ardour)."""
 import json
 import math
 import os

@@ -35,6 +35,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Voice Convert (early feature):** hear your vocal in another voice, on your own computer, with your timing, vibrato and
   breaths leading. It always makes a new file, and connects to an optional free local voice engine you install yourself via
   the terminal.
+- **Wavetables for Surge XT:** the Custom Instrument builder and the Assistant write a wavetable script in one of eight
+  styles into Surge XT's own wavetable folder, when you click Save. It needs the free Surge XT 1.4.0 or newer.
 - **Next-step suggestions in the Assistant:** up to three buttons picked from what is in your song, such as "Add bass to
   my groove" or "Save Time Travel milestone". Each opens a tool; none changes a take by itself.
 - **Share & Mobile Collab:** make a link and QR code, and bandmates on the same Wi-Fi hear the song in the browser on an
@@ -81,72 +83,43 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **The AI agent folder comes with the app:** instructions, skills and the MCP file for your AI program are in
   `AI agent` inside your songs folder after the first start, and are brought up to date with the app. A file you changed is kept.
 - **More dubstep:** six new Dubstep Mode styles and four new bass effects in DJ Mode, where growl, drive and pump move
-  together, and twelve new HypnoBass sounds in a "Coupled-Mod Dubstep Lab" pack, with four automation clips and four DJ chains.
-- **One streaming Assistant chat across every view:** replies and reasoning summaries stream live over Server-Sent Events
-  (Anthropic, OpenAI-compatible services, and installed CLIs) with chunk-boundary secret scrubbing and automatic poll
-  fallback. Includes folded **Show thinking** preference, plain-English tool rows that fold consecutive quick reads,
-  rich in-chat cards (`choices`, `ab`, `fixlist`, `job`, `file`, `slices`) that keep the approval gate intact, persistent
-  background job chips with pause/cancel, server-backed message queuing with **Edit** and **Send now**, **Edit & resend**
-  and **Copy** on messages, extensible `/` slash commands, per-view selection-aware suggestion chips, virtualized
-  rendering for 1,000+ message threads, and unified drag-to-float / snap-to-edge docking (left sidebar, right sidebar,
-  bottom bar, or floating window, plus menu and keyboard controls remembered per view across restarts).
-- **Tempo map for human-played songs (`hypnomix tempomap`):** maps whole mixes, single takes, or multitrack Live,
-  HypnoDAW Studio and REAPER projects (`--guide TRACK` picks the leader). Follows drift, section tempo shifts,
-  accelerando and ritardando (choosing per-beat or per-bar resolution automatically), detects meter changes and odd
-  bars (4/4, 3/4, 6/8, 5/4, 7/8, 2/4, pickups), marks free-time passages and silences without inventing beats, gives
-  fixed-grid songs one tempo exact to 0.01 BPM, calibrates beat and bar confidence, supports fast data corrections
-  (`solve(evidence, fixes)` where pins never move), writes REAPER `.rpp` tempo ramps and time-signature markers plus
-  meter changes in Live `.als` and Studio `.ardour`, adds `--unsure-click` for ear checks on low-confidence spots only,
-  and includes a causal live tempo-follower core (`tempo_follow.py`, `--live --feel tight|relaxed`).
-- **Ten dubstep styles in Remix Mode and the Assistant:** choose from five **Bass only, keep my drums** styles (default) or opt into
-  five **Whole new drop** styles with tempo-synced rhythmic automation, a 4-bar stacked riser, and a 1.5-beat pause before the drop —
-  played strictly by HypnoBass and HypnoDAW's built-in drums, and discoverable via the new `dubstep_styles` MCP tool.
-- **Voice input everywhere the chat appears:** talk to the Assistant from any view, docked sidebar, floating window, or
-  full-window chat using the mic button or push-to-talk hotkey (`⌥⇧V` / `Alt+Shift+V`, hold-to-talk + tap-to-toggle,
-  shown in the header and active while unfocused). Includes live partial-to-final streaming (auto-send or
-  review-before-send), hands-free A/B commands (`play A`, `play B`, `next`, `skip`, `louder`, `softer`, `stop`),
-  highlight-only `"approve"` (never auto-applies), a voice mic picker separate from your DAW record input, automatic
-  disable while a track is record-armed and recording, playback ducking and exact-level restore, spoken Taste Memory
-  events, and optional read-aloud with barge-in.
-- **Guided Review & Quick Listen as the default Review experience:** Review opens as one full-window guided chat by
-  default for new users (`mode: 'full', view: 'review'`), with a top-bar **Advanced layout** toggle remembered per person
-  (existing users keep their layout with a one-time "Try guided Review" note; both layouts share findings and
-  `decisions.json`; floating the chat in Review reveals Advanced layout underneath). **Quick Listen** ranks what the last
-  scan of the song found, measures the bounce (loudness and true peak), and starts a background **deep scan** with the
-  checks that scan left out. It runs as a separate low-priority program from a snapshot (a copy of the bounce and
-  fingerprints of the project's tracks; the project and its recordings are read where they are, never written), never
-  drives the DAW, can be cancelled (and paused on macOS and Linux), and waits while HypnoMix Studio records or a
-  `daw.lock` is held. A finding on a track you edited since the snapshot is measured again and updated or dropped; where
-  that is not possible, the card says it was not measured again. The cloud Listener is asked only after you agree to the
-  card that shows what is sent, to whom and the cost. Its notes are merged with the scan's: both agreeing ranks higher, a
-  note no measurement confirms is marked *"heard, not measured"* and ranks lower, and Taste Memory changes the order
-  without hiding anything. Two findings become one only when they are the same problem at the same place. The top 3 fixes
-  come one by one as A/B cards (**Approve · Skip · Change it · Undo**, never auto-applied; the clips play, level-matched,
-  once `hypnomix ab` has made them), followed by **Next 5 fixes**, **Show everything**, **I'm done**, and **Run a deeper
-  scan**. Every decision, and the side you say you prefer, writes a Taste Memory event
-  (`accept|reject|ab_choice|undo|user_edit`; playing a side is not a choice). Matching CLI subcommands
-  (`hypnomix review quick|start|status|findings|apply|skip|undo|ab|deeper`) record their decisions as an agent's unless
-  told `--source person`, so an agent never teaches Taste Memory as you; the MCP tools (`review_quick`, `review_status`,
-  `review_findings`) are strictly read-only.
-- **Drag audio files into the chat:** drop single or multiple audio files (`.wav`, `.aiff`, `.flac`, `.mp3`, `.m4a`,
-  `.ogg`), folders, pasted files, video files (with an audio-extraction offer), or sets (`.als`, `.rpp`, `.ardour`,
-  routed to **Attach a set**) onto any chat panel. Files are copied into `assistant/attachments/` without touching
-  originals, survive restarts, and register orphaned copies with Disk care. Each file renders as a waveform card with
-  play button, background local loudness (LUFS) and key analysis, clickable suggested actions (reference via
-  `ears/match.py`, import at playhead, sampler instrument when registered, local scan, or remix using own parts only),
-  batch questions for multi-file drops, Taste Memory learning of your usual choice, and strict Listener consent gating
-  with a **sent to Listener** badge.
-- **Make a sampler instrument from slices (`daw_slice_sampler.py`, `slice_sampler.js`):** select any recorded audio clip or whole
-  audio track and click the Assistant suggestion chip (or type `/slice`) to cut at **Transients**, **Notes**, or **Beats** (or
-  let HypnoDAW suggest the best mode from your audio), audition every slice in an interactive chat `slices` card with 64-slice
-  bank paging, adjust fewer/more cuts, and confirm to build a playable **HypnoSampler** instrument (up to 64 zones saved and
-  reloaded intact with full start/end/root/range/gain fidelity). Enforces the human-first separated-stem guard and exposes
-  read-only `slice_sampler_plan` over MCP.
+  together, and eighteen new HypnoBass sounds in two packs ("Coupled-Mod Dubstep Lab" and "Sunburst FM Dubstep Lab"), with four
+  automation clips and four DJ chains.
+- **One Assistant chat in every view:** the same conversation follows you from Arrange to Review. Answers appear while they
+  are written, long jobs show their progress and can be paused or cancelled, and you can queue, edit or resend a message.
+  Dock the chat left, right or at the bottom, or let it float; HypnoDAW remembers the place for each view. Suggestions
+  change with the view and with what you have selected.
+- **Guided Review with Quick Listen:** Review opens as one guided chat. **Quick Listen** ranks what the last scan found, measures
+  your bounce (loudness and true peak), and runs a deeper scan in the background from a snapshot, so you can keep working. It
+  reads your project and recordings and never writes to them, and it waits while you record. The three most useful fixes come
+  first, one by one, with a before and an after at the same loudness: **Approve · Skip · Change it · Undo**. Nothing is applied
+  until you approve it. A cloud AI listens only after you agree to a card that says what is sent, to whom and what it costs; what
+  it hears and no measurement confirms is marked *"heard, not measured"*. The earlier layout is one click away (**Advanced
+  layout**), and people who already used Review keep it. In a terminal: `hypnomix review`.
+- **Talk to the Assistant:** the mic button, or hold `⌥⇧V` (`Alt+Shift+V`), works wherever the chat is. Your words appear as you
+  speak, and you choose whether they are sent at once or after you read them. For before and after clips you can say "play A",
+  "play B", "next", "skip", "louder", "softer" or "stop"; saying "approve" only highlights the button. The mic is off while a
+  track records, and playback gets quieter while you talk.
+- **Drop audio into the chat:** single files, several files, a folder, a video (its sound), or a Live, REAPER or HypnoDAW set.
+  Your originals stay where they are; the chat works with a copy. Each file shows its waveform, loudness and key, with
+  buttons to use it as a reference, bring it in at the playhead, make it an instrument, scan it or remix it.
+- **Make an instrument from slices:** pick a recorded clip or a whole track, type `/slice` or click the suggestion, and cut it at
+  its transients, notes or beats. Listen to every slice, ask for more or fewer cuts, and play them from the keyboard
+  with **HypnoSampler** (up to 64 slices, saved with the song).
+- **A tempo map for songs played by people (`hypnomix tempomap`):** it follows drift, speeding up, slowing down and changes of
+  meter in a mix, a single take, or a Live, HypnoDAW or REAPER project, says how sure it is of every bar, and marks passages
+  without a beat instead of inventing one. It writes the map into REAPER, Live and HypnoDAW projects. `--guide TRACK` chooses the
+  track to follow, and `--unsure-click` makes a click for only the spots worth checking by ear.
+- **Ten dubstep styles in Remix Mode and the Assistant:** five that change only the bass and keep your drums (the default), and five
+  with a whole new drop, played by HypnoBass and HypnoDAW's built-in drums.
+- **Three more free plug-ins in the Store:** Neural Amp Modeler (NAM), OpenHorn (wind and brass) and Vorago (drones).
 
 ### Fixed
 - **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took
   about two seconds each time, and the page looked again every three.
 - **A music model you just added is noticed at once on Windows**, too.
+- **The app opens whole on a busy computer.** When many of its files were asked for at once, some could be held up for
+  seconds or get lost, and a panel stayed empty until you reloaded.
 - **Escape closes the panel you are in.** While the offer of the first tour was on the screen, the key answered the offer
   with "Not now" and the panel stayed open.
 

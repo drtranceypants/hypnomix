@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Watch a Live set, REAPER project or HypnoMix Studio session while you work: on every save, a quick incremental
+"""Watch a Live set, REAPER project or HypnoDAW session while you work: on every save, a quick incremental
 scan runs in the background and says what is new. Read-only: it never writes to the project.
 
   hypnomix watch PROJECT [--out DIR] [--every 2] [--full] [--once]
 
-  PROJECT  a Live set (.als), REAPER project (.rpp), or HypnoMix Studio session (.ardour or its session folder)
+  PROJECT  a Live set (.als), REAPER project (.rpp), or HypnoDAW session (.ardour or its session folder)
   --out    scan folder (default hypnomix-out/scan/<song>)
   --every  how often to look at the file, in seconds (default 2)
   --full   run every group on each save, not only the quick ones (slower; incremental all the same)
   --once   scan once now (incremental if the folder has an earlier scan) and stop
 
-Each save (the file's modification time changes and its size holds still for a moment; for a HypnoMix Studio session
+Each save (the file's modification time changes and its size holds still for a moment; for a HypnoDAW session
 folder, its newest .ardour snapshot, ignoring .pending/.bak/.history files) runs
 `hypnomix scan PROJECT --quick --since DIR --out DIR`: only the groups the changes can affect run again. New findings
 are printed and appended to DIR/WATCH.md; REVIEW.md, findings.json and the review page stay current. Ctrl-C stops.
@@ -28,7 +28,7 @@ WATCH_SUFFIXES = (".als", ".rpp", ".ardour")
 
 def watched_file(target):
     """The project file to poll and scan, or None if target is not a supported project.
-    For a HypnoMix Studio session folder, returns the newest .ardour snapshot (ignoring .pending/.bak/.history)."""
+    For a HypnoDAW session folder, returns the newest .ardour snapshot (ignoring .pending/.bak/.history)."""
     p = Path(target)
     if p.is_dir():
         found = [x for x in p.glob("*.ardour") if x.is_file() and not x.name.startswith(".")]
@@ -94,7 +94,7 @@ def settled(p, wait=0.6):
 
 
 def watch(als, od, every=2.0, full=False, stop=None, log=print, max_runs=None):
-    """Poll als (a project file or HypnoMix Studio session folder); on each save, run the incremental scan in a
+    """Poll als (a project file or HypnoDAW session folder); on each save, run the incremental scan in a
     background thread. stop: a threading.Event."""
     target = Path(als)
     stop = stop or threading.Event()
@@ -162,7 +162,7 @@ def main():
         sys.exit(2)
     cur = watched_file(target)
     if cur is None:
-        print(f"{target.name}: not a Live set (.als), REAPER project (.rpp) or HypnoMix Studio session (.ardour)",
+        print(f"{target.name}: not a Live set (.als), REAPER project (.rpp) or HypnoDAW session (.ardour)",
               file=sys.stderr)
         sys.exit(2)
     od = out_at(a.out, "scan", target.name if target.is_dir() else target.stem)

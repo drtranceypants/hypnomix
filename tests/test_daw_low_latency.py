@@ -1,4 +1,4 @@
-"""Unit tests for HypnoMix Studio's Low-Latency Monitoring Mode (js/low_latency.js)."""
+"""Unit tests for HypnoDAW's Low-Latency Monitoring Mode (js/low_latency.js)."""
 from __future__ import annotations
 
 import json

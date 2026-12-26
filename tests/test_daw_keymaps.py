@@ -1,4 +1,4 @@
-"""Tests for HypnoMix Studio DAW keymap presets (HX.keymaps, HX.getKeymap/setKeymap, #keymapSel, localStorage persistence)."""
+"""Tests for HypnoDAW DAW keymap presets (HX.keymaps, HX.getKeymap/setKeymap, #keymapSel, localStorage persistence)."""
 import json
 import unittest
 from pathlib import Path

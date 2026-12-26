@@ -124,7 +124,7 @@
         if (appEl && (appEl.classList.contains('as-floating') || appEl.classList.contains('as-left-dock') || appEl.classList.contains('as-right-dock'))) return;
         HX.toggleDock && HX.toggleDock();
       },
-    }, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant');
+    }, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), h('span.as-title-txt', null, 'Assistant'));
     titleBtnEl = titleBtn;
     expandBtn = h('button.as-float-btn.as-expand-btn#asExpandBtn', {
       type: 'button',
@@ -196,6 +196,7 @@
     }, 'Menu ▾');
     const speakSvg = () => svg('M2.5 6.2h2.6L8.8 3.2v9.6L5.1 9.8H2.5zM11.2 5.4c1 .9 1 4.3 0 5.2M13 3.7c1.9 2 1.9 6.6 0 8.6', false);
     const micSvg = () => svg('M8 2a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1-4.4 0V4.2A2.2 2.2 0 0 1 8 2zM4.2 7.8a3.8 3.8 0 0 0 7.6 0M8 11.6v2.6M5.8 14.2h4.4', false);
+    const clipSvg = () => svg('M13 7.3 7.9 12.4a3.1 3.1 0 0 1-4.4-4.4l5.4-5.4a2.1 2.1 0 0 1 3 3L6.6 10.9a1 1 0 0 1-1.5-1.5l4.7-4.7', false);
     function syncSpeakBtn() {
       if (!speakBtn) return;
       const on = !!(window.HXVoice && window.HXVoice.isSpeakEnabled());
@@ -291,6 +292,8 @@
       return false;
     }
     function toggleVoice(opts) {
+      const guided = guidedChat(), guidedMic = guided && guided.querySelector && guided.querySelector('.hx-voice-btn');
+      if (guidedMic) { guidedMic.click(); return; }          /* the words appear where the person is looking */
       if (!window.HXVoice) {
         HX.toast && HX.toast('Voice Mode script is not loaded.', 3000);
         return;
@@ -462,7 +465,7 @@
       title: 'Attach audio files, folder, or set…',
       'data-info': 'Attach audio files, a folder, or a set (or drag and drop anywhere on the chat)',
       onclick: (e) => { e.stopPropagation(); asAttachInput.click(); },
-    }, '📎');
+    }, clipSvg());
     let asDragDepth = 0;
     if (root.addEventListener) {
       root.addEventListener('dragenter', (e) => {
@@ -502,7 +505,7 @@
       });
     }
     inputBoxEl = h('div.box', null, h('span.mode', null, '›'), asAttachBtn, input, voiceBtn, h('span.kbd', null, MOD + 'K'));
-    const inputWrap = h('div.as-input', null, pal, voiceBar, asAttachInput, inputBoxEl);
+    const inputWrap = h('div.as-input', null, pal, voiceBar, inputBoxEl, asAttachInput);
     root.append(inputWrap, asDropOverlay);
     if (typeof HX.on === 'function') {
       HX.on('transport', syncVoiceRecordGuard);
@@ -1334,6 +1337,7 @@
   HX.setAssistantTab = (t) => setTab(t);
   HX.showHistory = () => {
     const app = HX.$('#app');
+    if (guidedChat() && HX.chatDock && HX.chatDock.setMode) HX.chatDock.setMode('float', { skipSave: true });   /* guided Review shows the conversation only */
     if (app.classList.contains('dock-min')) {
       app.classList.remove('dock-min');
       HX.prefs && HX.prefs.set('dockMin', false);
@@ -1350,7 +1354,21 @@
     });
   }
   HX.toggleBottom = () => { const on = HX.$('#app').classList.toggle('bottom-min'); if (S.ui && S.ui.view === 'mixer') { HX.prefs.set('mixerBottomOpen', !on); } else { HX.prefs.set('bottomMin', !!on); } HX.arrange.dirty = true; HX._syncAssistantCompact && HX._syncAssistantCompact(); HX.syncPanelToggles && HX.syncPanelToggles(); fitAfterBottomChange(); };   /* the Devices / Clip panel at the bottom */
-  HX.toggleDock = () => { const on = HX.$('#app').classList.toggle('dock-min'); HX.prefs.set('dockMin', !!on); HX.arrange.dirty = true; HX._syncAssistantCompact && HX._syncAssistantCompact(); HX.syncPanelToggles && HX.syncPanelToggles(); fitAfterBottomChange(); };
+  /* Guided Review shows this same conversation beside the song. The dock under it stays closed there (opening it only
+     gave an empty strip along the bottom): whoever asks for the Assistant gets that chat. */
+  function guidedChat() {
+    const a = HX.$('#app');
+    if (!a || !a.classList || !a.classList.contains('review-guided-full') || a.classList.contains('as-floating')) return null;
+    return HX.$('#grChatHost') || null;
+  }
+  HX.focusGuidedChat = () => {
+    const host = guidedChat();
+    const box = host && host.querySelector && host.querySelector('.hx-chat-input');
+    if (!box) return false;
+    box.focus();
+    return true;
+  };
+  HX.toggleDock = () => { if (guidedChat()) { HX.$('#app').classList.add('dock-min'); return; } const on = HX.$('#app').classList.toggle('dock-min'); HX.prefs.set('dockMin', !!on); HX.arrange.dirty = true; HX._syncAssistantCompact && HX._syncAssistantCompact(); HX.syncPanelToggles && HX.syncPanelToggles(); fitAfterBottomChange(); };
 
   /* ── messages ── */
   function sys(text) { msgs.push({ role: 'sys', html: HX.esc(text) }); }
@@ -1844,6 +1862,7 @@
     quickAi.dismissed = false;
     quickAi.error = '';
     const appEl = HX.$('#app');
+    if (guidedChat() && HX.chatDock && HX.chatDock.setMode) HX.chatDock.setMode('float', { skipSave: true });   /* the setup card belongs to the Assistant's own window */
     if (appEl && appEl.classList && appEl.classList.contains('dock-min') && HX.toggleDock) HX.toggleDock();
     if (HX.showAssistantInClip) HX.showAssistantInClip();
     if (appEl && appEl.classList && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
@@ -2066,6 +2085,7 @@
       const cliRow = h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
         h('button.btn.ghost#asQuickCliBtn', {
           type: 'button',
+          style: { maxWidth: '100%', height: 'auto', whiteSpace: 'normal', textAlign: 'left' },      // a narrow chat wraps it instead of cutting it
           disabled: quickAi.busy ? true : undefined,
           onclick: () => activateQuickCli(primaryCli),
         }, 'Or use installed ' + (primaryCli.name || primaryCli.id) + ' (no key needed)'));
@@ -3663,6 +3683,7 @@
       const kb = HX.$('#togControls');
       if (kb) kb.click();
     }
+    if (HX.focusGuidedChat()) return;
     if (appEl && appEl.classList.contains('dock-min') && HX.toggleDock) HX.toggleDock();
     if (HX.showAssistantInClip) HX.showAssistantInClip();
     const doFocus = () => {

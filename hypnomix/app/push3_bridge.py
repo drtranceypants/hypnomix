@@ -4,7 +4,7 @@ Connects:
   - Push3DisplayDriver (960x160 RGB565 USB bulk-transfer + hot-plug reconnect)
   - Push3MidiBridge (encoders, capacitive touch, buttons, 64 MPE pads, LEDs, Looper, mappings)
   - PushPedalboardRenderer (server-side 960x160 stompbox & mode LCD renderer)
-  - HypnoMix Studio HTTP API (/api/daw/push/*)
+  - HypnoDAW HTTP API (/api/daw/push/*)
 """
 
 from __future__ import annotations
@@ -153,7 +153,7 @@ def _safe_tempo(val: Any, default: float = 120.0) -> float:
 
 
 class Push3Bridge:
-    """Singleton coordinator backing /api/daw/push/* routes in HypnoMix Studio."""
+    """Singleton coordinator backing /api/daw/push/* routes in HypnoDAW."""
 
     def __init__(
         self,

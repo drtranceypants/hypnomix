@@ -3,12 +3,12 @@
 
   hypnomix diff OLD NEW [--json OUT.json] [--all]
 
-Works on two Live sets (.als), two REAPER projects (.rpp), or two HypnoMix Studio sessions (.ardour or session
+Works on two Live sets (.als), two REAPER projects (.rpp), or two HypnoDAW sessions (.ardour or session
 folder); mixing two different kinds is refused in one sentence.
 
 Per track: fader, pan, sends (Live), mute / track on/off; devices and plug-ins added, removed, switched on or
 off, and readable parameter values (Live devices, ReaComp / ReaEQ in REAPER, ACE and HypnoMix plug-ins in
-HypnoMix Studio); clips added or removed, and per clip its start, length, gain, fades, takes, warp / stretch
+HypnoDAW); clips added or removed, and per clip its start, length, gain, fades, takes, warp / stretch
 markers and clip envelope; automation envelopes added, removed or with changed points. Also the tempo, tempo
 map, and tracks added, removed, renamed or reordered.
 
@@ -308,7 +308,7 @@ def main():
     elif kb is None:
         refusal = f"{Path(a.new).name}: not a project HypnoMix can read (use a .als, .rpp or .ardour)"
     elif ka != kb:
-        kinds = {"live": "a Live set", "reaper": "a REAPER project", "ardour": "a HypnoMix Studio session"}
+        kinds = {"live": "a Live set", "reaper": "a REAPER project", "ardour": "a HypnoDAW session"}
         refusal = f"cannot compare {kinds.get(ka, 'a ' + str(ka) + ' project')} with {kinds.get(kb, 'a ' + str(kb) + ' project')}: give two of the same kind"
     if refusal:                                     # one sentence, exit code 2, like any other refused input
         print(refusal, file=sys.stderr)

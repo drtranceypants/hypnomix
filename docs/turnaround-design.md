@@ -1,6 +1,6 @@
 # HypnoMix Turnaround: design (internal; not shipped in the wiki)
 
-A free, original Max for Live device for **Ableton Live only** (REAPER / HypnoMix Studio later releases).
+A free, original Max for Live device for **Ableton Live only** (REAPER / HypnoDAW later releases).
 Clean-room: functionality studied from Loopmix, Beat Repeat, Effectrix, Stutter Edit, Glitch, Gross Beat
 (research: ~/ai-producer/research/loop-tools-research.md). No code, names, presets, samples or GUI copied.
 
@@ -146,7 +146,7 @@ and `hypnomix loopedges FILE.mid --bar N --bars 4 [--out CUT.mid]`; prints the r
   - Folded into candidate ranking (`0.30 * seam + 0.45 * quality + 0.25 * performance`) and printed in `LOOPSET.md`; identical windows (matching MIDI relative note lists or audio correlation > 0.99) are deduplicated before ranking.
 - **MIDI takes mode (`loopset --takes`):** Reads long clips (≥ 8 bars, main lane and take lanes) from both `AudioTrack` and `MidiTrack`. Audio edges use `loopedges.align_group`; MIDI edges use `fix_midi_edges` (choose the onset group nearest to clip start within 1/16 = 0.25 beats — nudging nothing if one already sits on the grid — never quantise interior notes, drop other pre-start notes, trim/shorten any note crossing the loop end cleanly before pass 2). Writes `.mid` cuts and clones `MidiTrack` (renumbering all Pointee/Target/`ControllerTargets.N` IDs) with looping `MidiClip`s on `--apply`, carrying over MPE `PerNoteEventStore` curves for kept notes and updating `NoteIdGenerator/NextId`.
 - **Session scene rows:** 8 scene rows by default (`--rows N` to add more), ordered by song part (`Intro → Verse → Chorus → Bridge → Outro`) then rank, named e.g. `Chorus 1 · 4b` (no accidental `BPM` text so scene-header tempo parsing stays clean). `_grow_scenes` writes any extra scenes and `ClipSlotList` / `GroupTrack/Slots` entries directly into the NEW set automatically.
-- **JSON summary (`--json [OUT.json]`):** Emits structured JSON (`mode`, `tempo`, `bpb`, `rows`, `parts`, `tracks`, `scenes`, `combos`, `warnings`, `applied`) to stdout (or file) for the HypnoMix Studio Arranger panel (`POST /api/daw/arranger`) and assistant tool.
+- **JSON summary (`--json [OUT.json]`):** Emits structured JSON (`mode`, `tempo`, `bpb`, `rows`, `parts`, `tracks`, `scenes`, `combos`, `warnings`, `applied`) to stdout (or file) for the HypnoDAW Arranger panel (`POST /api/daw/arranger`) and assistant tool.
 
 ---------------------------------------------------------------------------------------------------------
 ## 4. The device (`hypnomix/app/turnarounddevice.py` → `hypnomix turnarounddevice`)
@@ -164,7 +164,7 @@ Loops tab (jsui, talks to the HypnoMix app like Align): tracks (+ Track from the
 (brace / song), Lengths, Find → list (score, bars, label) → Audition (writes nothing) → Write set / Open set.
 
 ---------------------------------------------------------------------------------------------------------
-## 5. Turnaround v2 (Cross-DAW: Live M4L, HypnoMix Studio LV2, REAPER JSFX)
+## 5. Turnaround v2 (Cross-DAW: Live M4L, HypnoDAW LV2, REAPER JSFX)
 
 Backward-compatible extension of the Fills engine (all v1 seeds, weights, and effects 1–18 remain bit-identical when v2 options are at their defaults).
 
@@ -188,4 +188,4 @@ Backward-compatible extension of the Fills engine (all v1 seeds, weights, and ef
 - **Intensity Macro (`intensity`, 0..1, default 1.0):** scales effective wet mix, glitch density, filter depth, and delay feedback together.
 - **Adjustable Low-End Protection (`keep_lows_hz`, 60–300 Hz, default 150.0):** Butterworth crossover protecting kick/sub.
 - **Downbeat Ducking (`duck_downbeat`, 0..1, default 0.0):** ducks delay/reverb tails for 1/8 note starting on bar 1 beat 1 so the downbeat hits clean.
-- **Cross-DAW targets:** `turnaround_fx.py` (reference + offline), Live M4L (`gen~`), HypnoMix Studio (LV2), REAPER (JSFX).
+- **Cross-DAW targets:** `turnaround_fx.py` (reference + offline), Live M4L (`gen~`), HypnoDAW (LV2), REAPER (JSFX).

@@ -178,7 +178,7 @@ class _FakeProc:
 
 
 class _FakeEngine:
-    """Mock HypnoMix Studio engine supporting MCP tools/call for zero-feedback setup tests."""
+    """Mock HypnoDAW engine supporting MCP tools/call for zero-feedback setup tests."""
 
     def __init__(self, tracks=None, plugins=None, connected: bool = True):
         self._connected = connected

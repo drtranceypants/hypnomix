@@ -321,7 +321,7 @@ def write_project(src, out, items, scale=1.0):
 
 
 def write_ardour(src, out, items, scale=1.0):
-    """Cuts into a new HypnoMix Studio snapshot (.ardour). Returns (lines, skipped, done ids)."""
+    """Cuts into a new HypnoDAW snapshot (.ardour). Returns (lines, skipped, done ids)."""
     from hypnomix import project as PJ
     from hypnomix.project import ardour_edit as E
     p = PJ.load(src)
@@ -374,7 +374,7 @@ def main():
         if out.suffix.lower() != src.suffix.lower():
             sys.exit(f"write a {src.suffix} file next to the source")
         if src.suffix.lower() == ".ardour" and out.resolve().parent != src.resolve().parent:
-            sys.exit("a HypnoMix Studio snapshot goes next to the session, in the same session folder "
+            sys.exit("a HypnoDAW snapshot goes next to the session, in the same session folder "
                      "(that is where it finds the session's audio)")
         if not 0 < a.scale <= 1.0:
             sys.exit("--scale is a share of the cut from above 0 up to 1")

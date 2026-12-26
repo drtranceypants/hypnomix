@@ -2,7 +2,7 @@
 
 Three live-engine tests (test_stem_import, test_live_review_and_boot, test_dj_click_and_extremes) used to look for
 ~/.hypnomix/engine through the password database, which a redirected HOME does not move: a test run started the real
-engine, loaded the real plug-ins and competed with a running HypnoMix Studio. They now run only when
+engine, loaded the real plug-ins and competed with a running HypnoDAW. They now run only when
 HYPNOMIX_TEST_ENGINE names a program. These tests prove where the engine is looked for under the redirected home."""
 import os
 import unittest

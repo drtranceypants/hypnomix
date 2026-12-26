@@ -1,4 +1,4 @@
-"""MPE (per-note pitch bend, pressure and slide) in a HypnoMix Studio session: what is there, and what may go wrong.
+"""MPE (per-note pitch bend, pressure and slide) in a HypnoDAW session: what is there, and what may go wrong.
 
 MPE gives every sounding note its own MIDI channel, so each note can bend, be pressed and slid on its own. A zone is
 one global channel and up to 15 member channels (lower zone: global channel 1, members from 2 up; upper zone: global
@@ -444,10 +444,10 @@ def _clip_checks(smf, facts, zone, members, member_bend, bend_from):
 
 
 def checks(p, words=None):
-    """Scan findings for a HypnoMix Studio session's MIDI tracks: [finding dict], [note]. Reads only."""
+    """Scan findings for a HypnoDAW session's MIDI tracks: [finding dict], [note]. Reads only."""
     findings, notes, n = [], [], 0
     if getattr(p, "daw", None) != "ardour" or p.native is None:
-        return [], ["mpe: MPE checks are for HypnoMix Studio sessions (.ardour) only"]
+        return [], ["mpe: MPE checks are for HypnoDAW sessions (.ardour) only"]
     root = p.native
     src_el = {}
     for s in root.iter("Source"):

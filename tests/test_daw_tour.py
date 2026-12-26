@@ -1,4 +1,4 @@
-"""The guided tours inside the HypnoMix Studio (hypnomix/app/daw/js/tours.js: the data, tour.js: the engine, css/tour.css).
+"""The guided tours inside the HypnoDAW (hypnomix/app/daw/js/tours.js: the data, tour.js: the engine, css/tour.css).
 
 The repo has no JS runner, so: the data is read by running tours.js in macOS's JavaScriptCore (or Node when there is one)
 and checked in Python; the engine (tour.js) runs there too, with a small stand-in for the page (the same way
@@ -749,7 +749,7 @@ class TheServer(unittest.TestCase):
 
     def test_the_teacher_tab_card_and_the_route_are_there(self):
         js = Path(TE.__file__).with_name("teacher.js").read_text(encoding="utf-8")
-        self.assertIn("Take the tour inside HypnoMix Studio", js)
+        self.assertIn("Take the tour inside HypnoDAW", js)
         self.assertIn("/daw/#tour", js)
         self.assertIn("dawTourCard", js)
         self.assertIn("/api/daw/state", js, "the card is shown only where the DAW view is available")

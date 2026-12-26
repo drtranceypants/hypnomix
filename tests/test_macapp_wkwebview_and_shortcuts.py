@@ -353,7 +353,7 @@ class TestAlsRoundTripAndCollectAll(unittest.TestCase):
             midi_notes = root_el.findall(".//MidiNoteEvent")
             self.assertGreaterEqual(len(midi_notes), 3, ".als missing exported MIDI notes")
 
-            # Re-import exported .als back into a HypnoMix Studio session and verify fidelity!
+            # Re-import exported .als back into a HypnoDAW session and verify fidelity!
             reimp_dir = base / "reimported_session"
             reimp_sess = als2ardour.convert(written, reimp_dir)
             if isinstance(reimp_sess, tuple):

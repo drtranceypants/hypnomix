@@ -1,4 +1,4 @@
-"""Fast static gate for the HypnoMix Studio page (hypnomix/app/daw): CSS tokens and the Safari 15 floor. No browser.
+"""Fast static gate for the HypnoDAW page (hypnomix/app/daw): CSS tokens and the Safari 15 floor. No browser.
 
 The Mac app shows the page in the system WebKit (WKWebView), and macOS 12 is supported, so the floor is Safari 15.6.1.
 This file reads every stylesheet in hypnomix/app/daw/css, the inline <style> blocks and style="" attributes of the page,

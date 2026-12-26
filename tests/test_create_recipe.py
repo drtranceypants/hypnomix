@@ -442,13 +442,15 @@ class DeterminismAndOptionsTest(unittest.TestCase):
 
     def test_same_seed_same_plan_report_and_manifest_files(self):
         """Not only the audio: the plan, every step's report and the manifest hold nothing that changes between two runs (no seconds taken,
-        no folder of this computer)."""
+        no folder of this computer). The day may change: the two runs can lie on both sides of midnight."""
+        def undated(f):
+            return re.sub(rb"\d{4}-\d\d-\d\d", b"DAY", f.read_bytes())
         for name in ("kick-drone", "five-step-loop", "swell-into-chorus", "last-word-echo"):
             _, d, out = run_once(name)
             _, d2, out2 = run_once(name, "again")
             a, b = out / "recipe-1", out2 / "recipe-1"
             for f in sorted(a.glob("take1-*.json")) + sorted(a.glob("take1-step*.txt")) + [a / "manifest.json"]:
-                self.assertEqual(f.read_bytes(), (b / f.name).read_bytes(), (name, f.name))
+                self.assertEqual(undated(f), undated(b / f.name), (name, f.name))
             for f in a.glob("take1-step*.txt"):
                 self.assertNotIn(str(out), f.read_text(encoding="utf-8"), (name, f.name))
             self.assertNotIn("seconds_taken", (a / "take1-plan.json").read_text(encoding="utf-8"))

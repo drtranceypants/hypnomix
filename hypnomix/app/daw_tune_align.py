@@ -1,4 +1,4 @@
-"""HypnoMix Studio: Tune & Align backend (clip pitch and level analysis, gentle surgical apply).
+"""HypnoDAW: Tune & Align backend (clip pitch and level analysis, gentle surgical apply).
 
 analyze_clip_notes(wav) reads a sung clip into notes, the data the Tune & Align editor draws:
 

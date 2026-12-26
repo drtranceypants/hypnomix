@@ -108,7 +108,7 @@ nudged.
 hypnomix tempomap "Song.wav" --click "check.wav" --unsure-click "unsure.wav"   # listen first
 hypnomix tempomap "Song.als" --follow --apply "Song (follow).als"              # whole Live set (or --track / --guide)
 hypnomix tempomap "Song.als" --track Drums --conform --preview "conformed.wav" --apply "Song (grid).als"
-hypnomix tempomap "Song/Song.ardour" --follow --engine                         # HypnoMix Studio: tempo + meter changes
+hypnomix tempomap "Song/Song.ardour" --follow --engine                         # HypnoDAW: tempo + meter changes
 hypnomix tempomap "Song.rpp" --follow --apply "Song (follow).rpp"              # REAPER: tempo ramps + meter markers
 hypnomix tempomap "Song.wav" --live --feel tight --json "live.json"            # causal live-follow test
 hypnomix loops "Song.als" --track Drums --apply "Song (loops).als"
@@ -123,7 +123,7 @@ hypnomix loops "Song.als" --track Drums --apply "Song (loops).als"
    (4/4, 3/4, 6/8, 5/4, 7/8, 2/4 odd bars, pickups), holds tempo across free-time passages and silences without
    inventing beats, and writes a single exact tempo (to 0.01 BPM) for songs already on a fixed grid.
 3. **Then choose.** `--follow` (the default when applying) leaves your playing untouched and makes the DAW grid follow
-   it in Live `.als`, HypnoMix Studio `.ardour` / `--engine`, or REAPER `.rpp` (including meter changes and gradual
+   it in Live `.als`, HypnoDAW `.ardour` / `--engine`, or REAPER `.rpp` (including meter changes and gradual
    ramps). `--conform` warps or stretches one take onto a steady grid (`--track NAME`).
 4. **loops** offers the steadiest, best-joining 1, 2, 4 and 8 bar loops (never crossing a free-time passage), grouped
    by groove, in empty Session or Studio cue slots.
@@ -141,7 +141,7 @@ ones, a glide between (at most -2% to +2.5%). Hear it on your bounce first.
 > `--warp-clips`. The song's length changes, so anything cut to the old audio (a video) will no longer line up.
 > Run `tighten` and `variations` before breathe, not after: they need a constant tempo.
 
-In **HypnoMix Studio** (`--sections` or `--mix`; `--engine` or `--apply NAME.ardour`) each glide becomes a tempo ramp.
+In **HypnoDAW** (`--sections` or `--mix`; `--engine` or `--apply NAME.ardour`) each glide becomes a tempo ramp.
 Audio keeps its time there when the tempo changes, so only the bar grid and MIDI breathe, not the recording: a
 session with audio needs `--grid-only` to say that is what you want.
 
@@ -173,7 +173,7 @@ the measurements suggest) as a chain of Live's own devices on a switched-off cop
 with a four-bar before / after clip. `--max`, `--per-part`, `--amount` and `--static` (how close counts as "the same",
 2 dB) are yours to set. Nothing is added unless you pick a number: `--apply "Song (colour).als" --ids colour-1` (close the
 set in Live first). A REAPER project works the same way (`--apply "Song (colour).rpp"`), with a chain of REAPER's stock
-JSFX effects; HypnoMix Studio sessions are not written yet. The clip "after" is a model of the chain, so listen in Live: the written set
+JSFX effects; HypnoDAW sessions are not written yet. The clip "after" is a model of the chain, so listen in Live: the written set
 passes HypnoMix's structural check and has not yet been opened in Live, and `colour` has not yet been run on a real song.
 
 If you saved the list of plug-ins you have (`hypnomix plugins --save`, see `docs/PLUGINS.md`), a proposal also names the
@@ -212,7 +212,7 @@ hypnomix motion "Song.als" --mix "Song mix.wav" --plan
 Fine controls go in the decision note: `bars=`, `depth=`, `dB=`, `every=`, `beats=`, `pattern=`, `track=`.
 It never writes where you already automated that control, and never edits comped clips.
 
-In **HypnoMix Studio** motion offers the sweeps (riser, dip, drift) on the filter plug-ins the session already has, in
+In **HypnoDAW** motion offers the sweeps (riser, dip, drift) on the filter plug-ins the session already has, in
 octaves from where each filter sits, and writes the ones you pick (`--ids`) as plug-in automation: `--engine` into the
 open session, or `--apply NAME.ardour`. A bus's filter is preferred, since one sweep moves the whole group, but never a
 bus, a group's bus or the master that carries a track that is not a vocal: moving its plug-in would move those tracks

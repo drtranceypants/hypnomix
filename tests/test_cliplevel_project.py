@@ -1,4 +1,4 @@
-"""cliplevel_project and clipmatch --project on synthetic REAPER (.rpp) and HypnoMix Studio (.ardour) projects."""
+"""cliplevel_project and clipmatch --project on synthetic REAPER (.rpp) and HypnoDAW (.ardour) projects."""
 import math
 import tempfile
 import unittest
@@ -73,7 +73,7 @@ def _make_rpp(folder, tracks_spec):
 
 
 def _make_ardour(folder, tracks_spec):
-    """Build a minimal valid HypnoMix Studio (.ardour) session folder.
+    """Build a minimal valid HypnoDAW (.ardour) session folder.
     tracks_spec: [(name, [(start, length, wav_name, gain, automated)])]."""
     audio_dir = folder / "interchange" / folder.name / "audiofiles"
     audio_dir.mkdir(parents=True, exist_ok=True)

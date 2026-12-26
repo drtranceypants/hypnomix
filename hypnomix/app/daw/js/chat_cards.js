@@ -9,6 +9,7 @@
   const registry = Object.create(null);
   const DRAG_TYPE = 'application/x-hypnomix-chat-card';
   let activeAudio = null;
+  const abMemory = new Map();    /* card id -> what the person did on that A/B card */
   let lastPreview = null;        /* the last thing the chat played, whoever made the player */
   let previewDb = 0;             /* how much quieter than the file previews play (a browser player cannot go above the file) */
 
@@ -220,6 +221,23 @@
       try { activeAudio.pause(); } catch (_) {}
       activeAudio = null;
     }
+    abMemory.forEach((m) => { if (m.playing && m.sync) m.sync(''); });   /* no card says it plays when nothing does */
+  }
+
+  /* What the person did on an A/B card. The chat draws a card again whenever the server has news of it, and the card
+     that is drawn then goes on where the old one was: what plays, "I prefer B", and what is typed under "Change it".
+     New clips are a new question. */
+  function abMemoryOf(card) {
+    const data = card.data || {};
+    if (!card.id || card.state !== 'open') { if (card.id) abMemory.delete(card.id); return {}; }
+    const clips = [data.a, data.b].map((x) => (x && x.url) || '').join('|');
+    let m = abMemory.get(card.id);
+    if (!m || m.clips !== clips) {
+      if (abMemory.size >= 40) abMemory.delete(abMemory.keys().next().value);
+      m = { clips };
+      abMemory.set(card.id, m);
+    }
+    return m;
   }
 
   /* Every player of a preview goes through here, so that "louder" and "softer" reach it. */
@@ -251,6 +269,7 @@
         a.currentTime = range.from;
       }
       activeAudio = a;
+      a.onended = () => { if (activeAudio === a) stopLocalAudio(); };
       a.play().catch(() => {});
       return a;
     } catch (_) {
@@ -376,7 +395,7 @@
     if (data.why) body.append(h('p.hx-ab-why', null, data.why));
     if (data.stale_note) body.append(h('p.hx-ab-why.hx-ab-stale', null, data.stale_note));
 
-    let playing = '';
+    const mem = abMemoryOf(card);
     const btnA = h('button.hx-ab-side', { type: 'button', 'aria-pressed': 'false', 'data-ab-side': 'a' },
       h('span.hx-ab-tag', null, 'A'),
       h('span.hx-ab-info', null, h('b', null, a.label || 'Now'), a.note ? h('small', null, a.note) : null));
@@ -386,35 +405,46 @@
     const btnStop = h('button.btn.sm.hx-ab-stop', { type: 'button', 'aria-label': 'Stop A/B preview', disabled: true }, '■ Stop');
 
     const syncPlay = (side) => {
-      playing = side;
+      mem.playing = side;
+      if (side) mem.heard = true;
       btnA.classList.toggle('playing', side === 'a');
       btnB.classList.toggle('playing', side === 'b');
       btnA.setAttribute('aria-pressed', String(side === 'a'));
       btnB.setAttribute('aria-pressed', String(side === 'b'));
       btnStop.disabled = !side;
-      if (side && keep) keep.hidden = false;
+      paintPick();
     };
+    mem.sync = syncPlay;
     /* Which side the person keeps, asked once they have played one. It goes to Taste Memory; playing alone never does. */
     const pick = data.guided_review && data.clips && HX.guidedReview && HX.guidedReview.pickAB;
     const keepSide = (side) => h('button.btn.sm.quiet', {
       type: 'button',
       'data-ab-pick': side,
       onclick: async () => {
-        const btns = Array.from(keep.querySelectorAll('button'));
-        btns.forEach((x) => { x.disabled = true; });
+        mem.picked = side;
+        mem.paint();
         try {
           await pick(side, card);
-          said.textContent = 'Noted: you prefer ' + side.toUpperCase();
+          mem.said = 'Noted: you prefer ' + side.toUpperCase();
         } catch (e) {
-          btns.forEach((x) => { x.disabled = false; });
-          said.textContent = (e && e.message) || 'That was not saved';
+          mem.picked = '';
+          mem.said = (e && e.message) || 'That was not saved';
         }
+        mem.paint();                     /* the card may have been drawn again meanwhile: the one on the screen says it */
       },
     }, 'I prefer ' + side.toUpperCase());
     const said = h('span.hx-ab-picked', { role: 'status' });
-    const keep = pick ? h('div.hx-ab-keep', { hidden: true, role: 'group', 'aria-label': 'Which one do you prefer?' }, keepSide('a'), keepSide('b'), said) : null;
+    const keepBtns = pick ? [keepSide('a'), keepSide('b')] : [];
+    const keep = pick ? h('div.hx-ab-keep', { hidden: true, role: 'group', 'aria-label': 'Which one do you prefer?' }, keepBtns[0], keepBtns[1], said) : null;
+    const paintPick = () => {
+      if (!keep) return;
+      keep.hidden = !mem.heard;
+      keepBtns.forEach((x) => { x.disabled = !!mem.picked; });
+      if (said.textContent !== (mem.said || '')) said.textContent = mem.said || '';
+    };
+    mem.paint = paintPick;
     const triggerPlay = (side) => {
-      if (playing === side) {
+      if (mem.playing === side) {
         if (ctx && typeof ctx.stopAB === 'function') ctx.stopAB(card);
         else stopLocalAudio();
         syncPlay('');
@@ -435,9 +465,11 @@
     body.append(h('div.hx-ab-sides', { role: 'group', 'aria-label': 'Compare A and B' }, btnA, btnB, btnStop));
     if (keep) body.append(keep);
 
-    const changeBox = h('div.hx-ab-change', { hidden: true });
+    if (mem.heard) syncPlay(mem.playing || '');
+
+    const changeBox = h('div.hx-ab-change', { hidden: !mem.changing });
     const startAmt = Number.isFinite(Number(data.amount)) ? Math.max(5, Math.min(100, Math.round(Number(data.amount)))) : 65;
-    let curAmt = startAmt;
+    let curAmt = mem.amount || startAmt;
     const amtOut = h('span.hx-ab-amt-val.mono', null, curAmt + '%');
     const amtSlider = h('input.hx-ab-amt-slider', {
       type: 'range',
@@ -448,6 +480,7 @@
       'aria-label': 'Fix amount percentage',
       oninput: (e) => {
         curAmt = Math.max(5, Math.min(100, Math.round(Number(e.target.value) || 65)));
+        mem.amount = curAmt;
         amtOut.textContent = curAmt + '%';
       },
     });
@@ -455,7 +488,14 @@
       type: 'text',
       placeholder: 'How should it change? (e.g. half as much, warmer…)',
       'aria-label': 'Describe the change',
+      oninput: () => { mem.note = changeInp.value; },
     });
+    changeInp.value = mem.note || '';
+    if (mem.input && document.activeElement === mem.input) {          /* typing goes on in the card that takes over */
+      const at = mem.input.selectionStart;
+      Promise.resolve().then(() => { changeInp.focus(); try { changeInp.setSelectionRange(at, at); } catch (_) {} });
+    }
+    mem.input = changeInp;
     const changeGo = h('button.btn.sm.hx-card-btn.pri', {
       type: 'button',
       onclick: () => {
@@ -488,6 +528,7 @@
           onclick: () => {
             if (act.id === 'change' && changeBox.hidden) {
               changeBox.hidden = false;
+              mem.changing = true;
               changeInp.focus();
               return;
             }

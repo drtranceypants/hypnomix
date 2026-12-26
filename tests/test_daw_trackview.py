@@ -1,4 +1,4 @@
-"""HypnoMix Studio, Arrangement: track heights and zoom in time (hypnomix/app/daw/js/trackview.js, used by arrange.js).
+"""HypnoDAW, Arrangement: track heights and zoom in time (hypnomix/app/daw/js/trackview.js, used by arrange.js).
 
 A track header must never hold more than its row: the sums that decide which lines a header shows at a height are
 checked here against the CSS they rely on, and the height / zoom / wheel logic is checked by RUNNING trackview.js in

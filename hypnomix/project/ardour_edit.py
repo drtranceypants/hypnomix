@@ -84,7 +84,7 @@ def _read_events(alist, ctx):
         if len(parts) < 2:
             continue
         if parts[0][:1] == "b":
-            raise ValueError("this envelope is written in music time; edit it by hand in HypnoMix Studio")
+            raise ValueError("this envelope is written in music time; edit it by hand in HypnoDAW")
         out.append((ctx.clock.pos(parts[0]), float(parts[1]), parts[0]))
     return out
 
@@ -416,7 +416,7 @@ def add_ace_eq_cut(track, freq, gain_db, q):
     eqs = [d for d in track.devices if _is_ace_eq(d) and d.on and float(d.params.get("Enable", 1.0)) > 0.5
            and d.native is not None]
     if not eqs:
-        return (None, f"no active ACE EQ on '{track.name}' (add one in HypnoMix Studio and set a bell cut of "
+        return (None, f"no active ACE EQ on '{track.name}' (add one in HypnoDAW and set a bell cut of "
                       f"{gain_db:+.1f} dB at {freq:.0f} Hz, Q {q:.2g} by hand)")
     for d in eqs:
         for n in (1, 2, 3, 4):
@@ -494,7 +494,7 @@ CHANGEABLE_REGION_CHILDREN = ("FadeIn", "FadeOut", "InverseFadeIn", "InverseFade
 
 def nudge_region(p, clip, move_s):
     """Nudge an audio region's timeline position in a Studio session by `move_s` seconds (clamped >= 0) with a gentle 6 ms edge fade
-    so timing nudges in HypnoMix Studio stay non-destructive, click-free, and editable."""
+    so timing nudges in HypnoDAW stay non-destructive, click-free, and editable."""
     rg = clip.native
     if rg is None:
         raise ValueError("region has no native session XML element")
@@ -521,7 +521,7 @@ def nudge_region(p, clip, move_s):
 
 def backup_track_playlist(p, track, suffix=" (Before Fix)"):
     """Clone `track`'s current `<Playlist>` inside `<Playlists>` with fresh unique IDs so the user can A/B or undo
-    per-track edits right inside the same HypnoMix Studio session via `ab_use_playlist`."""
+    per-track edits right inside the same HypnoDAW session via `ab_use_playlist`."""
     root = p.native
     route = track.native
     if root is None or route is None:

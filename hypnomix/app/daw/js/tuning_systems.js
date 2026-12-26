@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Ableton Live 12 Tuning Systems & Scala (.scl) Microtonal Engine
+/* HypnoDAW · Ableton Live 12 Tuning Systems & Scala (.scl) Microtonal Engine
    - 13 built-in tuning systems (12-TET, 432 Hz, 444 Hz, 5-Limit Just Intonation, Pythagorean,
      Quarter-Comma Meantone, 19-TET, 24-TET Quarter-Tone, 31-TET, Bohlen-Pierce, Pelog, Slendro, Maqam Rast)
    - Full Scala (.scl) file parser (cents and ratio intervals) + custom .scl import
