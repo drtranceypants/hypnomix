@@ -809,8 +809,10 @@ class WikiQA(unittest.TestCase):
         var fail = function (m) { console.error(m); process.exit(1); };
         wikiOpen('l1');
         if (S.view !== 'wiki' || hash !== '#wiki/l1') fail('open: ' + S.view + ' ' + hash);
-        go('home');
+        go('chat');
         if (hash !== '') fail('the article address stayed after leaving the Wiki: ' + hash);
+        wikiOpen('l1'); go('home');
+        if (hash !== '#home') fail('Songs after the Wiki: ' + hash);
         hash = '#wiki/l3'; S = {view: 'home'}; W.id = 'l3'; nav = {view: 'review', dir: '/songs/x'};
         start();
         if (reviewed || S.view !== 'wiki' || W.id !== 'l3' || hash !== '#wiki/l3') fail('shared link: ' + [reviewed, S.view, W.id, hash]);
@@ -824,9 +826,15 @@ class WikiQA(unittest.TestCase):
         if (hash !== '#store') fail('Store: ' + hash);
         hash = '#teach'; S.view = 'home'; fromHash();
         if (S.view !== 'teach' || hash !== '#teach') fail('a link to a tab lost its address: ' + [S.view, hash]);
+        go('chat');                 // without HypnoDAW the address with no tab is the workspace, and Songs has its own
+        if (hash !== '') fail('the workspace keeps no address: ' + hash);
+        go('listening');
+        if (hash !== '#listening') fail('Listening: ' + hash);
         go('home');
-        if (hash !== '') fail('Home outside the DAW-first mode keeps no address: ' + hash);
-        DAW_MODE = true; go('prefs'); go('home');
+        if (hash !== '#home') fail('Songs without HypnoDAW needs its address: ' + hash);
+        DAW_MODE = true; go('chat');
+        if (hash !== '#chat') fail('the Assistant in the DAW-first mode needs its address: ' + hash);
+        go('prefs'); go('home');
         if (hash !== '#home') fail('Home in the DAW-first mode needs its address: ' + hash);
         """
         r = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))

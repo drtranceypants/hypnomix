@@ -200,6 +200,25 @@ class WorkspaceBrowserTests(unittest.TestCase):
         page.wait_for_selector("#su", timeout=8000)
         self.assertFalse(page.evaluate("WS.guiding()"))
 
+    def test_teacher_mode_still_opens_the_app_on_its_lessons_but_after_the_guided_setup(self):
+        self.CH.update_settings(F.SETTINGS["openai"])
+        self.SU.save(dict(done=True, version=self.SU.VERSION, teach=True, teach_level="101", daw="reaper"))
+        page = self.open()
+        page.wait_for_function("() => S.view === 'teach'", timeout=8000)
+        page.click("[data-view=chat]")                       # and the chat is one click away, and stays after a reload
+        page.wait_for_selector("#ws-log", state="visible")
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("() => WS.guide && WS.guide.booted")
+        page.wait_for_timeout(500)
+        self.assertEqual(page.evaluate("S.view"), "chat")
+        self.CH.CONF.unlink()
+        self.SU.save(dict(done=False, teach=True, teach_level="101", daw="reaper"))
+        page = self.open()
+        page.wait_for_function("() => WS.guide && WS.guide.booted")
+        page.wait_for_timeout(500)
+        self.assertEqual((page.evaluate("S.view"), page.evaluate("WS.guiding()")), ("chat", True))
+        self.assertEqual(self.errors, [])
+
     def test_divider_layouts_and_a_missing_listening_zone(self):
         self.ready()
         page = self.open()
@@ -294,10 +313,16 @@ class WorkspaceBrowserTests(unittest.TestCase):
         page.hover("#ws-log")
         page.mouse.wheel(0, -900)
         page.wait_for_selector("#ws-jump", state="visible")
-        top = page.evaluate("document.querySelector('#ws-log').scrollTop")
+        # what the reader sees must stay where it is: a line on the screen, not scrollTop (that grows when a row above gets taller)
+        line = """(first) => { const l = document.querySelector('#ws-log').getBoundingClientRect();
+          const p = [...document.querySelectorAll('.ws-text p')].find(p => first ? p.textContent === first : p.getBoundingClientRect().top > l.top + 60);
+          return {text: p.textContent, y: p.getBoundingClientRect().top}; }"""
+        page.wait_for_timeout(300)
+        seen = page.evaluate(line, "")
+        page.evaluate("document.querySelector('.ws-text').insertAdjacentHTML('beforebegin', '<div style=\"height:23px\">came late</div>')")
         more.set()
         self.idle(page)
-        self.assertAlmostEqual(page.evaluate("document.querySelector('#ws-log').scrollTop"), top, delta=3)
+        self.assertAlmostEqual(page.evaluate(line, seen["text"])["y"], seen["y"], delta=3)
         self.shot(page, "scrolled-up")
         page.click("#ws-jump")
         page.wait_for_function(low)

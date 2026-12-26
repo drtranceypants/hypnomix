@@ -34,7 +34,7 @@ class TabSwitch(unittest.TestCase):
 class SongsLink(unittest.TestCase):
     def test_an_address_naming_a_tab_wins_over_the_teacher_auto_open(self):
         self.assertIn("const linked = !!location.hash;", TEACHER)
-        self.assertIn("if (!linked && st.teach && st.daw && S.view === 'home') go('teach')", TEACHER)
+        self.assertIn("if (!linked && st.teach && st.daw && S.view === view) go('teach')", TEACHER)
 
 
 class FirstPassForm(unittest.TestCase):

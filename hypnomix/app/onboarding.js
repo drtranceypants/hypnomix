@@ -242,7 +242,7 @@
     if (part !== 'ai') says(WELCOME, foundText());
     show();
   }
-  async function boot() {      // once, when the conversation is there
+  async function begin() {
     if (G.on) { draw(); await look(); draw(); chat.toLatest(); return; }
     draw();
     if (chat.ai().ready && chat.store.items.length) return;      // somebody who already works with it
@@ -253,6 +253,9 @@
     await look();
     says(WELCOME, foundText());
     save(); draw(); chat.toLatest();
+  }
+  async function boot() {      // once, when the conversation is there; then teacher.js may open its tab, if the guide is not needed
+    try { await begin(); } finally { WS.guide.booted = true; document.dispatchEvent(new Event('ws:guide')); }
   }
   WS.guide = {start, boot, draw, active: () => !!G.on, after: () => G.after};
   if (chat.loaded && chat.loaded()) boot();
