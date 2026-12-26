@@ -30,7 +30,11 @@ const RULE = { cache: 'Render cache', temp: "HypnoMix's own temporary folders (h
 const gb = v => { const n = Number(v) || 0; return n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(0) + ' MB'; };
 const arr = v => (Array.isArray(v) ? v : []);
 const num = v => Number(v) || 0;
-let D = null, P = null, later = false, loading = null;
+let D = null, P = null, loading = null;
+// "Later" means tomorrow, also after the page is opened again; sooner when half of the space that was left is gone too.
+let later = null;
+try { later = JSON.parse(localStorage.getItem('hx-disk-later')); } catch (e) { /* no storage: until the page closes */ }
+const putOff = () => !!later && Date.now() - num(later.at) < 864e5 && Date.now() >= num(later.at) && num(D.free) > num(later.free) / 2;
 
 // An answer that is not an object (an empty reply, a proxy page) leaves the last good state on screen.
 const state = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
@@ -49,7 +53,7 @@ function draw() {
   const low = typeof D.level === 'string' && D.level !== 'ok';
   btn.textContent = D.free != null ? gb(D.free) + ' free' : 'Disk care';
   btn.classList.toggle('low', low);
-  const show = low && !later;
+  const show = low && !putOff();
   ban.classList.toggle('on', show);
   if (show) {
     const L = D.last;
@@ -162,7 +166,11 @@ document.addEventListener('keydown', e => { const p = document.getElementById('d
 document.addEventListener('click', e => {
   if (!e.target.closest('#dcpop') && e.target !== btn && !e.target.closest('[data-dc]')) { const p = document.getElementById('dcpop'); if (p) p.remove(); }
   const b = e.target.closest('[data-dc]'); if (!b) return;
-  if (b.dataset.dc === 'later') { later = true; return draw(); }
+  if (b.dataset.dc === 'later') {
+    later = { at: Date.now(), free: num(D && D.free) };
+    try { localStorage.setItem('hx-disk-later', JSON.stringify(later)); } catch (err) { /* until the page closes */ }
+    return draw();
+  }
   if (b.dataset.dc === 'pop' && !document.getElementById('dcpop')) popup();
 });
 

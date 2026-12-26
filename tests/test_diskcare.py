@@ -334,6 +334,19 @@ class DiskCarePage(unittest.TestCase):
         self.assertLess(body.index("if (!D)"), body.index("D.free"))
         self.assertLess(body.index("if (!D)"), body.index("createElement"))   # no empty pop-up either
 
+    def test_later_lasts_a_day_also_when_the_page_is_opened_again_but_not_when_the_disk_fills_up(self):
+        from pathlib import Path
+        from tests import _pagejs
+        js = (Path(__file__).resolve().parents[1] / "hypnomix/app/diskcare.js").read_text(encoding="utf-8")
+        rule = js[js.index("let later = null;"):js.index("// An answer that is not an object")]
+        got = _pagejs.run(self, """run(() => {
+          const num = v => Number(v) || 0, day = 864e5, now = Date.now(), ago = (ms, free) => JSON.stringify({ at: now - ms, free });
+          const shown = (saved, free) => { const localStorage = { getItem: () => saved }, D = { free }; return eval(%s + '; !putOff()'); };
+          out([shown(null, 30e9), shown(ago(1000, 30e9), 30e9), shown(ago(day / 2, 30e9), 29e9), shown(ago(1000, 30e9), 14e9),
+               shown(ago(day + 1000, 30e9), 30e9), shown('{oops', 30e9), shown(ago(-day, 30e9), 30e9)]);
+        });""" % __import__("json").dumps(rule))
+        self.assertEqual(got, [True, False, False, True, True, True, True])
+
 
 if __name__ == "__main__":
     unittest.main()
