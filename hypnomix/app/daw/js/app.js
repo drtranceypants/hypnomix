@@ -5762,14 +5762,14 @@
     if (mod && e.altKey && e.code === 'KeyN' && !e.shiftKey) { e.preventDefault(); return HX.openAddTrackMenu && HX.openAddTrackMenu(); }
     if (act('undo')) {
       e.preventDefault();
-      if (HX.dragging) return;
+      if (HX.dragging || (e.repeat && HX.editBusy && HX.editBusy())) return;      // a held key goes on when the last step is through
       if ((S.ui.view === 'modular' || (HX.modularPlugin && HX.modularPlugin.isOpen && HX.modularPlugin.isOpen())) && HX.modularRack && typeof HX.modularRack.undo === 'function')
         return (e.stopImmediatePropagation && e.stopImmediatePropagation(), HX.modularRack.undo());
       return HX.undo();
     }
     if (act('redo')) {
       e.preventDefault();
-      if (HX.dragging) return;
+      if (HX.dragging || (e.repeat && HX.editBusy && HX.editBusy())) return;      // a held key goes on when the last step is through
       if ((S.ui.view === 'modular' || (HX.modularPlugin && HX.modularPlugin.isOpen && HX.modularPlugin.isOpen())) && HX.modularRack && typeof HX.modularRack.redo === 'function')
         return (e.stopImmediatePropagation && e.stopImmediatePropagation(), HX.modularRack.redo());
       return HX.redo();

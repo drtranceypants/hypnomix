@@ -868,15 +868,27 @@
       if (!retry) return res;
     }
   }
+  /* Undo and Redo pressed again before the last one is through take their turn: each press is one step. */
+  let turn = Promise.resolve(), turns = 0;
+  async function historyStep(dir, onDone) {
+    const before = turn, wait = turns > 0;
+    let done;
+    turn = new Promise((ok) => { done = ok; });
+    turns++;
+    try {
+      if (wait) await raceWithDeadline(before, HX._historyIdleTimeoutMs > 0 ? HX._historyIdleTimeoutMs : HISTORY_IDLE_TIMEOUT_MS);
+      return await runHistoryStep(dir, onDone);
+    } finally { turns--; done(); }
+  }
   HX.undo = async () => {
     if (HX.dragging) return;
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
-    return runHistoryStep('undo', (h) => { HX.emit('undone', h); });
+    return historyStep('undo', (h) => { HX.emit('undone', h); });
   };
   HX.redo = async () => {
     if (HX.dragging) return;
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
-    return runHistoryStep('redo', (h) => { HX.emit('redone', h); });
+    return historyStep('redo', (h) => { HX.emit('redone', h); });
   };
 
   HX.select = function (trackId, clipId) {

@@ -480,6 +480,46 @@ HX.S.ui.trackId = 't1';
         self.assertEqual(out["histLabels"], ["Set -6", "Hung Mute"], f"In-flight commit must stay in history: {out}")
         self.assertEqual(out["sentOps"], [{"param": "fader", "val": -6}, {"param": "mute", "val": True}])
 
+    def test_undo_and_redo_pressed_quickly_take_one_step_each(self):
+        """Four presses before the first Undo is through take four steps back, in order; none is refused and lost."""
+        out = _run_node(self, BASE_DOM_JS + r"""
+const toasts = [], order = [];
+const t1 = { id: 't1', name: 'Drums', kind: 'audio', faderDb: 0, sends: [], devices: [], clips: [], real: true };
+let pos = 4;
+const HX = {
+  S: { history: [], future: [], ui: { trackId: 't1', trackSel: [] } },
+  on() {}, emit() {}, log() {}, toast: (m) => toasts.push(String(m)),
+  clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  mcp: { connected: true, has: () => true },
+  opHandlers: { regionMove: { get: () => pos, apply: (op, v) => { pos = v; }, send: async () => ({ ok: true }) } },
+  engineUndoOp: (o) => o && o.param === 'regionMove',
+  engineUndo: async (entry, dir) => { order.push(dir + ' ' + entry.label); await new Promise((r) => setTimeout(r, 8)); pos = dir === 'undo' ? entry.ops[0].before : entry.ops[0].after; return true; },
+  afterEngineOps: async () => {},
+  liveEngine: { ref: () => null, touch() {}, afterChange() {}, send: async () => ({ ok: true }) },
+};
+const ctx = vm.createContext({ window: { HX }, document: { body: { style: {} } }, performance, setTimeout, clearTimeout, setInterval, clearInterval, console });
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+HX.S.session = { name: 'Quick', tempo: 120, sampleRate: 48000, tracks: [t1], returns: [], master: { id: 'm', name: 'Master', isMaster: true } };
+(async () => {
+  for (let i = 0; i < 4; i++) await HX.commit('Move ' + i, [{ trackId: 't1', param: 'regionMove', key: 'c', before: 4 + i, after: 5 + i }]);
+  await Promise.all([HX.undo(), HX.undo(), HX.undo(), HX.undo()]);
+  const back = { pos, history: HX.S.history.length };
+  HX.redo(); await new Promise((r) => setTimeout(r, 2));          // the second and third while the first is on its way
+  await Promise.all([HX.redo(), HX.redo()]);
+  console.log(JSON.stringify({ back, pos, history: HX.S.history.length, order, refused: toasts.filter((t) => /Still waiting/.test(t)).length }));
+})();
+""")
+        self.assertEqual(out["back"], {"pos": 4, "history": 0}, out)
+        self.assertEqual((out["pos"], out["history"], out["refused"]), (7, 3, 0), out)
+        self.assertEqual(out["order"], ["undo Move 3", "undo Move 2", "undo Move 1", "undo Move 0", "redo Move 0", "redo Move 1", "redo Move 2"])
+
+    def test_a_held_undo_key_does_not_pile_up_steps(self):
+        """Key repeats while a step is still on its way are left out, so letting go of the key stops at once."""
+        app = (JS / "app.js").read_text(encoding="utf-8")
+        for name in ("undo", "redo"):
+            handler = app.split("if (act('%s')) {" % name)[1].split("return HX.%s();" % name)[0]
+            self.assertIn("e.repeat && HX.editBusy && HX.editBusy()", handler)
+
     def test_r12_1_slow_via_engine_commit_late_success_late_failure_and_undo_order(self):
         """R12-1 [HIGH]: Slow viaEngine commits (e.g. >10s region move / plug-in load) must NEVER
         prematurely revert or drop from history; late success reconciles via afterEngineOps, late
