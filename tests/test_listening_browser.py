@@ -56,7 +56,7 @@ WRONG = """() => {
 class Zone(Library, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.pw, cls.browser = _browserjob.start_chrome(args=["--mute-audio"])
+        cls.pw, cls.browser = _browserjob.start_chrome(args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
 
     @classmethod
     def tearDownClass(cls):
@@ -325,6 +325,56 @@ class Zone(Library, unittest.TestCase):
         p.click("[aria-label='Delete this note']")
         p.click(".ls-notes >> text=Delete")
         p.wait_for_selector(".ls-notes li", state="detached")
+
+    def test_a_spoken_note_is_kept_with_its_second_and_can_be_heard(self):
+        self.library()                                                 # the browser's own test microphone: beeps, no person
+        p = self.page(permissions=["microphone"])
+        p.evaluate("([s, l]) => Listening.play(s, l, '3', 3)", self.master().split("/"))
+        self.runs(p, past=3.1)
+        p.click(".ls-side >> text=Speak")
+        p.wait_for_selector("[data-spoken]:text('0:01')")
+        self.assertTrue(p.evaluate("Listening.playing()"))
+        p.click(".ls-side >> text=Stop")
+        p.wait_for_selector(".ls-notes [aria-label='Hear the recording']")
+        note = self.ok("GET", f"comments/{self.master()}/3")["comments"][0]
+        self.assertAlmostEqual(note["t"], 3.3, delta=0.8)
+        self.assertIn("Spoken note", note["text"])
+        status, _, sound = self.raw("GET", "voice/" + note["voice"])
+        self.assertEqual(status, 200)
+        self.assertGreater(len(sound), 500)
+        p.click("[aria-label='Hear the recording']")
+        p.wait_for_selector("[aria-label='Stop the recording']")
+        p.wait_for_selector("[aria-label='Hear the recording']")        # it ended by itself
+        self.assertEqual(p.locator("#ls-toast.ls-err").count(), 0)
+
+    def test_it_works_on_the_apps_own_page_with_its_security_rules(self):
+        self.library()
+        c = self.browser.new_context(viewport={"width": 1440, "height": 900})
+        self.contexts.append(c)
+        p = c.new_page()
+        refused = []
+        p.on("console", lambda m: refused.append(m.text) if "Content Security Policy" in m.text else None)
+        p.goto(f"http://127.0.0.1:{self.port}/")
+        p.wait_for_selector("#su")                                     # the first start's own dialog
+        p.keyboard.press("Escape")
+        p.wait_for_selector("#su", state="detached")
+        p.evaluate("""async () => {
+          if (!window.Listening) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = '/listening.js'; s.onload = ok; s.onerror = no; document.head.append(s); });
+          const d = document.createElement('div'); d.id = 'mine'; d.style.cssText = 'position:fixed;inset:0;z-index:9999;overflow:auto;background:var(--bg);padding:20px'; document.body.append(d);
+          Listening.mount(d, {mode: 'browser'});
+        }""")
+        p.click("#mine .ls-song >> nth=0 >> .ls-row button >> nth=0")
+        for good in (lambda n: n["playing"] and n["t"] > 0.5, lambda n: n["rating"] == 5):      # wait_for_function is what the rules forbid
+            for _ in range(100):
+                if good(self.now(p) or {"playing": False, "rating": None}):
+                    break
+                p.wait_for_timeout(100)
+            self.assertTrue(good(self.now(p)), self.now(p))
+            if self.now(p)["rating"] is None:
+                p.click("#mine .ls-side [aria-label='5 stars']")
+        self.assertEqual(p.evaluate("getComputedStyle(document.querySelector('#mine .ls-song .ls-openb')).display"), "flex")
+        self.shot(p, "real-page")
+        self.assertEqual(refused, [])
 
     def test_approve_and_make_default_can_be_taken_back_and_no_file_changes(self):
         self.library()
