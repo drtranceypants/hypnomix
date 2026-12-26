@@ -628,6 +628,29 @@ class TheOrders(Base):
             now, = self.desk._load("jobs", [])
             self.assertEqual((now["status"], now["lost"], len(self.calls())), ("failed", True, 1))
 
+    def test_an_order_of_a_phone_that_was_removed_does_not_start(self):
+        j = self.order()
+        here = self.desk.answer("POST", "api/owner/jobs", {}, {"slug": "old", "letter": "C", "version": "1", "note": "From here"}, phone=False)[1]["job"]
+        kept = self.desk._load("jobs", [])
+        self.studio.pairing.forget(self.studio.pairing.devices()[0]["id"])
+        self.allow()
+        self.until(lambda: self.calls())
+        now = {x["id"]: x for x in self.desk._load("jobs", [])}
+        self.assertEqual((now[j["id"]]["status"], now[here["id"]]["status"], len(self.calls())), ("failed", "claimed", 1))
+        self.assertIn("removed", now[j["id"]]["error"])
+        self.desk._save("jobs", [{k: v for k, v in kept[0].items() if k != "device"}])      # an order from before the phone was written down
+        self.desk.start_next()
+        self.assertEqual((self.desk._load("jobs", [])[0]["status"], len(self.calls())), ("failed", 1))
+
+    def test_an_order_of_a_phone_paired_with_a_second_copy_of_the_app_starts(self):
+        j = self.order()
+        other = SL.Pairing(self.root / "home" / "studio-link-9999.json")
+        other._save(True, [{"id": "tablet", "name": "Tablet", "paired": 1.0, "sha256": "0" * 64}])
+        self.desk._save("jobs", [dict(x, device="tablet") for x in self.desk._load("jobs", [])])
+        self.allow()
+        self.until(lambda: self.calls())
+        self.assertEqual(self.job(j["id"])["status"], "claimed")
+
     def test_feedback_reads_as_a_list(self):
         self.assertEqual(self.cli("feedback"), (0, "No feedback yet.\n"))
         self.assertEqual(self.cli("jobs"), (0, "No orders yet.\n"))

@@ -258,7 +258,7 @@
   HX.endAuditions = (why) => Promise.all(endHooks.map((fn) => Promise.resolve().then(() => fn(why)).catch(() => {}))).then(() => undefined);
 
   /* a dialog, the shortcuts list, a clip menu, the colour swatches or a popover is open: the page's keys (play, mute, delete a clip…) do nothing */
-  const MODAL_SEL_NO_PICKER = '#su, .hx-confirm, .connect-pop, .clip-menu, .hx-swatches, .hx-more-pop:not([hidden]), .rv-wiki-ov:not([hidden]), .dev-win-ov, .cr-part-ov, .sv-modal-backdrop, #helpOverlay:not([hidden]), #exportOverlay:not([hidden]), #settingsOverlay:not([hidden]), #appOverlay:not([hidden]), .hx-open-ov:not([hidden]), .ct-dlg-back:not([hidden]), #grooveDrummerOverlay:not([hidden]), #cmdPaletteOverlay:not([hidden]), #hxPromptDialogOverlay:not([hidden]), #hxRangeSecOverlay:not([hidden]), #hxAskAiSelectionModal';
+  const MODAL_SEL_NO_PICKER = '#su, .hx-confirm, .connect-pop, .clip-menu, .hx-swatches, .hx-more-pop:not([hidden]), .rv-wiki-ov:not([hidden]), .dev-win-ov, .cr-part-ov, .sv-modal-backdrop, #helpOverlay:not([hidden]), #listenOverlay:not([hidden]), #exportOverlay:not([hidden]), #settingsOverlay:not([hidden]), #appOverlay:not([hidden]), .hx-open-ov:not([hidden]), .ct-dlg-back:not([hidden]), #grooveDrummerOverlay:not([hidden]), #cmdPaletteOverlay:not([hidden]), #hxPromptDialogOverlay:not([hidden]), #hxRangeSecOverlay:not([hidden]), #hxAskAiSelectionModal';
   HX.modalOpen = () => !!document.querySelector(MODAL_SEL_NO_PICKER + ', .ct-pop:not([hidden])');
   /* the Chord Track's chord picker is open and nothing else is (app.js lets Undo / Redo through for it) */
   HX.onlyChordPickerOpen = () => !!document.querySelector('.ct-pop:not([hidden])') && !document.querySelector(MODAL_SEL_NO_PICKER);

@@ -1,0 +1,14 @@
+/* The card "a new version waits for your OK" and the window with the Listening Zone (js/remix_waiting.js) */
+#hxWaiting { position: fixed; right: 16px; top: 156px; z-index: 490; width: 320px; max-width: calc(100vw - 32px); box-sizing: border-box; background: var(--bg1); color: var(--tx0);
+  border: 1px solid var(--line2); border-left: 3px solid var(--acc); border-radius: var(--r3); padding: 12px 14px; box-shadow: var(--shadow); font-size: 13px; line-height: 1.45; }
+#hxWaiting[hidden] { display: none; }
+#hxWaiting b { display: block; margin-bottom: 4px; }
+#hxWaiting span { color: var(--tx1); overflow-wrap: anywhere; }
+#hxWaiting .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+#listenOverlay[hidden] { display: none; }
+#listenOverlay .lw-box { width: min(1040px, 94vw); height: min(760px, 88vh); box-sizing: border-box; display: flex; flex-direction: column; background: var(--bg0); color: var(--tx0);
+  border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); }
+#listenOverlay .lw-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+#listenOverlay .lw-head .btn { font-size: 13px; }
+#listenOverlay .lw-head h3 { margin: 0; font-size: var(--fs-l); font-weight: 600; }
+#listenOverlay .lw-zone { --hh: 0px; flex: 1 1 auto; min-height: 0; overflow: auto; padding: 14px 18px 64px; }

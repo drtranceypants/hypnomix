@@ -799,7 +799,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(key) > 200:
             raise Refused(400, "The Idempotency-Key is too long.")
         query = dict(parse_qsl(self.path.partition("?")[2]))
-        return desk.answer(self.command, route, query, body, kind, key, self.server.desktop.hello()["name"])
+        return desk.answer(self.command, route, query, body, kind, key, self.server.desktop.hello()["name"], device=device)
 
     def _hello(self):
         hello = self.server.desktop.hello()
@@ -864,9 +864,15 @@ class StudioLink:
         self.port, self.addresses, self._watchdog = port, addresses, watchdog
         self.pairing = Pairing(path or AC._home_dir() / name)
         self.desktop, self.desk = Desktop(engine), RD.Desk()
+        self.desk.paired = self._paired
         self._lock = threading.RLock()
         self._servers, self._problem = {}, ""
         self._stop = None                                           # the watcher's Event while it is on
+
+    def _paired(self):
+        """The ids of every paired phone. The desk is shared: a second copy of the app has a port, and a list of phones, of its own."""
+        others = [Pairing(f) for f in AC._home_dir().glob("studio-link*.json") if f != self.pairing.path]
+        return {d["id"] for p in [self.pairing, *others] for d in p.devices()}
 
     @property
     def running(self):
