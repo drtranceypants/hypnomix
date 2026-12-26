@@ -411,12 +411,7 @@
     const plan = (st.builtResult && st.builtResult.plan) || st.plan;
     close();
     const prompt = 'Tweak my custom device "' + (plan ? plan.name : 'Custom Synth') + '" — ';
-    if (HX.assistant && typeof HX.assistant.prefill === 'function') {
-      HX.assistant.prefill(prompt);
-    } else {
-      const box = document.querySelector('#chatInput, #assistantInput, textarea[data-assistant]');
-      if (box) { box.value = prompt; box.focus(); }
-    }
+    if (HX.assistantDraft) HX.assistantDraft(prompt);
   }
 
   function licenceSummary(o) {

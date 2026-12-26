@@ -427,8 +427,7 @@
     if (!ln) return;
     LY.sel = ln.id;
     const beat = Number(ln.start_beat) || secToBeat(ln.start_sec || 0);
-    if (HX.seek) HX.seek(beat);
-    else if (HX.T && HX.T.seek) HX.T.seek(beat);
+    HX.locate(beat);
     if (HX.scrollToBeat) HX.scrollToBeat(Math.max(0, beat - 1));
     touch();
   }
@@ -438,16 +437,8 @@
     const bar = ln.bar || beatToBar(ln.start_beat);
     const prompt = 'At bar ' + bar + ' (' + fmtTs(ln.start_sec) + '–' + fmtTs(ln.end_sec) + '), on the lyric "' + ln.text + '": ';
     close();
-    const input = document.querySelector('#chatInput, #aiInput, .assistant-input textarea, textarea[data-chat-input]');
-    if (HX.ui && typeof HX.ui.showAssistant === 'function') HX.ui.showAssistant(true);
-    if (input) {
-      input.value = prompt;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      try { input.focus(); input.setSelectionRange(prompt.length, prompt.length); } catch (e) {}
-    } else if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(prompt).catch(() => {});
-    }
-    if (HX.toast) HX.toast('Lyric reference added to Assistant prompt', 2000);
+    if (!HX.assistantDraft || !HX.assistantDraft(prompt)) return;
+    if (HX.toast) HX.toast('The line is in the Assistant\'s box. Write what to fix, then press Enter.', 3200);
   }
 
   /* ── Lyrics Editor & Scanner Dialog ── */
