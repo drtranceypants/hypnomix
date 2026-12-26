@@ -212,6 +212,35 @@ class GuidedReviewBrowserQA(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_new_cards_are_read_from_the_first_not_from_the_last(self):
+        """Quick Listen brings a message, three fixes and a question: together taller than the window. The chat stood at the end,
+        so a new person met "That's the big stuff" before the first fix."""
+        ctx, page = self._open_daw((1200, 800))
+        tops = """() => { const s = document.querySelector('#grChatHost .hx-chat-scroll, #grChatHost .hx-scroll') || document.getElementById('grChatHost');
+          const y = s.getBoundingClientRect(); return [...document.querySelectorAll('#grChatHost .hx-item')].map(e => {
+            const r = e.getBoundingClientRect(); return { text: e.innerText.trim().slice(0, 16), top: Math.round(r.top - y.top), seen: r.top < y.bottom - 40 && r.bottom > y.top + 40 }; }); }"""
+        try:
+            page.evaluate("() => HX.setView('review')")
+            page.wait_for_selector("#grQuickListenBtn", timeout=10000)
+            page.locator("#grQuickListenBtn").click()
+            page.wait_for_selector("#grChatHost .hx-card-ab", timeout=10000)
+            page.wait_for_timeout(800)
+            rows = page.evaluate(tops)
+            self.assertTrue(rows[0]["text"].startswith("This is the demo") and rows[0]["seen"], rows)
+            self.assertTrue(rows[1]["seen"], rows)
+            self.assertFalse(rows[-1]["seen"], rows)
+            page.locator("#grChatHost .hx-jump-latest").click()                  # and the button still goes to the end
+            page.wait_for_timeout(200)
+            self.assertTrue(page.evaluate(tops)[-1]["seen"])
+            page.locator("#grChatHost .hx-item button", has_text="Next 5").click()  # five more: their first one is in view
+            page.wait_for_timeout(500)
+            more = page.evaluate(tops)
+            self.assertEqual(len(more), len(rows) + 5, more)
+            self.assertTrue(more[len(rows)]["seen"], more)
+            self.assertFalse(more[-1]["seen"], more)
+        finally:
+            ctx.close()
+
     def test_existing_user_keeps_advanced_layout_with_one_time_try_note(self):
         ctx, page = self._open_daw(
             (1440, 900),

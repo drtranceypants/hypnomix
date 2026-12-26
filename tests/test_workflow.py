@@ -404,7 +404,7 @@ class FinalRoundScan(unittest.TestCase):
                      Clip(name="gone", start=8.0, length=8.0, takes=[Take(name="gone", path=Path(td) / "lost.wav")]),
                      Clip(name="gone2", start=16.0, length=8.0, takes=[Take(name="gone2", path=Path(td) / "lost2.wav")])]
             track = SimpleNamespace(name="Kick", on=True, clips=clips)
-            p = SimpleNamespace(tempo=120.0, tracks=[track])
+            p = SimpleNamespace(tempo=120.0, tracks=[track], beats_at=lambda s: s * 2.0)
             beats = [i * 0.5 for i in range(16)]
             fake = lambda c, *a, **k: [dict(t=b * 0.5, src=b * 0.5, strength=1.0) for b in range(16)]
             with mock.patch.object(TP, "item_onsets", fake):

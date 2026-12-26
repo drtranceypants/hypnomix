@@ -1127,6 +1127,40 @@
       jumpBtn.hidden = true;
     }
 
+    /* Where the chat stands when new things came: at the end. But when several open cards came since the person last did
+       something here, and they do not fit, it starts at the first of them (with the message that brings them), or a person
+       would begin at the last card. */
+    let knownRows = new Set();
+    let freshFrom = '';
+    const caughtUp = () => { freshFrom = ''; };
+    ['pointerdown', 'wheel', 'keydown', 'click'].forEach((ev) => scrollEl.addEventListener(ev, caughtUp, { capture: true, passive: true }));
+    function noteFresh(rows) {
+      if (freshFrom && !rows.some((r) => r.rowId === freshFrom)) freshFrom = '';
+      if (!freshFrom) {
+        const one = rows.find((r) => !knownRows.has(r.rowId));
+        freshFrom = one ? one.rowId : '';
+      }
+      knownRows = new Set(rows.map((r) => r.rowId));
+    }
+    function pinEnd(rows) {
+      const from = freshFrom ? rows.findIndex((r) => r.rowId === freshFrom) : -1;
+      let i = rows.length;
+      while (from >= 0 && i > from && rows[i - 1].kind === 'card' && (rows[i - 1].item.state || 'open') === 'open') i--;
+      const cards = rows.length - i;
+      if (cards > 1 && i > from && rows[i - 1].kind === 'assistant') i--;
+      const first = cards > 1 ? nodeById.get(rows[i].rowId) : null;
+      if (first && first.getBoundingClientRect) {
+        const top = first.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop;
+        if (scrollEl.scrollHeight - top > scrollEl.clientHeight + NEAR_BOTTOM) {
+          stick = false;
+          scrollEl.scrollTop = Math.max(0, top - 8);
+          jumpBtn.hidden = false;
+          return;
+        }
+      }
+      pinBottom();
+    }
+
     function renderWindow(rows, st, forceRebuild) {
       const total = rows.length;
       const virtualize = total > VIRTUAL_THRESHOLD;
@@ -1191,7 +1225,7 @@
       metrics.renders++;
 
       if (stick) {
-        pinBottom();
+        pinEnd(rows);
       }
     }
 
@@ -1334,6 +1368,7 @@
       }
 
       lastRows = buildDisplayRows(st.items);
+      noteFresh(lastRows);
       renderTray(st);
       renderWindow(lastRows, st, true);
     }
@@ -1691,6 +1726,7 @@
         if (res && res.handled) return;
       }
       stick = true;
+      caughtUp();
       jumpBtn.hidden = true;
       if (typeof o.onSend === 'function') o.onSend(clean, view, sendOpts || {});
       else sendText(clean, view, sendOpts && sendOpts.spoken ? { spoken: true } : null).catch(() => {});
