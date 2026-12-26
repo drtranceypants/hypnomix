@@ -40,6 +40,8 @@ CLEAN = """() => {
     const r = box(b), log = b.closest('#ws-log, #ws-listen, #ws-menu, #ws-panel');
     if (b.scrollWidth > b.clientWidth + 2 && getComputedStyle(b).textOverflow !== 'ellipsis' ) bad.push('cut off ' + name(b));
     const nav = b.closest('nav'); if (nav && r.right > nav.getBoundingClientRect().right + 1) bad.push('cut off by the bar ' + name(b));
+    const row = b.closest('#ws-tray .ws-chips');           // on a phone this row is pushed sideways with the finger
+    if (row && row.scrollWidth > row.clientWidth && getComputedStyle(row).overflowX === 'auto') return;
     if (r.left < -1 || r.right > innerWidth + 1) bad.push('outside ' + name(b));
     if (!log) {
       if (r.bottom > innerHeight + 1) bad.push('below the window ' + name(b));
@@ -355,6 +357,51 @@ class WorkspaceBrowserTests(unittest.TestCase):
         page.wait_for_selector("text=Third answer.")
         self.idle(page)
         self.assertIn("And then that", page.inner_text("#ws-rows"))
+
+    def test_cards_and_an_approval_fit_and_work_in_dark_and_light(self):
+        from hypnomix.app import chat_cards as CC
+        self.ready()
+        pressed = []
+        self.CH.add_item(dict(kind="user", text="Which bass do you mean, and is the second version louder?"))
+        cid = CC.add("choices", "Which bass?", dict(question="Which bass should I change?", options=[
+            dict(label="The sub bass", why="It carries the first drop.", recommended=True), dict(label="The growl", why="It covers the voice.")]),
+            on_action=lambda card, action, value: pressed.append((action, value)) or dict(state="done", result="The sub bass"))
+        CC.add("ab", "Compare both", dict(a=dict(label="Before", note="as it was"), b=dict(label="After", note="bass 2 dB up"), matched="Both at the same loudness"))
+        CC.add("fixlist", "What I would fix", dict(rows=[dict(what="The voice hides behind the bass", where="1:24", sure="sure"), dict(what="A click", where="2:03", sure="maybe")]),
+               actions=[dict(id="all", label="Fix both", style="primary")])
+        CC.add("job", "Rendering the new version", dict(pct=40, left=80, note="Remix A"))
+        CC.add("file", "Your new mix", dict(name="A mix with quite a long name for the file, version 2.wav", seconds=200, peaks=[abs((i % 40) - 20) / 20 for i in range(400)]))
+        for size in ((1440, 900), (390, 844)):
+            for theme in ("dark", "session-classic"):
+                page = self.open(size)
+                page.evaluate("t => { document.documentElement.dataset.theme = t; }", theme)
+                page.wait_for_selector("text=The growl")
+                with self.subTest(size=size, theme=theme):
+                    self.clean(page, f"cards {size} {theme}")
+                    wide = page.evaluate("""() => { const l = document.querySelector('#ws-log'); return [l.scrollWidth - l.clientWidth,
+                      ...[...l.querySelectorAll('button')].filter(b => b.scrollWidth > b.clientWidth + 2).map(b => b.textContent)]; }""")
+                    self.assertEqual(wide, [0])
+                    self.shot(page, f"cards-low-{size[0]}-{theme}")
+                    page.evaluate("document.querySelector('#ws-log').scrollTop = 0")
+                    self.shot(page, f"cards-top-{size[0]}-{theme}")
+                    self.assertEqual(self.errors, [])
+        page.click("text=The growl")
+        page.wait_for_function("() => WS.chat().store.items.some(i => i.id === '" + cid + "' && i.state === 'done')", timeout=8000)
+        self.assertEqual(len(pressed), 1)
+
+        # a change waits for the person's click: the question shows the exact command, and a click answers it
+        page = self.open()
+        self.ai([("call", "run_hypnomix", {"command": "prefs", "args": ["reset"]})], "I left it as it is.")
+        self.say(page, "Forget my preferences")
+        page.wait_for_function("() => WS.chat().store.pending", timeout=10000)
+        no = page.locator("#ws [data-chatno]")
+        no.wait_for(timeout=5000)
+        self.clean(page, "a question about a change")
+        self.shot(page, "approval")
+        no.click()
+        page.wait_for_selector("text=I left it as it is.")
+        self.idle(page)
+        self.assertEqual(self.errors, [])
 
     def test_what_is_playing_goes_along_with_the_message_or_not(self):
         self.ready()
