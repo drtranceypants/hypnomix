@@ -1665,35 +1665,53 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 finally:
                     browser.close()
 
-    def test_review_single_connect_key_link_and_one_line_scanner_chips(self) -> None:
+    def test_review_says_what_measured_the_song_and_who_listens(self) -> None:
+        """Review used to offer ten "AI scanners" that nothing ran. One row now says what is true in each case, on one line on
+        a computer, and the window that sets the Listener up fits and gives the keyboard back."""
         from playwright.sync_api import sync_playwright
 
-        js = """() => {
-            const vis = (e) => { for (let n = e; n && n !== document.body; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.display === 'none' || cs.visibility === 'hidden') return false; }
-                const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-            const keys = [...document.querySelectorAll('a, button')].filter(e => vis(e) && /connect ai key/i.test(e.textContent || ''));
-            const names = [...document.querySelectorAll('#rvListenerModels .rv-mchip-n')].filter(vis).map(e => {
-                const lh = parseFloat(getComputedStyle(e).lineHeight) || parseFloat(getComputedStyle(e).fontSize) * 1.3;
-                return { t: e.textContent.trim(), h: e.getBoundingClientRect().height, lh, lines: e.getClientRects().length, sw: e.scrollWidth, cw: e.clientWidth };
-            });
-            const chips = [...document.querySelectorAll('#rvListenerModels .rv-mchip')].filter(vis).map(e => Math.round(e.getBoundingClientRect().top));
-            return { keys: keys.map(e => e.className + ':' + e.textContent.trim()), names, chipTops: [...new Set(chips)] };
-        }"""
+        look = """() => { const b = document.getElementById('rvListenBar'), r = (e) => e.getBoundingClientRect();
+            const kids = [...b.querySelectorAll('.rv-lst-part span, .rv-listener-ctls .btn')];
+            return { text: b.innerText.replace(/\\s+/g, ' ').trim(), buttons: [...b.querySelectorAll('button')].map(e => e.textContent.trim()), h: r(b).height,
+                cut: kids.filter(e => e.scrollWidth > e.clientWidth + 1 || r(e).right > r(b).right + 1).map(e => e.textContent.trim()),
+                rows: new Set([...b.querySelectorAll('b, .btn')].map(e => Math.round((r(e).top + r(e).height / 2) / 8))).size }; }"""
+        draw = """(o) => { HX.emit('chat-settings', { listen: { provider: o.provider, options: [
+                { id: 'gemini', label: 'Google Gemini', model: 'gemini-4-carbon', keys_at: 'aistudio.google.com/apikey', has_key: o.key, key_hint: '', picks: [{ id: 'gemini-4-carbon', note: 'the best ear' }], local: false },
+                { id: 'local', label: 'Local Offline', model: 'gemma', keys_at: '', has_key: true, picks: [], local: true }] } });
+            document.getElementById('rvListenBar').replaceWith(HX.listener.bar({ dir: o.dir, demo: o.demo })); }"""
         with sync_playwright() as p:
-            for vw, vh in ((1440, 900), (1280, 800)):
+            for vw, vh in ((1440, 900), (1280, 800), (1024, 720), (390, 844)):
                 browser, page = self._open_page(p, vw, vh)
                 try:
                     page.evaluate("() => { HX.guidedReview.setLayout('advanced', { localOnly: true }); HX.setView('review'); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }")
                     page.wait_for_timeout(500)
-                    res = page.evaluate(js)
-                    self.assertEqual(len(res["keys"]), 1, f"{vw}x{vh}: Review must show exactly one Connect AI Key link: {res['keys']}")
-                    flash = [n for n in res["names"] if "3.5 Flash" in n["t"]]
-                    self.assertTrue(flash, f"{vw}x{vh}: Gemini 3.5 Flash scanner chip missing: {res['names']}")
-                    for n in res["names"]:
-                        self.assertLessEqual(n["h"], n["lh"] * 1.4, f"{vw}x{vh}: scanner chip '{n['t']}' wraps: {n}")
-                        self.assertLessEqual(n["sw"], n["cw"] + 2, f"{vw}x{vh}: scanner chip '{n['t']}' is clipped: {n}")
-                    if vw >= 1440:
-                        self.assertEqual(len(res["chipTops"]), 1, f"{vw}x{vh}: AI scanner chips must sit on one line: {res['chipTops']}")
+                    demo = page.evaluate(look)
+                    self.assertIn("written examples", demo["text"])
+                    self.assertEqual(demo["buttons"], ["About the Listener"])
+                    seen = {"demo": demo}
+                    for name, o in (("off", {"provider": "", "key": False, "dir": "/x"}), ("no key", {"provider": "gemini", "key": False, "dir": "/x"}),
+                                    ("ready", {"provider": "gemini", "key": True, "dir": "/x"}), ("local", {"provider": "local", "key": False, "dir": "/x"})):
+                        page.evaluate(draw, dict(o, demo=False))
+                        seen[name] = page.evaluate(look)
+                    self.assertIn("Off. Your audio stays on this computer.", seen["off"]["text"])
+                    self.assertEqual(seen["off"]["buttons"], ["Set up a Listener…"])
+                    self.assertIn("no key is saved", seen["no key"]["text"])
+                    self.assertEqual(seen["no key"]["buttons"], ["Add its key…"])
+                    self.assertIn("asks before anything is sent", seen["ready"]["text"])
+                    self.assertEqual(seen["ready"]["buttons"], ["Ask the Listener…", "Change…"])
+                    self.assertIn("on this computer", seen["local"]["text"])
+                    for name, r in seen.items():
+                        self.assertEqual(r["cut"], [], f"{vw}x{vh} {name}: cut off")
+                        if vw >= 1024:
+                            self.assertLessEqual(r["h"], 44, f"{vw}x{vh} {name}: more than one line")
+                    page.keyboard.press("Tab")          # someone who works with the keyboard: only then does Enter belong to the button
+                    page.focus("#btnSetupListener")
+                    page.keyboard.press("Enter")
+                    box = page.evaluate("() => { const r = document.querySelector('.rv-lst-box').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }")
+                    self.assertTrue(box[0] >= 0 and box[1] >= 0 and box[2] <= vw and box[3] <= vh, f"{vw}x{vh}: the window leaves the screen {box}")
+                    self.assertTrue(page.evaluate("() => !!document.activeElement.closest('.rv-lst-box')"))
+                    page.keyboard.press("Escape")
+                    self.assertTrue(page.evaluate("() => !document.querySelector('.rv-lst-box') && document.activeElement.id === 'btnSetupListener'"))
                 finally:
                     browser.close()
 

@@ -279,11 +279,7 @@
       /* With no folder the server answers for the newest scan, which may be another song: only a named one is taken */
       G.session = (dir && r.session) || null;
       if (G.session) G.activeDir = G.session.dir || G.activeDir;
-      const pill = G.hostEl && G.hostEl.querySelector ? G.hostEl.querySelector('#grListenerPill') : null;
-      if (pill) {
-        pill.textContent = listenerLabel();
-        pill.title = (G.listener && G.listener.note) || '';
-      }
+      showListener();
       const job = dir ? r.deep_job : null;
       setDeepJob(job && (job.state === 'run' || job.state === 'paused') ? job : null);
       G.snapshotStale = !!(dir && r.snapshot_stale);
@@ -295,7 +291,15 @@
     }
   }
 
+  function showListener() {
+    const pill = G.hostEl && G.hostEl.querySelector ? G.hostEl.querySelector('#grListenerPill') : null;
+    if (!pill) return;
+    pill.textContent = listenerLabel();
+    pill.title = listenerNote();
+  }
+  function listenerNote() { return isDemo() ? 'This demo shows written examples. Nothing was scanned.' : (G.listener && G.listener.note) || 'Local scan only'; }
   function listenerLabel() {
+    if (isDemo()) return 'Example findings';
     return (G.listener && G.listener.configured) ? ('Listener: ' + (G.listener.label || 'On')) : 'Local scan';
   }
 
@@ -357,7 +361,9 @@
         id: 'gr-welcome',
         rev: 1,
         kind: 'assistant',
-        text: 'Welcome to Guided Review for **' + songName + '**. Nothing has been scanned here yet. Open and scan a song of your own: **Quick Listen** then ranks what the scan found, shows the top 3 fixes one by one, and runs the checks the first scan left out in the background.',
+        text: isDemo()
+          ? 'Welcome to Guided Review. This is the demo song: press **Quick Listen** and you see how a review goes, with written example findings. With a song of your own it ranks what the scan really found, shows the top 3 fixes one by one, and runs the checks the first scan left out in the background.'
+          : 'Welcome to Guided Review for **' + songName + '**. Nothing has been scanned here yet. Scan this song: **Quick Listen** then ranks what the scan found, shows the top 3 fixes one by one, and runs the checks the first scan left out in the background.',
       });
       return items;
     }
@@ -370,14 +376,6 @@
       kind: 'assistant',
       text: 'This is the demo: **' + ranked.length + ' example findings** for **' + songName + '**, not a scan of your music. Start with the top 3 below — approve, skip, or adjust each one. Nothing changes without your click.',
     });
-    if (!G.listener || !G.listener.configured) {
-      items.push({
-        id: 'gr-listener-note',
-        rev: 2,
-        kind: 'note',
-        text: (G.listener && G.listener.note) || 'Local scan only — no Listener is set up. Open Setup → Listener to add ear-based notes.',
-      });
-    }
     top3.forEach((f, idx) => items.push(localCard(f, 'gr-ab-' + f.id, idx + 3)));
     if (ranked.length > 3) {
       items.push({
@@ -662,7 +660,7 @@
     paintChip(deepChip);
 
     const listenerPill = h('span.gr-meta-pill#grListenerPill', {
-      title: (G.listener && G.listener.note) || 'Local scan only',
+      title: listenerNote(),
     }, listenerLabel());
 
     const topBar = h('div.gr-bar#grTopBar', { role: 'toolbar', 'aria-label': 'Guided Review controls' },
@@ -792,6 +790,12 @@
 
   /* When chat floats or docks while in Review, re-render Review so Advanced shows underneath floating chat */
   if (HX.on) {
+    /* set up, changed or switched off in the window of Review's Advanced layout (review_listener.js) */
+    HX.on('listener', (l) => {
+      G.listener = { configured: !!l.configured, provider: l.provider, label: l.label, model: l.model,
+        note: l.configured ? 'Listener ready (' + l.label + ').' : 'Local scan only — no Listener is set up.' };
+      showListener();
+    });
     HX.on('chat-dock', () => {
       if (HX.S && HX.S.ui && HX.S.ui.view === 'review') {
         syncDockVisibilityForReview();

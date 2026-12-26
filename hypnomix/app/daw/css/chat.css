@@ -543,6 +543,10 @@
   min-width: 0;
 }
 .hx-card-q { margin: 0; color: var(--tx1); font-size: var(--fs-s); }
+.hx-ask-all { color: var(--tx2); font-size: var(--fs-xs); }
+.hx-ask-all summary { cursor: pointer; }
+.hx-ask-all pre { margin: 6px 0 0; padding: 8px; max-height: 180px; overflow: auto; border-radius: 6px; background: var(--bg0); font: 400 var(--fs-xs)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.hx-ask-note { color: var(--tx3); }
 .hx-card-empty { margin: 0; color: var(--tx2); font-size: var(--fs-xs); }
 .hx-card-f {
   display: flex;

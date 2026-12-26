@@ -3556,7 +3556,7 @@
       ctx.strokeStyle = colors['--tx1']; ctx.lineWidth = 1; ctx.strokeRect(Math.round(vx) + 0.5, 0.5, Math.max(4, Math.round(vw) - 1), TOP_OVW - 1);
       ctx.fillStyle = colors['--line']; ctx.fillRect(0, TOP_OVW, w, 1);
     }
-    // sections (with optional TinyMU chord/scale annotations)
+    // sections (with their chords and scale, where the song has them)
     const uiFont = colors['--ui'] || 'sans-serif', monoFont = colors['--mono'] || 'monospace';
     ctx.textBaseline = 'middle';
     const locs = Array.isArray(S.session.locators) ? S.session.locators : [];

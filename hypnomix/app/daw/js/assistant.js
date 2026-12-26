@@ -1436,7 +1436,21 @@
       onclick: () => { toLatest = true; renderBody(); } }, '↓ Latest'));
     body.scrollTop = was;
   }
-  const cardCameAfter = Object.create(null);   /* id of a card of the app -> how many messages were there when it came */
+  const cardCameAfter = Object.create(null);   /* id of something the app put here -> how many messages were there when it came */
+  /* what the app itself puts in the chat, and needs no AI for: its cards, a question that waits for a yes (what the Listener
+     would be sent), how that ended, and its notes. Everything said to or by an AI stays out, and so does what came before it */
+  function appItems() {
+    let from = 0;
+    R.items.forEach((it, i) => { if (it && (it.kind === 'user' || it.kind === 'assistant')) from = i + 1; });
+    return R.items.filter((it, i) => it && !it.gone && (it.kind === 'card' ? !!HX.chatCards : i >= from && ['ask', 'note', 'error', 'tool'].includes(it.kind)));
+  }
+  function appItem(it) {
+    if (it.kind === 'card') return appCard(it);
+    if (it.kind === 'ask') return realCard(it);
+    if (it.kind === 'tool') return realToolRow(it);
+    if (it.kind === 'error') return h('div.hx-msg.hx-msg-err', { role: 'alert' }, it.text);
+    return h('div.msg.sys', null, it.text, it.notes_to ? h('button.btn.sm.taste-go', { type: 'button', onclick: () => setTab('memory') }, 'Memory & Tastes') : null);
+  }
   function renderBody() {
     if (!body) return;
     const was = +body.scrollTop || 0;
@@ -1446,7 +1460,7 @@
     const appEl = document.getElementById && document.getElementById('app');
     if (appEl && appEl.classList) {
       const newest = R.items[R.items.length - 1];
-      appEl.classList.toggle('as-asking', !!(tab === 'chat' && R.on && R.pending));
+      appEl.classList.toggle('as-asking', !!(tab === 'chat' && R.pending));
       appEl.classList.toggle('as-card-asks', tab !== 'chat' || !!(HX.chatCards && newest && newest.kind === 'card' && !newest.gone && newest.state === 'open' && ['file', 'choices', 'slices'].includes(newest.card)));
     }
     body.innerHTML = '';
@@ -1588,11 +1602,11 @@
     } else {
       if (shouldShowQuickAiCard()) body.append(buildQuickAiCard());
       if (quickAi.connectedMsg) body.append(buildQuickAiSuccessBanner());
-      /* the app puts its own cards here too, and they need no AI: without one they would be waiting unseen. A card stays
-         where it came, so an answer that comes later is below it */
-      const cards = HX.chatCards ? R.items.filter((it) => it && it.kind === 'card' && !it.gone) : [];
-      cards.forEach((it) => { if (!(it.id in cardCameAfter)) cardCameAfter[it.id] = msgs.length; });
-      const cardsAfter = (n) => cards.forEach((it) => { if (Math.min(cardCameAfter[it.id], msgs.length) === n) body.append(appCard(it)); });
+      /* the app puts its own cards and questions here too, and they need no AI: without one they would be waiting unseen.
+         Each stays where it came, so an answer that comes later is below it */
+      const cards = appItems(), keyOf = (it) => it.id || it.kind + ':' + R.items.indexOf(it);
+      cards.forEach((it) => { if (!(keyOf(it) in cardCameAfter)) cardCameAfter[keyOf(it)] = msgs.length; });
+      const cardsAfter = (n) => cards.forEach((it) => { if (Math.min(cardCameAfter[keyOf(it)], msgs.length) === n) body.append(appItem(it)); });
       cardsAfter(0);
       msgs.forEach((m, i) => { body.append(m.card ? cardEl(m.card) : msgEl(m)); cardsAfter(i + 1); });
       const last = msgs[msgs.length - 1];
@@ -2744,38 +2758,12 @@
       };
     }
 
-    /* ── Multi-Model AI Listener Reports & interactive Review Findings bridge ── */
-    if (/gemini\s*listener|google\s*listener|digital\s*hearing|submit.*listener|ai\s*listeners?|tinymu|music\s*flamingo|qwen\s*3?-?omni|gemini\s*4\s*(carbon|hydrogen)|mir\s*(pipeline|tagging|embedding)|hybrid\s*listener/.test(q)) {
-      const song = (S.session && S.session.name) || 'Current Track';
-      const fs = (S.findings || []);
-      const hi = fs.filter((f) => f.sev === 'high' && f.status === 'open').length;
-      const med = fs.filter((f) => f.sev === 'med' && f.status === 'open').length;
-      const catalog = HX.LISTENER_MODELS || [];
-      const bracketMatch = q.match(/\[([^\]]+)\]/);
-      let picked = [];
-      if (bracketMatch) {
-        const ids = bracketMatch[1].split(/[\s,]+/).filter(Boolean);
-        picked = ids.map((id) => catalog.find((m) => m.id === id)).filter(Boolean);
-      }
-      if (!picked.length) {
-        const byName = catalog.filter((m) => new RegExp(m.id.replace(/[-_]/g, '[-\\s_]?') + '|' + m.chip.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(q));
-        picked = byName.length ? byName : catalog.slice(0, 3);
-      }
-      const perModelHtml = picked.map((m) => {
-        const rep = m.report ? m.report(song) : { headline: m.name, notes: [m.help], priority: '' };
-        return '• <b>' + HX.esc(m.chip) + '</b>: ' + HX.esc(rep.notes[0] || rep.headline);
-      }).join('<br>');
-      const hasTiny = picked.some((m) => m.id === 'tinymu-229m');
+    if (/\blistener\b|\blisten to (my|the|this) (song|mix|track|bounce)\b|\bhear (my|the|this) (song|mix|track|bounce)\b/.test(q)) {
+      const L = HX.listener ? HX.listener.state() : { configured: false };
       return {
-        say: '<b>Combined AI Listener Summary (' + picked.length + ' model' + (picked.length === 1 ? '' : 's') + ')</b> for <b>' + HX.esc(song) + '</b>:<br>'
-          + perModelHtml + '<br>'
-          + (hasTiny ? '<b>Arrangement View updated:</b> TinyMU added labeled song sections with scales &amp; chord progressions (Am / A Dorian).<br>' : '')
-          + (fs.length
-            ? ('Cross-matched with <b>' + fs.length + ' Review findings</b> (' + hi + ' high, ' + med + ' medium open). Switch tabs in the <b>AI Listener Reports</b> strip above to read each model’s full notes separately.')
-            : 'Click <b>Scan session</b> to generate A/B-able fixes and individual model reports.'),
-        chips: fs.length
-          ? ['Summarize open findings', 'Approve all high-priority findings', 'Focus finding #1', 'Apply approved findings']
-          : ['Scan the mix'],
+        say: (L.configured ? 'Your Listener is <b>' + HX.esc(L.label) + '</b>. ' : 'No Listener is set up, so nothing here hears the song. ')
+          + 'A scan measures the tracks on this computer. The Listener is an optional AI model that hears your bounce and writes notes by ear. It hears nothing until you ask, and first shows what would be sent. You find it in <b>Review</b>, under <b>Advanced</b>.',
+        chips: ['Scan the mix'],
       };
     }
     const rvApi = HX.reviewApi;
@@ -2787,7 +2775,7 @@
         const n = rvApi.approveHigh();
         return {
           say: n ? ('Approved <b>' + n + ' high-priority finding' + (n === 1 ? '' : 's') + '</b> in Review. Ready to write them into a new snapshot or keep inspecting:') : 'All high-priority findings are already handled.',
-          chips: ['Apply approved findings', 'Summarize open findings', 'Run Hybrid Listener'],
+          chips: ['Apply approved findings', 'Summarize open findings'],
         };
       }
       if (/apply\s*(approved|findings|fixes)/.test(q)) {
@@ -2816,7 +2804,7 @@
         rvApi.select(idx);
         return {
           say: '<b>Finding #' + (idx + 1) + ' · ' + HX.esc(tName) + '</b> (' + HX.esc(f.sev) + ', ' + HX.esc(f.status) + '): ' + HX.esc(f.detail) + '<br><b>Proposed fix:</b> ' + HX.esc(f.fix.label) + ' (' + f.fix.amount + ' ' + HX.esc(f.fix.unit) + ').',
-          chips: ['Approve finding #' + (idx + 1), 'A/B finding #' + (idx + 1), 'Skip finding #' + (idx + 1), 'Run Hybrid Listener'],
+          chips: ['Approve finding #' + (idx + 1), 'A/B finding #' + (idx + 1), 'Skip finding #' + (idx + 1)],
         };
       }
       if (/summarize.*finding|open finding|list.*finding|review summary/.test(q)) {
@@ -2827,7 +2815,7 @@
         const topList = open.slice(0, 4).map((f) => '• <b>#' + (fs.indexOf(f) + 1) + '</b> [' + f.sev + '] ' + HX.esc(f.title)).join('<br>');
         return {
           say: '<b>Review Summary</b>: ' + open.length + ' open finding' + (open.length === 1 ? '' : 's') + ' (' + hi.length + ' high, ' + med.length + ' medium, ' + low.length + ' low).' + (topList ? '<br>' + topList : ' Everything has been reviewed!'),
-          chips: open.length ? ['Focus finding #' + (fs.indexOf(open[0]) + 1), 'Approve all high-priority findings', 'Run Hybrid Listener', 'Rescan mix'] : ['Apply approved findings', 'Run Hybrid Listener'],
+          chips: open.length ? ['Focus finding #' + (fs.indexOf(open[0]) + 1), 'Approve all high-priority findings', 'Rescan mix'] : ['Apply approved findings'],
         };
       }
     }
@@ -3112,6 +3100,9 @@
     if (!full && st.total < R.total) { R.total = 0; R.rev = 0; return realPoll(true); }   // a new conversation (another tab reset it)
     const { addedIds, changedIds } = mergeRealItems(st, full);
     if (!full && items.some((x) => x.kind === 'ask')) HX.emit('assistant', { what: 'card' });
+    /* how a listen ended is said where it can be seen: the chat folds away once its question is answered */
+    const ended = full ? null : items.filter((x) => x.kind === 'note' && /^(The Listener |Not sent: )/.test(String(x.text || ''))).pop();
+    if (ended && HX.toast) setTimeout(() => { if (!chatShown()) HX.toast(String(ended.text).slice(0, 220), 6000); }, 400);
     if (full) {
       lastSpokenRealId = R.items.length;
     } else if (window.HXVoice && window.HXVoice.isSpeakEnabled() && items.length) {
@@ -3375,16 +3366,10 @@
           },
         }, caret, !it.done ? h('span.hx-spinner', { 'aria-hidden': 'true' }) : null, h('span.hx-think-lbl', null, lbl));
         body.append(h('div.hx-think', { 'data-item-id': it.id || '' }, headBtn, bodyTh));
-      } else if (it.kind === 'tool') {
-        body.append(realToolRow(it));
-      } else if (it.kind === 'card' && HX.chatCards) {
-        body.append(appCard(it));
-      } else if (it.kind === 'ask') {
-        body.append(realCard(it));
-      } else if (it.kind === 'error') {
-        body.append(h('div.hx-msg.hx-msg-err', { role: 'alert' }, it.text));
+      } else if (it.kind !== 'card' || HX.chatCards) {
+        body.append(appItem(it));
       } else {
-        body.append(h('div.msg.sys', null, it.text, it.notes_to ? h('button.btn.sm.taste-go', { type: 'button', onclick: () => setTab('memory') }, 'Memory & Tastes') : null));
+        body.append(h('div.msg.sys', null, it.text));
       }
     }
     const ledger = buildTurnLedger();
@@ -3471,28 +3456,31 @@
     const cls = live ? '' : it.answer === 'ran' ? '.done' : (it.answer === 'failed' || it.answer === 'partial') ? '.failed' : '.cancelled';
     const el = h('div.card' + cls);
     it._seen = it._seen || Date.now();
-    const title = daw ? (it.title || it.tool) : scan ? (it.title || 'Save the session and scan it') : budget ? (it.title || 'This message has used a lot: keep going?') : measure ? (it.title || 'Measure the mix') : hear ? 'Listen to the song' : 'Run a HypnoMix command';
-    el.append(h('div.card-h', null, h('b', null, title), h('small', null, daw ? 'engine call' : budget ? 'tokens' : scan ? 'scan' : measure ? 'measure' : 'HypnoDAW')));
-    if ((daw || scan || budget || measure) && it.summary) el.append(h('p', { style: { margin: '6px 8px', color: 'var(--tx2)', fontSize: '11px' } }, it.summary));
+    const title = daw ? (it.title || it.tool) : scan ? (it.title || 'Save the session and scan it') : budget ? (it.title || 'This message has used a lot: keep going?') : measure ? (it.title || 'Measure the mix') : hear ? (it.title || 'Listen to the song') : 'Run a HypnoMix command';
+    const words = hear && HX.chat && HX.chat.askWords ? HX.chat.askWords(it) : null;
+    el.append(h('div.card-h', null, h('b', null, title), h('small', null, daw ? 'engine call' : budget ? 'tokens' : scan ? 'scan' : measure ? 'measure' : hear ? 'Listener' : 'HypnoDAW')));
+    if ((daw || scan || budget || measure || words) && it.summary) el.append(h('p.card-says', null, it.summary));
     /* what it changes, read from the engine just before the card was shown: before → after */
     if ((it.rows || []).length) el.append(h('table.rows', null, it.rows.map((r) => {
       const i = String(r.what).lastIndexOf(' · '), tk = i > 0 ? r.what.slice(0, i) : r.what, pm = i > 0 ? r.what.slice(i + 3) : '';
       return h('tr', null, h('td.tk', null, tk), h('td.pm', null, pm), h('td.v', null, String(r.before)), h('td.arrow', null, '→'), h('td.v.after', null, String(r.after)));
     })));
     if (daw) el.append(h('details', null, h('summary', null, 'The exact call to the engine'), h('pre', null, it.tool + ' ' + JSON.stringify(it.arguments || {}, null, 1))));
+    else if (words && it.summary) el.append(h('details', null, h('summary', null, words.allName), h('pre', null, it.text)));
     else if (!budget && !measure) el.append(h('pre', null, it.text));
     const foot = h('div.card-f');
     if (live) {
       const note = daw ? 'Nothing changes until you approve. ' + (it.undo_text || 'check the card before you approve')
-        : hear ? 'a reduced mono copy of this song only' : scan ? 'saves the session; the scan itself changes nothing' : measure ? 'the file is temporary; any tried setting is put back' : budget ? 'Keep going gives it another token allowance' : 'writes a new file, never over yours';
+        : hear ? (words ? words.note : 'a reduced mono copy of this song only') : scan ? 'saves the session; the scan itself changes nothing' : measure ? 'the file is temporary; any tried setting is put back' : budget ? 'Keep going gives it another token allowance' : 'writes a new file, never over yours';
       foot.append(h('span.note', null, note));
       /* Approve is a plain button: Enter approves only while it has focus (and not as a held key, nor in the first moments
          after the card appears); there is no key that approves a card you have not looked at */
-      foot.append(h('button.btn.ai', { 'data-approve': '1', onkeydown: noRepeat, onclick: (e) => { if (tooSoon(e, it._seen)) return; realAnswer(it, true); } },
-        daw || scan || measure ? 'Approve' : budget ? 'Keep going' : hear ? 'Send it' : 'Run it'),
+      /* more than one way to say yes (all of a long song, or its first minutes): one button for each, and the answer names it */
+      const ways = it.options && it.options.length ? it.options : [{ label: daw || scan || measure ? 'Approve' : budget ? 'Keep going' : words ? words.yes[0].label : hear ? 'Send it' : 'Run it' }];
+      foot.append(...ways.map((w) => h('button.btn.ai', { 'data-approve': '1', onkeydown: noRepeat, onclick: (e) => { if (tooSoon(e, it._seen)) return; realAnswer(it, true, w.value); } }, w.label)),
         h('button.btn', { onclick: () => realAnswer(it, false) }, (daw || scan || measure ? 'Cancel' : budget ? 'Stop here' : 'Don’t') + ' ', h('kbd', null, 'Esc')));
     } else {
-      const said = it.answer === 'sending' ? 'Approved · sending it to the engine…'
+      const said = words ? words.said : it.answer === 'sending' ? 'Approved · sending it to the engine…'
         : it.answer === 'ran' ? (daw ? 'Approved · applied in the engine' + (it.now ? ' · reads back: ' + it.now : '') : budget ? 'You said keep going' : scan ? 'Approved · saved and scanned' : measure ? 'Measured · ' + (it.now || '') : 'Done')
         : it.answer === 'partial' ? 'Approved, but only some steps worked: ' + (it.error || 'a step failed') + ' · the steps that worked stay (Undo this turn takes them back)'
         : it.answer === 'failed' ? 'Approved, but the engine said: ' + (it.error || 'it failed') + (/may (or may not|remain)/.test(it.error || '') ? '' : ' · nothing changed')
@@ -3503,10 +3491,10 @@
     el.append(foot);
     return el;
   }
-  async function realAnswer(it, ok) {
+  async function realAnswer(it, ok, choice) {
     if (it._sent) return;                                   /* one click, one answer */
     it._sent = true;
-    try { await HX.api.post('/api/chat/answer', { id: it.id, ok: ok === true, digest: it.digest || (R.pending && R.pending.id === it.id ? R.pending.digest : undefined) }); }
+    try { await HX.api.post('/api/chat/answer', { id: it.id, ok: ok === true, choice: ok === true ? choice : undefined, digest: it.digest || (R.pending && R.pending.id === it.id ? R.pending.digest : undefined) }); }
     catch (e) { it._sent = false; HX.toast(e.message, 3000); return; }
     it.answer = ok ? (it.what === 'daw' ? 'sending' : 'ran') : 'declined';
     /* a measurement tries settings and puts them back: read the mix again too, or the page can keep showing a tried value */
@@ -3861,7 +3849,7 @@
   HX.cardKey = function (key) {
     if (key !== 'Escape') return false;
     if (!chatShown()) return false;                         /* Esc never declines a change you cannot see (minimized, History or Log showing) */
-    if (R.on && R.pending) { const it = R.items.find((x) => x.id === R.pending.id); if (it) { realAnswer(it, false); return true; } }
+    if (R.pending) { const it = R.items.find((x) => x.id === R.pending.id); if (it) { realAnswer(it, false); return true; } }
     const c = lastPending(); if (!c) return false;
     cancel(c); return true;
   };

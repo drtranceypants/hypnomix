@@ -278,108 +278,64 @@
     },
   };
 
-  function buildListenerMixMasterSummary(findings, models, extraNotes) {
-    const items = Array.isArray(findings) ? findings : [];
-    const modelList = Array.isArray(models) ? models : [];
-    const extras = Array.isArray(extraNotes) ? extraNotes.filter(Boolean) : [];
+  /* What a scan found, in one line and two short lists. Only the scan's own findings: no advice where there is nothing to say. */
+  function scanSummary(findings) {
+    const items = (Array.isArray(findings) ? findings : []).filter(Boolean);
     const masterRx = /\b(master|true[\s-]?peak|dbtp|lufs|aac|loudness|limiter|ceiling|clipping|translation|codec|stereo\s+width|bus\s+comp)\b/i;
-
-    const mixFindings = [];
-    const masterFindings = [];
-    const tracks = new Set();
-    let highN = 0;
-    let medN = 0;
-
-    items.forEach((f) => {
-      if (!f) return;
-      const sev = String(f.severity || f.sev || '').toLowerCase();
-      if (sev === 'high' || sev === 'bad') highN += 1;
-      else if (sev === 'med' || sev === 'medium' || sev === 'warn') medN += 1;
-      const tr = String(f.engine_track || f.track || '').trim();
-      if (tr && tr !== '—' && tr.toLowerCase() !== 'mix') tracks.add(tr);
-      const tool = String(f.tool || '').toLowerCase();
-      const blob = [f.tool, f.kind, f.problem, f.fix, f.track, f.engine_track].filter(Boolean).join(' ');
-      if (tool === 'measure' || tool === 'qc' || tool === 'translate' || masterRx.test(blob)) {
-        masterFindings.push(f);
-      } else {
-        mixFindings.push(f);
-      }
-    });
-
-    const listenerMixNotes = [];
-    const listenerMasterNotes = [];
-    const listenerTakeaways = [];
-    modelList.forEach((m) => {
-      if (!m) return;
-      const tag = m.chip || m.short || m.name || 'AI Listener';
-      const notes = Array.isArray(m.notes) ? m.notes : [];
-      notes.forEach((n) => {
-        const txt = String(n || '').trim();
-        if (!txt) return;
-        if (masterRx.test(txt)) listenerMasterNotes.push(tag + ': ' + txt);
-        else listenerMixNotes.push(tag + ': ' + txt);
+    const weight = (f) => { const v = String(f.severity || f.sev || '').toLowerCase(); return v === 'high' || v === 'bad' ? 3 : v === 'med' || v === 'medium' || v === 'warn' ? 2 : 1; };
+    const isMaster = (f) => ['measure', 'qc', 'translate'].includes(String(f.tool || '').toLowerCase())
+      || masterRx.test([f.tool, f.kind, f.problem, f.fix, f.track, f.engine_track].filter(Boolean).join(' '));
+    const text = (f) => {
+      const tr = String(f.engine_track || f.track || ''), what = String(f.plain || f.problem || '').replace(/\s+/g, ' ').trim();
+      return !what ? '' : tr && tr.toLowerCase() !== 'mix' && !what.toLowerCase().includes(tr.toLowerCase()) ? tr + ': ' + what : what;
+    };
+    /* the worst first; what one check found many times on one track is one line that says how often */
+    const first = (list, n) => {
+      const kinds = new Map();
+      list.filter((f) => text(f) && String(f.severity || '').toLowerCase() !== 'info').sort((a, b) => weight(b) - weight(a)).forEach((f) => {
+        const key = [f.tool, f.tool === 'timing' ? '' : f.kind, f.engine_track || f.track].join('|');        /* a hit off the beat is one, whichever beat */
+        if (kinds.has(key)) kinds.get(key).n++; else kinds.set(key, { t: text(f), n: 1 });
       });
-      if (m.priority) listenerTakeaways.push(String(m.priority).trim());
-    });
-    extras.forEach((txt) => {
-      const s = String(txt || '').trim();
-      if (!s) return;
-      if (masterRx.test(s)) listenerMasterNotes.push(s);
-      else listenerMixNotes.push(s);
-    });
-
-    const fmtFinding = (f) => {
-      const tr = f.engine_track || f.track;
-      const fixText = String(f.fix || f.problem || '').replace(/\s+/g, ' ').trim();
-      if (!fixText) return '';
-      return tr && tr.toLowerCase() !== 'mix' && !fixText.toLowerCase().includes(tr.toLowerCase())
-        ? (tr + ': ' + fixText)
-        : fixText;
+      return [...kinds.values()].slice(0, n).map((k) => k.t + (k.n > 1 ? ' (and ' + (k.n - 1) + ' more like it)' : ''));
     };
-
-    const dedupePush = (arr, text, limit) => {
-      if (!text || arr.length >= limit) return;
-      const key = text.toLowerCase().slice(0, 48);
-      if (arr.some((x) => x.toLowerCase().slice(0, 48) === key)) return;
-      arr.push(text);
-    };
-
-    const mixRecs = [];
-    listenerMixNotes.slice(0, 2).forEach((n) => dedupePush(mixRecs, n, 4));
-    mixFindings.slice(0, 4).forEach((f) => dedupePush(mixRecs, fmtFinding(f), 4));
-    if (!mixRecs.length) {
-      mixRecs.push('Core track balance is clean — audition vocal/low-end pockets in mono before finalizing.');
-    }
-
-    const masteringRecs = [];
-    listenerMasterNotes.slice(0, 2).forEach((n) => dedupePush(masteringRecs, n, 3));
-    masterFindings.slice(0, 3).forEach((f) => dedupePush(masteringRecs, fmtFinding(f), 3));
-    if (!masteringRecs.length) {
-      masteringRecs.push('Hold master true-peak ceiling at −1.0 dBTP for clean AAC/streaming translation and check loudness against your target reference.');
-    }
-
-    const listenerNames = modelList.length
-      ? modelList.map((m) => m.chip || m.short || m.name).filter(Boolean).join(' + ')
-      : 'AI Listener & DSP Scanner';
-    const trackList = Array.from(tracks).slice(0, 3).join(', ');
-    let shortSummary = '';
-    if (listenerTakeaways.length) {
-      shortSummary = listenerNames + ' summary: ' + listenerTakeaways[0]
-        + (items.length ? (' (' + items.length + ' finding' + (items.length === 1 ? '' : 's') + (highN ? ', ' + highN + ' high priority' : '') + ').') : '');
-    } else if (items.length) {
-      const focus = [];
-      if (mixFindings.length) focus.push(mixFindings.length + ' mix adjustment' + (mixFindings.length === 1 ? '' : 's'));
-      if (masterFindings.length) focus.push(masterFindings.length + ' mastering/translation check' + (masterFindings.length === 1 ? '' : 's'));
-      shortSummary = listenerNames + ' flagged ' + focus.join(' and ')
-        + (trackList ? (' (key tracks: ' + trackList + ')') : '')
-        + (highN ? (' — start with the ' + highN + ' high-priority fix' + (highN === 1 ? '' : 'es') + ' before mastering.') : ' — apply mix cleanup first, then verify master headroom.');
-    } else {
-      shortSummary = listenerNames + ' found no blocking issues; ready for final mix polish and mastering.';
-    }
-
-    return { shortSummary, mixRecs, masteringRecs, listenerNames, mixCount: mixFindings.length, masterCount: masterFindings.length };
+    const master = items.filter(isMaster), mix = items.filter((f) => !master.includes(f));
+    const high = items.filter((f) => weight(f) === 3).length;
+    const tracks = [...new Set(items.map((f) => String(f.engine_track || f.track || '').trim()).filter((t) => t && t !== '—' && t.toLowerCase() !== 'mix'))];
+    const parts = [mix.length ? mix.length + ' about the mix' : '', master.length ? master.length + ' about loudness and mastering' : ''].filter(Boolean);
+    const line = !items.length ? 'The scan found nothing to fix.'
+      : items.length + (items.length === 1 ? ' finding: ' : ' findings: ') + parts.join(', ')
+        + (tracks.length ? ', on ' + tracks.slice(0, 3).join(', ') + (tracks.length > 3 ? ' and ' + (tracks.length - 3) + ' more' : '') : '') + '.'
+        + (high ? ' Start with the ' + (high === 1 ? 'one' : high) + ' marked high.' : '');
+    return { line, mix: first(mix, 4), master: first(master, 3), mixCount: mix.length, masterCount: master.length };
   }
-  HX.buildListenerMixMasterSummary = buildListenerMixMasterSummary;
+  HX.scanSummary = scanSummary;
+  HX.scanSummaryCard = summaryCard;        /* the demo below draws the same card */
+
+  /* The card above the findings. `st` keeps what is folded: { summaryCollapsed, mixRecsOpen, masterRecsOpen } */
+  function summaryCard(sum, st, redraw) {
+    const plain = (t) => String(t || '').replace(/`/g, '');                 // finding text quotes names in backticks; the card shows plain text
+    const column = (cls, title, items, key) => (!items.length ? null : h('div.rv-rec-col.' + cls, null,
+      h('button.rv-rec-title', {
+        type: 'button', 'aria-expanded': String(!!st[key]),
+        style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', background: 'none', border: 0, padding: '2px 0', color: 'inherit', cursor: 'pointer', textAlign: 'left' },
+        onclick: () => { st[key] = !st[key]; redraw(); },
+      }, h('span', null, title + ' (' + items.length + ')'), h('span', { style: { opacity: '0.75' } }, st[key] ? '▴' : '▾')),
+      st[key] ? h('ul.rv-rec-list', null, items.map((t) => h('li', null, plain(t)))) : null));
+    const fold = () => { st.summaryCollapsed = !st.summaryCollapsed; redraw(); };
+    return h('div.rv-reports#rvScanSummary', null,
+      h('div.rv-rep-tabs', { style: { cursor: 'pointer' }, onclick: fold },
+        h('b.rv-rep-head', null, st.demo ? 'What a scan finds' : 'What the scan found'),
+        h('span.rv-rep-sub', null, 'Mix ' + sum.mixCount + ' · Mastering ' + sum.masterCount),
+        h('button.btn.ghost.sm', {
+          type: 'button', style: { marginLeft: 'auto' }, 'aria-expanded': String(!st.summaryCollapsed),
+          onclick: (e) => { e.stopPropagation(); fold(); },
+        }, st.summaryCollapsed ? 'Show ▾' : 'Hide ▴')),
+      st.summaryCollapsed ? null : h('div.rv-rep-body', null,
+        h('p.rv-rep-summary-line#rvScanSummaryText', null, plain(sum.line)),
+        sum.mix.length || sum.master.length ? h('div.rv-rec-grid', null,
+          column('rv-rec-mix', 'First for the mix', sum.mix, 'mixRecsOpen'),
+          column('rv-rec-master', 'First for mastering', sum.master, 'masterRecsOpen')) : null));
+  }
 
   function ensureReviewPolishStyles() {
     if (typeof document === 'undefined' || !document.head || typeof document.getElementById !== 'function' || typeof document.createElement !== 'function') return;
@@ -445,6 +401,11 @@
   const count = (st) => list().filter((f) => statusOf(f) === st).length;
   const qs = (o) => Object.keys(o).map((k) => k + '=' + encodeURIComponent(o[k])).join('&');
   const cleanText = (s) => String(s || '').replace(/`([^`]*)`/g, '$1');
+  /* the scan's words also speak to the command line: here a command is left out, and a whole report gets a name */
+  const COMMAND = /`[^`]*(?:hypnomix |fix DIR|--)[^`]*`/;
+  const sentence = (s) => cleanText(s).replace(/^LOW END: /, 'Low end: ').replace(/^[a-z]/, (c) => c.toUpperCase());
+  const problemWords = (f) => sentence(f.plain && /^(qc|translate)$/.test(String(f.tool || '').toLowerCase()) ? f.plain : f.problem);
+  const fixWords = (f) => sentence(f.plain_fix && COMMAND.test(String(f.fix || '')) ? f.plain_fix : f.fix);
   const clampAmt = (v) => Math.round(HX.clamp(Number.isFinite(+v) ? +v : 100, 5, 100));
   function questionChoices(f) {
     if (!f || (f.handling !== 'question' && f.applies !== 'answer')) return [];
@@ -1274,11 +1235,9 @@
     if (IKP && IKP.mode) applyScanMode(IKP.mode);
     if (IKP && IKP.askFirst) setAutoApply(false);       /* "work with me": nothing is applied until it is approved */
     R.confirm = null; R.err = ''; R.busy = 'scan'; R.job = null; R.log = []; draw();   /* busy at once: a double click starts one scan */
-    const listeners = HX.getSelectedListenerModels ? HX.getSelectedListenerModels() : [];
     const only = selectedScanGroups();
     const options = selectedScanOptions();
     const payload = { save: true, scan_mode: currentScanMode() };
-    if (listeners && listeners.length) payload.listeners = listeners;
     if (only && only.length) payload.only = only;
     if (options) payload.options = options;
     if (IKP) { payload.intake = IKP.intake; if (IKP.mode) payload.scan_mode = IKP.mode; }
@@ -1689,7 +1648,7 @@
         if (curLiveReady.length >= 2) {
           try {
             const rounds = (HX.reviewIntake && HX.reviewIntake.criticRounds) ? HX.reviewIntake.criticRounds() : 3;
-            HX.toast('Running ' + rounds + '-round listening review (protecting your mix vibe)…', 4000);
+            HX.toast(rounds === 1 ? 'Applying the fixes, then measuring the mix once…' : 'Applying the fixes and measuring the mix after each step, up to ' + rounds + ' times…', 4000);
             r = await api.post('/api/dawreview/apply_all_iterative', {
               dir: R.data.dir,
               ids: curLiveReady.map((f) => f.id),
@@ -1701,7 +1660,7 @@
               if (r.summary) iterativeSummary = r.summary;
               appliedLiveN = (r.applied && r.applied.length) || (r.applied_ids && r.applied_ids.length) || 0;
             } else if (r && r.ok === false) {
-              const failed = new Error(r.error || 'Could not apply multi-round review');
+              const failed = new Error(r.error || 'Could not apply the fixes step by step');
               /* the rounds ran and said no (unmeasured or put back): never re-apply the fixes through the single pass */
               failed.noFallback = !r.unsupported;
               throw failed;
@@ -2094,7 +2053,7 @@
       : null;
     return h('div.rv-row' + (i === R.cur ? '.on' : ''), { onclick: () => select(i) },
       h('span.n', null, String(i + 1).padStart(2, '0')), h('i.sev.' + sevOf(f)),
-      h('div.ti', null, h('b', null, cleanText(f.problem)), h('small', null, cleanText(f.fix || ''))),
+      h('div.ti', null, h('b', null, problemWords(f)), h('small', null, fixWords(f))),
       h('span.tk', null, h('i', { style: { background: t ? t.color : 'var(--line2)' } }), f.engine_track || f.track || ''),
       h('span.at', null, fmtAt(f.at_s)),
       h('span.pill.' + st + (protMatch ? '.rv-protected-pill' : ''), live ? { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } } : (protMatch ? { title: 'Ignored by Apply All to protect your manual edit: ' + protMatch.label } : null), pillText),
@@ -2147,16 +2106,9 @@
   }
   HX.reviewWaveSvg = reviewWaveSvg;
 
-  /* The way into a scan, one box for both layouts: what a scan does and its button, then the questions, then how far it is.
-     withGuide: the AI Listener Guide link (the Advanced layout has the scanners it explains). */
-  function scanBox(withGuide) {
+  /* The way into a scan, one box for both layouts: what a scan does and its button, then the questions, then how far it is. */
+  function scanBox() {
     const box = h('div.rv-empty.hx-empty', { style: { maxWidth: '460px' } });
-    const firstModelId = (HX.getSelectedListenerModels && HX.getSelectedListenerModels()[0]) || undefined;
-    const guideBtn = !withGuide ? null : h('button.btn.ghost', {
-      type: 'button',
-      onclick: () => { if (HX.openListenerWiki) HX.openListenerWiki(firstModelId); },
-    }, 'AI Listener Guide');
-    /* Wave 42: no Connect AI Key here: the AI Scanners bar above keeps the one "Connect AI Key →" link */
     add(box, h('div.hx-empty-ico', null, reviewWaveSvg()));
     if (R.busy === 'scan') add(box, h('h3.hx-empty-title', null, 'Scanning ' + (R.st && R.st.session ? R.st.session.split(/[\\/]/).pop().replace(/\.ardour$/, '') : '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(1) + '%' } })), h('span.scanstage', null, scanStageText()),
       h('pre.rv-log.mono', { style: { textAlign: 'left', fontSize: '10.5px', color: 'var(--tx3)', whiteSpace: 'pre-wrap', margin: 0, maxWidth: '440px', minHeight: '6em' } }, R.log.slice(-6).join('\n')));
@@ -2173,7 +2125,6 @@
           dirtyNote,
           h('div.rv-actions.hx-empty-acts', null,
             h('button.btn.primary', { type: 'button', onclick: () => scan(true) }, btnLabel, h('kbd', null, '⏎')),
-            guideBtn,
             h('button.btn', { type: 'button', onclick: () => { R.confirm = null; draw(); } }, 'Cancel')));
       }
     }
@@ -2181,18 +2132,15 @@
       h('div.hx-empty-acts', null,
         h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick_mix') }, '🎚 Quick Mix & Master'),
         h('button.btn', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
-        h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan'),
-        guideBtn));
+        h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan')));
     else add(box, h('h3.hx-empty-title', null, 'Find what needs fixing'), h('p.hx-empty-sub', null, HX.reviewIntake && HX.reviewIntake.simple()
       ? 'A scan measures your song. Then you go through the most useful fixes one at a time. Nothing changes until you approve it.'
       : 'Run Quick Mix & Master to skip slow repair checks and jump straight to mix & master fixes, Initial / Quick Scan (no mix bounce) while editing, or Full Mastering Scan for every repair + mastering check.'),
       R.loading ? h('span.stat', null, 'Reading…') : (HX.reviewIntake && HX.reviewIntake.simple()) ? h('div.hx-empty-acts', null,
-        h('button.btn.primary.rvi-big', { type: 'button', onclick: () => scan(false) }, 'Improve the mix (measured checks)'),
-        guideBtn) : h('div.hx-empty-acts', null,
+        h('button.btn.primary.rvi-big', { type: 'button', onclick: () => scan(false) }, 'Improve the mix (measured checks)')) : h('div.hx-empty-acts', null,
         h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick_mix') }, '🎚 Quick Mix & Master'),
         h('button.btn', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
-        h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan'),
-        guideBtn));
+        h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan')));
     return box;
   }
 
@@ -2201,7 +2149,7 @@
     if (R.data && R.busy !== 'scan' && R.confirm !== 'scan' && !R.err) return null;
     const err = R.err ? h('div.rv-confirm', { role: 'alert', style: { borderColor: 'var(--bad)', background: 'transparent' } }, h('span', null, R.err), h('button.btn.ghost', { type: 'button', onclick: () => { R.err = ''; draw(); } }, 'Dismiss')) : null;
     if (R.data && R.busy !== 'scan' && R.confirm !== 'scan') return err;
-    const box = scanBox(false);
+    const box = scanBox();
     if (err) box.prepend(err);
     return box;
   }
@@ -2244,7 +2192,6 @@
   }
   function renderNow(el) {
     ensureReviewPolishStyles();
-    if (HX.hideScannerTip) HX.hideScannerTip();
     root = el;
     if (HX.guidedReview && HX.guidedReview.shouldRenderGuided()) {
       HX.guidedReview.renderInto(el, {
@@ -2332,7 +2279,6 @@
       'data-info': 'More review actions (Save Snapshot…, Undo Live, Build A/B)',
       onclick: (e) => {
         if (e && e.stopPropagation) e.stopPropagation();
-        if (HX.hideScannerTip) HX.hideScannerTip();
         if (HX.closeReviewLocalMenu) HX.closeReviewLocalMenu();
         R.moreOpen = !R.moreOpen;
         moreMenu.hidden = !R.moreOpen;
@@ -2382,7 +2328,7 @@
       if (tryBanner) el.append(tryBanner);
     }
     if (applyWhy && !R.busy) el.append(h('div.rv-apply-why#rvApplyWhy', { role: 'note', title: applyWhy }, applyWhy));
-    if (HX.buildListenerBar) el.append(HX.buildListenerBar(() => render(el)));
+    if (HX.listener) el.append(HX.listener.bar({ dir: (R.data && R.data.dir) || '' }));
     if (R.lastIterative && R.lastIterative.ok) {
       const it = R.lastIterative;
       const bm = it.before_metrics || {};
@@ -2397,7 +2343,7 @@
       const measuredPass = !!(it.measured_pass || it.release_ready);
       const honestHeadline = measuredPass
         ? (it.release_ready && it.used_listener ? 'Listening Critic + Measured: Release-Ready' : 'Measured: Pass — no regressions')
-        : (it.summary || 'Multi-round review complete');
+        : (it.summary || 'Applied and measured');
       const headlineText = (it.summary && (it.summary.indexOf('Listening Critic + Measured:') === 0 || it.summary.indexOf('Measured: Pass') === 0))
         ? it.summary
         : (measuredPass && it.summary ? (honestHeadline + ' — ' + it.summary.replace(/^Release-Ready\b\s*(?:after\s+\d+\s+listening\s+rounds?:?)?\s*/i, '')) : honestHeadline);
@@ -2447,7 +2393,7 @@
     const err = R.err ? h('div.rv-confirm', { style: { borderColor: 'var(--bad)', background: 'transparent' } }, h('span', null, R.err), h('button.btn.ghost', { onclick: () => { R.err = ''; draw(); } }, 'Dismiss')) : null;
     /* the server folds the silent-bounce line into clip_warning when there is no clipping line: show it once, in its own banner */
     const silentMsg = R.data && R.data.silent_warning ? String(R.data.silent_warning) : '';
-    const clipMsg = R.data && R.data.clip_warning && R.data.clip_warning !== silentMsg ? R.data.clip_warning : '';
+    const clipMsg = R.data && R.data.clip_warning && R.data.clip_warning !== silentMsg ? String(R.data.clip_warning).replace(/^warning:\s*/i, '').replace(/^./, (c) => c.toUpperCase()) : '';
     const clipWarn0 = clipMsg ? h('div.rv-confirm', { style: { borderColor: 'var(--warn)', background: 'transparent' } }, h('span', { style: { color: 'var(--warn)' } }, clipMsg)) : null;
     const silentWarn = silentMsg ? h('div.rv-confirm.rv-silent-warn', { role: 'alert', style: { borderColor: 'var(--bad)', background: 'transparent', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' } },
       h('strong', { style: { color: 'var(--bad)' } }, 'The mix bounce is silent — the mix findings below can’t be trusted'),
@@ -2460,7 +2406,7 @@
     const tasteLines = (R.data && Array.isArray(R.data.taste_notes) && HX.tasteUsed ? R.data.taste_notes : []).map((n) => HX.tasteUsed(n, () => refresh(true)));
     const clipWarn = (silentWarn || clipWarn0 || renderWarn) ? h('div.rv-warns', null, silentWarn, clipWarn0, renderWarn) : null;
     if (R.busy === 'scan' || (!L.length && (R.confirm === 'scan' || !R.data))) {
-      const box = scanBox(true);
+      const box = scanBox();
       if (err) box.prepend(err);
       el.append(h('div', { style: { flex: 1, display: 'flex' } }, box));
       return;
@@ -2474,52 +2420,11 @@
           h('div.hx-empty-acts', null,
             h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick_mix') }, '🎚 Quick Mix & Master'),
             h('button.btn', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
-            h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan'),
-            h('button.btn.ghost', { type: 'button', onclick: () => { if (HX.openListenerWiki) HX.openListenerWiki(); } }, 'AI Listener Guide')))));
+            h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan')))));
       return;
     }
 
-    /* ── AI Listener Summary + Mix & Mastering Recommendations card (real scan) ── */
-    const activeIds = (HX.getSelectedListenerModels && HX.getSelectedListenerModels()) || [];
-    const activeModels = (HX.LISTENER_MODELS || []).filter((m) => activeIds.includes(m.id));
-    const extraListenerNotes = []
-      .concat(Array.isArray(R.data && R.data.listener_comments) ? R.data.listener_comments : [])
-      .concat((R.data && typeof R.data.critique === 'string' && R.data.critique.trim()) ? [R.data.critique.trim()] : []);
-    const realSum = buildListenerMixMasterSummary(L, activeModels, extraListenerNotes);
-    const noTicks = (t) => String(t || '').replace(/`/g, '');   // finding text quotes names in backticks; the card shows plain text
-    const mixCount = realSum.mixRecs.length;
-    const masterCount = realSum.masteringRecs.length;
-    const sumHeader = h('div.rv-rep-tabs', {
-      style: { cursor: 'pointer' },
-      onclick: () => { R.summaryCollapsed = !R.summaryCollapsed; draw(); },
-    },
-      h('span.rv-rep-tab.on', null, '✦ AI Listener Summary & Mix / Mastering Plan'),
-      h('span.rv-rep-sub', null, `Mix (${mixCount}) · Mastering (${masterCount})` + (activeModels.length ? ' · ' + realSum.listenerNames : '')),
-      h('button.btn.ghost.sm', {
-        type: 'button', style: { marginLeft: 'auto' },
-        'aria-expanded': String(!R.summaryCollapsed),
-        onclick: (e) => { e.stopPropagation(); R.summaryCollapsed = !R.summaryCollapsed; draw(); },
-      }, R.summaryCollapsed ? 'Show ▾' : 'Hide ▴'));
-    const sumBody = R.summaryCollapsed ? null : h('div.rv-rep-body', null,
-      h('p.rv-rep-summary-line#rvListenerSummaryText', null, noTicks(realSum.shortSummary)),
-      h('div.rv-rec-grid', null,
-        h('div.rv-rec-col.rv-rec-mix', null,
-          h('button.rv-rec-title', {
-            type: 'button',
-            'aria-expanded': String(!!R.mixRecsOpen),
-            style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', background: 'none', border: 0, padding: '2px 0', color: 'inherit', cursor: 'pointer', textAlign: 'left' },
-            onclick: () => { R.mixRecsOpen = !R.mixRecsOpen; draw(); },
-          }, h('span', null, `Mix Recommendations (${mixCount})`), h('span', { style: { opacity: '0.75' } }, R.mixRecsOpen ? '▴' : '▾')),
-          R.mixRecsOpen ? h('ul.rv-rec-list', null, realSum.mixRecs.map((item) => h('li', null, noTicks(item)))) : null),
-        h('div.rv-rec-col.rv-rec-master', null,
-          h('button.rv-rec-title', {
-            type: 'button',
-            'aria-expanded': String(!!R.masterRecsOpen),
-            style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', background: 'none', border: 0, padding: '2px 0', color: 'inherit', cursor: 'pointer', textAlign: 'left' },
-            onclick: () => { R.masterRecsOpen = !R.masterRecsOpen; draw(); },
-          }, h('span', null, `Mastering Recommendations (${masterCount})`), h('span', { style: { opacity: '0.75' } }, R.masterRecsOpen ? '▴' : '▾')),
-          R.masterRecsOpen ? h('ul.rv-rec-list', null, realSum.masteringRecs.map((item) => h('li', null, noTicks(item)))) : null)));
-    el.append(h('div.rv-reports#rvRealListenerSummary', null, sumHeader, sumBody));
+    el.append(summaryCard(scanSummary(L), R, draw));
     const protectBanner = _rpBuildBanner(L, {
       onRedraw: () => draw(),
       onSkip: (items) => decideBatch(items.map((f) => f.id), 'skip', undefined, false),
@@ -2728,7 +2633,7 @@
         h('button.btn.primary', { onclick: openABSession }, 'Open A/B session'), h('button.btn', { onclick: () => { R.confirm = null; draw(); } }, 'Stay here')));
     }
     const t = trackOf(f);
-    det.append(h('h2', null, cleanText(f.problem)),
+    det.append(h('h2', null, problemWords(f)),
       h('div.meta', null, h('span', null, 'Track ', h('b', null, f.engine_track || f.track || '—')), h('span', null, 'At ', h('b', null, f.where || fmtAt(f.at_s))), h('span', null, 'Check ', h('b', null, f.tool + (f.kind && f.kind !== f.tool ? ' · ' + f.kind : ''))), h('span', null, 'Severity ', h('b', null, f.severity)), h('span', null, 'Status ', h('b', null, statusOf(f))), f.clipped_bounce ? h('span', { style: { color: 'var(--warn)' } }, 'Measured on a clipped file') : null));
     const canApprove = canApproveItem(f);
     const fLive = isLiveApplied(f);
@@ -2750,7 +2655,7 @@
     const cv = h('canvas'), sp = h('canvas.rv-spec', { role: 'img', tabindex: '0', 'aria-label': 'Track spectrum' });
     det.append(cv, sp);
     const fx = h('div.rv-fix', null,
-      h('div.fx', null, h('span.label', null, 'Proposed fix'), h('span.what', null, cleanText(f.fix || '—'))),
+      h('div.fx', null, h('span.label', null, 'Proposed fix'), h('span.what' + (/\n/.test(String(f.fix || '')) ? '.report' : ''), null, fixWords(f) || '—')),
       h('div.fx', null, h('span.tool', null, f.handling_text + (f.edit ? ' · ' + fmtEdit(f.edit) : ''))));
     const qChoices = questionChoices(f);
     if (qChoices.length) {
@@ -2980,7 +2885,7 @@
   const _rpBuildBanner = (items, opts) => (HX.reviewProtection ? HX.reviewProtection.buildBanner(items, opts) : null);
   let root, cur = 0, editing = false, confirm = null, scanning = false,
     viewMode = 'grouped', openGroups = {}, groupPct = {}, itemPct = {}, mockItemOverrides = {}, globalPct = 100, mockLiveApplied = {}, mockSnapSaved = false,
-    mockMoreOpen = false, localMenuOpen = false;
+    mockMoreOpen = false;
   const mockIsLiveApplied = (f) => !!(f && mockLiveApplied[f.id]);
   const mockLiveStrength = (f) => (f && mockLiveApplied[f.id] && mockLiveApplied[f.id].strength) || mockPctOf(f);
   const mockIsLiveDirty = (f) => mockIsLiveApplied(f) && mockLiveApplied[f.id].strength !== mockPctOf(f);
@@ -3291,712 +3196,26 @@
     if (next >= 0) select(next); else render();
   }
 
-  /* ── AI Listener multi-select catalog, TinyMU Arrangement section writer, per-model reports & Setup Wiki ── */
-  /* Default: packaged local analyzers (Built-in DSP + MIR Pipeline) + Gemini Free (3.5 Flash).
-     When the user has connected a CLI login or paid API key (and hasn't customized their selection),
-     automatically prefer flagship Gemini 4 Carbon alongside the local analyzers. */
-  const REQUIRED_MODELS = ['builtin-dsp', 'mir-pipeline'];
-  const DEFAULT_MODELS = ['builtin-dsp', 'mir-pipeline', 'gemini-3.5-flash'];
-  const PREMIUM_DEFAULT_MODELS = ['builtin-dsp', 'mir-pipeline', 'gemini-4-carbon'];
-  const LISTENER_MODELS = HX.LISTENER_MODELS = [
-    {
-      id: 'gemini-4-carbon',
-      name: 'Gemini Listener · Gemini 4 Carbon',
-      chip: 'Gemini 4 Carbon',
-      badge: 'Digital Hearing',
-      isCloud: true,
-      tier: 'Cloud · Flagship',
-      desc: 'Frontier multimodal reasoning & deep mix/mastering ear',
-      costPerMin: '~$0.048 / min analyzed',
-      strengths: 'Best cross-track masking, vocal clarity, dynamic balance & surgical EQ advice',
-      weaknesses: 'Higher API cost & ~12–20s pass latency',
-      needsKey: 'gemini',
-      keyLabel: 'Gemini or OpenRouter API key',
-      help: 'The leading model for “digital hearing” — top multimodal audio reasoning across mix balance, vocal intelligibility, arrangement arc & translation.',
-      stages: ['Encoding 16 kHz mono preview for Gemini Listener', 'Gemini 4 Carbon: digital hearing mix & vocal audit'],
-      wiki: {
-        summary: 'Google DeepMind’s flagship audio reasoning model — ranked #1 in HypnoMix’s listening benchmark for tempo, vocal clarity, arrangement arc, and mix-engineer critique (~5¢/song or free tier).',
-        requirements: '1 Google Gemini API key (free tier available) or 1 OpenRouter API key.',
-        steps: [
-          'Open aistudio.google.com/apikey, sign in with any Google account, and click Create API Key.',
-          'Open Setup (/#setup) or Assistant → Settings (/#chat) and paste your key (stored privately in ~/.hypnomix/ai.json on your computer).',
-          'Check Gemini 4 Carbon in Review (enabled by default with TinyMU + MIR), keep “Connect AI Listener” checked, and click Scan session.',
-        ],
-        tip: 'Already wired into hypnomix/ears/critique.py as the default cloud listener. Stems never leave your computer — only a reduced mono preview + text metrics are sent on click.',
-      },
-      report: (song) => ({
-        headline: 'Perceptual mix clarity, vocal phrasing & streaming translation',
-        notes: [
-          'Lead vocal sits evenly across Verses & Choruses except Verse 2 B (bar 49–56), which drops −2.8 dB below the song median.',
-          'Harmony 1 crowds the lead melody in Chorus 1 (bar 25) — pulling that clip −2.4 dB opens up vocal intelligibility immediately.',
-          'Kick & bass share low-end weight around 60–90 Hz on chorus downbeats; a gentle keyed dip clears the mud without thinning the groove.',
-          'Keys ring subtly at 3.1 kHz right in the vocal presence band, and Master hits +0.7 dBTP on AAC 256k decode (set ceiling to −1.0 dBTP).',
-        ],
-        priority: '1) Lift Lead Verse 2 B (+2.5 dB) · 2) Tuck Harmony 1 in Chorus 1 · 3) Pull Master limiter to −1.0 dBTP.',
-      }),
-    },
-    {
-      id: 'claude-opus-5-5',
-      name: 'Claude Opus 5.5 (Anthropic · Mix Critique & Strategy)',
-      chip: 'Claude Opus 5.5',
-      badge: 'Mix Engineer Reasoning · Cloud',
-      isCloud: true,
-      tier: 'Cloud',
-      desc: 'Nuanced musical arrangement, tonal critique & mix coaching',
-      costPerMin: '~$0.055 / min analyzed',
-      strengths: 'Detailed musical phrasing, fix sequencing & natural-language mix notes',
-      weaknesses: 'Relies on extracted DSP/MIR features rather than raw waveform ear',
-      needsKey: 'anthropic',
-      keyLabel: 'Anthropic API key, Claude Code CLI, or OpenRouter key',
-      help: 'Anthropic’s flagship reasoning model — deep mix-engineering critique, arrangement strategy, and fix synthesis grounded on MIR Pipeline & Built-in DSP measurements (uses Claude Code CLI or Anthropic/OpenRouter key).',
-      stages: ['Claude Opus 5.5: mix strategy, arrangement & fix synthesis'],
-      wiki: {
-        summary: 'Anthropic’s flagship Claude Opus 5.5 reasoning model — excels at synthesizing DSP/MIR measurements into prioritized, musical mix-engineer decisions and fix plans.',
-        requirements: 'Claude Code CLI login (subscription, no API key), Anthropic API key, or OpenRouter API key.',
-        steps: [
-          'Sign in with Claude Code (`claude`), or paste an Anthropic / OpenRouter API key in Setup (/#setup).',
-          'Check Claude Opus 5.5 in Review alongside MIR Pipeline / Built-in DSP (or Gemini 4 Carbon for audio-first hearing) and click Scan session.',
-        ],
-        tip: 'Pairs brilliantly with Gemini 4 Carbon + MIR Pipeline: Gemini hears the audio directly while Claude Opus 5.5 synthesizes the surgical fix plan.',
-      },
-      report: () => ({
-        headline: 'Surgical mix-engineer fix prioritization & headroom strategy',
-        notes: [
-          'Fix order matters: level Lead Vocal Verse 2 B (+2.5 dB clip gain) and tuck Harmony 1 (−2.4 dB) BEFORE touching vocal bus compression so the compressor responds evenly across sections.',
-          'Resolve the 60–90 Hz kick/bass masking with a dynamic keyed dip rather than a static low-shelf cut, preserving bass sustain between kicks.',
-          'Notch the narrow 3.1 kHz resonance on Keys (−3.5 dB, Q 4.5) instead of darkening the entire electric piano, then set Master true-peak ceiling to −1.0 dBTP for clean AAC 256k translation.',
-        ],
-        priority: 'Sequenced 4-step mix plan: clip gain → vocal stack pocket → keyed low-end carve → −1.0 dBTP master ceiling.',
-      }),
-    },
-    {
-      id: 'gemini-4-hydrogen',
-      name: 'Gemini Listener · Gemini 4 Hydrogen',
-      chip: 'Gemini 4 Hydrogen',
-      badge: 'Fast Digital Hearing',
-      isCloud: true,
-      tier: 'Cloud',
-      desc: 'Fast balanced native-audio listener for rapid mix passes',
-      costPerMin: '~$0.016 / min analyzed',
-      strengths: 'Fast native audio listening, strong tonal & mud/harshness detection',
-      weaknesses: 'Less surgical on dense 40+ track masking than Carbon',
-      needsKey: 'gemini',
-      keyLabel: 'Gemini or OpenRouter API key',
-      help: 'Fast multimodal “digital hearing” (~3¢/song) — strong ear for tonal balance, phrasing & vocal clarity.',
-      stages: ['Gemini 4 Hydrogen: fast digital hearing pass'],
-      wiki: {
-        summary: 'Faster, lower-cost sibling of Gemini 4 Carbon (~3¢/song) with strong musical phrasing and vocal balance awareness.',
-        requirements: '1 Google Gemini API key or 1 OpenRouter API key.',
-        steps: [
-          'Use the same Google Gemini key from aistudio.google.com/apikey (or OpenRouter key).',
-          'Paste it once in Setup (/#setup) or Assistant → Settings (/#chat).',
-          'Check Gemini 4 Hydrogen and click Scan session.',
-        ],
-        tip: 'Fast second opinion during active mixing.',
-      },
-      report: () => ({
-        headline: 'Fast tonal balance & vocal phrasing second opinion',
-        notes: [
-          'Confirms lead vocal dips in Verse 2 B and Harmony 1 crowds the chorus hook.',
-          'Overall tonal balance is warm and musical; gentle 72 Hz sidechain + 3.1 kHz dip on keys keeps the midrange clear.',
-        ],
-        priority: 'Agrees with Carbon on top vocal & low-end priorities.',
-      }),
-    },
-    {
-      id: 'qwen3-omni',
-      name: 'Qwen3-Omni (30B-A3B · Long Sets & Captioner)',
-      chip: 'Qwen3-Omni',
-      badge: '30–40 min · OpenRouter',
-      isCloud: true,
-      tier: 'Cloud',
-      desc: 'Open-weights multimodal audio-language critic',
-      costPerMin: '~$0.009 / min analyzed',
-      strengths: 'Strong genre/instrument recognition, long sets & affordable second opinion',
-      weaknesses: 'Coarser dB calibration on subtle mastering moves',
-      needsKey: 'openrouter',
-      keyLabel: 'OpenRouter API key',
-      help: 'Natively multimodal MoE (30B-A3B) trained on 20M hours of audio: handles 30–40 min continuous DJ sets/rehearsals plus low-hallucination Captioner for instruments, timbre & soundscapes.',
-      stages: ['Qwen3-Omni Captioner: timbre, instruments & long-form arc (up to 40m)'],
-      wiki: {
-        summary: 'Alibaba’s 30B-A3B MoE multimodal model with a dedicated low-hallucination Captioner variant. Ideal for long DJ sets/live rehearsals (30–40 min) and grounded instrument/timbre descriptions.',
-        requirements: '1 OpenRouter API key (same key works for Gemini models too).',
-        steps: [
-          'Create an API key at openrouter.ai/keys.',
-          'Open Setup (/#setup) or Assistant → Settings (/#chat), pick OpenRouter under Listening, and paste your key.',
-          'Check Qwen3-Omni in Review and click Scan session.',
-        ],
-        tip: 'Runs in the cloud via OpenRouter so your DAW retains full RAM/CPU for plugins.',
-      },
-      report: () => ({
-        headline: 'Low-hallucination instrument captioning & soundscape balance',
-        notes: [
-          'Captioner inventory: tight dry acoustic drum kit, warm fingered electric bass, bright electric piano (resonant overtone at 3.1 kHz), clean electric rhythm guitar, lead vocal + stereo-panned backing harmonies.',
-          'Intro (bars 1–8) carries faint amp hiss in the gaps between guitar strums (−58 dBFS noise floor vs −62 dBFS audible threshold).',
-          'Soundscape density opens cleanly in Chorus 3, with strong stereo contrast between panned harmonies and centered rhythm section.',
-        ],
-        priority: 'Verified instrument timbre inventory + intro noise-floor & keys resonance flags.',
-      }),
-    },
-    {
-      id: 'gemini-3.5-flash',
-      name: 'Gemini Free · Gemini 3.5 Flash',
-      chip: 'Gemini 3.5 Flash',
-      badge: 'Free Tier · Cloud',
-      isCloud: true,
-      tier: 'Cloud · Free Tier',
-      desc: 'Ultra-fast lightweight cloud audio sanity scanner',
-      costPerMin: '~$0.004 / min analyzed (Free tier available)',
-      strengths: 'Near-instant turnaround & lowest cloud cost',
-      weaknesses: 'Best for broad balance checks, may miss subtle resonance peaks',
-      freeTier: true,
-      needsKey: 'gemini',
-      keyLabel: 'Gemini free-tier key (no card needed)',
-      help: 'Default cloud listener on Gemini’s free tier (under 1 min) for fast mix, vocal & arrangement sanity checks — auto-upgrades to Gemini 4 Carbon if you add a paid key or AI CLI.',
-      stages: ['Gemini Free (3.5 Flash): quick mix sanity check'],
-      wiki: {
-        summary: 'Ultra-fast, lowest-cost Gemini Listener pass (under 1 minute, ~1¢/song) for quick bounce sanity checks.',
-        requirements: '1 Google Gemini API key or 1 OpenRouter API key.',
-        steps: [
-          'Get a free-tier Gemini key at aistudio.google.com/apikey.',
-          'Save it in Setup (/#setup) or Assistant → Settings (/#chat).',
-          'Check Gemini 3.5 Flash and click Scan session.',
-        ],
-        tip: 'Best for rapid arrangement/mix sanity checks.',
-      },
-      report: () => ({
-        headline: 'Quick mix sanity check',
-        notes: [
-          'Vocal intelligibility is solid except Verse 2 B; Chorus 1 harmonies are slightly hot.',
-          'Watch true peak headroom on the final chorus before streaming export.',
-        ],
-        priority: 'Quick pass confirms vocal level & master ceiling checks.',
-      }),
-    },
-    {
-      id: 'builtin-dsp',
-      name: 'Built-in DSP Scanner (Token-less)',
-      chip: 'Built-in DSP',
-      badge: 'Token-less · Local',
-      isCloud: false,
-      tier: 'Local · Always On',
-      desc: 'Deterministic sample-accurate audio measurement engine',
-      costPerMin: '$0.00 / min (Free local)',
-      strengths: 'Exact LUFS, true-peak dBTP, comp-edge click, stack ms & masking measurements',
-      weaknesses: 'Measures signal physics only; no subjective musical or arrangement ear',
-      needsKey: null,
-      keyLabel: 'No API key (built-in)',
-      help: 'HypnoMix’s deterministic token-less audio scanner: vocal line-to-line LUFS, comp-edge click check, stack timing ms, masking, noise floor & AAC true peak.',
-      stages: ['Built-in DSP: vocal LUFS, comp edges, masking, noise floor & AAC dBTP'],
-      wiki: {
-        summary: 'HypnoMix’s deterministic local DSP scanner — zero tokens, zero API keys, exact sample-accurate measurements.',
-        requirements: 'Built in. Zero setup.',
-        steps: [
-          'Check Built-in DSP to run deterministic measurements alongside your AI Listeners — or uncheck Connect AI Listener to run Built-in DSP exclusively.',
-        ],
-        tip: 'Always runs locally with zero cost.',
-      },
-      report: () => ({
-        headline: 'Deterministic sample-accurate DSP measurements',
-        notes: [
-          'Measured Verse 2 B short-term level −2.8 dB below song median; Harmony 1 +0.9 dB over lead in Chorus 1.',
-          'Measured 60–90 Hz kick/bass masking overlap, +9 dB narrow ring at 3.1 kHz on Keys, −58 dBFS intro hiss, and +0.7 dBTP on AAC 256k decode.',
-        ],
-        priority: 'Exact dB, Hz, ms, and dBTP measurements attached to every Review finding.',
-      }),
-    },
-    {
-      id: 'mir-pipeline',
-      name: 'MIR Tagging & Embeddings (Local)',
-      chip: 'MIR Pipeline',
-      badge: 'Tempo / Key / Mood · Local',
-      isCloud: false,
-      tier: 'Local · Always On',
-      desc: 'Chroma key, tempo grid, novelty sections & spectral embeddings',
-      costPerMin: '$0.00 / min (Free local)',
-      strengths: 'Instant BPM/key ground truth & reference loudness targets that prevent AI drift',
-      weaknesses: 'Feature extractor rather than a prose mix critic',
-      needsKey: null,
-      keyLabel: 'No API key (runs locally)',
-      help: 'Dedicated Music Information Retrieval (tempo, key chroma, mood tags & reference similarity embeddings) running locally to ground scan measurements.',
-      stages: ['MIR Pipeline: tempo grid, chroma key & mood embeddings'],
-      wiki: {
-        summary: 'Deterministic Music Information Retrieval extractors (HPSS chroma, novelty section boundaries, loudness/spectral balance, and audio embeddings) built into HypnoDAW.',
-        requirements: 'No API key required. Built in locally.',
-        steps: [
-          'Works out of the box with zero API keys.',
-          'Keep MIR Pipeline checked so cloud listeners (like Gemini 4 Carbon) receive exact tempo, key, LUFS, and spectral ground truth alongside the audio.',
-        ],
-        tip: 'Prevents LLM hallucinations on tempo, key, and loudness numbers.',
-      },
-      report: () => ({
-        headline: 'Tempo grid, mood tags, loudness profile & nearest reference match',
-        notes: [
-          'Steady ' + ((S.session && S.session.tempo) || 92) + ' BPM beat grid · Key chroma agrees with A minor (Krumhansl-Kessler + Albrecht-Shanahan correlation 0.91).',
-          'Mood & timbre tags: warm indie-pop, vocal-led, organic acoustic/electric arrangement; energy arc lifts +2.1 LU into Chorus 3.',
-          'Nearest reference embedding match suggests −11.2 LUFS integrated target, gentle warm low-mid tilt, and −1.0 dBTP true-peak ceiling.',
-        ],
-        priority: 'Grounded tempo/key/LUFS metrics injected into all selected AI Listeners.',
-      }),
-    },
-    {
-      id: 'tinymu-229m',
-      name: 'TinyMU (229M · Local Music-LM)',
-      chip: 'TinyMU 229M',
-      badge: 'Sections & Chords · Local',
-      isCloud: false,
-      tier: 'Local · 229M',
-      desc: 'Compact local music-language model for chords, scales & song structure',
-      costPerMin: '$0.00 / min (Free local)',
-      strengths: 'Auto-labels Arrangement View sections with bar-level chords & scales offline',
-      weaknesses: 'Focused on harmony & form rather than EQ/compression critique',
-      needsKey: null,
-      keyLabel: 'No API key (runs locally)',
-      help: 'Compact 229M music-language model for harmony, chords, scale & structure. Automatically writes labeled song sections + chord/scale info to Arrangement View after scanning.',
-      stages: ['TinyMU 229M: extracting bar-by-bar chords & scales', 'TinyMU 229M: writing song sections + chords to Arrangement View'],
-      wiki: {
-        summary: 'An ultra-lightweight 229M-parameter music-language model built specifically for music theory, chord progressions, song structure, and audio-grounded Q&A. Automatically updates Arrangement View sections with chord/scale info after Scan Session.',
-        requirements: 'No API key required. Runs 100% locally (~500 MB weights).',
-        steps: [
-          'No cloud account or API key needed — TinyMU runs locally on CPU or Apple Silicon.',
-          'Keep TinyMU 229M checked alongside your other listeners and click Scan session.',
-          'After scanning, open Arrangement View (⌘1) to see every section updated with its detected scale and chord progression (e.g. Verse 1 · Am · Am–F–C–G).',
-        ],
-        tip: 'Also feeds exact chord-tone targets directly into Pitch Check and Clip Viewer → Tune.',
-      },
-      report: () => ({
-        headline: 'Key, chord progressions & Arrangement View section map updated',
-        notes: [
-          'Primary key: A minor (94% confidence); Bridge (bars 73–80) briefly shifts to A Dorian with a natural F# passing tone.',
-          'Updated 8 song sections directly in Arrangement View with chord & scale tags: Intro (Am), Verse 1 (Am · Am–F–C–G), Chorus 1 (Am · F–G–Am–C), Verse 2 (Am · Am–F–C–G), Chorus 2 (Am · F–G–Am–C), Bridge (A Dorian · Dm–Em–F–G), Chorus 3 (Am · F–G–Am–C), Outro (Am · Am–F–Am).',
-          'Lead vocal held note at bar 41 sits −28 cents flat against the A4 chord tone of Am — pitch fix scoped to the held center while keeping the natural vocal scoop.',
-        ],
-        priority: 'Arrangement View ruler & section locators updated with chords/scales; Pitch Check locked to Am / A Dorian chord tones.',
-      }),
-    },
-    {
-      id: 'music-flamingo-8b',
-      name: 'Music Flamingo (NVIDIA / UMD · 8B)',
-      chip: 'Music Flamingo 8B',
-      badge: 'RoTE 15-min · Local',
-      isCloud: false,
-      tier: 'Local · 8B',
-      desc: 'Rotary Time Embedding (RoTE) music model for timestamped cues up to 15 min',
-      costPerMin: '$0.00 / min (Free local)',
-      strengths: '100% private offline listening with exact chord, solo & stem entrance timestamps',
-      weaknesses: 'Requires ~5.5 GB local weights & Apple Silicon / 8GB+ VRAM for fast passes',
-      needsKey: null,
-      keyLabel: 'No API key (local weights)',
-      help: '8B music-understanding backbone with Rotary Time Embeddings (RoTE): localizes exact timestamps for chord changes, tempo ramps, solos & vocal/stem cues up to 15 minutes long.',
-      stages: ['Music Flamingo 8B (RoTE): timestamping chords, solos & stems (up to 15m)'],
-      wiki: {
-        summary: 'Built by NVIDIA & UMD specifically for deep music understanding. Uses Rotary Time Embeddings (RoTE) to localize exact timestamps for chord changes, tempo ramps, and solos across tracks up to 15 minutes — offline.',
-        requirements: 'No API key needed. Recommended: Apple Silicon Mac (16GB+ RAM) or GPU (8GB+ VRAM), ~5.5 GB disk space for 4-bit weights.',
-        steps: [
-          'Download the open weights from Hugging Face (nvidia/music-flamingo-hf) in 4-bit MLX or GGUF format.',
-          'Place the weights in ~/.hypnomix/models/music-flamingo (or point Setup to your local OpenAI-compatible audio server).',
-          'Check Music Flamingo 8B in Review and click Scan session for private, timestamp-accurate chord, tempo-ramp, and solo commentary.',
-        ],
-        tip: 'Great 100% private alternative or second opinion alongside Gemini 4 Carbon.',
-      },
-      report: () => ({
-        headline: 'RoTE timestamped harmony, stem entrances & micro-timing audit',
-        notes: [
-          'RoTE chord timeline: Am (0:00) → F (0:10) → C (0:20) → G (0:31); Bridge shift to Dm–Em–F–G at 3:08; clean guitar motif enters at 0:00 and lifts at 2:14.',
-          'Vocal stack timing: Harmony 2 consistently enters ~38 ms late across 6 chorus phrases — nudging halfway tightens the stack while preserving human double feel.',
-          'Comp edge at bar 33 (1:23) clips the leading “s” consonant by ~14 ms before the fade-in.',
-        ],
-        priority: 'Timestamped stem cues & comp-edge / vocal-stack timing confirmed via RoTE.',
-      }),
-    },
-    {
-      id: 'audio-flamingo-3',
-      name: 'Audio Flamingo 3 (NVIDIA · 7B)',
-      chip: 'Audio Flamingo 3',
-      badge: 'Mix & A/B · Local',
-      isCloud: false,
-      tier: 'Local · 7B',
-      desc: 'Offline audio reasoning & side-by-side A/B mix artifact critic',
-      costPerMin: '$0.00 / min (Free local)',
-      strengths: 'Private offline tonal balance, noise-floor & compression artifact evaluation',
-      weaknesses: 'Requires ~4.8 GB local weights; slower than cloud Flash on older hardware',
-      needsKey: null,
-      keyLabel: 'No API key (local weights)',
-      help: '7B audio & mix A/B comparison reasoning model: evaluates tonal balance, compression artifacts, noise floor & side-by-side A/B mix differences.',
-      stages: ['Audio Flamingo 3 (7B): audio & mix A/B comparison reasoning'],
-      wiki: {
-        summary: 'NVIDIA’s 7B open audio-reasoning model tuned for general audio understanding, multi-turn mix critique, and A/B comparison reasoning — offline.',
-        requirements: 'No API key needed. Recommended: Apple Silicon Mac (16GB+ RAM) or GPU (8GB+ VRAM), ~4.8 GB disk space for 4-bit weights.',
-        steps: [
-          'Download the open weights from Hugging Face (nvidia/audio-flamingo-3) in 4-bit MLX or GGUF format.',
-          'Place the weights in ~/.hypnomix/models/audio-flamingo-3 (or point Setup to your local OpenAI-compatible audio server).',
-          'Check Audio Flamingo 3 in Review and click Scan session for private mix A/B and audio-artifact reasoning.',
-        ],
-        tip: 'Pairs naturally with Music Flamingo 8B: Music Flamingo tracks bar-level chords and timing while Audio Flamingo 3 focuses on mix A/B comparison and audio artifacts.',
-      },
-      report: () => ({
-        headline: 'Mix A/B comparison, tonal balance & artifact reasoning',
-        notes: [
-          'A/B mix comparison: vocal-to-band pocket opens cleanly when Harmony 1 is tucked −2.4 dB and Verse 2 B lead is lifted +2.5 dB.',
-          'Low-end & midrange check: kick/bass masking around 60–90 Hz and narrow 3.1 kHz electric-piano resonance both reduce clarity on small speakers.',
-          'Artifact & floor scan: faint amp hiss (−58 dBFS) is audible in intro gaps before the full band enters.',
-        ],
-        priority: 'Confirmed A/B tonal improvements and intro noise-floor / masking priorities.',
-      }),
-    },
-  ];
 
-  const keyStatus = { checked: false, gemini: false, openrouter: false, anthropic: false, claudeCli: false, hasPremium: false, provider: '' };
-  function refreshKeyStatus() {
-    if (keyStatus.checked || typeof fetch !== 'function') return;
-    keyStatus.checked = true;
-    fetch('/api/chat/state').then((r) => (r.ok ? r.json() : null)).then((d) => {
-      const s = d && (d.settings || d);
-      if (!s) return;
-      const lp = (s.listen && s.listen.provider) || '';
-      keyStatus.provider = lp;
-      const lopts = (s.listen && s.listen.options) || [];
-      let paidKey = false;
-      lopts.forEach((o) => {
-        if (!o || !o.has_key) return;
-        if (o.id === 'gemini') keyStatus.gemini = true;
-        if (o.id === 'openrouter') { keyStatus.openrouter = true; keyStatus.gemini = true; paidKey = true; }
-      });
-      const provs = s.providers || [];
-      provs.forEach((p) => {
-        if (!p || !(p.has_key || p.key_hint)) return;
-        if (p.id === 'gemini') keyStatus.gemini = true;
-        if (p.id === 'anthropic') { keyStatus.anthropic = true; paidKey = true; }
-        if (p.id === 'openrouter') { keyStatus.openrouter = true; keyStatus.gemini = true; keyStatus.anthropic = true; paidKey = true; }
-        if (p.id === 'openai' || p.id === 'mistral' || p.id === 'groq') paidKey = true;
-      });
-      const clis = s.clis || [];
-      const hasCli = clis.some((c) => c && (c.available || c.installed));
-      keyStatus.claudeCli = clis.some((c) => c && c.id === 'claude' && (c.available || c.installed));
-      keyStatus.hasPremium = !!(paidKey || hasCli || s.provider === 'cli');
-      if (S.ui.view === 'review') render();
-    }).catch(() => {});
-  }
-  function ensureRequired(ids) {
-    const out = REQUIRED_MODELS.slice();
-    (ids || []).forEach((id) => {
-      if (LISTENER_MODELS.some((m) => m.id === id) && !out.includes(id)) out.push(id);
-    });
-    return out;
-  }
-  function getSelectedModelIds() {
-    const custom = HX.prefs && HX.prefs.get('rvListenerModelsCustom', false);
-    const raw = custom ? (HX.prefs && HX.prefs.get('rvListenerModels', null)) : null;
-    if (Array.isArray(raw) && raw.length) {
-      return ensureRequired(raw);
-    }
-    return ensureRequired(keyStatus.hasPremium ? PREMIUM_DEFAULT_MODELS : DEFAULT_MODELS);
-  }
-  function setSelectedModelIds(ids) {
-    const next = ensureRequired(ids);
-    if (HX.prefs) {
-      HX.prefs.set('rvListenerModels', next);
-      HX.prefs.set('rvListenerModelsCustom', true);
-    }
-    return next;
-  }
-  function toggleModelId(id) {
-    if (REQUIRED_MODELS.includes(id)) {
-      HX.toast && HX.toast('Built-in DSP and MIR Pipeline are always on to ground AI scans', 2200);
-      return getSelectedModelIds();
-    }
-    const curIds = getSelectedModelIds();
-    const has = curIds.includes(id);
-    const next = has ? curIds.filter((x) => x !== id) : curIds.concat([id]);
-    return setSelectedModelIds(next);
-  }
-  function getSelectedListeners() {
-    const ids = getSelectedModelIds();
-    return ids.map((id) => LISTENER_MODELS.find((m) => m.id === id)).filter(Boolean);
-  }
-  const getSelectedListenerModels = HX.getSelectedListenerModels = () => getSelectedModelIds();
-  function isListenerConnectedOn() {
-    return true;
-  }
-  function modelHasKey(m) {
-    if (!m || !m.needsKey) return true;
-    if (m.needsKey === 'openrouter') return !!keyStatus.openrouter;
-    if (m.needsKey === 'anthropic') return !!(keyStatus.anthropic || keyStatus.claudeCli || keyStatus.openrouter);
-    return !!(keyStatus.gemini || keyStatus.openrouter);
-  }
-  function missingKeyModels(models) {
-    return (models || []).filter((m) => m.needsKey && !modelHasKey(m));
-  }
-  HX.getMissingListenerKeys = () => { refreshKeyStatus(); return missingKeyModels(getSelectedListeners()); };
-
-  /* ── TinyMU automatic Arrangement View song sections + chord/scale writer ── */
-  function applyTinyMuSectionsToArrangement() {
-    if (!S.session) return 0;
-    const totalBeats = S.session.lengthBeats || 416;
-    const base = (S.session.sections && S.session.sections.length)
-      ? S.session.sections
-      : [
-          { name: 'Intro', start: 0, len: 32 },
-          { name: 'Verse 1', start: 32, len: 64 },
-          { name: 'Chorus 1', start: 96, len: 64 },
-          { name: 'Verse 2', start: 160, len: 64 },
-          { name: 'Chorus 2', start: 224, len: 64 },
-          { name: 'Bridge', start: 288, len: 32 },
-          { name: 'Chorus 3', start: 320, len: 64 },
-          { name: 'Outro', start: 384, len: Math.max(16, totalBeats - 384) },
-        ];
-    const harmonyFor = (name) => {
-      const n = String(name || '').toLowerCase();
-      if (/bridge/.test(n)) return { scale: 'A Dorian', chords: 'Dm–Em–F–G' };
-      if (/chorus/.test(n)) return { scale: 'Am', chords: 'F–G–Am–C' };
-      if (/outro/.test(n))  return { scale: 'Am', chords: 'Am–F–Am' };
-      if (/intro/.test(n))  return { scale: 'Am', chords: 'Am–F–C–G' };
-      return { scale: 'Am', chords: 'Am–F–C–G' };
-    };
-    S.session.sections = base.map((sec) => {
-      const hm = harmonyFor(sec.name);
-      return Object.assign({}, sec, { scale: hm.scale, chords: hm.chords, source: 'tinymu-229m' });
-    });
-    S.session.detectedKey = { tonic: 'A', mode: 'minor', confidence: 0.94, source: 'tinymu-229m' };
-    /* Keep Arrangement locators in sync so users can jump between TinyMU sections with ◀ / ▶ */
-    if (!Array.isArray(S.session.locators)) S.session.locators = [];
-    const userLocs = S.session.locators.filter((l) => !l.autoSection);
-    const autoLocs = S.session.sections.map((sec, idx) => ({
-      id: 'tinymu-sec-' + idx,
-      beat: sec.start,
-      name: sec.name + ' (' + sec.scale + ')',
-      scale: sec.scale,
-      chords: sec.chords,
-      autoSection: true,
-    }));
-    S.session.locators = userLocs.concat(autoLocs).sort((a, b) => a.beat - b.beat);
-    if (HX.arrange) HX.arrange.dirty = true;
-    HX.emit && HX.emit('locators');
-    HX.emit && HX.emit('session');
-    HX.log && HX.log('mock', 'tinymu_sections_apply ' + JSON.stringify({ count: S.session.sections.length, key: 'A minor' }));
-    return S.session.sections.length;
-  }
-
-  /* ── Per-model reports & unified combined summary state ── */
-  let scanReports = null; // { models: [{ id, name, chip, badge, headline, notes, priority }], summary: { headline, bullets, tinymuCount }, activeTab: 'summary' | modelId, collapsed: false }
-
-  function buildScanReports(models, tinymuCount) {
-    const song = (S.session && S.session.name) || 'Current Track';
-    const perModel = models.map((m) => {
-      const r = m.report ? m.report(song) : { headline: m.name, notes: [m.help], priority: '' };
-      return { id: m.id, name: m.name, chip: m.chip, badge: m.badge, headline: r.headline, notes: r.notes || [], priority: r.priority || '' };
-    });
-    const names = perModel.map((m) => m.chip).join(' + ');
-    const synth = HX.buildListenerMixMasterSummary
-      ? HX.buildListenerMixMasterSummary(S.findings || [], perModel, [])
-      : null;
-    const bullets = [
-      'Consensus across ' + perModel.length + ' active scanner' + (perModel.length === 1 ? '' : 's') + ' (' + names + '):',
-      'Vocal balance: Lift Lead Vocal Verse 2 B (+2.5 dB) and pull Harmony 1 in Chorus 1 (−2.4 dB) to clear vocal masking.',
-      'Tonal & low-end: Keyed 72 Hz dip on Bass clears kick overlap; −2.5 dB notch at 3.1 kHz tames Keys ring.',
-      'Translation: Pull Master limiter ceiling to −1.0 dBTP to eliminate +0.7 dBTP AAC 256k overs.',
-    ];
-    if (tinymuCount > 0) {
-      bullets.push('Arrangement View updated by TinyMU 229M: added ' + tinymuCount + ' labeled song sections with chords & scales (Am / A Dorian) + section locators.');
-    }
-    return {
-      models: perModel,
-      summary: {
-        headline: 'Combined Summary · ' + perModel.length + ' Scanner' + (perModel.length === 1 ? '' : 's'),
-        shortSummary: (synth && synth.shortSummary) || bullets[0],
-        mixRecs: (synth && synth.mixRecs) || bullets.slice(1, 3),
-        masteringRecs: (synth && synth.masteringRecs) || [bullets[3]],
-        bullets,
-        tinymuCount,
-      },
-      activeTab: 'summary',
-      collapsed: true,
-      mixRecsOpen: false,
-      masterRecsOpen: false,
-    };
-  }
-
-  let wikiOv = null;
-  let wikiEscHandler = null;
-  function closeListenerWiki() {
-    if (wikiEscHandler) {
-      document.removeEventListener('keydown', wikiEscHandler, true);
-      wikiEscHandler = null;
-    }
-    if (wikiOv) { wikiOv.remove(); wikiOv = null; }
-  }
-  function openListenerWiki(modelId) {
-    closeListenerWiki();
-    const selIds = getSelectedModelIds();
-    let curId = modelId || selIds[0] || LISTENER_MODELS[0].id;
-    const renderBody = () => {
-      const m = LISTENER_MODELS.find((x) => x.id === curId) || LISTENER_MODELS[0];
-      const w = m.wiki;
-      const hasK = modelHasKey(m);
-      const isChecked = getSelectedModelIds().includes(m.id);
-      const statusBadge = !m.needsKey
-        ? h('span.rv-wiki-status.ok', null, 'Local · No API key needed')
-        : (hasK
-          ? h('span.rv-wiki-status.ok', null, 'API key connected ✓')
-          : h('span.rv-wiki-status.warn', null, 'API key required · ' + m.keyLabel));
-      const tabs = h('div.rv-wiki-tabs', { role: 'tablist', 'aria-label': 'AI Listener models' },
-        LISTENER_MODELS.map((item) => h('button.rv-wiki-tab' + (item.id === m.id ? '.on' : ''), {
-          type: 'button', role: 'tab', 'aria-selected': String(item.id === m.id),
-          onclick: () => { curId = item.id; drawModal(); },
-        }, (getSelectedModelIds().includes(item.id) ? '✓ ' : '') + item.chip)));
-      const box = h('div.rv-wiki-box', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'AI Listener Setup Guide' },
-        h('div.rv-wiki-head', null,
-          h('div.rv-wiki-title', null, h('b', null, 'AI Listener Setup Wiki'), h('span', null, 'How to connect one or multiple AI Listeners to Scan Session')),
-          h('button.btn.ghost', { type: 'button', 'aria-label': 'Close wiki', onclick: closeListenerWiki }, '×')),
-        tabs,
-        h('div.rv-wiki-content', null,
-          h('div.rv-wiki-mhead', null, h('h3', null, m.name), statusBadge),
-          h('p.rv-wiki-sum', null, w.summary),
-          h('div.rv-wiki-req', null, h('b', null, 'Requirements: '), h('span', null, w.requirements)),
-          h('ol.rv-wiki-steps', null, w.steps.map((s) => h('li', null, s))),
-          h('div.rv-wiki-tip', null, h('b', null, 'Tip: '), h('span', null, w.tip))),
-        h('div.rv-wiki-foot', null,
-          h('a.btn.primary', {
-            href: '/#setup', style: { textDecoration: 'none' },
-            onclick: (e) => { if (HX.openAppOverlay) { e.preventDefault(); closeListenerWiki(); HX.openAppOverlay('setup'); } },
-          }, m.needsKey ? 'Connect AI Key in Setup →' : 'Open Setup →'),
-          h('button.btn' + (isChecked ? '.ai' : ''), {
-            type: 'button',
-            onclick: () => {
-              toggleModelId(m.id);
-              drawModal();
-              render();
-            },
-          }, isChecked ? '✓ Enabled in Scan' : '+ Enable in Scan'),
-          h('button.btn.ghost', { type: 'button', style: { marginLeft: 'auto' }, onclick: closeListenerWiki }, 'Close')));
-      return box;
-    };
-    wikiOv = h('div.overlay.rv-wiki-ov', {
-      onclick: (e) => { if (e.target === wikiOv) closeListenerWiki(); },
-    });
-    const drawModal = () => { wikiOv.replaceChildren(renderBody()); };
-    drawModal();
-    document.body.append(wikiOv);
-    wikiEscHandler = (e) => {
-      if (e.key === 'Escape' && wikiOv) { e.stopPropagation(); closeListenerWiki(); }
-    };
-    document.addEventListener('keydown', wikiEscHandler, true);
-  }
-  HX.openListenerWiki = openListenerWiki;
-
-  /* ── scanning ── */
+  /* ── the demo's scan: it puts the written example findings back, and says so ── */
+  const mockFolds = { demo: true, summaryCollapsed: false, mixRecsOpen: false, masterRecsOpen: false };
   HX.runScan = function (skipAsk) {
     if (real()) return RR.scan(skipAsk);
     HX.setView('review');
-    const useAi = isListenerConnectedOn();
-    const models = useAi ? getSelectedListeners() : [LISTENER_MODELS.find((m) => m.id === 'builtin-dsp')];
-    if (!skipAsk) { confirm = 'scan'; render(); return; }
-    confirm = null; scanning = true; S.findings = []; scanReports = null; render();
-    const modelStages = models.flatMap((m) => m.stages || ['Running ' + m.chip]);
-    const stages = ['Saving session', 'Reading tracks and regions', ...modelStages, 'Synthesizing combined summary & findings'];
+    if (!skipAsk && HX.mcp.connected) { confirm = 'scan'; render(); return; }      /* the demo saves nothing: nothing to ask */
+    confirm = null; scanning = true; S.findings = []; render();
     if (HX.mcp.connected) HX.mcp.save().catch(() => {}); else HX.log('mock', 'session_save {}');
-    let k = 0;
-    const tick = () => {
-      const bar = root.querySelector('.scanbar i'), lab = root.querySelector('.scanstage');
-      if (bar) bar.style.width = ((k / stages.length) * 100).toFixed(0) + '%';
-      if (lab) lab.textContent = stages[Math.min(k, stages.length - 1)] + '…';
-      if (k++ < stages.length) return setTimeout(tick, 140 + Math.random() * 110);
+    setTimeout(() => {
       scanning = false; S.scanned = true; cur = 0; openGroups = {}; groupPct = {}; itemPct = {}; mockLiveApplied = {}; mockSnapSaved = false;
       _rpOnNewScan();
-      const hasTinyMu = useAi && models.some((m) => m.id === 'tinymu-229m');
-      const hasMir = useAi && models.some((m) => m.id === 'mir-pipeline');
-      const tinymuCount = (hasTinyMu || hasMir) ? applyTinyMuSectionsToArrangement(hasTinyMu ? 'tinymu-229m' : 'mir-pipeline') : 0;
-      scanReports = buildScanReports(models, tinymuCount);
       /* the findings are scripted for the mock song; on a real session only those whose track exists survive (normally none) */
       S.findings = HX.makeFindings().filter((f) => HX.track(f.track));
-      const ids = models.map((m) => m.id);
-      HX.log('mock', 'hypnomix scan --listeners ' + ids.join(',') + ' → ' + S.findings.length + ' findings (scripted)');
-      HX.emit('findings'); HX.emit('review', { what: 'scanned', models: ids, tinymuSections: tinymuCount });
-      if (tinymuCount) HX.toast && HX.toast('TinyMU added ' + tinymuCount + ' sections + chords/scales to Arrangement View', 3200);
+      HX.log('mock', 'hypnomix scan → ' + S.findings.length + ' findings (scripted)');
+      HX.emit('findings'); HX.emit('review', { what: 'scanned' });
       if (S.findings.length) select(0); else render();
-      if (useAi && HX.assistantAsk) {
-        HX.assistantAsk('Analyze this track with AI Listeners [' + ids.join(', ') + '] and summarize each model');
-      }
-    };
-    tick();
+    }, 500);
   };
 
-  /* ── Rich floating hover popover for AI Scanners (`.rv-scanner-tip`) + dropdown outside-click guard ── */
-  let scannerTipEl = null;
-  let scannerAnchorEl = null;
-  function hideScannerTip() {
-    scannerAnchorEl = null;
-    if (!scannerTipEl) return;
-    scannerTipEl.hidden = true;
-    if (scannerTipEl.classList) scannerTipEl.classList.remove('show');
-  }
-  HX.hideScannerTip = hideScannerTip;
-  function showScannerTip(anchorEl, m) {
-    if (!anchorEl || !m || typeof document === 'undefined' || !document.body || typeof anchorEl.getBoundingClientRect !== 'function') return;
-    if (S && S.ui && S.ui.view && S.ui.view !== 'review') { hideScannerTip(); return; }
-    if (anchorEl.isConnected === false) { hideScannerTip(); return; }
-    if (!scannerTipEl || !scannerTipEl.isConnected) {
-      scannerTipEl = h('div.rv-scanner-tip', { role: 'tooltip', 'aria-hidden': 'true', hidden: true });
-      document.body.append(scannerTipEl);
-    }
-    scannerAnchorEl = anchorEl;
-    const isCloud = !!m.isCloud;
-    const tierTxt = m.tier || (isCloud ? 'Cloud' : 'Local');
-    const costTxt = m.costPerMin || (isCloud ? 'API usage' : '$0.00 / min (Free local)');
-    const descTxt = m.desc || m.help || '';
-    const strTxt = m.strengths || '';
-    const weakTxt = m.weaknesses || '';
-    const content = [
-      h('div.rv-stip-head', null,
-        h('b.rv-stip-title', null, m.chip || m.name),
-        h('span.rv-stip-tier' + (isCloud ? '.cloud' : '.local'), null, tierTxt)),
-      h('div.rv-stip-cost.mono', null, 'Cost: ', h('b', null, costTxt)),
-      descTxt ? h('div.rv-stip-desc', null, descTxt) : null,
-      strTxt ? h('div.rv-stip-row.ok', null, h('b', null, '✓ Strengths: '), h('span', null, strTxt)) : null,
-      weakTxt ? h('div.rv-stip-row.warn', null, h('b', null, '⚠ Weaknesses: '), h('span', null, weakTxt)) : null,
-    ].filter(Boolean);
-    if (scannerTipEl.replaceChildren) scannerTipEl.replaceChildren(...content);
-    else { scannerTipEl.innerHTML = ''; content.forEach((c) => scannerTipEl.append(c)); }
-    const r = anchorEl.getBoundingClientRect();
-    const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
-    const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
-    const tipW = Math.min(316, vw - 16);
-    scannerTipEl.hidden = false;
-    scannerTipEl.style.display = 'flex';
-    scannerTipEl.style.visibility = 'hidden';
-    const estH = scannerTipEl.offsetHeight || 220;
-    const inLocalMenu = anchorEl.closest ? anchorEl.closest('.rv-local-menu') : null;
-    if (inLocalMenu && typeof inLocalMenu.getBoundingClientRect === 'function') {
-      const mr = inLocalMenu.getBoundingClientRect();
-      const sideLeft = (mr.right + tipW + 14 <= vw) ? Math.round(mr.right + 8) : Math.max(8, Math.round(mr.left - tipW - 8));
-      scannerTipEl.style.left = sideLeft + 'px';
-      scannerTipEl.style.bottom = 'auto';
-      scannerTipEl.style.top = Math.max(8, Math.min(Math.round(r.top), vh - estH - 8)) + 'px';
-    } else {
-      const left = Math.max(8, Math.min(Math.round(r.left), vw - tipW - 8));
-      const placeAbove = (r.bottom + estH + 12 > vh) && (r.top > estH + 12);
-      scannerTipEl.style.left = left + 'px';
-      if (placeAbove) {
-        scannerTipEl.style.top = 'auto';
-        scannerTipEl.style.bottom = Math.max(8, Math.round(vh - r.top + 6)) + 'px';
-      } else {
-        scannerTipEl.style.bottom = 'auto';
-        scannerTipEl.style.top = Math.max(8, Math.min(Math.round(r.bottom + 6), vh - estH - 8)) + 'px';
-      }
-    }
-    scannerTipEl.style.display = '';
-    scannerTipEl.style.visibility = '';
-    scannerTipEl.classList.add('show');
-  }
-  function closeReviewLocalMenu() {
-    if (!localMenuOpen) return;
-    localMenuOpen = false;
-    const lm = typeof document !== 'undefined' && document.querySelector && document.querySelector('#rvGoogleListener .rv-local-menu');
-    const lb = typeof document !== 'undefined' && document.querySelector && document.querySelector('#rvGoogleListener .rv-local-btn');
-    if (lm) { lm.hidden = true; if (lm.classList) lm.classList.remove('open'); }
-    if (lb && lb.classList) { lb.classList.remove('on'); if (lb.setAttribute) lb.setAttribute('aria-expanded', 'false'); }
-  }
-  HX.closeReviewLocalMenu = closeReviewLocalMenu;
   function closeMockMenus(exceptWrap) {
     if (mockMoreOpen && (!exceptWrap || !exceptWrap.classList || !exceptWrap.classList.contains('rv-more-wrap'))) {
       mockMoreOpen = false;
@@ -4008,174 +3227,22 @@
     if (!exceptWrap || !exceptWrap.classList || !exceptWrap.classList.contains('rv-more-wrap')) {
       if (HX.closeLiveMore) HX.closeLiveMore();
     }
-    if (localMenuOpen && (!exceptWrap || !exceptWrap.classList || !exceptWrap.classList.contains('rv-local-wrap'))) {
-      closeReviewLocalMenu();
-    }
   }
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('pointerdown', (e) => {
-      hideScannerTip();
       const t = e && e.target;
-      const wrap = t && t.closest ? (t.closest('.rv-local-wrap') || t.closest('.rv-more-wrap')) : null;
+      const wrap = t && t.closest ? t.closest('.rv-more-wrap') : null;
       closeMockMenus(wrap);
     });
-    document.addEventListener('pointermove', (e) => {
-      if (!scannerTipEl || scannerTipEl.hidden) return;
-      if ((S && S.ui && S.ui.view && S.ui.view !== 'review') || !scannerAnchorEl || scannerAnchorEl.isConnected === false) {
-        hideScannerTip();
-        return;
-      }
-      const t = e && e.target;
-      if (t && scannerAnchorEl.contains && !scannerAnchorEl.contains(t)) {
-        hideScannerTip();
-      }
-    }, { passive: true });
     document.addEventListener('keydown', (e) => {
       if (HX.modalOpen() || (HX.noEngineScreen && HX.noEngineScreen())) return;
       if (e && e.key === 'Escape') {
-        hideScannerTip();
         closeMockMenus(null);
       }
     });
   }
-  HX.on('view', () => { hideScannerTip(); closeMockMenus(null); });
+  HX.on('view', () => closeMockMenus(null));
 
-  /* ── shared Cloud-First + Local Folder AI Listener selector bar (both Demo & Live Engine Review) ── */
-  function buildListenerBar(onRedraw) {
-    refreshKeyStatus();
-    const selectedModels = getSelectedListeners();
-    const needKeys = missingKeyModels(selectedModels);
-    const wikiBtn = h('button.btn.ghost.rv-listener-wiki#btnListenerWiki', {
-      type: 'button',
-      'data-info': 'Open in-app Wiki setup instructions for connecting your chosen AI Listener models',
-      onclick: () => openListenerWiki(selectedModels[0] && selectedModels[0].id),
-    }, 'Instructions');
-    const openSetupKeys = (e) => {
-      if (HX.openAppOverlay) { e.preventDefault(); HX.openAppOverlay('setup'); }
-    };
-    const keyPill = needKeys.length
-      ? h('a.rv-listener-key-warn', {
-          href: '/#setup',
-          onclick: openSetupKeys,
-          'data-info': 'An AI key is needed for: ' + needKeys.map((m) => m.chip).join(', ') + ' — click to connect it in Setup',
-        }, 'Connect AI Key →')
-      : (selectedModels.some((m) => m.needsKey)
-        ? h('a.btn.ghost.rv-listener-key', { href: '/#setup', onclick: openSetupKeys, 'data-info': 'Manage your Gemini / OpenRouter AI key in Setup' }, 'AI Key…')
-        : null);
-
-    const CLOUD_ORDER = ['gemini-4-carbon', 'claude-opus-5-5', 'gemini-4-hydrogen', 'qwen3-omni', 'gemini-3.5-flash'];
-    const LOCAL_ORDER = ['builtin-dsp', 'mir-pipeline', 'tinymu-229m', 'music-flamingo-8b', 'audio-flamingo-3'];
-    const byId = new Map(LISTENER_MODELS.map((m) => [m.id, m]));
-    const cloudModels = CLOUD_ORDER.map((id) => byId.get(id)).filter(Boolean);
-    const localModels = LOCAL_ORDER.map((id) => byId.get(id)).filter(Boolean);
-    const localCheckedCount = localModels.filter((m) => REQUIRED_MODELS.includes(m.id) || selectedModels.some((x) => x.id === m.id)).length;
-
-    const makeTitleFallback = (m) => [
-      (m.chip || m.name) + ' (' + (m.tier || (m.isCloud ? 'Cloud' : 'Local')) + ')',
-      m.desc || m.help || '',
-      'Cost: ' + (m.costPerMin || '$0.00 / min (Free local)'),
-      m.strengths ? ('✓ Strengths: ' + m.strengths) : '',
-      m.weaknesses ? ('⚠ Weaknesses: ' + m.weaknesses) : '',
-    ].filter(Boolean).join('\n');
-
-    const makeChip = (m, keepLocalOpen) => {
-      const required = REQUIRED_MODELS.includes(m.id);
-      const checked = required || selectedModels.some((x) => x.id === m.id);
-      const missing = checked && m.needsKey && !modelHasKey(m);
-      const tag = required
-        ? 'on'
-        : m.needsKey
-          ? (m.freeTier ? (missing ? 'key' : 'free')
-            : (m.needsKey === 'anthropic' && keyStatus.claudeCli && !keyStatus.anthropic ? 'cli'
-              : (missing ? 'key' : '')))
-          : 'local';
-      const chipEl = h('label.rv-mchip.rv-mchip-dense' + (checked ? '.on' : '') + (required ? '.required' : '') + (missing ? '.needs-key' : ''), {
-        'data-model': m.id,
-        title: makeTitleFallback(m),
-      },
-        h('input', {
-          type: 'checkbox',
-          checked,
-          disabled: required,
-          onchange: () => {
-            hideScannerTip();
-            if (!required) {
-              if (keepLocalOpen) localMenuOpen = true;
-              toggleModelId(m.id);
-              if (onRedraw) onRedraw(); else render();
-            }
-          },
-        }),
-        h('span.rv-mchip-n', null, m.chip),
-        tag ? h('small.rv-mchip-tag', null, tag) : null);
-      if (chipEl.addEventListener) {
-        chipEl.addEventListener('mouseenter', () => showScannerTip(chipEl, m));
-        chipEl.addEventListener('mouseleave', hideScannerTip);
-        chipEl.addEventListener('focusin', () => showScannerTip(chipEl, m));
-        chipEl.addEventListener('focusout', hideScannerTip);
-      }
-      return chipEl;
-    };
-
-    const localMenu = h('div.rv-local-menu' + (localMenuOpen ? '.open' : ''), { role: 'group', 'aria-label': 'Local AI and DSP scanners', hidden: !localMenuOpen },
-      h('div.rv-local-head', null, h('b', null, 'Local Scanners'), h('span', null, '$0.00 / min · Offline')),
-      ...localModels.map((m) => makeChip(m, true)));
-    const positionLocalMenu = () => {
-      if (!localBtn || !localBtn.getBoundingClientRect) return;
-      const r = localBtn.getBoundingClientRect();
-      if (!r || (!r.width && !r.height)) return;
-      const vw = (typeof window !== 'undefined' && window.innerWidth) || 1200;
-      const menuW = Math.min(280, Math.max(248, vw - 24));
-      const left = Math.max(12, Math.min(vw - menuW - 12, r.right - menuW));
-      localMenu.style.position = 'fixed';
-      localMenu.style.top = Math.round(r.bottom + 5) + 'px';
-      localMenu.style.left = Math.round(left) + 'px';
-      localMenu.style.right = 'auto';
-    };
-    const localBtn = h('button.btn.rv-local-btn' + (localMenuOpen ? '.on' : '') + (localCheckedCount > 0 ? '.has-active' : ''), {
-      type: 'button',
-      'aria-haspopup': 'true',
-      'aria-expanded': String(!!localMenuOpen),
-      'data-info': 'Local Scanners ($0.00/min offline): Built-in DSP, MIR Pipeline, TinyMU 229M, Music Flamingo 8B & Audio Flamingo 3',
-      onclick: (e) => {
-        if (e && e.stopPropagation) e.stopPropagation();
-        hideScannerTip();
-        closeMockMenus(localWrap);
-        localMenuOpen = !localMenuOpen;
-        localMenu.hidden = !localMenuOpen;
-        localMenu.classList.toggle('open', localMenuOpen);
-        localBtn.classList.toggle('on', localMenuOpen);
-        if (localBtn.setAttribute) localBtn.setAttribute('aria-expanded', String(localMenuOpen));
-        if (localMenuOpen) positionLocalMenu();
-      },
-    },
-      h('span', null, 'Local Scanners'),
-      localCheckedCount > 0 ? h('span.rv-local-cnt.mono', null, String(localCheckedCount)) : null,
-      h('span.rv-caret', { 'aria-hidden': 'true' }, '▾'));
-    const localWrap = h('div.rv-local-wrap', null, localBtn, localMenu);
-    if (localMenuOpen && typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(positionLocalMenu);
-    }
-
-    const modelPills = h('div.rv-model-groups.rv-model-inline#rvListenerModels', { role: 'group', 'aria-label': 'Select AI Listeners and Scanners' },
-      h('span.rv-model-lbl', null, 'Cloud'),
-      ...cloudModels.map((m) => makeChip(m, false)));
-
-    return h('div.rv-listener-bar.rv-listener-dense#rvGoogleListener', null,
-      h('span.rv-listener-title', {
-        'data-info': 'Check any combination of Cloud and Local scanners — hover any model for cost/min, strengths & weaknesses.',
-      },
-        h('b', null, 'AI Scanners'),
-        h('span.rv-listener-badge', null, String(selectedModels.length))),
-      modelPills,
-      h('span.rv-model-sep', { 'aria-hidden': 'true' }),
-      localWrap,
-      h('div.rv-listener-ctls', null,
-        keyPill,
-        wikiBtn));
-  }
-  HX.buildListenerBar = buildListenerBar;
-  HX.renderScannerBar = buildListenerBar;
 
   function renderMockRow(f, i) {
     const t = trackOf(f), pct = mockPctOf(f);
@@ -4213,7 +3280,6 @@
     if (!root) return;
     mockReviewDirty = false;
     if (HX.ensureReviewPolishStyles) HX.ensureReviewPolishStyles();
-    hideScannerTip();
     if (real()) return RR.render(root);
     if (HX.guidedReview && HX.guidedReview.shouldRenderGuided()) {
       HX.guidedReview.renderInto(root, {
@@ -4235,7 +3301,6 @@
     const prevListScroll = (root.querySelector && root.querySelector('.rv-list')) ? root.querySelector('.rv-list').scrollTop : 0;
     const prevDetailScroll = (root.querySelector && root.querySelector('.rv-detail')) ? root.querySelector('.rv-detail').scrollTop : 0;
     const prevRootScroll = root.scrollTop || 0;
-    refreshKeyStatus();
     root.innerHTML = '';
     const nApp = count(['approved', 'changed']);
     const groups = S.findings.length ? mockBuildGroups() : [];
@@ -4250,10 +3315,6 @@
         : (mockLiveCount > 0 && !mockSnapSaved ? mockLiveCount : 0));
     const mockSnapCount = nApp || mockLiveCount;
     const nOpen = count('open'), nApproved = count('approved'), nChanged = count('changed'), nSkipped = count('skipped');
-    const selectedModels = getSelectedListeners();
-    const connectOn = isListenerConnectedOn();
-    const needKeys = connectOn ? missingKeyModels(selectedModels) : [];
-    const activeNames = selectedModels.map((m) => m.chip).join(' + ');
     const moreMenu = h('div.rv-more-menu' + (mockMoreOpen ? '.open' : ''), { role: 'menu', 'aria-label': 'More review actions', hidden: !mockMoreOpen },
       h('button.rv-more-item#rvApplyLive', {
         type: 'button', role: 'menuitem',
@@ -4291,8 +3352,6 @@
       'data-info': 'More review actions (Save Snapshot…, Undo Live, Build A/B)',
       onclick: (e) => {
         if (e && e.stopPropagation) e.stopPropagation();
-        hideScannerTip();
-        closeReviewLocalMenu();
         mockMoreOpen = !mockMoreOpen;
         moreMenu.hidden = !mockMoreOpen;
         moreMenu.classList.toggle('open', mockMoreOpen);
@@ -4331,33 +3390,24 @@
         S.findings.length ? h('button.btn.rv-approve-all#rvApproveAll', { type: 'button', disabled: !approvableOpen.length, onclick: () => mockDecideBatch(approvableOpen.map((f) => ({ f })), 'approved', 'perItem', false), 'data-info': 'Approve all ' + approvableOpen.length + ' findings (respecting per-clip & per-group strength overrides)' }, 'Approve (' + approvableOpen.length + ')') : null,
         S.findings.length ? h('button.btn.rv-reject-all#rvRejectAll', { type: 'button', disabled: !rejectableOpen.length, onclick: () => mockDecideBatch(rejectableOpen.map((f) => ({ f })), 'skipped', undefined, false), 'data-info': 'Reject / skip remaining open findings' }, 'Reject') : null,
         h('button.btn.primary.rv-apply-all#rvApplyAll', { type: 'button', disabled: !mockApplyAllCount, onclick: () => applyMockAll(), 'data-info': 'Apply All (' + mockApplyAllCount + ') — one click: apply approved fixes live & save snapshot' }, 'Apply All (' + mockApplyAllCount + ')'),
-        h('button.btn.rv-scan-btn', { type: 'button', onclick: () => HX.runScan(), 'data-info': connectOn ? ('Scan session with ' + activeNames) : 'Run the built-in token-less DSP scan' }, S.scanned ? 'Rescan' : 'Scan'),
+        h('button.btn.rv-scan-btn', { type: 'button', onclick: () => HX.runScan(), 'data-info': 'Show the example findings again' }, S.scanned ? 'Rescan' : 'Scan'),
         HX.guidedReview ? HX.guidedReview.buildAdvancedToggleBtn() : null,
         h('div.rv-more-wrap', null, moreBtn, moreMenu)));
 
-    const listenerBar = buildListenerBar(() => render());
+    const listenerBar = HX.listener.bar({ demo: true });
     const tryBanner = HX.guidedReview ? HX.guidedReview.buildTryNoteBanner() : null;
     root.append(bar, listenerBar);
     if (tryBanner) root.append(tryBanner);
 
     if (!S.findings.length) {
       const box = h('div.rv-empty.hx-empty');
-      const guideBtn = h('button.btn.ghost', {
-        type: 'button',
-        onclick: () => openListenerWiki(selectedModels[0] && selectedModels[0].id),
-      }, 'AI Listener Guide');
-      /* Wave 42: no Connect AI Key here: the AI Scanners bar above keeps the one "Connect AI Key →" link */
       if (HX.reviewWaveSvg) box.append(h('div.hx-empty-ico', null, HX.reviewWaveSvg()));
-      if (scanning) box.append(h('h3.hx-empty-title', null, connectOn ? ('Scanning with ' + selectedModels.length + ' AI Listener' + (selectedModels.length === 1 ? '' : 's')) : 'Scanning'), h('div.scanbar', null, h('i')), h('span.scanstage', null, 'Starting…'));
+      if (scanning) box.append(h('h3.hx-empty-title', null, 'One moment…'));
       else if (confirm === 'scan') {
-        const needsSetup = needKeys.length > 0;
         box.append(
           h('h3.hx-empty-title', null, 'Save and scan?'),
-          h('p.hx-empty-sub', null, connectOn
-            ? ('Scan will save the session and run ' + activeNames + ' instead of only the built-in scanner (no AI key needed).' + (needsSetup ? (' Note: connect your AI key in Setup for ' + needKeys.map((m) => m.chip).join(', ') + ' — or run a preview scan now.') : ''))
-            : 'The scan saves the session first, then runs the built-in scanners (no AI key needed) on every track (a deep scan, as in Songs). Nothing in the session changes until you approve fixes and apply them to a new snapshot.'),
+          h('p.hx-empty-sub', null, 'The session is saved first. The findings in this view are written examples for the practice song.'),
           h('div.rv-actions.hx-empty-acts', null,
-            needsSetup ? h('button.btn.ghost', { type: 'button', onclick: () => openListenerWiki(needKeys[0].id) }, 'AI Listener Guide') : guideBtn,
             h('button.btn.primary', { type: 'button', onclick: () => HX.runScan(true) }, 'Save and scan ', h('kbd', null, '⏎')),
             h('button.btn', { type: 'button', onclick: () => { confirm = null; render(); } }, 'Cancel')));
       } else if (S.scanned && HX.mcp.connected) {
@@ -4365,80 +3415,19 @@
           h('h3.hx-empty-title', null, 'No findings to show'),
           h('p.hx-empty-sub', null, 'The session was saved. The findings in this view are scripted for the practice song, so they do not apply to this session. Open one of your own songs to scan it.'),
           h('div.hx-empty-acts', null,
-            h('button.btn.ai', { type: 'button', onclick: () => HX.runScan() }, 'Rescan session'),
-            guideBtn));
+            h('button.btn.ai', { type: 'button', onclick: () => HX.runScan() }, 'Rescan session')));
       } else {
         box.append(
           h('h3.hx-empty-title', null, 'Find what needs fixing'),
-          h('p.hx-empty-sub', null, connectOn
-            ? ('Listening with: ' + activeNames + '. Press a scan to hear what each AI listener says, get one combined summary, and have your song sections and chords added to the Arrangement automatically.')
-            : 'HypnoDAW scans the mix the way an engineer would: vocal level line to line, harmonies over the melody, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC.'),
+          h('p.hx-empty-sub', null, 'A scan checks a mix the way an engineer would: vocal level line to line, harmonies over the melody, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC. In this demo you see written example findings, so you can try how a review works.'),
           h('div.hx-empty-acts', null,
-            h('button.btn.ai', { type: 'button', onclick: () => HX.runScan() }, '🎚 Quick Mix & Master'),
-            h('button.btn', { type: 'button', onclick: () => HX.runScan() }, '⚡ Initial / Quick Scan'),
-            h('button.btn', { type: 'button', onclick: () => HX.runScan() }, '✦ Full Mastering Scan'),
-              guideBtn));
+            h('button.btn.ai', { type: 'button', onclick: () => HX.runScan() }, 'Show the example findings')));
       }
       root.append(h('div', { style: { flex: 1, display: 'flex' } }, box));
       return;
     }
 
-    /* ── Per-Model Comments + Unified Combined Summary panel ── */
-    if (scanReports && scanReports.models.length) {
-      const repTabs = h('div.rv-rep-tabs', { role: 'tablist', 'aria-label': 'AI Listener reports' },
-        h('button.rv-rep-tab' + (scanReports.activeTab === 'summary' ? '.on' : ''), {
-          type: 'button', role: 'tab', 'aria-selected': String(scanReports.activeTab === 'summary'),
-          onclick: () => { scanReports.activeTab = 'summary'; scanReports.collapsed = false; render(); },
-        }, '✦ Combined Summary (' + scanReports.models.length + ')'),
-        ...scanReports.models.map((rm) => h('button.rv-rep-tab' + (scanReports.activeTab === rm.id ? '.on' : ''), {
-          type: 'button', role: 'tab', 'aria-selected': String(scanReports.activeTab === rm.id),
-          onclick: () => { scanReports.activeTab = rm.id; scanReports.collapsed = false; render(); },
-        }, rm.chip)),
-        scanReports.summary.tinymuCount > 0 ? h('button.btn.ghost.sm.rv-rep-arr', {
-          type: 'button',
-          'data-info': 'Jump to Arrangement View to inspect TinyMU song sections, scales & chords',
-          onclick: () => HX.setView && HX.setView('arrange'),
-        }, '✓ ' + scanReports.summary.tinymuCount + ' Sections + Chords → Arrange') : null,
-        h('button.btn.ghost.sm', {
-          type: 'button', style: { marginLeft: 'auto' },
-          onclick: () => { scanReports.collapsed = !scanReports.collapsed; render(); },
-        }, scanReports.collapsed ? 'Show Reports ▾' : 'Hide ▴'));
-
-      let repBody = null;
-      if (!scanReports.collapsed) {
-        if (scanReports.activeTab === 'summary') {
-          const mRecs = scanReports.summary.mixRecs || [];
-          const maRecs = scanReports.summary.masteringRecs || [];
-          repBody = h('div.rv-rep-body', null,
-            h('div.rv-rep-head', null, h('b', null, scanReports.summary.headline)),
-            scanReports.summary.shortSummary ? h('p.rv-rep-summary-line#rvListenerSummaryText', null, scanReports.summary.shortSummary) : null,
-            h('div.rv-rec-grid', null,
-              h('div.rv-rec-col.rv-rec-mix', null,
-                h('button.rv-rec-title', {
-                  type: 'button',
-                  'aria-expanded': String(!!scanReports.mixRecsOpen),
-                  style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', background: 'none', border: 0, padding: '2px 0', color: 'inherit', cursor: 'pointer', textAlign: 'left' },
-                  onclick: () => { scanReports.mixRecsOpen = !scanReports.mixRecsOpen; render(); },
-                }, h('span', null, `Mix Recommendations (${mRecs.length})`), h('span', { style: { opacity: '0.75' } }, scanReports.mixRecsOpen ? '▴' : '▾')),
-                scanReports.mixRecsOpen ? h('ul.rv-rec-list', null, mRecs.map((b) => h('li', null, b))) : null),
-              h('div.rv-rec-col.rv-rec-master', null,
-                h('button.rv-rec-title', {
-                  type: 'button',
-                  'aria-expanded': String(!!scanReports.masterRecsOpen),
-                  style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', background: 'none', border: 0, padding: '2px 0', color: 'inherit', cursor: 'pointer', textAlign: 'left' },
-                  onclick: () => { scanReports.masterRecsOpen = !scanReports.masterRecsOpen; render(); },
-                }, h('span', null, `Mastering Recommendations (${maRecs.length})`), h('span', { style: { opacity: '0.75' } }, scanReports.masterRecsOpen ? '▴' : '▾')),
-                scanReports.masterRecsOpen ? h('ul.rv-rec-list', null, maRecs.map((b) => h('li', null, b))) : null)));
-        } else {
-          const curM = scanReports.models.find((m) => m.id === scanReports.activeTab) || scanReports.models[0];
-          repBody = h('div.rv-rep-body', null,
-            h('div.rv-rep-head', null, h('b', null, curM.name), h('span.rv-listener-badge', null, curM.badge), h('span.rv-rep-sub', null, curM.headline)),
-            h('ul.rv-rep-list', null, curM.notes.map((n) => h('li', null, n))),
-            curM.priority ? h('div.rv-rep-prio', null, h('b', null, 'Takeaway: '), h('span', null, curM.priority)) : null);
-        }
-      }
-      root.append(h('div.rv-reports#rvListenerReports', null, repTabs, repBody));
-    }
+    root.append(HX.scanSummaryCard(HX.scanSummary(S.findings.map((f) => ({ sev: f.sev, tool: f.kind, track: (HX.track(f.track) || {}).name, problem: f.title }))), mockFolds, render));
     const mockProtectBanner = _rpBuildBanner(S.findings, {
       onRedraw: () => render(),
       onSkip: (items) => mockDecideBatch(items.map((f) => ({ f })), 'skipped', undefined, false),
@@ -4793,16 +3782,6 @@
       else render();
     }
   });
-  function submitGoogleListener(modelId, tieScan) {
-    const songName = (S.session && S.session.name) || 'Current Track';
-    const models = HX.LISTENER_MODELS || [];
-    const chosenId = modelId || (HX.prefs && HX.prefs.get('rvListenerModel', 'hybrid-mir-carbon')) || 'hybrid-mir-carbon';
-    const m = models.find((x) => x.id === chosenId) || { id: chosenId, name: 'Hybrid · MIR + TinyMU + Gemini Listener', short: 'Hybrid Listener' };
-    const tie = tieScan !== undefined ? !!tieScan : (HX.prefs ? HX.prefs.get('rvListenerTieScan', true) !== false : true);
-    HX.log && HX.log('mock', 'ai_listener_submit ' + JSON.stringify({ track: songName, model: m.id, tieIntoScan: tie }));
-    HX.toast && HX.toast('Submitted “' + songName + '” to ' + m.short + (tie ? ' (tied into Scan)' : '') + '…', 2600);
-    if (HX.assistantAsk) HX.assistantAsk('Analyze this track with AI Listener [' + m.id + ']' + (tie ? ' and tie findings into scan' : ''));
-  }
   HX.reviewSelect = (i) => (real() ? RR.select(i) : select(i));
   HX.reviewApi = {
     getFindings: () => (S.findings || []),
@@ -4833,7 +3812,6 @@
       setAB(f, f.ab === 'B' ? 'A' : 'B');
       return f.ab;
     },
-    submitGoogleListener,
   };
   const RR = HX.realReview;
 })();

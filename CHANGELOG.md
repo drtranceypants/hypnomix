@@ -189,8 +189,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **The open song's name stands in the row of menus** and in the window's title, with a dot when something is not saved.
 - **HypnoHarmony needs less of your computer,** above all with small audio buffers.
 - The Store puts the plug-in whose name you typed first.
+- **Review says who measured your song and who heard it.** The Advanced layout listed ten "AI scanners" that nothing ran,
+  with invented reports. Now one row says what is true: the scan measures on your computer, and an optional Listener
+  (Google Gemini, OpenRouter or a trial model on your own computer) is off until you set one up. **Ask the Listener…** shows
+  what would be sent, to whom and roughly what it costs, and waits for your yes; it is also told what you answered before
+  the scan. **What the scan found** names the first things to fix from the real findings, in plain words.
 
 ### Fixed
+- **Review no longer promises a "listening agent".** Genre is guessed from track names and the measured sound, and Apply All
+  measures the mix again after each step; the questions before a scan now say so. Adding a reference song never uploaded it,
+  so the button no longer says "Upload". Findings no longer show command lines, and long reports keep their lines.
+- **The Listener's question can always be seen and answered.** Without an AI set up for the Assistant it waited unseen, and in
+  the guided Review it did not say what would be sent. It now says in one sentence what goes where and what it costs, with the
+  details to open, and for a song over 12 minutes both ways to say yes work.
 - **Songs with several tempos stay right.** Tempo and time signature changes go with their bars when you insert, delete,
   duplicate or paste time, MIDI clips are shown where they play, the BPM field shows the tempo at the playhead, and Undo and
   Redo put everything back in its place.

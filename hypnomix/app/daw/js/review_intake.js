@@ -23,10 +23,10 @@
     touched: {}, tasteOpen: false, tasteDismissed: false, files: [], tasteBusy: false, tasteMsg: '', err: '', session: '' };
 
   const CRITIC_ROUND_LABELS = {
-    1: '1 pass · Quick (fastest)',
-    2: '2 passes · Balanced',
-    3: '3 passes · measured (recommended)',
-    4: '4 passes · Deep Studio Polish',
+    1: '1 pass · fastest',
+    2: '2 passes',
+    3: '3 passes · recommended',
+    4: '4 passes · most careful',
   };
 
   const isSimple = () => (HX.layoutMode && HX.layoutMode.isSimple ? HX.layoutMode.isSimple()
@@ -103,7 +103,7 @@
         redraw();
         suggestFor(redraw);
       },
-    }, h('option', { value: '' }, 'Auto-detect (Listening Agent)'),
+    }, h('option', { value: '' }, 'Auto-detect (track names and sound)'),
       list.map((g) => h('option', Object.assign({ value: g }, g === cur ? { selected: '' } : {}), g + (g === I.guess ? ' (my guess)' : ''))),
       h('option', Object.assign({ value: OTHER }, cur === OTHER ? { selected: '' } : {}), 'Other…'));
     if (cur) sel.value = cur;
@@ -230,13 +230,13 @@
     const label = CRITIC_ROUND_LABELS[val] || (val + ' passes');
     const slider = h('input#rviCriticRounds', {
       type: 'range', min: '1', max: '4', step: '1', value: String(val),
-      'aria-label': 'Listening critic passes',
-      'data-info': 'How many listen-and-refine rounds Apply All runs to verify your mix stays true to your vibe',
+      'aria-label': 'Check passes',
+      'data-info': 'How often Apply All measures the mix again. A fix that made it worse is turned down or taken back',
       oninput: (e) => { I.a.critic_rounds = Math.max(1, Math.min(4, Number(e.target.value) || 3)); redraw(); },
     });
     slider.value = String(val);
     return h('div.rvi-row', null,
-      h('div.rvi-q', null, 'Listening critic passes'),
+      h('div.rvi-q', null, 'Check passes'),
       h('div.rvi-fields', { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
         slider,
         h('span.rvi-help#rviCriticRoundsVal', { style: { margin: 0, fontWeight: 500 } }, label)));
@@ -259,26 +259,26 @@
         h('button.rvi-x', { type: 'button', 'aria-label': 'Remove ' + base(p), onclick: () => { refs.splice(i, 1); redraw(); } }, '×')))) : null;
     return h('div.rvi-taste-intro#rviTasteIntro', {
       style: {
-        border: '1px solid var(--accent, #58a6ff)',
+        border: '1px solid var(--line, #30363d)',
         borderRadius: '8px',
         padding: '10px 12px',
         marginBottom: '12px',
-        background: 'rgba(88, 166, 255, 0.08)',
+        background: 'rgba(88, 166, 255, 0.05)',
       },
     },
-      h('div', { style: { fontWeight: 600, marginBottom: '4px' } }, 'Personalize your AI first (recommended)'),
+      h('div', { style: { fontWeight: 600, marginBottom: '4px' } }, 'Tell it your taste first (optional)'),
       h('p.rvi-help', { style: { margin: '0 0 8px 0' } },
-        'Train on 2–5 of your Ableton sets or mixes, type your favorite artists, or upload reference songs so Review matches your ear — or skip and let our listening agent auto-detect your vibe.'),
+        'Let it learn from 2–5 of your own sets or mixes, or add songs you love for the scan to compare with. Artists you name are told to the Listener when you ask it.'),
       artistInput,
       refChips,
       h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-        h('button.btn.primary#rviStartTaste', {
+        h('button.btn#rviStartTaste', {
           type: 'button',
           onclick: () => { I.tasteOpen = true; redraw(); },
         }, 'Train on my taste'),
         refs.length < 5 ? h('button.btn#rviIntroAddRef', {
           type: 'button',
-          'data-info': 'Upload a finished reference song you love so the scan compares tone, dynamics, and width against it',
+          'data-info': 'Pick a finished song you love: the scan compares tone, dynamics and width with it. It stays on this computer',
           onclick: async () => {
             try {
               const p = await pick('audio');
@@ -289,7 +289,7 @@
               }
             } catch (e) { I.err = why(e, 'Could not pick a reference song'); redraw(); }
           },
-        }, '+ Upload Reference Song') : null,
+        }, '+ Add a Reference Song') : null,
         h('button.btn.ghost#rviSkipTaste', {
           type: 'button',
           onclick: () => { I.tasteDismissed = true; redraw(); },
@@ -308,7 +308,7 @@
     if (I.err) root.append(h('div.rvi-err', { role: 'alert' }, I.err, h('button.btn.ghost', { type: 'button', onclick: () => { I.err = ''; redraw(); } }, 'Dismiss')));
     if (simple) {
       root.append(h('h3.rvi-title', null, 'Ready when you are'),
-        h('p.rvi-sub', null, 'Pick your preferences or leave Genre on Auto-detect so the first listening agent figures out your song\u2019s style.'),
+        h('p.rvi-sub', null, 'Two questions, then the scan. Not sure of the genre? Auto-detect guesses it from your track names and the measured sound.'),
         guidedTasteCallout(redraw) || '',
         genreRow(redraw),
         seg('How polished?', POLISH, 'polish', redraw, 'Keep it raw changes the least; Radio polish is the most finished. Fixes stay gentle either way'),

@@ -799,14 +799,11 @@ def main():
                 str(midi_clip_res),
             )
 
-        # 11. Review: #rvGoogleListener / #rvListenerModels with Audio Flamingo 3 & Instructions, .rv-bar buttons not clipped
-        drv.eval_json("HX.setView('review'); return true;")
+        # 11. Review -> Advanced: the row that says what measured the song and who listens, and .rv-bar buttons not clipped
+        drv.eval_json("HX.guidedReview.setLayout('advanced', { localOnly: true }); HX.setView('review'); return true;")
         time.sleep(0.6)
         rev_info = drv.eval_json("""
-            const gListener = document.getElementById('rvGoogleListener');
-            const mGroups = document.getElementById('rvListenerModels');
-            const wikiBtn = document.getElementById('btnListenerWiki');
-            const chips = mGroups ? [...mGroups.querySelectorAll('.rv-mchip-n')].map(e => e.textContent.trim()) : [];
+            const row = document.getElementById('rvListenBar');
             const bar = document.querySelector('#viewReview .rv-bar');
             const barRect = bar ? bar.getBoundingClientRect() : null;
             const btns = bar ? [...bar.querySelectorAll('button')] : [];
@@ -815,10 +812,9 @@ def main():
                 return br.height <= barRect.height + 2 && br.top >= barRect.top - 2 && br.bottom <= barRect.bottom + 2;
             }));
             return {
-                hasListener: !!gListener,
-                hasModels: !!mGroups,
-                hasFlamingo3: chips.includes('Audio Flamingo 3'),
-                hasInstructions: !!(wikiBtn && wikiBtn.textContent.trim() === 'Instructions'),
+                hasRow: !!row,
+                saysScan: !!row && /Measured on this computer|written examples/.test(row.textContent),
+                hasSetup: !!document.getElementById('btnSetupListener'),
                 unclipped,
                 barH: barRect ? Math.round(barRect.height) : 0,
                 btnHs: btns.map(b => Math.round(b.getBoundingClientRect().height)),
@@ -826,8 +822,8 @@ def main():
         """)
         drv.snapshot(shots / "06-review.png")
         check(
-            "Review: renders AI Listeners (Audio Flamingo 3 & Instructions) without clipping .rv-bar",
-            rev_info["hasListener"] and rev_info["hasModels"] and rev_info["hasFlamingo3"] and rev_info["hasInstructions"] and rev_info["unclipped"],
+            "Review: the row about scan and Listener is there, .rv-bar is not clipped",
+            rev_info["hasRow"] and rev_info["saysScan"] and rev_info["hasSetup"] and rev_info["unclipped"],
             str(rev_info),
         )
         rev_grouped = poll_until(lambda: (lambda r: r if r and (r.get("hasGroups") or r.get("hasEmpty") or not r.get("connected")) else None)(drv.eval_json("""
@@ -867,9 +863,9 @@ def main():
                 str(rev_grouped),
             )
 
-        # 11b. Thin Review Scanners strip + Thin bottom Assistant bar + Topbar menus + Shrinkable bottom bar
+        # 11b. Thin Review Listener row + Thin bottom Assistant bar + Topbar menus + Shrinkable bottom bar
         polish_checks = drv.eval_json("""
-            const gListener = document.getElementById('rvGoogleListener');
+            const gListener = document.getElementById('rvListenBar');
             const glH = gListener ? Math.round(gListener.getBoundingClientRect().height) : 999;
             const asEl = document.getElementById('assistant');
             const asH = asEl ? Math.round(asEl.getBoundingClientRect().height) : 999;
@@ -881,7 +877,7 @@ def main():
             return { glH, asH, setLeftOfFile, allMenusPresent };
         """)
         check(
-            "Review & Topbar: ultra-thin AI Scanners strip, thin collapsed Assistant bar, Settings left of File & 6 menus",
+            "Review & Topbar: thin Listener row, thin collapsed Assistant bar, Settings left of File & 6 menus",
             polish_checks["glH"] <= 62 and polish_checks["asH"] <= 72 and polish_checks["setLeftOfFile"] and polish_checks["allMenusPresent"],
             str(polish_checks),
         )

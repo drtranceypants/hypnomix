@@ -38,12 +38,14 @@ var localStorage = { getItem: function () { return null; }, setItem: function ()
 function matchMedia() { return { matches: false, addEventListener: function () {} }; }
 function getComputedStyle() { return { getPropertyValue: function () { return '#888'; } }; }
 function ResizeObserver(cb) { this.observe = function () {}; this.disconnect = function () {}; }
+function MutationObserver(cb) { this.observe = function () {}; this.disconnect = function () {}; }
 var docL = {};
 var document = window.document = {
   activeElement: { tagName: 'BODY' },
   documentElement: { dataset: {} },
   body: null,
   createElement: function (tag) { return new El(tag); },
+  getElementById: function (id) { return document.body && document.body.querySelector ? document.body.querySelector('#' + id) : null; },
   createTextNode: function (t) { var n = new El('#text'); n.text = String(t); n.nodeType = 3; return n; },
   addEventListener: function (type, f) { (docL[type] = docL[type] || []).push(f); },
   fire: function (t, e) {
@@ -391,6 +393,7 @@ class TestDawClickEverything(unittest.TestCase):
           detail: 'Too quiet', status: 'open', ab: 'A', orig: 2,
           fix: { label: 'Raise fader', tool: 'fader', amount: 2, min: -6, max: 6, step: 0.5, unit: 'dB' }
         }];
+        HX.mcp.connected = true;      /* a song is open: the scan saves it first, so it asks (the demo saves nothing) */
         HX.mountReview();
         var rescanBtn = viewReview.querySelectorAll('button').filter(function (b) { return b.textContent.indexOf('Rescan') >= 0; })[0];
         rescanBtn.click();
@@ -414,7 +417,7 @@ class TestDawClickEverything(unittest.TestCase):
             rejections: rejections
           }));
         });
-        """, script_names=("store.js", "review.js"))
+        """, script_names=("store.js", "review.js", "review_listener.js"))
         self.assertTrue(out["hasConfirm"])
         self.assertIn("Save and scan", out["confText"])
         self.assertFalse(out["confAfterCancel"])
@@ -581,7 +584,7 @@ class TestDawClickEverything(unittest.TestCase):
             rejections: rejections
           }));
         });
-        """, script_names=("timemap.js", "store.js", "tempogrid.js", "trackview.js", "arrange.js", "mixer.js", "clips.js", "review.js", "groups.js", "shortcuts.js", "app.js"), pre_scripts=pre)
+        """, script_names=("timemap.js", "store.js", "tempogrid.js", "trackview.js", "arrange.js", "mixer.js", "clips.js", "review.js", "review_listener.js", "groups.js", "shortcuts.js", "app.js"), pre_scripts=pre)
         self.assertTrue(out["helpOpenedByBtn"])
         self.assertTrue(out["helpClosedByEsc"])
         self.assertIn(out["themeAfterBtn"], ("dark", "light"))

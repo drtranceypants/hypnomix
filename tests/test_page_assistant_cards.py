@@ -2,7 +2,8 @@
 
 On the real app server (isolated home), in Playwright's Chromium, with no model set up: a card of the app (kind 'card') in
 the Assistant's items is drawn between the local messages, at the place where it came, and stays there when messages come
-after it; a card that is `gone`, and an item that is not a card, are not drawn."""
+after it; a card that is `gone`, and what was said to an AI, are not drawn. The same for a question that waits for a yes: the
+Listener needs no AI for the chat, so its question must be there to read, with every way to answer it, and so must its end."""
 from __future__ import annotations
 
 import os
@@ -140,7 +141,7 @@ class TestAssistantCardsWithoutAI(unittest.TestCase):
             self.assertEqual(first, before, rows)
             self.assertGreater(second, asked_at[0], rows)
 
-            # a card that has gone, and an item that is not a card, are not drawn
+            # a card that has gone, and what was said to an AI, are not drawn
             page.evaluate("""(items) => { window.HX.realAssistant.items = items; window.HX.setAssistantTab('history'); window.HX.setAssistantTab('chat'); }""",
                           [choices("card-1", "Which take should lead?", gone=True),
                            {"id": "u1", "kind": "user", "text": "THIS IS A USER ITEM", "rev": 1},
@@ -149,6 +150,65 @@ class TestAssistantCardsWithoutAI(unittest.TestCase):
             text = page.locator(".as-body").inner_text()
             self.assertNotIn("Which take should lead?", text)
             self.assertNotIn("THIS IS A USER ITEM", text)
+            self.assertEqual(errors, [])
+        finally:
+            ctx.close()
+
+    def test_the_listeners_question_can_be_read_and_answered(self) -> None:
+        ask = {"id": "q1", "rev": 1, "kind": "ask", "what": "listen", "title": "Let the Listener hear this?", "here": False, "options": [],
+               "summary": "The loudest part of “Song”: 24 seconds, as a reduced mono copy. It goes to Google Gemini.", "text": "/tmp/part.wav: 0.4 min, to Google Gemini"}
+        ctx = self.browser.new_context(viewport={"width": 1440, "height": 900})
+        page = ctx.new_page()
+        errors: list[str] = []
+        answers: list[dict] = []
+        page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
+        show = """([items, pending]) => { const R = window.HX.realAssistant; R.items = items; R.pending = pending;
+            window.HX.setAssistantTab('history'); window.HX.setAssistantTab('chat'); }"""
+        look = """() => { const c = [...document.querySelectorAll('.as-body .card')].pop();
+            return c && { text: c.innerText.replace(/\\s+/g, ' '), buttons: [...c.querySelectorAll('button')].map((b) => b.textContent.trim()),
+                          open: !!c.querySelector('details[open]'), asking: document.getElementById('app').classList.contains('as-asking') }; }"""
+        try:
+            page.goto(f"{self.srv.base}/daw/", wait_until="domcontentloaded")
+            page.wait_for_selector("#noEngine button", timeout=15000)
+            page.locator("#noEngine button", has_text="demo song").click()
+            page.wait_for_function("() => !!(window.HX && window.HX.realAssistant && window.HX.realAssistant.run && window.HX.chat && window.HX.chat.askWords)", timeout=30000)
+            page.route("**/api/chat/state*", lambda route: route.abort())
+            page.route("**/api/chat/answer", lambda route: (answers.append(route.request.post_data_json), route.fulfill(json={"ok": True})))
+            page.wait_for_timeout(400)
+            self.assertFalse(page.evaluate("() => !!window.HX.realAssistant.on"), "this test is about the page with no AI connected")
+
+            page.evaluate(show, [[ask], {"id": "q1", "what": "listen"}])
+            card = page.evaluate(look)
+            self.assertIn("Let the Listener hear this?", card["text"])
+            self.assertIn("It goes to Google Gemini.", card["text"])
+            self.assertEqual([b.replace(" ", " ") for b in card["buttons"]], ["Send it", "Don’t Esc"])
+            self.assertTrue(card["asking"], "the chat makes room for a question that waits")
+            self.assertFalse(card["open"], "the long text is there to open, not in the way")
+
+            # Esc says no to the question that can be seen
+            self.assertTrue(page.evaluate("() => window.HX.cardKey('Escape')"))
+            page.wait_for_function("() => !window.HX.realAssistant.pending")
+            self.assertEqual([(a["id"], a["ok"]) for a in answers], [("q1", False)])
+            page.evaluate(show, [[dict(ask, answer="declined"), {"id": "n1", "rev": 2, "kind": "note", "text": "Not sent: you declined."}], None])
+            body = page.locator(".as-body").inner_text()
+            self.assertIn("Not sent", page.evaluate(look)["text"])
+            self.assertIn("Not sent: you declined.", body)
+
+            # a long song: all of it or its first minutes, and the answer names which
+            answers.clear()
+            page.evaluate(show, [[dict(ask, id="q2", options=[{"value": "whole", "label": "Send the whole song (20 min)"}, {"value": "first", "label": "Send the first 12 minutes"}])],
+                                 {"id": "q2", "what": "listen"}])
+            self.assertEqual(page.evaluate(look)["buttons"][:2], ["Send the whole song (20 min)", "Send the first 12 minutes"])
+            page.wait_for_timeout(900)                                   # a click in the first moments of a card is not taken for a yes
+            page.get_by_role("button", name="Send the first 12 minutes").click()
+            page.wait_for_function("() => !window.HX.realAssistant.pending")
+            self.assertEqual([(a["id"], a["ok"], a.get("choice")) for a in answers], [("q2", True, "first")])
+
+            # a model on this computer: nothing is "sent"
+            page.evaluate(show, [[dict(ask, id="q3", here=True)], {"id": "q3", "what": "listen"}])
+            card = page.evaluate(look)
+            self.assertIn("stays on this computer", card["text"])
+            self.assertEqual(card["buttons"][0], "Let it listen")
             self.assertEqual(errors, [])
         finally:
             ctx.close()

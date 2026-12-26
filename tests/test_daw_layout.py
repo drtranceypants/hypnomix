@@ -113,21 +113,11 @@ class ResponsiveAndEngineNoticeLayoutTests(unittest.TestCase):
         self.assertRegex(phone, r"\.help\s+\.cols\s*\{\s*grid-template-columns:\s*1fr;")
         self.assertIn("#app .bottom-row { flex-direction: column;", phone)
         self.assertNotIn("overflow-x: auto", phone)
-        # Mobile @media (max-width: 720px) wraps #rvGoogleListener cleanly without clipping .rv-listener-ctls
-        narrow_blocks = []
-        for m in re.finditer(r"@media\s*\(max-width:\s*720px\)\s*\{", app):
-            i, depth = m.end(), 1
-            while depth and i < len(app):
-                depth += {"{": 1, "}": -1}.get(app[i], 0)
-                i += 1
-            narrow_blocks.append(app[m.start():i])
-        narrow = "\n".join(narrow_blocks)
-        self.assertIn("#app #rvGoogleListener.rv-listener-bar.rv-listener-dense", narrow)
-        self.assertIn("flex-wrap: wrap !important;", narrow)
-        self.assertIn("#app #rvListenerModels.rv-model-groups.rv-model-inline", narrow)
-        self.assertIn("flex: 1 1 100%;", narrow)
-        self.assertIn("#app #rvGoogleListener .rv-listener-ctls", narrow)
-        self.assertIn("margin-left: 0;", narrow)
+        # Up to 720 px wide the row about the Listener wraps, and its buttons begin at the left
+        sett = (DAW / "css" / "settings.css").read_text(encoding="utf-8")
+        narrow = sett[sett.index(".rv-listener-bar { flex-wrap: wrap; }") - 60:]
+        self.assertRegex(narrow, r"^[^{]*@media \(max-width: 720px\) \{")
+        self.assertRegex(narrow, r"\.rv-listener-ctls \{[^}]*flex-wrap: wrap;[^}]*margin-left: 0;")
 
         # Batch 3 layout/responsive rules (BUG-UI-01/02, SM-05/11/12, MIX-07/SL-04, MIX-11/13, AS-08)
         live_css = (DAW / "css" / "live.css").read_text(encoding="utf-8")
@@ -135,7 +125,7 @@ class ResponsiveAndEngineNoticeLayoutTests(unittest.TestCase):
         self.assertIn("#app#app.app.gen-open.as-bottom-dock", phone)
         self.assertIn("#app#app.app.gen-open:not(.as-bottom-dock)", phone)
         self.assertIn(".mx-bar, .mx-bar.hx-single-row { flex-wrap: wrap !important;", phone)
-        self.assertRegex(app, r"#app\s+#rvGoogleListener\.rv-listener-bar\.rv-listener-dense\s*\{[^}]*flex:\s*none;")
+        self.assertRegex(sett, r"\.rv-listener-bar\s*\{[^}]*flex:\s*none;")
         self.assertRegex(app, r"\.br-item\s+\.br-name\s*\{[^}]*flex:\s*1 1 auto;\s*min-width:\s*0;")
         self.assertRegex(app, r"\.pr-tool-panel\s+input\[type=\"number\"\]\s*,\s*\.pr-tool-panel\s+select\s*\{[^}]*min-width:\s*72px;")
         self.assertRegex(app, r"\.strip\s*\{[^}]*overflow-x:\s*clip;")
@@ -192,11 +182,11 @@ runCase('phone_390', 390, 844, async (d, w, h) => {
     var sec = d.querySelector('.view-' + v);
     res.views[v] = { mainW: rect(d.getElementById('main')).w, viewW: rect(sec).w, viewH: rect(sec).h, docSw: d.documentElement.scrollWidth };
     if (v === 'review') {
-      d.defaultView.HX.guidedReview.setLayout('advanced', { localOnly: true });   /* measured above as it opens (guided); the scanner bar is in the Advanced layout */
+      d.defaultView.HX.guidedReview.setLayout('advanced', { localOnly: true });   /* measured above as it opens (guided); the row about the Listener is in the Advanced layout */
       await wait(120);
       res.views['review-advanced'] = { mainW: rect(d.getElementById('main')).w, viewW: rect(sec).w, viewH: rect(sec).h, docSw: d.documentElement.scrollWidth };
-      var rvBar = d.getElementById('rvGoogleListener');
-      var rvWiki = d.getElementById('btnListenerWiki');
+      var rvBar = d.getElementById('rvListenBar');
+      var rvWiki = d.getElementById('btnSetupListener');
       var rvCtls = rvBar ? rvBar.querySelector('.rv-listener-ctls') : null;
       var rvBarRect = rect(rvBar), rvWikiRect = rect(rvWiki), rvCtlsRect = rect(rvCtls);
       res.review = {
@@ -228,7 +218,7 @@ runCase('tablet_1024', 1024, 700, async (d, w, h) => {
   d.defaultView.HX.guidedReview.setLayout('advanced', { localOnly: true });
   d.querySelector('#viewTabs [data-view="review"]').click();
   await wait(120);
-  var rvBar1024 = d.getElementById('rvGoogleListener');
+  var rvBar1024 = d.getElementById('rvListenBar');
   if (rvBar1024) {
     rv1024 = { sw: rvBar1024.scrollWidth, cw: rvBar1024.clientWidth, flexWrap: getComputedStyle(rvBar1024).flexWrap };
   }
@@ -275,7 +265,7 @@ runCase('desktop_1440', 1440, 900, async (d, w, h) => {
   d.defaultView.HX.guidedReview.setLayout('advanced', { localOnly: true });
   d.querySelector('#viewTabs [data-view="review"]').click();
   await wait(120);
-  var rvBar1440 = d.getElementById('rvGoogleListener');
+  var rvBar1440 = d.getElementById('rvListenBar');
   var rv1440 = rvBar1440 ? { sw: rvBar1440.scrollWidth, cw: rvBar1440.clientWidth, flexWrap: getComputedStyle(rvBar1440).flexWrap } : null;
   return { noticeOv, popB, vh: h, rv: rv1440 };
 });
@@ -304,29 +294,29 @@ runCase('desktop_1440', 1440, 900, async (d, w, h) => {
             self.assertGreaterEqual(metrics["viewW"], 380, f"390px view-{v} collapsed")
             self.assertGreater(metrics["viewH"], 100, f"390px view-{v} zero height")
             self.assertLessEqual(metrics["docSw"], 390, f"390px page horizontal overflow in {v}")
-        self.assertTrue(ph["review"]["hasBar"], "390px #rvGoogleListener missing in Review view")
-        self.assertEqual(ph["review"]["flexWrap"], "wrap", "390px #rvGoogleListener did not wrap")
-        self.assertLessEqual(ph["review"]["sw"], ph["review"]["cw"] + 1, "390px #rvGoogleListener horizontal overflow")
-        self.assertFalse(ph["review"]["wikiClipped"], "390px #btnListenerWiki clipped outside #rvGoogleListener")
-        self.assertFalse(ph["review"]["ctlsClipped"], "390px .rv-listener-ctls clipped outside #rvGoogleListener")
+        self.assertTrue(ph["review"]["hasBar"], "390px #rvListenBar missing in Review view")
+        self.assertEqual(ph["review"]["flexWrap"], "wrap", "390px #rvListenBar did not wrap")
+        self.assertLessEqual(ph["review"]["sw"], ph["review"]["cw"] + 1, "390px #rvListenBar horizontal overflow")
+        self.assertFalse(ph["review"]["wikiClipped"], "390px #btnSetupListener clipped outside #rvListenBar")
+        self.assertFalse(ph["review"]["ctlsClipped"], "390px .rv-listener-ctls clipped outside #rvListenBar")
         self.assertLessEqual(ph["dj"]["viewSw"], ph["dj"]["viewCw"] + 1, "390px #viewDj horizontal overflow")
         self.assertLessEqual(ph["dj"]["dbSw"], ph["dj"]["dbCw"] + 1, "390px .dj-bar horizontal overflow")
         self.assertLessEqual(ph["dj"]["dfSw"], ph["dj"]["dfCw"] + 1, "390px .dj-faders-row horizontal overflow")
         self.assertEqual(ph["help"]["cols"], 1, "390px Help modal did not stack to 1 column")
         self.assertLessEqual(ph["help"]["sw"], ph["help"]["cw"] + 1, "390px Help modal overflowed")
         tb = out["tablet_1024"]
-        self.assertIsNotNone(tb["rv"], "1024px #rvGoogleListener missing")
-        self.assertEqual(tb["rv"]["flexWrap"], "nowrap", "1024px #rvGoogleListener should stay single-row")
-        self.assertLessEqual(tb["rv"]["sw"], tb["rv"]["cw"] + 1, "1024px #rvGoogleListener overflowed")
+        self.assertIsNotNone(tb["rv"], "1024px #rvListenBar missing")
+        self.assertEqual(tb["rv"]["flexWrap"], "nowrap", "1024px #rvListenBar should stay single-row")
+        self.assertLessEqual(tb["rv"]["sw"], tb["rv"]["cw"] + 1, "1024px #rvListenBar overflowed")
         self.assertLessEqual(tb["dfSw"], tb["dfCw"] + 1, "1024px .dj-faders-row overflowed")
         self.assertEqual(tb["djClipped"], [], "1024px DJ buttons clipped")
         self.assertLessEqual(tb["popB"], tb["vh"] - 8, "1024px .connect-pop crowded viewport bottom")
         dt = out["desktop_1440"]
         self.assertFalse(dt["noticeOv"], "1440px #engineNotice overlapped Arrange toolbar")
         self.assertLessEqual(dt["popB"], dt["vh"] - 8, "1440px .connect-pop crowded viewport bottom")
-        self.assertIsNotNone(dt["rv"], "1440px #rvGoogleListener missing")
-        self.assertEqual(dt["rv"]["flexWrap"], "nowrap", "1440px #rvGoogleListener should stay single-row")
-        self.assertLessEqual(dt["rv"]["sw"], dt["rv"]["cw"] + 1, "1440px #rvGoogleListener overflowed")
+        self.assertIsNotNone(dt["rv"], "1440px #rvListenBar missing")
+        self.assertEqual(dt["rv"]["flexWrap"], "nowrap", "1440px #rvListenBar should stay single-row")
+        self.assertLessEqual(dt["rv"]["sw"], dt["rv"]["cw"] + 1, "1440px #rvListenBar overflowed")
 
     def test_batch3_layout_regressions_in_real_browser(self):
         import tempfile
@@ -354,24 +344,22 @@ async function checkReview(d) {
   for (var theme of ['dark', 'light']) {
     d.documentElement.dataset.theme = theme;
     await wait(40);
-    var bar = d.getElementById('rvGoogleListener');
-    var models = d.getElementById('rvListenerModels');
+    var bar = d.getElementById('rvListenBar');
+    var parts = bar ? [...bar.querySelectorAll('.rv-lst-part span, .rv-listener-ctls .btn')] : [];
     var emptyH = d.querySelector('#viewReview .rv-empty h3') || d.querySelector('#viewReview .rv-empty');
-    var barR = rect(bar), modR = rect(models), emptyR = rect(emptyH);
-    var clippedChips = models ? [...models.querySelectorAll('.rv-mchip')]
-      .filter(ch => {
-        var r = rect(ch);
-        return r && modR && (r.r > modR.r + 0.5 || r.x < modR.x - 0.5 || ch.scrollWidth > ch.clientWidth + 1);
+    var barR = rect(bar), emptyR = rect(emptyH);
+    var clippedParts = parts.length ? parts
+      .filter(el => {
+        var r = rect(el);
+        return r && barR && (r.r > barR.r + 0.5 || r.x < barR.x - 0.5 || el.scrollWidth > el.clientWidth + 1);
       })
-      .map(ch => ch.textContent.trim()) : ['missing_models'];
+      .map(el => el.textContent.trim()) : ['nothing in the row'];
     res[theme] = {
       hasBar: !!bar,
       h: barR ? barR.h : 0,
       sw: bar ? bar.scrollWidth : 0,
       cw: bar ? bar.clientWidth : 0,
-      modSw: models ? models.scrollWidth : 0,
-      modCw: models ? models.clientWidth : 0,
-      clippedChips: clippedChips,
+      clippedParts: clippedParts,
       ovEmpty: ov(barR, emptyR),
     };
   }
@@ -689,12 +677,11 @@ async function withFrame(w, h, fn) {
             self.assertNotIn("err", vp, f"{vp_key} threw JS error: {vp.get('err')}")
             for theme in ("dark", "light"):
                 rv = vp["rv"][theme]
-                self.assertTrue(rv["hasBar"], f"{vp_key} {theme} #rvGoogleListener missing")
-                self.assertGreater(rv["h"], 20, f"{vp_key} {theme} #rvGoogleListener collapsed ({rv['h']}px)")
-                self.assertLessEqual(rv["sw"], rv["cw"] + 1, f"{vp_key} {theme} #rvGoogleListener overflowed")
-                self.assertLessEqual(rv["modSw"], rv["modCw"] + 1, f"{vp_key} {theme} #rvListenerModels overflowed")
-                self.assertEqual(rv["clippedChips"], [], f"{vp_key} {theme} listener chips clipped")
-                self.assertFalse(rv["ovEmpty"], f"{vp_key} {theme} #rvGoogleListener overlapped .rv-empty")
+                self.assertTrue(rv["hasBar"], f"{vp_key} {theme} #rvListenBar missing")
+                self.assertGreater(rv["h"], 20, f"{vp_key} {theme} #rvListenBar collapsed ({rv['h']}px)")
+                self.assertLessEqual(rv["sw"], rv["cw"] + 1, f"{vp_key} {theme} #rvListenBar overflowed")
+                self.assertEqual(rv["clippedParts"], [], f"{vp_key} {theme} words or buttons of the row are cut off")
+                self.assertFalse(rv["ovEmpty"], f"{vp_key} {theme} #rvListenBar overlapped .rv-empty")
 
         # BUG-UI-02 at 390x844 with & without .as-bottom-dock
         ph = out["phone_390"]

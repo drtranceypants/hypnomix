@@ -339,6 +339,7 @@ class DialogEnterSubmitsTextBox(unittest.TestCase):
 
 APP_PRELUDE = r"""
 var innerWidth = 1400, innerHeight = 900;
+var MutationObserver = function () { this.observe = this.disconnect = function () {}; };
 window.addEventListener = function () {};
 function setInterval() { return 1; }
 function requestAnimationFrame() { return 1; }

@@ -256,14 +256,16 @@ function chatItem(it, lastUserId) {
     const title = budget ? 'The assistant has used a lot on this message:' : hear ? 'The assistant wants to listen to your song:'
       : part ? 'The assistant wants to make a part for your song:' : 'The assistant wants to run this command:';
     const yes = opts.length ? opts.map(o => `<button class="primary" data-chatchoice="${esc(it.id)}" data-value="${esc(o.value)}">${esc(o.label)}</button>`).join(' ')
-      : `<button class="primary" data-chatok="${esc(it.id)}">${budget ? 'Keep going' : hear ? 'Send it' : part ? 'Make it' : 'Run it'}</button>`;
+      : `<button class="primary" data-chatok="${esc(it.id)}">${budget ? 'Keep going' : hear ? (it.here ? 'Let it listen' : 'Send it') : part ? 'Make it' : 'Run it'}</button>`;
     const help = budget ? 'Each message has a token allowance (in the settings above). Keep going gives it another one.'
+      : hear && it.here ? 'The model runs on this computer: nothing leaves it.'
       : hear ? 'Only this song leaves the computer, as a reduced mono copy, and only to the listening service you chose. The cost is an estimate.'
       : part ? 'Made by rule, no AI model: it writes new files only, in the folder shown, and changes nothing of your song or session.'
       : 'If it writes a set, it is a new one next to the original. Save and close the set in Live first.';
     const done = it.answer === 'expired' ? 'Expired unanswered: nothing was ' + (hear ? 'sent.' : budget ? 'continued.' : part ? 'made.' : 'run.')
-      : budget ? (sent ? 'You said keep going.' : 'Stopped.') : sent ? (hear ? 'You sent it.' : part ? 'You made it.' : 'You ran it.') : (hear ? 'Not sent.' : part ? 'Not made.' : 'Not run.');
-    return `<div class="card ask"><b>${title}</b><pre>${esc(it.text)}</pre>
+      : budget ? (sent ? 'You said keep going.' : 'Stopped.') : sent ? (hear ? (it.here ? 'You let it listen.' : 'You sent it.') : part ? 'You made it.' : 'You ran it.') : (hear ? 'Not sent.' : part ? 'Not made.' : 'Not run.');
+    const all = it.summary ? `<p class="note">${esc(it.summary)}</p><details><summary>Details: the file, the question, ${it.here ? 'the model' : 'the service, the cost'}</summary><pre>${esc(it.text)}</pre></details>` : `<pre>${esc(it.text)}</pre>`;
+    return `<div class="card ask"><b>${it.title ? esc(it.title) : title}</b>${all}
       ${live ? `${yes} <button data-chatno="${esc(it.id)}">${budget ? 'Stop here' : "Don't"}</button> <span class="note">${help}</span>`
         : `<span class="note">${done}</span>`}</div>`;
   }

@@ -83,6 +83,12 @@ class Listener(unittest.TestCase):
         ask = [i for i in CH.CHAT["items"] if i.get("kind") == "ask"]
         self.assertIn("0.1 min", ask[0]["text"])
         self.assertIn("vocal level?", ask[0]["text"])
+        # the plain sentence on top names the song and the service; a model cannot choose its words
+        self.assertIn("“Song”: 4 seconds", ask[0]["summary"])
+        self.assertIn("Google Gemini", ask[0]["summary"])
+        self.assertFalse(ask[0]["here"])
+        est = L.estimate(song, "local", "gemma")
+        self.assertIn("nothing leaves this computer", L.brief(est, "local", "gemma", "The loudest part of “Song”"))
 
     def test_a_wrong_folder_for_the_scans_own_bounce_is_forgiven(self):
         """The model rebuilt ~ from another home: the file name matches the scan's bounce, so that one is used."""

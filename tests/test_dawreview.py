@@ -473,8 +473,8 @@ class BounceHeadroomAndLog(unittest.TestCase):
             self.runs[-1][1][0][1]()
         warn_lines = [l for l in log if "the mix clips by about 4.4 dB" in l]
         self.assertTrue(warn_lines, f"expected clip warning in log, got: {log}")
-        self.assertIn("levels and true-peak findings were measured on a clipped copy", warn_lines[0])
-        self.assertIn("lower the master or a bus and scan again", warn_lines[0])
+        self.assertIn("levels and true peaks were measured on a clipped copy", warn_lines[0])
+        self.assertIn("Lower the Main fader or a bus, then scan again", warn_lines[0])
 
         d = Path(r["dir"])
         fs = [
@@ -501,7 +501,7 @@ class BounceHeadroomAndLog(unittest.TestCase):
             DR.handle_post(SV, "/api/dawreview/scan", {})
             SV.JOB["log"] = log = []
             self.runs[-1][1][0][1]()
-        self.assertTrue(any("levels and true-peak findings were measured on a clipped copy" in l for l in log), log)
+        self.assertTrue(any("levels and true peaks were measured on a clipped copy" in l for l in log), log)
 
     def test_float_bounce_over_zero_warns_but_is_not_marked_clipped(self):
         import numpy as np

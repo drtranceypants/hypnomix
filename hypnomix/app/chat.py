@@ -547,7 +547,7 @@ def settings_view():
         saved = (c.get("keys") or {}).get(k) or ""
         env = bool(os.environ.get(d["env"]))
         opts.append(dict(id=k, label=d["label"], model=(ls.get("models") or {}).get(k) or d["model"], keys_at=d["keys_at"],
-                         has_key=bool(saved or env), picks=[dict(id=m, note=n) for m, n in d["picks"]],
+                         has_key=bool(saved or env or d.get("local")), local=bool(d.get("local")), picks=[dict(id=m, note=n) for m, n in d["picks"]],
                          key_hint=("…" + saved[-4:]) if len(saved) >= 8 else ("saved" if saved else
                                                                             f"from {d['env']}" if env else "")))
     listen = dict(provider=lp, options=opts)
@@ -2242,8 +2242,9 @@ def _where(f):
         return str(f)
 
 
-def listen_tool(inp):
-    """One listen: switched on, a real song, the person's click, then the notes (also saved next to the scan)."""
+def listen_tool(inp, called=""):
+    """One listen: switched on, a real song, the person's click, then the notes (also saved next to the scan). called: what the
+    file is, in the app's own words, for the card (never from inp: that can come from a model)."""
     from hypnomix.ears import critique as L
     from hypnomix.app import server as S
     c = load_conf()
@@ -2285,8 +2286,10 @@ def listen_tool(inp):
                          f"{est['tokens']:,} tokens{money(est)}; the first {L.LONG_MINUTES} minutes are {cut['tokens']:,}{money(cut)}.")
         where = _where(f)                             # the card says which file, not only its name: two songs can share one
         text = L.describe(est, provider, model, where, q) + (long_note if options else "")
+        card = dict(title="Let the Listener hear this?", summary=L.brief(est, provider, model, called or f"“{f.stem}”"),
+                    here=bool(L.LISTENERS[provider].get("local")))
         if options:
-            choice = ask_ok("listen", [where], text=text, what="listen", options=options)
+            choice = ask_ok("listen", [where], text=text, what="listen", options=options, **card)
             ok = choice is not None
             if choice == "first":
                 limit, est = L.LONG_MINUTES * 60, cut
@@ -2294,7 +2297,7 @@ def listen_tool(inp):
                 if hit:
                     return _heard(L, provider, model, f, notes, hit)
         else:
-            ok = ask_ok("listen", [where], text=text, what="listen")
+            ok = ask_ok("listen", [where], text=text, what="listen", **card)
         if not ok:
             return "The person chose not to send the audio. Carry on from HypnoMix's measurements, or ask what they'd like."
         say("tool", f"listening to {f.name}…")

@@ -198,23 +198,22 @@ def set_layout_pref(layout: str | None = None, *, home: Path | None = None, dism
 
 # ---------------------------------------------------------------- Listener status & excerpt helper
 def listener_status() -> dict:
-    """Honest status of the optional cloud Listener (Gemini / OpenRouter)."""
+    """Is the optional Listener ready to hear a song: one is chosen, and it has its key (or runs on this computer)."""
     try:
         from hypnomix.app import chat as CH
         from hypnomix.ears import critique as L
         conf = CH.load_conf()
         listen = conf.get("listen") or {}
         prov = str(listen.get("provider") or "").strip()
-        model = str(listen.get("model") or "").strip()
+        model = str((listen.get("models") or {}).get(prov) or "").strip()
         if prov in L.LISTENERS:
-            has_key = bool(CH._key_of(prov) if hasattr(CH, "_key_of") else CH.secret_get(prov))
-            if has_key:
+            if L.LISTENERS[prov].get("local") or L.listener(prov)[3]:
                 lbl = L.LISTENERS[prov].get("label") or prov
                 return {"configured": True, "provider": prov, "model": model or L.LISTENERS[prov].get("model", ""),
                         "label": lbl, "note": f"Listener ready ({lbl})."}
             return {"configured": False, "provider": prov, "model": model,
                     "label": L.LISTENERS[prov].get("label") or prov,
-                    "note": "Local scan only — Listener is chosen, but no API key is saved yet.",
+                    "note": "Local scan only — a Listener is chosen, but no key is saved for it yet.",
                     "offer_setup": True}
     except Exception:
         pass
@@ -391,6 +390,8 @@ def _plain_title(raw: dict, track: str) -> str:
     text = str(raw.get("problem") or raw.get("group_title") or "").strip()
     if str(raw.get("tool") or "").lower() == "qc":
         text = "The mix does not pass all release checks yet"
+    elif str(raw.get("tool") or "").lower() == "translate" and text.lower().startswith("translate of"):
+        text = "How the mix holds up on other speakers"
     elif text and track and track.lower() not in ("mix", "vocals", "(whole song)", "(vocal parts)"):
         if text.startswith("fights with "):
             text = f"{track} {text}"
@@ -2138,6 +2139,14 @@ def _cut_excerpt(bounce: Path, dst: Path, start: float, end: float) -> None:
                 left -= len(block)
 
 
+def listen_question(sd: Path) -> str:
+    """What the Listener is asked: LISTEN_QUESTION and, when this song's questions were answered, what the person wants (the card
+    that asks for the yes shows all of it)."""
+    from hypnomix.app import dawintake as IN
+    wants = [re.sub(r"\s+", " ", str(n)).strip(" .;") for n in IN.read_intake(sd).get("notes") or [] if str(n).strip()]
+    return LISTEN_QUESTION + (f" What the person wants for this song: {'; '.join(wants)[:400]}." if wants else "")
+
+
 def ask_listener(scan_dir: Path) -> str:
     """Let the Listener hear the loudest part of the snapshot's bounce -> what happened, in words. The audio goes only through
     chat.listen_tool, which shows what is sent, to whom and what it costs, and waits for the person's click. Blocks meanwhile."""
@@ -2162,7 +2171,9 @@ def ask_listener(scan_dir: Path) -> str:
                 _cut_excerpt(Path(raw), part, start, end)
             except Exception as e:
                 return f"The Listener was not asked: the loudest part could not be cut out ({type(e).__name__})."
-            out = str(CH.listen_tool({"audio": str(part), "question": LISTEN_QUESTION}) or "")
+            song = str(sess.get("project") or "").removesuffix(" (DAW)").strip()
+            out = str(CH.listen_tool({"audio": str(part), "question": listen_question(sd)},
+                                     called=f"The loudest part of {f'“{song}”' if song else 'your song'}") or "")
         text = out.replace(CH.DATA_OPEN, "").replace(CH.DATA_CLOSE, "").strip()
         head, _, answer = text.partition("\n\n")
         heard = out.startswith(CH.DATA_OPEN) and " listened to " in head
@@ -2177,6 +2188,12 @@ def ask_listener(scan_dir: Path) -> str:
         return f"The Listener heard the loudest part: {n} of its notes {'is' if n == 1 else 'are'} in your findings now."
     finally:
         CH.turn_over(heard)
+
+
+def ask_listener_soon(scan_dir: Path) -> None:
+    """ask_listener on a thread of its own (it waits for the click on the card that says what is sent); how it went is said in the chat."""
+    from hypnomix.app import chat as CH
+    threading.Thread(target=lambda: CH.say("note", ask_listener(scan_dir)), daemon=True, name="hypnomix-guided-listen").start()
 
 
 def _clock(t: float) -> str:
@@ -2270,13 +2287,13 @@ def on_choice_card_action(card: dict, action: str, value) -> dict:
 
     if kind == "listener_setup":
         if choice_id == "setup_listener":
-            CH.say("note", "Open Setup → Listener (Google Gemini or OpenRouter) to enable ear-based listening notes.")
+            CH.say("note", "In Review, choose Advanced and then “Set up a Listener…”: pick Google Gemini or OpenRouter and paste that "
+                           "service's key. In HypnoMix it is “Set up a listener” in the Assistant's settings. It hears nothing until you ask it to.")
         return {"state": "done", "data": {"answer": said}, "result": said["label"]}
 
     if kind == "listener_ask":
         if choice_id == "ask_listener":
-            # on a thread of its own: it waits for the click on the card that says what is sent
-            threading.Thread(target=lambda: CH.say("note", ask_listener(sd)), daemon=True, name="hypnomix-guided-listen").start()
+            ask_listener_soon(sd)
         return {"state": "done", "data": {"answer": said}, "result": said["label"]}
 
     if kind == "taste_question":
@@ -2495,6 +2512,20 @@ def _post(path: str, body: dict):
             return 200, res
         except ValueError as e:
             return 400, {"error": str(e)}
+
+    if path == "/api/review/guided/listen":
+        if not body.get("dir"):                        # never the newest scan instead: that may be another song
+            return 400, {"error": "Scan the song first: the Listener hears the bounce the scan makes."}
+        sd = _resolve_scan_dir(body["dir"])
+        status = listener_status()
+        if not status["configured"]:
+            return 409, {"error": status["note"]}
+        if not ((load_guided_session(sd) or {}).get("snapshot") or {}).get("bounce_path"):
+            sess = quick_listen(sd)
+            if not (sess.get("snapshot") or {}).get("bounce_path"):
+                return 409, {"error": "This scan made no bounce to listen to. Run Quick Mix & Master or a Full Mastering Scan, then ask."}
+        ask_listener_soon(sd)
+        return 200, {"ok": True, "line": "The chat shows what would be sent. Nothing goes out until you say yes."}
 
     if path == "/api/review/guided/deeper":
         sd = _resolve_scan_dir(body.get("dir"))

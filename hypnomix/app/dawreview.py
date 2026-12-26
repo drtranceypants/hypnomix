@@ -301,14 +301,13 @@ def bounce_clip_warning(mix, analysis):
     tp = (analysis or {}).get("truePeakDb")
     if isinstance(tp, (int, float)) and tp > 0.0:
         if _is_float_file(mix):
-            return (f"warning: the mix goes about {tp:.1f} dB over 0 dBTP; the bounce is 32-bit float, so the scan "
-                    "measured it unclipped, but a 16- or 24-bit export or an MP3 of it will clip; lower the master "
-                    "or a bus and scan again")
-        return (f"warning: the mix clips by about {tp:.1f} dB; levels and true-peak findings were measured on a "
-                "clipped copy; lower the master or a bus and scan again")
+            return (f"warning: the mix goes about {tp:.1f} dB over 0 dBTP. The scan measured it unclipped, but a 16- or "
+                    "24-bit export or an MP3 of it will clip. Lower the Main fader or a bus, then scan again.")
+        return (f"warning: the mix clips by about {tp:.1f} dB, so levels and true peaks were measured on a clipped "
+                "copy. Lower the Main fader or a bus, then scan again.")
     if _has_full_scale_runs(mix):
-        return ("warning: the mix clips (runs of full-scale samples); levels and true-peak findings were measured "
-                "on a clipped copy; lower the master or a bus and scan again")
+        return ("warning: the mix clips (runs of full-scale samples), so levels and true peaks were measured on a "
+                "clipped copy. Lower the Main fader or a bus, then scan again.")
     return ""
 
 
@@ -864,7 +863,7 @@ def findings(srv, d):
     meta = atomic.load_json(d / "daw-session.json", {}, warn=False)
     meta = meta if isinstance(meta, dict) else {}
     clip_warn = meta.get("clip_warning") or ""
-    from hypnomix.app import dawintake as _IN
+    from hypnomix.app import dawintake as _IN, guided_review as GR       # GR: the words for a person
     ipref = _IN.prefs_for(d)                       # this scan's intake laid over the saved preferences (None: no intake)
     intake = _IN.read_intake(d)
     for f in p["findings"]:
@@ -876,6 +875,7 @@ def findings(srv, d):
                 f["at_s"] = _ms
             if not f["engine_track"] and _mt:
                 f["engine_track"] = _mt
+        f["plain"], f["plain_fix"] = GR._plain_title(f, f["engine_track"] or str(f.get("track") or "")), GR._plain_fix(f)
         f["handling"], f["handling_text"] = handling(f, names=names)
         if is_tune_align_finding(f):
             f["separate_workflow"] = "tune_align"

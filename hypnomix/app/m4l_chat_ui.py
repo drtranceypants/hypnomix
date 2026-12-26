@@ -1896,7 +1896,7 @@ window.HX_TOKEN = __TOKEN_JSON__;
       : esc(it.answer || 'Done');
     return '<div class="ask-card">'
       + '<b>' + esc(it.title || 'Assistant request') + '</b>'
-      + '<pre>' + esc(it.text || '') + '</pre>'
+      + (it.summary ? '<p>' + esc(it.summary) + '</p><details><summary>Details</summary><pre>' + esc(it.text || '') + '</pre></details>' : '<pre>' + esc(it.text || '') + '</pre>')
       + '<div class="live-card-btns">'
       + (live ? (yesHtml + ' <button type="button" class="skip" data-ask-no="' + esc(it.id) + '">Skip</button>')
               : '<span class="card-status">' + status + '</span>')

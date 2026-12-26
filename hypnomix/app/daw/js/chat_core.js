@@ -972,21 +972,18 @@
           wrap.append(o.renderAsk(it));
           return wrap;
         }
-        const live = st.pending && st.pending.id === it.id;
-        const box = h('div.hx-card' + (live ? '.hx-card-open' : '.hx-card-done'), { role: 'region', 'aria-label': it.title || 'Approval' },
-          h('div.hx-card-h', null, h('b.hx-card-title', null, it.title || it.tool || 'Proposed change')),
-          it.summary ? h('div.hx-card-body', null, h('p.hx-card-q', null, it.summary)) : null,
-          h('div.hx-card-f', null,
+        const live = st.pending && st.pending.id === it.id, w = askWords(it);
+        const reply = (ok, choice) => apiPost('/api/chat/answer', { id: it.id, ok, digest: ok ? it.digest : undefined, choice })
+          .catch((e) => { if (HX.toast) HX.toast((e && e.message) || 'Your answer did not arrive.', 3600); }).then(() => sync(false));
+        const box = h('div.hx-card' + (live ? '.hx-card-open' : '.hx-card-done'), { role: 'region', 'aria-label': w.title },
+          h('div.hx-card-h', null, h('b.hx-card-title', null, w.title)),
+          h('div.hx-card-body', null, it.summary ? h('p.hx-card-q', null, it.summary) : null,
+            w.all ? h('details.hx-ask-all', { open: !it.summary }, h('summary', null, w.allName), h('pre', null, w.all)) : null),
+          h('div.hx-card-f', null, live && w.note ? h('small.hx-ask-note', null, w.note) : null,
             live ? h('div.hx-card-actions', null,
-              h('button.btn.sm.hx-card-btn.pri', {
-                type: 'button',
-                onclick: () => apiPost('/api/chat/answer', { id: it.id, ok: true, digest: it.digest }).then(() => sync(false)),
-              }, 'Approve'),
-              h('button.btn.sm.hx-card-btn.quiet', {
-                type: 'button',
-                onclick: () => apiPost('/api/chat/answer', { id: it.id, ok: false }).then(() => sync(false)),
-              }, 'Cancel'))
-              : h('span.hx-card-result', null, it.answer || 'Closed')));
+              w.yes.map((y) => h('button.btn.sm.hx-card-btn.pri', { type: 'button', onclick: () => reply(true, y.value) }, y.label)),
+              h('button.btn.sm.hx-card-btn.quiet', { type: 'button', onclick: () => reply(false) }, w.no))
+              : h('span.hx-card-result', null, w.said)));
         wrap.append(box);
         return wrap;
       }
@@ -1865,7 +1862,29 @@
     dropFilesAndPaths,
   };
 
+  /* the words of a question that waits for a yes. One place, so that no page says less about what is sent or done than another */
+  function askWords(it) {
+    const what = it.what || '', daw = what === 'daw', hear = what === 'listen', scan = what === 'scan', budget = what === 'budget', measure = what === 'measure', part = what === 'part';
+    const plain = daw || scan || measure, no = plain ? 'Cancel' : budget ? 'Stop here' : 'Don’t';
+    const label = plain ? 'Approve' : budget ? 'Keep going' : hear ? 'Send it' : part ? 'Make it' : 'Run it';
+    const opts = Array.isArray(it.options) ? it.options : [];
+    const a = it.answer;
+    return {
+      title: it.title || (daw ? it.tool || 'Proposed change' : scan ? 'Save the session and scan it' : budget ? 'This message has used a lot: keep going?' : measure ? 'Measure the mix' : hear ? 'Listen to the song' : part ? 'Make a part for your song' : 'Run a HypnoMix command'),
+      yes: opts.length ? opts.map((x) => ({ label: x.label, value: x.value })) : [{ label: hear && it.here ? 'Let it listen' : label }], no,
+      note: hear ? (it.here ? 'stays on this computer' : 'only this leaves your computer') : daw ? 'Nothing changes until you approve.' : '',
+      all: budget || measure ? '' : daw ? (it.tool || '') + ' ' + JSON.stringify(it.arguments || {}, null, 1) : it.text || '',
+      allName: hear ? 'Details: the file, the question, ' + (it.here ? 'the model' : 'the service, the cost') : daw ? 'The exact call to the engine' : 'The exact command',
+      said: a === 'declined' ? (hear ? 'Not sent' : budget ? 'Stopped' : 'Cancelled · nothing changed')
+        : a === 'expired' ? (hear ? 'Expired unanswered · nothing was sent' : 'Expired unanswered · nothing changed')
+        : a === 'sending' ? 'Approved · sending it to the engine…'
+        : a === 'failed' || a === 'partial' ? 'Approved, but it did not work: ' + (it.error || 'it failed')
+        : !a ? 'Not waiting any more' : hear ? (it.here ? 'You let it listen' : 'You sent it') : budget ? 'You said keep going' : 'Approved · done',
+    };
+  }
+
   HX.chat = {
+    askWords,
     mount,
     sync,
     subscribe,

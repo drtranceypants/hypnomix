@@ -327,7 +327,7 @@ var out = {};
         self.assertTrue(o["genreGuessed"])
         self.assertEqual(o["sp"]["intake"], {"simple": True, "answers": {"genre": "house / dance", "polish": "raw", "critic_rounds": 3}})
         self.assertEqual(o["sp"]["mode"], "mastering")
-        for q in ("Pitch correction", "Timing", "Loudness", "Vocal level", "Brightness", "Listening critic passes"):
+        for q in ("Pitch correction", "Timing", "Loudness", "Vocal level", "Brightness", "Check passes"):
             self.assertIn(q, o["advQuestions"])
         self.assertTrue(o["advHasWork"])
         a = o["ap"]["intake"]["answers"]

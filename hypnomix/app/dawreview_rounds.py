@@ -1,4 +1,5 @@
-"""Multi-round listening-agent Review & Release-Ready Apply All engine for HypnoDAW.
+"""Apply All in measured rounds, for HypnoDAW's Review. Nothing listens here unless the caller passes a `listener_fn`
+(the app passes none: its Listener is asked on its own, with the person's yes, guided_review.ask_listener).
 
 Replaces blind single-pass "Apply All" stacking with an iterative closed-loop
 production pipeline that respects the artist's genre, dynamics, and mix intent:
@@ -746,7 +747,7 @@ def apply_all_iterative(
     measure_fn: Callable[[Any, float, float], dict[str, Any]] | None = None,
     listener_fn: Callable[[dict[str, Any], int], str | None] | None = None,
 ) -> dict[str, Any]:
-    """Run multi-round listening-agent Review Apply All on the open HypnoDAW session.
+    """Apply the approved fixes to the open HypnoDAW session in measured rounds.
 
     Applies fixes in safe tiers (Round 1 technical -> Listen/Measure -> Round 2
     rollback guard + gentle musical polish -> Listen/Measure -> Round 3

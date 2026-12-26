@@ -10,7 +10,9 @@ person keeps changing becomes their default). Each answer is mapped onto somethi
   polish  Keep it raw ... Radio polish -> where every fix's strength starts (50 / 70 / 85 / 100 %) and, in Simple mode,
                                           the pitch and timing answers the person did not give
   references                           -> `hypnomix scan --like` (the first one; needs the mix bounce)
-  genre, vocal level, brightness       -> written into intake.json (and as "taste.notes" style words) for the Listener
+  genre, vocal level, brightness,
+  favorite artists                     -> style words in intake.json `notes`: part of the question when the Listener is asked
+                                          (guided_review.listen_question)
 
 The scan folder gets `intake.json`: the answers, the preference overlay (`prefs`) the Review reads for fix amounts, the
 loudness `targets` the mix check reads, and the kept taste `anchors`. Nothing here changes a saved preference.

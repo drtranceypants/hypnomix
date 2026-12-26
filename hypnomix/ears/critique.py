@@ -223,6 +223,24 @@ def describe(est, provider, model, name, question=""):
             f"About {est['tokens_in']:,} tokens in and {est['tokens_out']:,} back{cost}.")
 
 
+def brief(est, provider, model, what=""):
+    """The same in two short sentences, for the top of the card; describe() below it says all of it, word for word. what: the
+    song or the part of it, named by HypnoMix itself (never by a model)."""
+    d = LISTENERS[provider]
+    s = est["seconds"]
+    length = f"{s:.0f} seconds" if s < 90 else f"{s / 60:.0f} minutes"
+    head = f"{what or 'This song'}: {length}, as a reduced mono copy, with HypnoMix's own notes about it"
+    if d.get("local"):
+        return f"{head}. The model on this computer hears it: nothing leaves this computer, and it costs nothing."
+    if est.get("cost") is None:
+        cost = "What it costs is in that service's price list"
+    elif provider == "gemini":
+        cost = f"Roughly ${est['cost']:.3f}, or nothing on Google's free tier"
+    else:
+        cost = f"Roughly ${est['cost']:.3f}"
+    return f"{head}. It goes to {d['label']} ({model}). {cost}."
+
+
 def too_long(est):
     """True when the whole file is longer than LONG_MINUTES (the person is warned and may send only the first part)."""
     return est.get("full_seconds", 0) > LONG_MINUTES * 60
