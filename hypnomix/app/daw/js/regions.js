@@ -2654,11 +2654,14 @@
   HX.reloadKeepingHistory = () => reloadKeepingHistory();   // js/arrange.js reads the tracks again after its own Add track
   async function reloadKeepingHistory() {
     const hist = S.history, fut = S.future, z = S.ui.zoom, sx = S.ui.scrollX, tid = S.ui.trackId;
+    const loopOn = !!(S.session && S.session.loop && S.session.loop.on);
     HX.preserveHistoryWindow(3500);
     keep = new Map(HX.allTracks().flatMap((t) => ((t && t.clips) || []).map((c) => [c.id, c])));   // the regions already read keep their peaks
     reloadKeepDepth++;
     try { await HX.loadFromEngine(); } finally { reloadKeepDepth--; keep = null; }
     S.history = hist; S.future = fut;
+    /* Loop switched on while stopped is only known here (js/transport.js toggleLoop): new tracks don't switch it off */
+    if (loopOn && S.session && S.session.loop && !S.session.loop.on && !(HX.T && HX.T.playing)) { S.session.loop.on = true; HX.emit('transport'); }
     S.ui.zoom = z; S.ui.scrollX = sx; if (HX.track(tid)) S.ui.trackId = tid;
     if (HX.arrange) HX.arrange.dirty = true;
     HX.emit('history'); HX.emit('select');

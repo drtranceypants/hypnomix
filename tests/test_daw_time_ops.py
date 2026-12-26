@@ -988,6 +988,22 @@ console.log(JSON.stringify({
         self.assertIsNotNone(res["directMixCall"]["args"].get("end_samples"))
         self.assertEqual(res["directMixCall"]["args"]["end_samples"], 12 * 24000)
 
+    def test_a_loop_switched_on_while_stopped_stays_on_when_the_tracks_are_read_again(self):
+        res = _exec_live(r"""
+const eng = makeRpcLiveEngine([
+  { regionId: 'r1', trackId: 't1', name: 'Beat', type: 'audio', sourceName: 'beat.wav', startSample: 0, lengthSamples: 96000, sourceOffset: 0 },
+]);
+await HX.loadFromEngine();
+const fresh = HX.S.session.loop.on;
+HX.S.session.loop.on = true;
+await HX.reloadKeepingHistory();
+const kept = HX.S.session.loop.on;
+HX.S.session.loop.on = false;
+await HX.reloadKeepingHistory();
+console.log(JSON.stringify({ fresh, kept, off: HX.S.session.loop.on }));
+""")
+        self.assertEqual(res, {"fresh": False, "kept": True, "off": False})
+
     def test_r_b3_3_followup_without_region_mute_parks_nothing_audible(self):
         res = _exec_live(r"""
 const spb = 24000;
