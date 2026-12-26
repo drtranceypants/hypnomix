@@ -115,6 +115,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Three more free plug-ins in the Store:** Neural Amp Modeler (NAM), OpenHorn (wind and brass) and Vorago (drones).
 
 ### Changed
+- The Store shows your own stars and our picks. The earlier rating and popularity numbers were our own estimates, not votes, so they are gone.
 - **One name for the DAW: HypnoDAW.** The window title, menus, help and setup used to mix it with "HypnoMix Studio". It is
   the same program, and your songs and settings stay where they are. HypnoMix is still the name of the plug-ins and the
   companion for the DAW you already use.

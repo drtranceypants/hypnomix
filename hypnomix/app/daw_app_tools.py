@@ -677,7 +677,7 @@ def execute(
                 title=str(p.get("title") or ""),
             )
 
-    # ── Dynamic Store AI Tool Recommendations (rating >= 4.6, popularity >= 80, free & available) ──
+    # ── Dynamic Store AI Tool Recommendations (our picks and the top of our list, free & available) ──
     if act == "store_recommend_tools":
         from hypnomix.store import ai_registry as AIR
         installed = list(p.get("installed_plugins") or [])
@@ -692,8 +692,7 @@ def execute(
             str(p.get("prompt") or ""),
             feature=str(p.get("feature") or "custom_instrument"),
             installed_names=installed,
-            min_rating=float(p.get("min_rating") or AIR.DEFAULT_MIN_RATING),
-            min_popularity=int(p.get("min_popularity") or AIR.DEFAULT_MIN_POPULARITY),
+            min_order=int(p.get("min_order") or AIR.DEFAULT_MIN_ORDER),
             want_mpe=bool(p.get("want_mpe", False)),
             limit=int(p.get("limit") or 3),
         )

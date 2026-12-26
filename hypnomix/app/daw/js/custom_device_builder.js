@@ -2,7 +2,7 @@
  *
  * Lets any producer click "+ Custom AI Device" (or run via Command Palette / AI Assistant) to:
  *   1. Pick MIDI Instrument or FX Device + describe the sound in plain English (or click a starter chip)
- *   2. Prioritize Sonic Quality (with live rating-gated >=4.6★ free Store upgrade offers that can be
+ *   2. Prioritize Sonic Quality (with live free Store upgrade offers that can be
  *      installed in 1 click OR declined for immediate offline built-in building)
  *   3. Review & edit the 8 Macro Knobs that wrap the custom device
  *   4. Build it on HypnoDAW's engine (an instrument on a new MIDI track, an effect on the selected track), audition a
@@ -165,7 +165,7 @@
     st.wtNote = '';
     st.statusText = st.qualityPriority === 'fast'
       ? 'Designing custom patch with built-in tools…'
-      : 'Designing custom patch & checking top-rated free Store tools…';
+      : 'Designing custom patch & checking free Store tools we recommend…';
     st.statusKind = '';
     render();
     try {
@@ -486,7 +486,7 @@
             el('button.cdb-seg-btn' + (st.qualityPriority === 'quality' ? '.active' : ''), {
               type: 'button',
               id: 'cdbPriorityQuality',
-              title: 'Best sound: may suggest a top-rated free plug-in from the HypnoMix Store',
+              title: 'Best sound: may suggest a free plug-in we recommend from the HypnoMix Store',
               onclick: () => { st.qualityPriority = 'quality'; st.storeDeclined = false; refreshPlan(); },
             }, 'Studio Quality'),
             el('button.cdb-seg-btn' + (st.qualityPriority === 'fast' ? '.active' : ''), {
@@ -525,23 +525,23 @@
             },
           }, chip.label))),
 
-        /* Quality-Gated Free Store Upgrade Offer (only shown when >=4.6★, free & installable) */
+        /* Quality-Gated Free Store Upgrade Offer (only shown for our picks and the top of our list: free & installable) */
         showStoreCard ? el('div.cdb-card.cdb-store-card', { id: 'cdbStoreOfferCard' },
           el('div.cdb-card-title', null,
-            el('span', null, 'Top-Rated Free Store Upgrade Available'),
+            el('span', null, 'Free Store Upgrade Available'),
             el('button.cdb-btn', {
               type: 'button',
               id: 'cdbBtnDeclineStore',
               onclick: () => { st.storeDeclined = true; render(); },
             }, 'Skip Download (Use Built-in)')),
           el('p.cdb-sub', null,
-            'These highly rated free tools from the HypnoMix Store elevate sound quality for this request. Install for best quality, or skip to build immediately offline.'),
+            'These free tools from the HypnoMix Store elevate sound quality for this request. Install for best quality, or skip to build immediately offline.'),
           el('div.cdb-store-offers-grid', null,
             ...offers.slice(0, 2).map((o) => el('div.cdb-store-offer', null,
               el('div.cdb-store-meta', null,
                 el('div', null,
                   el('span.cdb-store-name', null, o.name),
-                  Number(o.rating) > 0 ? el('span.cdb-store-rating', null, '★ ' + Number(o.rating).toFixed(1)) : null),
+                  o.pick ? el('span.cdb-store-rating', { title: 'Recommended by the makers of HypnoMix' }, 'Our pick') : null),
                 el('p.cdb-sub', null, licenceSummary(o))),
               el('button.cdb-btn.primary', {
                 type: 'button',
