@@ -142,6 +142,8 @@
     return Math.abs(bar - Math.round(bar)) < 5e-4 ? Math.round(bar) : bar;
   };
   HX.barStart = G.barStart = (bar) => Math.max(0, tidy(G.view(G.get().barToBeat(Math.max(1, Number(bar) || 1)))));
+  /* how long bar `bar` is, in quarter notes: a new part for some bars is written in the meter those bars have */
+  G.barLength = (bar) => G.get().meterAtBar(Math.max(1, Math.floor(Number(bar) || 1))).barQ;
   /* A clip's notes count beats of the music from the start of the clip, as the engine keeps them; the clip itself lies
      on the view's axis. From one to the other, for a clip that starts at view beat `at`: */
   HX.noteToView = G.noteToView = (at, t) => (G.map ? G.view(G.music(at) + t) - at : t);

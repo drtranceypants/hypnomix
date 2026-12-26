@@ -402,7 +402,8 @@
   }
 
   /* Bar length in quarter-note beats: 6/8 is 3, 7/8 is 3.5 */
-  function beatsPerBar() {
+  function beatsPerBar(bar) {
+    if (HX.grid && HX.grid.map && HX.grid.barLength) return HX.grid.barLength(bar || 1);
     const m = HX.S && HX.S.session && HX.S.session.meter;
     const num = Array.isArray(m) && Number(m[0]) > 0 ? Number(m[0]) : 4;
     const den = Array.isArray(m) && Number(m[1]) > 0 ? Number(m[1]) : 4;
@@ -2953,7 +2954,7 @@
         follow_human_groove: !!sg.follow_human_groove,
         include_midi: !!sg.include_midi,
         bpm: ctx.bpm,
-        beats_per_bar: beatsPerBar(),
+        beats_per_bar: beatsPerBar(sg.start_bar),
         root: ctx.root,
         scale: ctx.scale,
       });

@@ -26,6 +26,8 @@ from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
+from hypnomix.app import daw_drum_kits
+
 ROOT_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
 ROOT_ALIASES = {
     "C": 0, "C#": 1, "DB": 1, "D": 2, "D#": 3, "EB": 3, "E": 4,
@@ -780,6 +782,12 @@ SELECTION_ROLES: dict[str, dict[str, str]] = {
     "one_shot":    {"label": "One-Shot",    "instrument": "one_shot",    "name": "AI One-Shot",    "color": "#cf72b2", "plugin": "HypnoSampler · One-Shot"},
 }
 
+# the beat a style plays -> its drum kit (app/daw_drum_kits.py), the same one a whole remix in that style gets
+_STYLE_BEAT: dict[str, str] = {
+    "indie": "indie_alt", "lofi": "lofi_swing", "neosoul": "rnb_pocket", "house": "four_on_the_floor", "funk": "funk_16th",
+    "trap": "half_time_808", "synthwave": "gated_80s_drive", "ambient": "sparse_cinematic", "dubstep": "melodic_halftime",
+}
+
 _SELECTION_ROLE_ALIASES: dict[str, str] = {
     "drums": "drums",
     "drum": "drums",
@@ -1401,6 +1409,8 @@ def generate_selection_part(
             "length_beats": length_beats,
             "notes": notes,
         }
+        if role_id in ("drums", "percussion"):
+            track_payload["drum_kit"] = daw_drum_kits.kit_for(genre_id, _STYLE_BEAT.get(genre_id))
 
         take_lanes.append({
             "id": f"lane_{code.lower()}",

@@ -31,7 +31,8 @@
     return el;
   }
 
-  function beatsPerBar() {
+  function beatsPerBar(bar) {
+    if (HX.grid && HX.grid.map && HX.grid.barLength) return HX.grid.barLength(bar || 1);
     const sess = (HX.S && HX.S.session) || {};
     const m = Array.isArray(sess.meter) ? sess.meter : [4, 4];
     const num = Math.max(1, Number(m[0]) || 4);
@@ -163,7 +164,7 @@
 
   function resolvedEndBar(ctx) {
     const sb = resolvedStartBar(ctx);
-    const bpb = beatsPerBar();
+    const bpb = beatsPerBar(sb);
     if (ctx && Number.isFinite(ctx.endBeat)) return Math.max(sb, beatToLastBar(ctx.endBeat));
     if (ctx && ctx.clip) {
       const en = (Number(ctx.clip.start) || 0) + Math.max(0.25, Number(ctx.clip.len) || bpb);
@@ -257,14 +258,24 @@
     const clipStart = mapped ? HX.barStart(Number(lane.start_bar)) : start;
     const clipLen = mapped ? HX.barStart(Number(lane.end_bar) + 1) - clipStart : (Number(lane.end_beat) || start + 4) - start;
     const drums = role === 'drums' || role === 'percussion';
+    /* each bar of the take goes on its own bar of the song: after a change of meter they are not all equally long, and
+       what a shorter bar has no room for is left out */
+    const perBar = mapped ? ((Number(lane.end_beat) || start + 4) - start) / (Number(lane.end_bar) - Number(lane.start_bar) + 1) : 0;
+    const onItsBar = (t) => {
+      if (!(perBar > 0) || !HX.grid.barLength) return t;
+      const tm = HX.grid.get(), first = Number(lane.start_bar);
+      const bar = first + Math.floor(t / perBar + 1e-6), rest = Math.max(0, t - (bar - first) * perBar);
+      return rest < HX.grid.barLength(bar) - 1e-6 ? tm.barToBeat(bar) - tm.barToBeat(first) + rest : null;
+    };
     const notes = (Array.isArray(tr.notes) ? tr.notes : []).map((n, i) => {
-      const t = Math.max(0, n.local_start != null ? Number(n.local_start) : (Number(n.start) || 0) - start);
+      const t = onItsBar(Math.max(0, n.local_start != null ? Number(n.local_start) : (Number(n.start) || 0) - start));
+      if (t == null) return null;
       const noteId = clipId + '_n' + i;
       return {
         noteId, id: noteId, pitch: n.pitch, t, len: n.dur, vel: n.vel,
         start: t, dur: n.dur, velocity: n.vel, channel: 1,
       };
-    });
+    }).filter(Boolean);
     return {
       id,
       name,
@@ -326,13 +337,17 @@
   /* what the lane plays through: { instrument, kitPath } (instrument null when nothing suitable is installed) */
   async function pickLaneInstrument(lane, track) {
     if (track.drumRack && engineHas('sf2_load') && HX.api && typeof HX.api.post === 'function') {
-      try {
-        const kit = await HX.api.post('/api/daw/sounds/kit', { id: 'gen:kit:clean' });
-        const inst = kit && kit.instrument && typeof kit.instrument === 'object'
-          ? firstId(kit.instrument.uri, kit.instrument.pluginId, kit.instrument.name)
-          : firstId(kit && kit.instrument);
-        if (kit && kit.path && inst) return { instrument: inst, kitPath: String(kit.path) };
-      } catch (e) { logErr('drum kit', e); }
+      /* the kit of the style that was chosen, as every other part the app writes is played on (app/daw_drum_kits.py) */
+      for (const name of [lane.track.drum_kit, 'played-studio']) {
+        if (!name) continue;
+        try {
+          const kit = await HX.api.post('/api/daw/sounds/kit', { id: 'gen:drums:' + name });
+          const inst = kit && kit.instrument && typeof kit.instrument === 'object'
+            ? firstId(kit.instrument.uri, kit.instrument.pluginId, kit.instrument.name)
+            : firstId(kit && kit.instrument);
+          if (kit && kit.path && inst) return { instrument: inst, kitPath: String(kit.path) };
+        } catch (e) { logErr('drum kit', e); }
+      }
     }
     let list = [];
     if (engineHas('plugin_list_available')) {
@@ -787,7 +802,7 @@
           follow_human_groove: !!followChk.checked,
           include_midi: !!midiChk.checked,
           bpm: Number(sess.tempo) || 120,
-          beats_per_bar: beatsPerBar(),
+          beats_per_bar: beatsPerBar(info.startBar || 1),
           root: key.root,
           scale: key.scale,
           source_track_id: ctx && ctx.track && ctx.track.id ? String(ctx.track.id) : null,
