@@ -468,7 +468,7 @@ class WorkspaceBrowserTests(unittest.TestCase):
         page.wait_for_function("() => document.activeElement.id === 'ctext'")
         log, box, bar = (page.evaluate(f"(() => {{ const r = document.querySelector('{s}').getBoundingClientRect(); return [r.top, r.bottom, r.height]; }})()") for s in ("#ws-log", "#ws-comp", "#ws-bar"))
         self.assertGreater(log[2], 100)
-        self.assertLessEqual(box[1], bar[0] + 1)
+        self.assertLessEqual(box[1], bar[0] + 2)                             # with Windows' fonts the heights are not whole: 1.9
         self.assertLessEqual(bar[1], 451)
         self.assertEqual(self.errors, [])
 
@@ -698,7 +698,7 @@ class WorkspaceBrowserTests(unittest.TestCase):
         page.keyboard.press("Enter")
         page.wait_for_selector("text=Claude Code is connected")
         self.assertEqual(self.CH.active()[2], "claude")
-        self.assertEqual(page.inner_text("#ws-ai-t"), "Claude Code")
+        page.wait_for_function("() => document.querySelector('#ws-ai-t').innerText === 'Claude Code'")      # said at the top too, a moment later
         page.evaluate("WS.guide.start('')")
         page.click("[data-wg=never]")
         self.assertEqual(page.evaluate("[WS.guiding(), document.activeElement.id].join()"), "false,ctext")
