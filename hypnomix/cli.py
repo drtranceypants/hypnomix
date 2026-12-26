@@ -1,4 +1,4 @@
-"""HypnoMix: a mixing and mastering engineer for Ableton Live, REAPER and HypnoDAW, driven by you or by Claude Code.
+"""HypnoMix: make parts, fix, mix and master songs in HypnoDAW, Ableton Live, REAPER or from exported tracks, driven by you or by an AI agent.
 
 Run `hypnomix` for the command list, `hypnomix <command> -h` for each command's help.
 """

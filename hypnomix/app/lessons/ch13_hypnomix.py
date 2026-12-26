@@ -2,15 +2,17 @@
 from hypnomix.app.lessons._common import ALL, LR, az_only, enrich, place
 from hypnomix.app.lessons import ch13_hypnomix_steps
 
-CHAPTER = dict(id="hypnomix", levels=("tour", "101", "az"), title="HypnoMix in your DAW", sub="the app, the devices, and the loop: scan, hear, decide, apply", steps=[
-  dict(id="hm-loop", title="How HypnoMix works", daws=ALL,
-       say=["HypnoMix is a second engineer that never touches your original. Every job follows one loop: **preferences → "
-            "scan → review → apply → listen**. The scan is read-only; the review lists each finding with a proposed fix and, "
-            "where it can, a before and after to hear; you approve or skip; Apply writes only what you approved into a "
-            "**new** set or project (or new audio files) next to yours.",
-            "Taste stays yours. It finds technical things (clicks at edits, level jumps between takes, flat notes, "
-            "masking, hum, loudness and true peak) and proposes gentle, partial fixes. Timing and tuning keep the human "
-            "feel: nothing is quantised or hard-tuned, and a protected track is never changed without asking again."],
+CHAPTER = dict(id="hypnomix", levels=("tour", "101", "az"), title="HypnoMix in your DAW", sub="what the app does, the devices, the loop (scan, hear, decide, apply), new parts and sounds", steps=[
+  dict(id="hm-loop", title="What the app does, and how it works", daws=ALL,
+       say=["The app helps with the whole song. In **HypnoDAW** you record, write, remix, mix and master in one place. Beside "
+            "another DAW, **HypnoMix** listens to your versions with you, talks about your song, makes new parts, fixes, mixes "
+            "and masters, and brings our own plug-ins. You play and you decide: new parts and fixes go on new tracks or into "
+            "new files, and your recordings are never written over.",
+            "Fixing and mixing follow one loop: **preferences → scan → review → apply → listen**. The scan only reads. The "
+            "review lists what it found (clicks, level jumps, late hits, flat notes, sounds that hide each other) with a "
+            "proposed fix and, where it can, a before and after to hear. Apply writes only what you approved. Timing and "
+            "tuning keep the human feel: nothing is quantised or hard-tuned, and a protected track is never changed without "
+            "asking again."],
        how={"live": ["Answer the Preferences tab once (targets, protected tracks, how much to explain): every proposal starts from it."],
             "reaper": ["Answer the Preferences tab once (targets, protected tracks, how much to explain): every proposal starts from it.",
                        "In REAPER, each track's HypnoMix Probe also has a Protect switch. It is saved in the project and the app's review of what it heard lists the track as protected, but `scan` and Apply on a REAPER project do not read it yet: to keep Apply off a track, add it to the protected tracks in the Preferences tab."],
@@ -157,6 +159,75 @@ CHAPTER = dict(id="hypnomix", levels=("tour", "101", "az"), title="HypnoMix in y
             "reaper": ["HypnoMix Main → Record and review before export (or `hypnomix reaper record`): REAPER renders exactly what played and the app reviews it."],
             "ardour": ["Export the master, then run `qc` and `translate` on it from the Tools tab."]},
        app=dict(view="tools", label="Open the Tools tab")),
+  dict(id="hm-parts-ardour", title="Get a new part for the bars you choose", daws=("ardour",),
+       say=["Select a few bars and ask for drums, bass, guitar or keys. You get up to three takes to choose from. Each one you "
+            "add lands on its own new track, so nothing you played is touched. **Follow Human Groove** makes the take sit "
+            "where your own hits sit. It writes notes, so the track needs an instrument to be heard; if none is loaded, the "
+            "app says so."],
+       how={"ardour": ["Select a clip, or drag over the bars you want, then right-click and choose **Ask AI about** it.",
+                       "Under Regenerate Selection choose the instrument, the style and how many takes. Leave Follow Human Groove on and press **Regenerate Selection**.",
+                       "Press **Add Take Lane** on the take you want. One Undo takes it off again."]}),
+  dict(id="hm-remix-ardour", title="Hear a clip in another style", daws=("ardour",),
+       say=["**Remix this clip** plays a clip again in the style you describe. A free music model does it on your own computer. "
+            "The first time, the app asks before it downloads it: 3.7 GB for full quality or 2.6 GB for the smaller files, and "
+            "your computer needs 8 GB of memory. The result is audio on a new track; your clip stays as it was."],
+       how={"ardour": ["Select an audio clip. Open **Remix Mode** from the View menu and press **Remix a clip…**, or search for Remix This Clip in the Command Palette.",
+                       "Keep the engine on **On this computer (free)**. Describe the style in a few words and choose how far it may go: **Close**, **Free** or **Freest**.",
+                       "Press **Generate**. Then use **Play solo** on each result, **Keep** the one you like and **Delete** the rest."]}),
+  dict(id="hm-split-ardour", title="Split a song and chop a sample", daws=("ardour",),
+       say=["**Separate Stems** splits a recording into parts, such as vocals, drums, bass and the rest, each on its own new "
+            "track. The original is muted, not changed, and one Undo puts everything back. It is an optional extra: add it in "
+            "Setup, under Extras.",
+            "**Slicing** cuts a clip at its hits and puts the slices on pads you can play, up to 64 of them. Use sounds you "
+            "recorded or have the right to use."],
+       how={"ardour": ["Right-click an audio clip and choose a **Separate Stems** option, for example the 4-Stem one.",
+                       "To slice, select a clip, type `/slice` in the Assistant and look at the card: **Fewer** and **More** change how many slices you get.",
+                       "Press **Build HypnoSampler** and play the pads."]}),
+  dict(id="hm-tone-ardour", title="Find a tone and a starting mix", daws=("ardour",), levels=("az",),
+       say=["**Amp & Tone Studio** gives a dry guitar or bass an amp. Choose a rig, turn familiar knobs and compare with the "
+            "dry sound. The take you print lands on a new track, so the dry one stays.",
+            "**Auto-Mix & Master Genres** has 20 starting points for the balance and the master. **Preserve Human Dynamics** "
+            "starts at 80 percent, so your loud and quiet moments stay yours. Treat it as a first draft for your ears."],
+       how={"ardour": ["Select a guitar or bass clip and open **Amp & Tone Studio** from the Tools menu. No guitar? Choose **Built-in Test Riff**.",
+                       "Press **Audition Tone**, turn Gain, Bass, Mid and Treble, and compare with **A/B Bypass**. Press **Print to New Track** to keep it.",
+                       "Open **Auto-Mix & Master Genres** from the Tools menu, choose a genre and look at what it would change. **Add to Main** puts it on the Main track; one Undo takes it off."]}),
+  dict(id="hm-time-ardour", title="Time Travel: try bold things safely", daws=("ardour",),
+       say=["A **milestone** is a saved moment of the whole song. Save one before you try something bold. Later you can go back "
+            "to it, or make a second version of the song from it and keep both. Going back always saves a backup of where "
+            "you are first."],
+       how={"ardour": ["Save the song once, open **Time Travel** from the Tools menu and press **Save Milestone**.",
+                       "Change something you can hear, such as a fader.",
+                       "Press **Restore** on your milestone to go back, or **Branch as New Version** to keep both."]}),
+  dict(id="hm-workshop", title="Make a new part in the Workshop", daws=LR,
+       say=["The **Workshop** makes drum parts, bass lines, chords, harmonies, echoes and textures for your song. It works by "
+            "fixed rules, not with an AI model: it reads your song's bars, tempo, key and chords into a **lead sheet**, and "
+            "each part follows it. You get takes to choose from, as plain files you can drag into your session and edit."],
+       how={"live": ["Open the Workshop tab, choose a song you have and press **Read the song**. Correct the key or a chord if it is wrong.",
+                     "Under Add a part choose one, such as drums or bass, make a few takes and hear them in the song.",
+                     "Press **Keep** on the take you like. **Show what will be written** lists the files before anything is made."],
+            "reaper": ["Open the Workshop tab, choose a song you have and press **Read the song**. Correct the key or a chord if it is wrong.",
+                       "Under Add a part choose one, such as drums or bass, make a few takes and hear them in the song.",
+                       "Press **Keep** on the take you like. **Show what will be written** lists the files before anything is made."]},
+       app=dict(view="create", label="Open the Workshop")),
+  dict(id="hm-plugins", title="Our own plug-ins", daws=LR,
+       say=["The app brings its own instruments and effects: a bass, a keyboard, a sampler, a channel strip, a vocal chain, a "
+            "mastering chain and more. They are free, and they work in any DAW that loads CLAP, VST3 or, on a Mac, Audio Unit "
+            "plug-ins. Nothing is copied to your computer's plug-in folders until you say so."],
+       how={"live": ["In the app open **Setup** and go to **Extras**. Under HypnoMix plug-ins press **Install all**, or tick the ones you want and press **Install chosen**.",
+                     "In Live's settings, under Plug-Ins, switch on the VST3 system folders (or, on a Mac, Audio Units) and press Rescan. Then look for Hypno in the Browser."],
+            "reaper": ["In the app open **Setup** and go to **Extras**. Under HypnoMix plug-ins press **Install all**, or tick the ones you want and press **Install chosen**.",
+                       "In REAPER open Preferences, Plug-ins, VST and press Re-scan. Then type Hypno in the FX browser's search box."]}),
+  dict(id="hm-listening", title="Listen, rate and leave notes", daws=LR,
+       say=["Finishing a song is mostly listening. The **Listening Zone** plays every version you mixed, mastered or remixed. "
+            "Switch to another version and it goes on at the same second, so you compare the same moment. Give each one to "
+            "five stars, and write a note at the second where you heard something.",
+            "Your notes are kept with the version, so the next round starts from what you heard, not from memory."],
+       how={"live": ["Bounce two versions of a song, then open the Listening tab in the app and play the first one.",
+                     "Switch to the second version while it plays, and give both their stars.",
+                     "Stop where something bothers you and write one note there: what you hear, and what you want instead."],
+            "reaper": ["Render two versions of a song, then open the Listening tab in the app and play the first one.",
+                       "Switch to the second version while it plays, and give both their stars.",
+                       "Stop where something bothers you and write one note there: what you hear, and what you want instead."]}),
   dict(id="hm-ai", title="Working with an AI (optional)", daws=ALL,
        say=["Everything above works with no AI. If you'd like one: the **Assistant** tab runs the same loop by chat with your "
             "own key from an AI service (some have a free tier) or a model on your computer, and asks before anything "

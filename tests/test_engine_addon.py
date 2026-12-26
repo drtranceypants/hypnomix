@@ -896,7 +896,7 @@ class Shipped(unittest.TestCase):
         for stale in ("virus-scan", "and its signature", "defender", "clamav", "virustotal"):
             self.assertNotIn(stale, low, stale)
         self.assertIn("SHA-256", install_html)
-        self.assertIn("95 MB on Windows", install_html)
+        self.assertIn("97 MB on Windows", install_html)
 
         js = (root / "hypnomix" / "app" / "setup.js").read_text(encoding="utf-8")
         self.assertIn("function engineWhat()", js)
@@ -927,13 +927,13 @@ class Shipped(unittest.TestCase):
         self.assertNotIn("about 30 MB", guide)
         self.assertNotIn("virus-scan", guide.lower())
         self.assertNotIn("On an Intel Mac or on Windows it is **not available yet**", guide)
-        self.assertIn("27 MB", guide)
-        self.assertIn("95 MB", guide)
+        self.assertIn("29 MB", guide)
+        self.assertIn("97 MB", guide)
         self.assertIn("SHA-256", guide)
 
         setup_html = (root / "hypnomix" / "app" / "wiki" / "articles" / "18-setup.html").read_text(encoding="utf-8")
         self.assertNotIn("about 30 MB", setup_html)
-        self.assertIn("about 27 MB on Apple silicon Mac or 95 MB on Windows (beta)", setup_html)
+        self.assertIn("about 29 MB on Apple silicon Mac or 97 MB on Windows (beta)", setup_html)
 
         daw_html = (root / "hypnomix" / "app" / "wiki" / "articles" / "18-daw.html").read_text(encoding="utf-8")
         self.assertNotIn("engine/0.1.0/", daw_html)

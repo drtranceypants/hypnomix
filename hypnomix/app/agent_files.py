@@ -59,8 +59,8 @@ def _source(name: str) -> Path | None:
 def _short(command: str, skills: list, agents: list, who: str) -> str:
     return (
         "# HypnoMix (installed app)\n\n"
-        "This folder is for an AI agent working with HypnoMix, a mixing and mastering assistant for Ableton Live, REAPER and\n"
-        "HypnoDAW. **Read AGENTS.md first**: the loop every job follows, the safety rules, the command map, and \"Remember and\n"
+        "This folder is for an AI agent working with HypnoMix: it makes parts, fixes, mixes and masters songs in Ableton\n"
+        "Live, REAPER and HypnoDAW. **Read AGENTS.md first**: the loop every job follows, the safety rules, the command map, and \"Remember and\n"
         "learn\" (what this person likes, and how to add to it). GUIDE.md is the user's guide.\n\n"
         f"Run HypnoMix as {command}. Start with `doctor`, then `memory digest`.\n"
         "Every change that writes a set needs the person's OK first; HypnoMix never overwrites the original.\n"

@@ -264,7 +264,7 @@ class NoNumpy(unittest.TestCase):
         self.assertGreater(int(r.stdout.strip() or 0), 100)
 
 
-HONESTY = "HypnoDAW is new: its engine is for Apple-silicon Macs. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoDAW yet."
+HONESTY = "HypnoDAW is young: its engine runs on Apple-silicon Macs, with a beta for Intel Macs and Windows. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoDAW yet."
 
 
 def texts(x, skip=("id", "more", "daws", "levels", "fx", "action", "app", "kind")):
@@ -330,7 +330,7 @@ class Naming(unittest.TestCase):
         for a in arts:
             for field in ("title", "sub", "html", "text"):
                 self.assertNotIn("Ardour", a[field], a["id"])
-                self.assertNotIn("HypnoDAW is new:", a[field], a["id"])
+                self.assertNotIn("HypnoDAW is young:", a[field], a["id"])
         self.assertIn('data-wiki="ardour"', T.wiki_article("ardour", "tour")["html"])
         self.assertIn('data-wiki="ardour"', T.wiki_article("ardour", "az")["html"])
         self.assertEqual(T.wiki_article("ardour", "tour")["title"], "Guided tour: HypnoDAW")
@@ -350,11 +350,11 @@ class Naming(unittest.TestCase):
             self.assertEqual(steps[0]["how"][0], HONESTY, lv)
             self.assertEqual(T.HONESTY, HONESTY)
             for s in steps[1:]:
-                self.assertNotIn("HypnoDAW is new:", " ".join(s["how"] + s["say"]), (lv, s["id"]))
+                self.assertNotIn("HypnoDAW is young:", " ".join(s["how"] + s["say"]), (lv, s["id"]))
         for d in ("live", "reaper"):
             for ch, s in all_steps():
                 for t in texts(s):
-                    self.assertNotIn("HypnoDAW is new:", t)
+                    self.assertNotIn("HypnoDAW is young:", t)
 
     def test_the_product_is_spelled_hypnomix_capital_m_in_prose(self):
         """A bare lower-case "hypnomix" may stay only in a command, a path, a file or a name another program looks up."""
