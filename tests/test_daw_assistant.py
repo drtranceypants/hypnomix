@@ -1452,6 +1452,18 @@ function item(extra) { return Object.assign({ kind: 'ask', id: 'k1', what: 'daw'
 function approveBtn(card) { return find(card, function (n) { return n.attrs && n.attrs['data-approve']; })[0]; }
 """
 
+    def test_in_the_simple_layout_the_card_has_no_engine_words(self):
+        r = self.run_js(self.CARD + r"""
+var mode = 'simple'; HX.layoutMode = { get: function () { return mode; } };
+var seen = function () { R.pending = { id: 'k1' }; var a = text(A.realCard(item())); R.pending = null; return a + ' | ' + text(A.realCard(item({ answer: 'ran', now: '-3.5 dB' }))) + ' | ' + text(A.realCard(item({ answer: 'sending' }))); };
+var out = { simple: seen() }; mode = 'advanced'; out.advanced = seen();
+print(JSON.stringify(out));
+""")
+        self.assertIn("Technical details", r["simple"])
+        self.assertNotRegex(r["simple"].replace("track_set_fader_db", ""), "engine|reads back")
+        self.assertIn("The exact call to the engine", r["advanced"])
+        self.assertIn("applied in the engine", r["advanced"])
+
     def test_the_card_reads_in_plain_words_and_enter_approves_nothing_by_itself(self):
         r = self.run_js(self.CARD + r"""
 var it = item(); R.items = [it]; R.pending = { id: 'k1', digest: 'abc123' }; R.on = true;
