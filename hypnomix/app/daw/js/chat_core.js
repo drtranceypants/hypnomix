@@ -67,6 +67,33 @@
     return (n / 1000).toFixed(n < 10000 ? 1 : 0) + ' s';
   }
 
+  /* A field in which a message is edited. The list around it is drawn again whenever something new arrives, so what was
+     typed, and the cursor, live in `draft`. Enter sends as in the message field, Shift+Enter begins a new line, Esc gives up. */
+  function editField(el, draft, save, cancel) {
+    el.value = draft.text || '';
+    const mark = () => { draft.text = el.value; draft.at = el.selectionStart; };
+    ['input', 'keyup', 'click'].forEach((ev) => el.addEventListener(ev, mark));
+    el.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
+    });
+    el.addEventListener('focus', () => { draft.away = false; });
+    /* left for another field, or only drawn again? Drawn again, it takes the cursor back at once: no key gets lost */
+    el.addEventListener('blur', () => { setTimeout(() => { if (el.isConnected && document.activeElement !== el) draft.away = true; }, 0); });
+    Promise.resolve().then(() => {
+      if (draft.away || !el.isConnected) return;
+      const at = draft.at == null ? el.value.length : draft.at;
+      el.focus({ preventScroll: true });
+      if (el.setSelectionRange) el.setSelectionRange(at, at);
+      if (draft.shown) return;
+      draft.shown = true;
+      const box = (el.closest && el.closest('.hx-resend-box')) || el;
+      if (box.scrollIntoView) box.scrollIntoView({ block: 'nearest' });
+    });
+    return el;
+  }
+
   function getShowThinking() {
     try { return localStorage.getItem(THINK_PREF_KEY) === '1'; } catch (_) { return false; }
   }
@@ -639,8 +666,8 @@
     let slashIdx = 0;
     let slashOpen = false;
     let slashList = [];
-    let editingQueueId = '';
-    let editingResend = false;
+    let editingQueueId = '', queueDraft = {}, resendDraft = {};
+    let editingResend = '';
     let lastRows = [];
     let winStart = 0;
     let winEnd = 0;
@@ -832,9 +859,10 @@
             h('button.hx-mini-btn', {
               type: 'button',
               'aria-label': 'Edit and resend your last message',
-              onclick: () => openResendInline(box, it),
+              onclick: () => { if (editingResend === it.id) return; editingResend = it.id; resendDraft = { text: it.text || '' }; openResendInline(box); },
             }, 'Edit & resend'));
           box.append(actRow);
+          if (editingResend === it.id) openResendInline(box);
         }
         wrap.append(box);
         return wrap;
@@ -953,28 +981,25 @@
         detEl);
     }
 
-    function openResendInline(box, it) {
-      if (editingResend) return;
-      editingResend = true;
-      const ta = h('textarea', { 'aria-label': 'Edit your message' }, it.text || '');
-      ta.value = it.text || '';
+    function openResendInline(box) {
+      const ta = h('textarea', { 'aria-label': 'Edit your message' });
       const sendEdited = h('button.btn.sm.hx-card-btn.pri', {
         type: 'button',
         onclick: () => {
           const val = (ta.value || '').trim();
           if (!val) { ta.focus(); return; }
-          editingResend = false;
+          editingResend = '';
           if (typeof o.onQueueOp === 'function') o.onQueueOp('resend', '', val, view);
           else queueOp('resend', '', val, view);
         },
       }, 'Resend');
       const cancelBtn = h('button.btn.sm.hx-card-btn.quiet', {
         type: 'button',
-        onclick: () => { editingResend = false; editBox.remove(); },
+        onclick: () => { editingResend = ''; editBox.remove(); },
       }, 'Cancel');
       const editBox = h('div.hx-resend-box', null, ta, h('div.hx-msg-actions', null, sendEdited, cancelBtn));
       box.append(editBox);
-      ta.focus();
+      editField(ta, resendDraft, () => sendEdited.click(), () => cancelBtn.click());
     }
 
     /* Fast in-place O(1) update for a single streaming item (assistant text / thinking / card / tool) */
@@ -1159,7 +1184,7 @@
         const qBox = h('div.hx-queue-list', { role: 'region', 'aria-label': 'Queued messages' });
         if (st.queue.held) {
           qBox.append(h('div.hx-queue-held', null,
-            h('span', null, 'Queued messages held after stop.'),
+            h('span', null, 'Stopped, so these wait: they go out after your next message.'),
             h('button.hx-mini-btn', {
               type: 'button',
               onclick: () => (o.onQueueOp ? o.onQueueOp('clear') : queueOp('clear')),
@@ -1168,7 +1193,6 @@
         qItems.forEach((qm) => {
           if (editingQueueId === qm.id) {
             const editIn = h('input.hx-choice-other-in', { type: 'text', value: qm.text, 'aria-label': 'Edit queued message' });
-            editIn.value = qm.text;
             const saveBtn = h('button.hx-mini-btn', {
               type: 'button',
               onclick: () => {
@@ -1178,10 +1202,7 @@
                 else renderTray(currentState());
               },
             }, 'Save');
-            editIn.addEventListener('keydown', (e) => {
-              if (e.key === 'Enter') { e.preventDefault(); saveBtn.click(); }
-              else if (e.key === 'Escape') { editingQueueId = ''; renderTray(currentState()); }
-            });
+            editField(editIn, queueDraft, () => saveBtn.click(), () => { editingQueueId = ''; renderTray(currentState()); });
             qBox.append(h('div.hx-queue-item', null, h('span.hx-queue-tag', null, 'Edit'), editIn, saveBtn));
           } else {
             qBox.append(h('div.hx-queue-item', { 'data-queue-id': qm.id },
@@ -1196,7 +1217,7 @@
               h('button.hx-mini-btn', {
                 type: 'button',
                 'data-queue-action': 'edit',
-                onclick: () => { editingQueueId = qm.id; renderTray(currentState()); },
+                onclick: () => { editingQueueId = qm.id; queueDraft = { text: qm.text }; renderTray(currentState()); },
               }, 'Edit'),
               h('button.hx-mini-btn', {
                 type: 'button',
@@ -1819,5 +1840,6 @@
     buildDisplayRows,
     md,
     fmtMs,
+    editField,
   };
 })();

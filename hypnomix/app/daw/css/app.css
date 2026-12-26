@@ -4394,7 +4394,10 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
 .session-name::before { font-family: var(--ui); font-size: var(--fs-s); }
 .as-head { height: calc(28px * var(--ui-scale)); }
 .as-head .t { font-family: var(--ui); font-weight: 600; font-size: 13px; letter-spacing: -.01em; }
-.msg.ai { font-family: var(--ui); font-size: 12.5px; line-height: 1.5; color: var(--tx0); }
+/* question and answer are the same size, and both follow the text size chosen in View */
+.msg.ai, .msg.me { font-size: var(--fs-2xs); }
+.msg.ai { font-family: var(--ui); line-height: 1.5; color: var(--tx0); }
+.msg code { font-size: .92em; }
 .msg.ai b { font-weight: 600; }
 .msg.ai .chips { font-family: var(--ui); }
 .msg.ai .reads { font: 400 var(--fs-2xs)/1.5 var(--mono); color: var(--tx3); display: flex; flex-direction: column; margin: 0 0 var(--s3); }
