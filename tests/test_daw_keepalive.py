@@ -275,20 +275,21 @@ class KeepAlivePostJsonTests(unittest.TestCase):
             {"delay": 2.0, "release_event": release},
             {},
         ]
-        self.assertEqual(DW.post_json(self.url, {"n": 1}, timeout=1.0)[0], 200)
+        self.assertEqual(DW.post_json(self.url, {"n": 1}, timeout=10.0)[0], 200)
         with self.assertRaises((TimeoutError, socket.timeout)):          # socket.timeout is TimeoutError only from Python 3.10
-            DW.post_json(self.url, {"n": 2}, timeout=0.05)
+            DW.post_json(self.url, {"n": 2}, timeout=0.5)
         release.set()
         self.assertEqual(len(self.srv.requests), 2)
-        self.assertEqual(DW.post_json(self.url, {"n": 3}, timeout=1.0)[0], 200)
+        self.assertEqual(DW.post_json(self.url, {"n": 3}, timeout=10.0)[0], 200)
         ports = [req[0] for req in self.srv.requests]
         self.assertNotEqual(ports[1], ports[2])
 
         # 3. Timeout update on reused pooled socket: initial short timeout increases on reuse.
-        self.srv.plans = [{}, {"delay": 0.12}]
+        #    The short one still has to be enough for a plain answer on a busy computer (50 ms was not, on GitHub's Windows).
+        self.srv.plans = [{}, {"delay": 1.3}]
         _clear_thread_pool()
-        self.assertEqual(DW.post_json(self.url, {"n": 10}, timeout=0.05)[0], 200)
-        self.assertEqual(DW.post_json(self.url, {"n": 11}, timeout=1.0)[0], 200)
+        self.assertEqual(DW.post_json(self.url, {"n": 10}, timeout=1.0)[0], 200)
+        self.assertEqual(DW.post_json(self.url, {"n": 11}, timeout=10.0)[0], 200)
         self.assertEqual(self.srv.requests[-2][0], self.srv.requests[-1][0])
 
         # 4. Connection refused raises directly (not retried or wrapped).
