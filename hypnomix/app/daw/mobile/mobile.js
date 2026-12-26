@@ -5,7 +5,7 @@
  *   1. Record Overdub (24-bit WAV + count-in + latency nudge + IndexedDB offline queue)
  *   2. Stem Practice Mixer (Mute / Solo / Volume / A-B Bar Loop)
  *   3. Time Travel & Comments (Snapshots + Timestamped Text/Voice Notes)
- *   4. Human-First AI Feedback ("Keep My Feel" / "Too Robotic" / "Love It")
+ *   4. How a take feels ("Keep My Feel" / "Too Robotic" / "Love It")
  */
 import { CollabAudioEngine } from './js/audio-engine.js';
 import { SessionApi, clientIdentity, newId, saveWav } from './js/collab-api.js';
@@ -120,6 +120,7 @@ const el = {
   clock: document.getElementById('mClock'),
   bar: document.getElementById('mBar'),
   performer: document.getElementById('mPerformer'),
+  noteName: document.getElementById('mNoteName'),
   trackName: document.getElementById('mTrackName'),
   btnRecord: document.getElementById('mBtnRecord'),
   recLabel: document.getElementById('mRecLabel'),
@@ -141,6 +142,9 @@ const el = {
   localStemFile: document.getElementById('mLocalStemFile'),
   stemsList: document.getElementById('mStemsList'),
   snapshotsList: document.getElementById('mSnapshotsList'),
+  snapshotsCard: document.getElementById('mSnapshotsCard'),
+  hostNote: document.getElementById('mHostNote'),
+  hostNoteText: document.getElementById('mHostNoteText'),
   noteTimeTag: document.getElementById('mNoteTimeTag'),
   noteForm: document.getElementById('mNoteForm'),
   noteInput: document.getElementById('mNoteInput'),
@@ -343,6 +347,27 @@ function showProblem(err) {
 }
 
 const performer = () => el.performer.value.trim() || 'Mobile Bandmate';
+
+// The name is asked where one records and where one writes a note. It is one name, and this phone remembers it.
+const NAME_KEY = 'hypnodaw-mobile-name';
+function setPerformer(name, from) {
+  for (const field of [el.performer, el.noteName]) if (field !== from) field.value = name;
+}
+try {
+  setPerformer(localStorage.getItem(NAME_KEY) || '');
+} catch {
+  // private browsing: ask again next time
+}
+for (const field of [el.performer, el.noteName]) {
+  field.addEventListener('input', () => setPerformer(field.value, field));
+  field.addEventListener('change', () => {
+    try {
+      localStorage.setItem(NAME_KEY, field.value.trim());
+    } catch {
+      // the name still counts until the page is closed
+    }
+  });
+}
 const barAt = (sec) => Math.max(1, parseInt(fmtBar(sec).split('.')[0], 10) || 1);
 
 function updateConnBadge() {
@@ -545,11 +570,8 @@ function renderTakes() {
 }
 
 function renderSnapshots() {
-  const snaps = state.snapshots.length
-    ? state.snapshots
-    : [
-        { id: 'current', name: state.session?.title || 'Current Studio Mix', note: 'Live arrangement', bpm: engine.bpm, createdAt: state.session?.updatedAt || '' },
-      ];
+  const snaps = state.snapshots;
+  el.snapshotsCard.classList.toggle('hidden', !snaps.length); // nothing to compare: no card
   el.snapshotsList.innerHTML = '';
   for (const s of snaps) {
     const card = document.createElement('div');
@@ -605,8 +627,8 @@ function renderCommentsAndFeedback() {
   const labelMap = { 'keep-my-feel': '🫶 Keep My Feel', 'too-robotic': '🤖 Too Robotic', 'love-it': '✨ Love It' };
   if (!ratings.length) {
     el.feedbackList.innerHTML = local
-      ? '<p class="m-empty">Tap any pill above to keep a feel note on this device. Join a session to share your ratings with the studio.</p>'
-      : '<p class="m-empty">Tap any pill above to send instant human-first feel guidance back to HypnoDAW desktop.</p>';
+      ? '<p class="m-empty">Tap one of the three above to keep a rating on this device. Join a session to share your ratings with the studio.</p>'
+      : '<p class="m-empty">No ratings yet. Tap one of the three above to send it to the studio.</p>';
   } else {
     el.feedbackList.innerHTML = '';
     for (const r of ratings) {
@@ -764,6 +786,9 @@ async function loadSession() {
   el.title.textContent = s.title || 'HypnoDAW Studio';
   el.meta.textContent = countOf((s.stems || []).length, 'stem');
   renderInfoPill(s);
+  const words = typeof s.hostNote === 'string' ? s.hostNote.trim() : '';
+  setText(el.hostNoteText, words);
+  el.hostNote.classList.toggle('hidden', !words);
   if (!engine.isPlaying && !engine.isCountingIn) {
     engine.setTransportConfig({ bpm: s.bpm || 120, timeSigNum: s.timeSigNum || 4, timeSigDen: s.timeSigDen || 4 });
     applyLoop();
@@ -890,11 +915,12 @@ el.btnPlay.addEventListener('click', async () => {
   if (engine.isPlaying && !engine.isRecording) engine.stop();
   else if (!engine.isRecording && !engine.isCountingIn) await engine.play(engine.currentTimeSec).catch(showProblem);
 });
-el.btnClick.addEventListener('click', () => {
-  engine.clickEnabled = !engine.clickEnabled;
-  el.btnClick.classList.toggle('active', engine.clickEnabled);
-  el.btnClick.setAttribute('aria-pressed', String(engine.clickEnabled));
-});
+function setClick(on) {
+  engine.clickEnabled = on;
+  el.btnClick.classList.toggle('active', on);
+  el.btnClick.setAttribute('aria-pressed', String(on));
+}
+el.btnClick.addEventListener('click', () => setClick(!engine.clickEnabled));
 
 function micProblem(err) {
   if (err.name === 'NotAllowedError') return 'Allow the microphone for this page, then tap again.';
@@ -1153,6 +1179,8 @@ window.addEventListener('beforeunload', (e) => {
 if (!canUseMic) {
   el.micNotice.classList.remove('hidden');
   for (const button of [el.btnRecord, el.btnArm, el.btnVoiceNote]) button.disabled = true;
+  setClick(false); // here people listen first, so the song starts without the click over it
+  switchTab('mixer'); // and what they can do is on this page
 } else if (isLanBridge) {
   el.btnVoiceNote.disabled = true; // the studio computer keeps written notes only
 }

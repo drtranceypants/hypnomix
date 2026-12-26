@@ -1038,7 +1038,7 @@ reads what was written on the phone. So pair only your own devices, and forget o
 <p style="margin-top:24px"><a href="/">Back to HypnoMix</a></p>
 </main><script>
 const TOKEN = '__TOKEN__', $ = (id) => document.getElementById(id);
-let on = false, shown = '', desk = {}, offered = '';
+let on = false, shown = '', desk = {}, offered = '', lost = false;
 function text(id, s) { if ($(id).textContent !== s) $(id).textContent = s; }
 function show(s) {
   on = s.on;
@@ -1086,9 +1086,14 @@ async function call(url, body) {
       : { cache: 'no-store', headers: { 'X-Hypnomix': TOKEN } });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error);
-    if (body) text('error', '');
+    if (body || lost) text('error', '');
+    lost = false;
     show(j);
-  } catch (e) { text('error', e instanceof TypeError ? 'HypnoMix is not answering. Is it still open?' : 'That did not work: ' + e.message); }
+  } catch (e) {
+    lost = e instanceof TypeError;
+    text('error', lost ? 'HypnoMix is not answering. Is it still open?' : 'That did not work: ' + e.message);
+    if (body) $('error').scrollIntoView({ block: 'center' });      // the button may be far below it
+  }
 }
 $('switch').addEventListener('click', () => call('/api/studio-link', { on: !on }));
 $('newcode').addEventListener('click', () => call('/api/studio-link/code', {}));
