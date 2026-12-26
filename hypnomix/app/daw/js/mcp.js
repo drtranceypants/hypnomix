@@ -57,6 +57,7 @@
   }
   HX._toEngineArgs = toEngineArgs;
 
+  const IMPORTING = 'your audio is still being added to the song. Try again in a moment';
   const mcp = (HX.mcp = {
     endpoint: viaProxy ? '/mcp' : DIRECT,
     connected: false,
@@ -70,7 +71,7 @@
       const body = { jsonrpc: '2.0', method };
       if (params !== undefined) body.params = params;
       if (mcp._starting && method === 'tools/call') throw new Error('engine is starting; try again');
-      if (mcp._importing && method === 'tools/call' && params && params.name !== 'session_import_audio') throw new Error('busy importing; try again');   // the engine's one thread is copying files: the app would only answer 503
+      if (mcp._importing && method === 'tools/call' && params && params.name !== 'session_import_audio') throw new Error(IMPORTING);   // the engine's one thread is copying files: the app would only answer 503
 
       if (!isNotification) body.id = ++mcp._id;
       const limit = timeoutMs > 0 ? timeoutMs : mcp.timeoutMs;
@@ -105,7 +106,8 @@
       if (msg.error) {
         const code = msg.error.code;
         const plain = { '-32602': 'Invalid parameters', '-32601': 'Not found', '-32600': 'Invalid request', '-32603': 'Engine error', '-32000': 'Engine busy' }[String(code)];
-        const rawMsg = typeof msg.error.message === 'string' ? msg.error.message.trim() : '';
+        const said = typeof msg.error.message === 'string' ? msg.error.message.trim() : '';
+        const rawMsg = /^busy importing/.test(said) ? IMPORTING : said;   // the app's own words for the same thing
         const err = new Error(rawMsg || plain || 'Engine request failed');
         err.code = code;
         throw err;
@@ -153,7 +155,8 @@
         const txt = r && r.content && r.content[0] && r.content[0].text;
         try { return JSON.parse(txt); } catch (e) { return txt; }
       } catch (e) {
-        if (!(opts && opts.quiet)) HX.log('err', name + ' ' + JSON.stringify(args || {}) + '  · ' + e.message + (e.code != null ? ' [' + e.code + ']' : ''));
+        /* having to wait for files that are being added is not a fault */
+        if (!(opts && opts.quiet)) HX.log(e.message === IMPORTING ? 'mcp' : 'err', name + ' ' + JSON.stringify(args || {}) + '  · ' + e.message + (e.code != null ? ' [' + e.code + ']' : ''));
         if (!READS.test(name) && /^timed out/.test(String(e && e.message)) && HX.markDirty) HX.markDirty();   // the engine may still make the change: the app's own count decides
         throw e;
       } finally {
@@ -170,7 +173,7 @@
         return out;
       }
       if (mcp._starting) throw new Error('engine is starting; try again');
-      if (mcp._importing) throw new Error('busy importing; try again');
+      if (mcp._importing) throw new Error(IMPORTING);
       const results = [];
       let anyWrite = false;
       for (let off = 0; off < calls.length; off += 45) {

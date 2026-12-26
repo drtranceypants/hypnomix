@@ -1292,7 +1292,7 @@ const toasts = [];
 HX.toast = (m) => toasts.push(m);
 HX.S.session.meter = [3, 4]; HX.S.session.path = '/srv/song/song.ardour';
 HX.beatsToSamples = (b) => Math.round(b * 28800);
-HX.api = { inApp: true, post: async (u, b) => { eng.calls.push([u, b]); return { path: '/srv/kits/clean.sf2', instrument: 'urn:kit-player', name: 'Clean Kit' }; } };
+HX.api = { inApp: true, post: async (u, b) => { eng.calls.push([u, b]); if (eng.noKit === b.id) throw new Error('unknown kit'); return { path: '/srv/kits/' + b.id.split(':').pop() + '.sf2', instrument: 'urn:kit-player', name: 'Kit' }; } };
 HX.mcp = {
   connected: true,
   tools: ['track_add_midi', 'track_remove', 'plugin_list_available', 'sf2_load', 'track_set_color', 'track_set_fader_db',
@@ -1634,7 +1634,7 @@ console.log(JSON.stringify(out));
         assert out["sync"] is True and out["shownAtOnce"] == 1
         assert [a["instrument"] for a in out["add"]] == [instrument]
         if role == "drums":
-            assert out["kit"] == [{"track_id": "100", "processor_id": "100-p", "path": "/srv/kits/clean.sf2"}]
+            assert out["kit"] == [{"track_id": "100", "processor_id": "100-p", "path": "/srv/kits/played-tight.sf2"}]
         else:
             assert out["kit"] == []
         (midi,) = out["midi"]
@@ -1649,6 +1649,49 @@ console.log(JSON.stringify(out));
         assert "no sound" not in out["toast"]
         assert out["undone"] == [[], 0]
         assert out["redone"] == [["101"], [["101", lane["note_count"]]]]
+
+    @needs_node
+    def test_drums_for_a_selection_play_on_the_kit_of_their_style(self) -> None:
+        from hypnomix.app import daw_drum_kits as DK
+        self.assertEqual(set(DG._STYLE_BEAT), set(DG.STYLES))
+        lanes = {}
+        for genre in DG.STYLES:
+            for role in ("drums", "percussion"):
+                kit = DG.generate_selection_part({"role": role, "genre_preset": genre, "num_takes": 1}, base_dir=self.tmp_path)["take_lanes"][0]["track"]["drum_kit"]
+                self.assertTrue(DK.is_kit(kit), kit)
+                played = {n["pitch"] for take in DG.generate_selection_part({"role": role, "genre_preset": genre, "num_takes": 3}, base_dir=self.tmp_path)["take_lanes"]
+                          for n in take["track"]["notes"]}
+                self.assertEqual(sorted(p for p in played if p not in DK._VOICE_OF), [], f"{genre} {role}: the kit file has no sound for these")
+            lanes[genre] = kit
+        self.assertEqual((lanes["house"], lanes["trap"], lanes["lofi"], lanes["dubstep"]), ("house", "trap", "played-dusty", "halftime"))
+        self.assertNotIn("drum_kit", DG.generate_selection_part({"role": "bass", "num_takes": 1}, base_dir=self.tmp_path)["take_lanes"][0]["track"])
+        lane = DG.generate_selection_part({"role": "drums", "genre_preset": "house", "num_takes": 1}, base_dir=self.tmp_path)["take_lanes"][0]
+        out = _run_js(_JS_ENGINE + "const lane = " + json.dumps(lane) + r""";
+load('ask_ai_selection');
+HX.addAiTakeLane(lane); await queue;
+eng.noKit = 'gen:drums:house';
+HX.addAiTakeLane(lane); await queue;
+console.log(JSON.stringify(args('sf2_load').map((a) => a.path)));
+""")
+        self.assertEqual(out, ["/srv/kits/house.sf2", "/srv/kits/played-studio.sf2"])
+
+    @needs_node
+    def test_a_take_stands_on_the_bars_of_a_song_whose_meter_changes(self) -> None:
+        lane = DG.generate_selection_part({"start_bar": 2, "end_bar": 4, "role": "drums", "num_takes": 1}, base_dir=self.tmp_path)["take_lanes"][0]
+        lane["track"]["notes"] = [{"pitch": 36, "local_start": t, "dur": 0.2, "vel": 90} for t in (0, 3.5, 4, 7.5, 8, 9.5)]
+        out = _run_js("const lane = " + json.dumps(lane) + r""";
+/* bar 1 and 2 in 4/4, bar 3 in 3/4, 4/4 again from bar 4, and a tempo that is not one number */
+const long = [4, 4, 3, 4, 4], q = (bar) => long.slice(0, bar - 1).reduce((a, b) => a + b, 0);
+HX.grid = { map: {}, get: () => ({ barToBeat: q }), barLength: (b) => long[b - 1] };
+HX.barStart = (bar) => q(bar) * 1.1;
+load('ask_ai_selection');
+HX.addAiTakeLane(lane);
+const c = HX.S.session.tracks[0].clips[0];
+console.log(JSON.stringify({ start: c.start, len: c.len, t: c.notes.map((n) => n.t) }));
+""")
+        self.assertAlmostEqual(out["start"], 4.4)
+        self.assertAlmostEqual(out["len"], 11 * 1.1)
+        self.assertEqual(out["t"], [0, 3.5, 4, 7, 8.5])         # 7.5 would be beat 4.5 of a bar with three beats
 
     @needs_node
     def test_take_lane_never_leaves_half_a_track_in_the_engine(self) -> None:

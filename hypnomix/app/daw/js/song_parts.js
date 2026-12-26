@@ -250,10 +250,14 @@
     };
   }
 
-  /* The folder the song is saved in, '' when it has none yet. */
+  /* The folder the song is saved in, '' when it has none yet. A song that was opened again says only where its file is
+     (`path`), so everything that needs the folder asks here instead of reading `session.dir` or `session.folder`. The demo
+     song has none: the project that was open before it is not its folder. */
   function folder() {
     const sess = (HX.S && HX.S.session) || {};
-    const raw = String(sess.dir || sess.folder || sess.path || '').trim();
+    const open = HX.userMock ? '' : HX.engineSessionPath || (HX.engineState && HX.engineState.session) || '';
+    const raw = String(sess.dir || sess.folder || sess.path || open).trim();
+    if (raw[0] === '~' || /^\/mock(\/|$)/.test(raw)) return '';
     return raw.replace(/[\\/][^\\/]+\.ardour$/i, '').replace(/[\\/]+$/, '');
   }
 

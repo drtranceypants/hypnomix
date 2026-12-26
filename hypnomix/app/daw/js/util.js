@@ -305,6 +305,20 @@
       if (st.pop && st.pop !== exceptPop && !st.pop.hidden) st.close();
     });
   }
+  /* Moving a control into or out of the More folder takes it out of the page for a moment, and the browser then
+     drops the focus: the button a closed window had just given the focus back to was left without it, and the next
+     Tab began at the top of the page. */
+  function focusInside(bar, pop) {
+    const a = document.activeElement;
+    if (!a || a === document.body || typeof a.focus !== 'function') return null;
+    return ((bar.contains && bar.contains(a)) || (pop.contains && pop.contains(a))) ? a : null;
+  }
+  function keepFocus(el, pop, moreBtn) {
+    if (!el || document.activeElement === el || !el.isConnected) return;
+    const inClosedFolder = pop.hidden && pop.contains && pop.contains(el);
+    const to = inClosedFolder ? moreBtn : el;
+    try { to.focus({ preventScroll: true }); } catch (_) {}
+  }
   function reflowAllOverflowBars() {
     overflowBars.forEach((st) => {
       if (!st.bar || !st.bar.isConnected) {
@@ -451,9 +465,7 @@
       lastW = cw;
       inReflow = true;
       if (st && st.mo) st.mo.disconnect();
-      /* moving a button takes the keyboard focus off it: whoever stood in this bar gets it back below */
-      const held = document.activeElement;
-      const inBar = !!(held && held !== document.body && ((barEl.contains && barEl.contains(held)) || (morePop.contains && morePop.contains(held))));
+      const hadFocus = focusInside(barEl, morePop);
       try {
         const wasOpen = !morePop.hidden;
         /* opts.dropWhenTight: a kept, nice-to-have item (the top bar's logo) that steps aside when the bar still
@@ -469,11 +481,15 @@
           if (el && el.dataset && el.dataset.hxMore === '1') {
             morePop.appendChild(el);
             moved++;
-          } else {
-            barEl.insertBefore(el, moreWrap);
-            primary.push(el);
-          }
+          } else primary.push(el);
         });
+        /* a control that already stands in its place is not taken out and put back: that costs a button its focus
+           and a text field its cursor */
+        for (let i = primary.length - 1, next = moreWrap; i >= 0; i--) {
+          const el = primary[i];
+          if (el.parentNode !== barEl || el.nextSibling !== next) barEl.insertBefore(el, next);
+          next = el;
+        }
         moreWrap.hidden = moved === 0;
         if (!isBarOverflowing(barEl)) {
           moreBtn.textContent = (showCount && moved > 0) ? (labelText + ' (' + moved + ') ▾') : (labelText + ' ▾');
@@ -545,13 +561,10 @@
         }
         if (tightEl && isBarOverflowing(barEl)) tightEl.classList.add('hx-squeezed');
       } finally {
+        keepFocus(hadFocus, morePop, moreBtn);
         if (st && st.mo) {
           st.mo.takeRecords();
           st.mo.observe(barEl, { childList: true });
-        }
-        if (inBar && document.activeElement !== held) {
-          const to = held.isConnected && held.getClientRects && held.getClientRects().length ? held : (moreWrap.hidden ? null : moreBtn);
-          if (to && to.focus) to.focus({ preventScroll: true });
         }
         inReflow = false;
       }

@@ -47,7 +47,7 @@
   const bpb = () => {
     const s = HX.S && HX.S.session;
     const ts = s && (s.meter || s.sig || s.timeSig);
-    return (ts && ts[0] > 0) ? Number(ts[0]) : 4;
+    return (ts && ts[0] > 0) ? Number(ts[0]) * 4 / (Number(ts[1]) || 4) : 4;      // in quarter notes, as every beat here
   };
   const secToBeat = (sec) => Math.round(Math.max(0, Number(sec) || 0) * (tempo() / 60) * 1000) / 1000;
   const beatToSec = (beat) => Math.round(Math.max(0, Number(beat) || 0) * (60 / tempo()) * 1000) / 1000;
@@ -55,6 +55,8 @@
   const barPos = (beat) => { const b = Math.max(0, Number(beat) || 0); return HX.barOf ? HX.barOf(b) : b / bpb() + 1; };
   const beatToBar = (beat) => Math.floor(barPos(beat));
   const barToBeat = (bar) => (HX.barStart ? HX.barStart(bar) : Math.max(0, (Number(bar) || 1) - 1) * bpb());
+  /* one bar on from a place in the song */
+  const barAfter = (beat) => (HX.barStart && HX.barOf ? Math.max(beat + 0.25, HX.barStart(barPos(beat) + 1)) : beat + bpb());
   const fmtTs = (sec) => {
     const s = Math.max(0, Number(sec) || 0);
     const m = Math.floor(s / 60);
@@ -153,7 +155,6 @@
     const lines = String(raw || '').split(/\r?\n/);
     const out = [];
     let curSection = '';
-    const barBeats = bpb();
     const secRe = /^\[([^\[\]]{1,48})\]$/;
     const tsRe = /^\s*\[(\d+):(\d+(?:\.\d+)?)(?:\s*[|·\-–]\s*(?:Bar|bar)\s*(\d+(?:\.\d+)?))?\]\s*(.+?)\s*$/;
     let cursorBeat = 0;
@@ -169,17 +170,17 @@
         out.push({
           id: newId(),
           start_sec: s0,
-          end_sec: s0 + beatToSec(barBeats),
+          end_sec: beatToSec(barAfter(b0)),
           start_beat: b0,
-          end_beat: b0 + barBeats,
+          end_beat: barAfter(b0),
           bar: beatToBar(b0),
           section: curSection,
           text: tm[4].trim(),
         });
-        cursorBeat = b0 + barBeats;
+        cursorBeat = barAfter(b0);
       } else {
         const b0 = cursorBeat;
-        const b1 = b0 + barBeats;
+        const b1 = barAfter(b0);
         out.push({
           id: newId(),
           start_sec: beatToSec(b0),
@@ -629,7 +630,7 @@
       onclick: () => {
         const last = LY.lines[LY.lines.length - 1];
         const b0 = last ? last.end_beat + 0.5 : (HX.pos ? HX.pos() : 0);
-        const b1 = b0 + bpb();
+        const b1 = barAfter(b0);
         const item = {
           id: newId(),
           start_sec: beatToSec(b0),

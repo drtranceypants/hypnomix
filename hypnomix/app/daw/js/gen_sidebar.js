@@ -54,12 +54,6 @@
     },
   ];
 
-  const ENGINE_MODES = [
-    { id: 'daw_native', label: 'DAW-Native (MIDI+FX)' },
-    { id: 'hybrid', label: 'Hybrid (DAW + AI FX)' },
-    { id: 'audio_accompaniment', label: 'Audio AI (ACE-Step)' },
-  ];
-
   const WOBBLE_RATES = ['1/4', '1/8', '1/8T', 'Dynamic'];
 
   const DRUM_GROOVE_MODES = [
@@ -75,31 +69,27 @@
     },
   ];
 
+  /* only what makes something here: the AI music model has its own window, the AI Arranger */
   const DELIVERY_MODES = [
     {
       id: 'vst_stems',
-      label: 'Pro VST3 Stems (Your Synths) ★',
-      desc: 'Renders stems headlessly through a supported synth plug-in you have installed (the built-in synths if there is none) with strict key-lock, LUFS auto-blending & vocal pocket carving.',
+      label: 'Audio Tracks, Your Synths ★',
+      desc: 'New audio tracks played by a synth plug-in you have installed (the built-in synths if there is none). They are in the key of your song, level with it, and leave room for the voice.',
     },
     {
       id: 'blended_stems',
-      label: 'Fast DSP Stems',
-      desc: 'Fast pure-DSP stems with strict key-lock, LUFS auto-blending & vocal pocket carving (no VST3 host required).',
-    },
-    {
-      id: 'local_ai_audio',
-      label: 'Local AI Audio (Experimental)',
-      desc: 'Experimental local audio-conditioned AI model (MusicGen-Melody / ACE-Step 1.5 / Stable Audio) conditioned on your song audio. You install the model yourself; MusicGen-Melody downloads several GB on first use and its licence is non-commercial.',
+      label: 'Audio Tracks, Built-in Synths',
+      desc: 'New audio tracks from the built-in synths, which is quicker. They are in the key of your song, level with it, and leave room for the voice.',
     },
     {
       id: 'live_midi',
-      label: 'Live MIDI + Synth Folders',
-      desc: 'Creates editable MIDI tracks + foldable A/B folders of your installed synths (MPE where the synth supports it).',
+      label: 'MIDI Tracks You Can Edit',
+      desc: 'New MIDI tracks, so you can change every note and sound. Other synths you have can come with a part, in a folder, to compare.',
     },
     {
       id: 'transform_existing_fx',
-      label: 'Transform Existing Tracks (Insert FX)',
-      desc: 'Transforms your existing bass, guitar, keys, vocals & drums with installed FX plugins (bass wobble/sub-split, reverb, gate, filter) — no new tracks added.',
+      label: 'Effects on My Tracks',
+      desc: 'Puts effects (wobble, reverb, gate, filter) on the tracks you already have. No new tracks are added.',
     },
   ];
 
@@ -115,13 +105,6 @@
     'Reverb',
     'Filter',
     'Gate / volume shaper',
-  ];
-
-  const DEFAULT_AI_MODELS = [
-    'ACE-Step 1.5',
-    'TangoFlux',
-    'Stable Audio Open',
-    'MusicGen-Melody',
   ];
 
   const ROOTS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
@@ -178,8 +161,8 @@
     },
     {
       id: 'transform_fx_only',
-      name: 'Transform My Tracks (FX)',
-      desc: 'Keep your existing instruments & drums — adds genre-matched FX plugins directly onto your tracks.',
+      name: 'Transform My Tracks (Effects)',
+      desc: 'Keep your existing instruments & drums — adds effects that fit the style directly onto your tracks.',
       prefs: {
         drum_groove_mode: 'match_user_drums',
         delivery_mode: 'transform_existing_fx',
@@ -255,9 +238,9 @@
   ];
 
   const QUICK_SOURCE_MODES = [
-    { id: 'vst_stems', label: 'AI Synth Stems' },
-    { id: 'transform_existing_fx', label: 'Existing Track FX' },
-    { id: 'live_midi', label: 'Live MIDI + Plugins' },
+    { id: 'vst_stems', label: 'New Audio Tracks' },
+    { id: 'transform_existing_fx', label: 'Effects on My Tracks' },
+    { id: 'live_midi', label: 'New MIDI Tracks' },
   ];
 
   const state = {
@@ -402,7 +385,8 @@
   }
 
   /* Bar length in quarter-note beats: 6/8 is 3, 7/8 is 3.5 */
-  function beatsPerBar() {
+  function beatsPerBar(bar) {
+    if (HX.grid && HX.grid.map && HX.grid.barLength) return HX.grid.barLength(bar || 1);
     const m = HX.S && HX.S.session && HX.S.session.meter;
     const num = Array.isArray(m) && Number(m[0]) > 0 ? Number(m[0]) : 4;
     const den = Array.isArray(m) && Number(m[1]) > 0 ? Number(m[1]) : 4;
@@ -1167,21 +1151,63 @@
     return null;
   }
 
-  async function _addEnginePlugin(E, trackId, plugin, warnings, label) {
-    if (!plugin || !trackId || !E || !E.call) return null;
+  /* One of the app's own effects, with the settings it is there for (app/daw_track_fx.py writes them as { match: the name of
+     the control, value }). `set` hears of every control that was set. An effect none of whose controls could be set is taken
+     out again: at its start settings it does nothing, or something nobody asked for. Returns false when it is not there. */
+  async function putInsert(E, trackId, ins, set) {
+    const id = String(trackId);
+    let res = null;
     try {
-      if (plugin.pluginId) {
-        return await E.call('plugin_add_by_plugin_id', { id: String(trackId), pluginId: plugin.pluginId }, { quiet: true });
+      if (ins.pluginId) res = await E.call('plugin_add_by_plugin_id', { id, pluginId: ins.pluginId }, { quiet: true });
+      else if (ins.uniqueId) res = await E.call('plugin_add_by_unique_id', { id, uniqueId: ins.uniqueId, type: ins.type || 'vst3' }, { quiet: true });
+    } catch (_) { return false; }
+    if (!res) return false;
+    const at = res.pluginIndex ?? res.index ?? res.plugin_index;
+    const params = Array.isArray(ins.params) ? ins.params : [];
+    if (at == null || !params.length) return true;
+    let done = 0;
+    try {
+      const desc = await E.call('plugin_get_description', { id, pluginIndex: Number(at) }, { quiet: true });
+      const list = (desc && (desc.parameters || desc.params)) || [];
+      const label = (pp) => String(pp.name || pp.label || pp.id || '').toLowerCase();
+      for (const want of params) {
+        const needle = String(want.match || '').toLowerCase();
+        const hit = list.find((pp) => label(pp) === needle) || list.find((pp) => label(pp).includes(needle));
+        if (!hit || hit.index == null) continue;
+        const c = { pluginIndex: Number(at), parameterIndex: Number(hit.index) };
+        const value = set && set.value ? set.value(want) : Number(want.value);
+        if (set && set.about) set.about(want, c, value);
+        try {
+          await E.call('plugin_set_parameter_by_index_value', { id, pluginIndex: c.pluginIndex, parameterIndex: c.parameterIndex, value }, { quiet: true });
+          done++;
+        } catch (_) { /* counted below */ }
       }
-      if (plugin.uniqueId) {
-        return await E.call('plugin_add_by_unique_id', { id: String(trackId), uniqueId: plugin.uniqueId, type: plugin.type || 'vst3' }, { quiet: true });
-      }
-    } catch (err) {
-      const pname = plugin.name || plugin.label || plugin.pluginId || 'plugin';
-      _warnPush(warnings, 'FX ' + pname + (label ? ' on ' + label : '') + ': ' + (err && err.message ? err.message : String(err)));
-    }
-    return null;
+    } catch (_) { /* counted below */ }
+    if (done) return true;
+    try { await E.call('plugin_remove', { id, pluginIndex: Number(at) }, { quiet: true }); } catch (_) {}
+    return false;
   }
+
+  /* What the style puts on each kind of new part, from the same recipes "Transform My Tracks" uses:
+     { role: [insert, …] } for bass, pads, risers and drums. */
+  const PART_FOR_FX = { wobble: 'Bass', pad: 'Pad', riser: 'Pad', drums: 'Drums' };
+  async function fxForParts(available, genre, warnings) {
+    const out = {};
+    try {
+      const plan = await apiPost('/api/daw/remix/transform_existing_fx', {
+        genre,
+        tracks: Object.keys(PART_FOR_FX).map((role) => ({ id: role, name: PART_FOR_FX[role], kind: 'midi', devices: [] })),
+        available_plugins: available.map((p) => ({ name: String(p.name || ''), pluginId: String(p.pluginId || '') })),
+      });
+      ((plan && plan.tracks_transformed) || []).forEach((t) => { out[t.track_id] = t.inserts || []; });
+      if (out.riser) out.riser = out.riser.filter((x) => /reverb|delay/.test(x.pluginId));      // a sweep only needs its room
+    } catch (err) {
+      _warnPush(warnings, 'The effects of this style could not be looked up: ' + (err && err.message ? err.message : String(err)));
+    }
+    return out;
+  }
+  const SWEEP_TOP_HZ = { drums: 14000, pad: 2400, wobble: 1800 };
+  const FILTER_ID = 'lv2:urn:hypnomix:filter';
 
   async function _writeEngineAutomation(E, trackId, trRole, curves, secOf, warnings, trName) {
     if (!trackId || !curves || !E || !E.call) return 0;
@@ -1250,9 +1276,9 @@
     // Filter cutoff sweep on Wobble Bass, Pad, or Drums (warm chill-dubstep range: 180..2400 Hz, never harsh 18kHz buzz)
     if (curves.filter_cutoff_hz && (trRole === 'wobble' || trRole === 'pad' || trRole === 'drums')) {
       const cutoffCtrl = pickControlObj(/hypnomix\s*filter.*freq|filt-?r.*cutoff|auto\s*filter.*freq/i)
-        || pickControlObj(/cutoff|freq(uency)?/i);
+        || pickControlObj(/cutoff/i);          // a filter only: "frequency" is also what an equalizer and a drum device have
       if (cutoffCtrl) {
-        const maxHz = trRole === 'drums' ? 14000 : (trRole === 'pad' ? 2400 : 1800);
+        const maxHz = SWEEP_TOP_HZ[trRole];
         await writeCurve(cutoffCtrl, curves.filter_cutoff_hz, (hz, cMin, cMax) => {
           const clampedHz = Math.max(120, Math.min(maxHz, hz));
           if (cMax != null && cMax <= 1.05 && (cMin == null || cMin >= 0)) {
@@ -1267,8 +1293,7 @@
        most 3 dB (engineer/automation_rules.py). The blended stems have both in the sound, a pump plug-in does it live. */
     // Reverb wash mix on Pad / Risers (prefer a reverb plug-in's own mix over the synth's internal mix)
     if (curves.reverb_wash_send && (trRole === 'pad' || trRole === 'riser')) {
-      const mixCtrl = pickControlObj(/starlight.*mix|supermassive.*mix|reverb.*mix/i)
-        || pickControlObj(/\bmix\b|wet|dry\/wet/i);
+      const mixCtrl = pickControlObj(/(reverb|starlight|supermassive).*(\bmix\b|\bwet\b)/i);      // the filter has a "Mix" too, and comes first
       if (mixCtrl) {
         await writeCurve(mixCtrl, curves.reverb_wash_send, (v, cMin, cMax) => {
           const clamped = Math.max(0, Math.min(1, v));
@@ -1402,37 +1427,15 @@
             for (const item of list) {
               const addedOnTrack = [];
               for (const ins of (item.inserts || [])) {
-                let addRes = null;
                 if (live) {
-                  try {
-                    if (ins.pluginId) {
-                      addRes = await E.call('plugin_add_by_plugin_id', { id: String(item.track_id), pluginId: ins.pluginId }, { quiet: true });
-                    } else if (ins.uniqueId) {
-                      addRes = await E.call('plugin_add_by_unique_id', { id: String(item.track_id), uniqueId: ins.uniqueId, type: ins.type || 'vst3' }, { quiet: true });
-                    }
-                  } catch (_err) { addRes = null; }
-                  const pIdx = addRes && (addRes.pluginIndex ?? addRes.index ?? addRes.plugin_index);
-                  if (pIdx != null && Array.isArray(ins.params) && ins.params.length) {
-                    try {
-                      const desc = await E.call('plugin_get_description', { id: String(item.track_id), pluginIndex: Number(pIdx) }, { quiet: true });
-                      const pList = (desc && (desc.parameters || desc.params)) || [];
-                      for (const want of ins.params) {
-                        const needle = String(want.match || '').toLowerCase();
-                        const label = (pp) => String(pp.name || pp.label || pp.id || '').toLowerCase();
-                        const hit = pList.find((pp) => label(pp) === needle) || pList.find((pp) => label(pp).includes(needle));
-                        if (hit && hit.index != null) {
-                          const c = { pluginIndex: Number(pIdx), parameterIndex: Number(hit.index) };
-                          let value = Number(want.value);
-                          if (ins.level && ins.level.match === want.match) {
-                            if (levels && levels[item.track_id] != null) value = levels[item.track_id];
-                            controls[item.track_id] = Object.assign(c, { value, min: Number(ins.level.min), max: Number(ins.level.max) });
-                          }
-                          await setControl(String(item.track_id), c, value).catch(() => {});
-                        }
-                      }
-                    } catch (_pe) { /* best-effort param tuning */ }
-                  }
-                  if (!addRes) { missing.push(ins.plugin_name); continue; }
+                  const isLevel = (want) => ins.level && ins.level.match === want.match;
+                  const ok = await putInsert(E, item.track_id, ins, {
+                    value: (want) => (isLevel(want) && levels && levels[item.track_id] != null ? levels[item.track_id] : Number(want.value)),
+                    about: (want, c, value) => {
+                      if (isLevel(want)) controls[item.track_id] = Object.assign({}, c, { value, min: Number(ins.level.min), max: Number(ins.level.max) });
+                    },
+                  });
+                  if (!ok) { missing.push(ins.plugin_name); continue; }
                 }
                 insertedCount += 1;
                 if (!(ins.level && ins.params.length === 1)) addedOnTrack.push(ins.plugin_name);     // one that only sets the level needs no word
@@ -1518,8 +1521,7 @@
     // ── V5 Studio-Blended Audio Stems path (Pro VST3 / Fast DSP / Experimental Local AI Audio) ──
     const isStemDelivery = (
       state.prefs.delivery_mode === 'vst_stems' ||
-      state.prefs.delivery_mode === 'blended_stems' ||
-      state.prefs.delivery_mode === 'local_ai_audio'
+      state.prefs.delivery_mode === 'blended_stems'
     );
     const canImportBlendedStems = !!(
       isStemDelivery &&
@@ -1533,11 +1535,9 @@
     if (canImportBlendedStems) {
       return (async () => {
         state.busy = true;
-        state.busyLabel = state.prefs.delivery_mode === 'local_ai_audio'
-          ? 'Running experimental Local AI Audio model…'
-          : (state.prefs.delivery_mode === 'vst_stems'
-            ? 'Rendering Pro VST3 stems with your installed synths & matching LUFS…'
-            : 'Rendering studio-blended WAV stems & matching LUFS…');
+        state.busyLabel = state.prefs.delivery_mode === 'vst_stems'
+          ? 'Playing the new parts with your synths and setting their level…'
+          : 'Playing the new parts and setting their level…';
         state.error = '';
         state.notice = '';
         render();
@@ -1556,9 +1556,7 @@
             });
           });
 
-          const renderEngine = state.prefs.delivery_mode === 'local_ai_audio'
-            ? 'local_ai'
-            : (state.prefs.delivery_mode === 'vst_stems' ? 'vst3' : 'dsp');
+          const renderEngine = state.prefs.delivery_mode === 'vst_stems' ? 'vst3' : 'dsp';
 
           // Compact remix payload for /api/daw/remix/render_stems (strip MPE envelopes & palette_report
           // so even 200+ bar songs stay well under the 1000 KB HTTP body limit)
@@ -1602,15 +1600,10 @@
             daw: state.activeDaw || 'ardour',
           });
 
-          if (res && res.needs_install) {
-            state.notice = res.message || 'Install a local AI audio model (ACE-Step 1.5 or MusicGen-Melody) to use Experimental Local AI Audio mode.';
-            return 0;
-          }
-
           const stems = Array.isArray(res && res.stems) ? res.stems : [];
           const stemPaths = stems.map((st) => st && st.path).filter(Boolean);
           if (!stemPaths.length) {
-            throw new Error('No blended audio stems were returned by /api/daw/remix/render_stems');
+            throw new Error('no audio came back');
           }
 
           stopAudition(false);
@@ -1641,28 +1634,16 @@
           });
           const silent = stems.filter((st) => st && st.path && st.muted_by_default).map((st) => st.name || st.role);
 
-          const hostLufsStr = Number.isFinite(Number(res.host_lufs))
-            ? ('Host ' + Number(res.host_lufs).toFixed(1) + ' LUFS')
-            : '';
-          const stemSummary = stems
-            .filter((st) => st && st.path)
-            .map((st) => {
-              const label = st.name || st.role || st.id || 'Stem';
-              const lufsVal = Number(st.lufs);
-              return Number.isFinite(lufsVal) ? (label + ' ' + lufsVal.toFixed(1) + ' LUFS') : label;
-            })
-            .join(', ');
-
-          state.notice = 'Imported ' + stemPaths.length + ' studio-blended WAV stem'
-            + (stemPaths.length === 1 ? '' : 's')
-            + (hostLufsStr ? ' (' + hostLufsStr + ')' : '')
-            + (stemSummary ? ': ' + stemSummary : '')
+          const names = stems.filter((st) => st && st.path).map((st) => st.name || st.role || 'Part').join(', ');
+          const level = res.host_lufs != null && Number.isFinite(Number(res.host_lufs));   // set by the loudness of the song itself
+          state.notice = 'Added ' + stemPaths.length + ' new audio track' + (stemPaths.length === 1 ? '' : 's')
+            + (level ? ', level with your song' : '') + ': ' + names
             + (silent.length ? '. Muted to begin with, unmute to hear with your song: ' + silent.join(', ') : '')
-            + '. Hit Space to play with your song.';
+            + '. Press Space to play with your song.';
           if (HX.toast) HX.toast(state.notice, 4200);
           return stemPaths.length;
         } catch (err) {
-          state.error = 'Blended stem render/import failed: ' + (err && err.message ? err.message : String(err));
+          state.error = 'The new audio tracks could not be made: ' + (err && err.message ? err.message : String(err));
           if (HX.log && typeof HX.log === 'function') HX.log('warn', 'genSidebar · ' + state.error);
           return 0;
         } finally {
@@ -1724,10 +1705,8 @@
             const synthSub = _findPluginFromPalette(availInstruments, selectedChain, ['sub_bass'], [/strobe\s*2/i, /six\s*sines/i, /surge\s*xt/i, /vital/i, /ob-?xd/i, /dexed/i, /hypnomix\s*synth/i, /reasonable\s*synth/i]);
             const synthWobble = _findPluginFromPalette(availInstruments, selectedChain, ['mid_bass', 'sub_bass'], [/strobe\s*2/i, /surge\s*xt/i, /vital/i, /ob-?xd/i, /equator\s*2/i, /dexed/i, /hypnomix\s*synth/i, /reasonable\s*synth/i]);
             const synthDrumsFallback = _findAvailablePlugin(availInstruments, [/roli\s*studio\s*drums/i, /ace\s*fluid\s*synth/i, /bloom\s*drum/i]);
-            const fxBassSplit = _findPluginFromPalette(availFx, selectedChain, ['color_fx'], [/bass\s*rift/i]);
-            const fxFilter = _findPluginFromPalette(availFx, selectedChain, ['filter_fx'], [/hypnomix\s*filter/i, /hx.*auto.*filter/i, /filt-?r/i, /auto\s*filter/i, /volcano/i]);
-            const fxReverb = _findPluginFromPalette(availFx, selectedChain, ['space_fx'], [/starlight/i, /valhallasupermassive/i, /hx.*reverb/i, /galactic\s*reverb/i, /neoverb/i]);
-            const fxGate = _findPluginFromPalette(availFx, selectedChain, ['sidechain_fx'], [/gate-?12/i, /shaperbox/i, /lfotool/i, /kickstart/i]);
+            const styleFx = await fxForParts(availFx, prefs.genre, warnings);
+            const canSweep = availFx.some((p) => p.pluginId === FILTER_ID);
 
             const drumKitInfo = await _fetchDrumKit(warnings, remix.tracks.find((t) => t && t.role === 'drums'));
 
@@ -1918,27 +1897,16 @@
                     }
                   }
 
-                  // Add real FX plugins (Bass splitter, Filter sweeps, Atmospheric Reverb, Sidechain Gate)
-                  if (trRole === 'wobble' && fxBassSplit) {
-                    if (await _addEnginePlugin(E, tid, fxBassSplit, warnings, fullName)) fxCount += 1;
+                  // The effects of the style, set for this part. A filter goes in only where the plan has a sweep to play on it.
+                  const curves = tr.automation || automation;
+                  const inserts = (styleFx[trRole] || []).slice();
+                  const sweep = curves && curves.filter_cutoff_hz;
+                  if (canSweep && Array.isArray(sweep) && sweep.length > 1 && SWEEP_TOP_HZ[trRole] && !inserts.some((x) => x.pluginId === FILTER_ID)) {
+                    inserts.unshift({ plugin_name: 'HypnoMix Filter', pluginId: FILTER_ID, params: [{ match: 'Frequency', value: SWEEP_TOP_HZ[trRole] }] });
                   }
-                  if (fxFilter && (trRole === 'wobble' || trRole === 'pad' || trRole === 'drums')) {
-                    if (await _addEnginePlugin(E, tid, fxFilter, warnings, fullName)) fxCount += 1;
-                  }
-                  if (fxReverb && (trRole === 'pad' || trRole === 'riser' || (trRole === 'wobble' && prefs.substyle === 'melodic_chill'))) {
-                    if (await _addEnginePlugin(E, tid, fxReverb, warnings, fullName)) fxCount += 1;
-                  }
-                  if (fxGate && Number(prefs.sidechain_pump || 0) >= 25 && (trRole === 'pad' || trRole === 'wobble')) {
-                    const gAdded = await _addEnginePlugin(E, tid, fxGate, warnings, fullName);
-                    if (gAdded) {
-                      fxCount += 1;
-                      const gIdx = gAdded.pluginIndex != null ? gAdded.pluginIndex : gAdded.index;
-                      if (gIdx != null) {
-                        try {
-                          await E.call('plugin_set_parameter_by_index_value', { id: String(tid), pluginIndex: Number(gIdx), parameterIndex: 0, value: 0.35 }, { quiet: true });
-                        } catch (_) {}
-                      }
-                    }
+                  for (const ins of inserts) {
+                    if (await putInsert(E, tid, ins)) fxCount += 1;
+                    else _warnPush(warnings, ins.plugin_name + ' could not be put on ' + fullName);
                   }
 
                   // A start that is never loud; once all of them are there each is measured and set beside the song (below)
@@ -1947,7 +1915,7 @@
                   if (midi.midi_events.length) made.push({ id: String(tid), role: trRole, muted: !!(opt.muted || tr.muted_by_default), notes: tr.notes });
 
                   // Write real automation curves (filter sweeps, risers, sidechain ducking, reverb wash)
-                  autoCount += await _writeEngineAutomation(E, tid, trRole, tr.automation || automation, secOf, warnings, fullName);
+                  autoCount += await _writeEngineAutomation(E, tid, trRole, curves, secOf, warnings, fullName);
 
                   // Mute alternative options (optIdx > 0) AND tracks muted_by_default (e.g. drums when preserving host drums)
                   if ((opt.muted || tr.muted_by_default) && (!HX.mcp.tools || HX.mcp.tools.includes('track_set_mute'))) {
@@ -2023,15 +1991,15 @@
             return createdCount;
           };
           await asOneStep(label, putIn);
-          msg = 'Added ' + createdCount + ' live MIDI track' + (createdCount === 1 ? '' : 's')
-            + ' (' + importedCount + ' MIDI clip' + (importedCount === 1 ? '' : 's')
-            + ', ' + fxCount + ' FX plugins, ' + autoCount + ' automation lane' + (autoCount === 1 ? '' : 's')
-            + (carvedDrumsCount ? ', ' + carvedDrumsCount + ' of your drum tracks step' + (carvedDrumsCount === 1 ? 's' : '') + ' back in the drops' : '')
-            + ') to your session! Hit Space to play with your song.';
+          const count = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
+          msg = 'Added ' + count(createdCount, 'MIDI track') + ' with ' + count(importedCount, 'clip')
+            + (fxCount ? ', ' + count(fxCount, 'effect') : '') + (autoCount ? ' and ' + count(autoCount, 'control') + ' that move' + (autoCount === 1 ? 's' : '') + ' with the song' : '')
+            + '.' + (carvedDrumsCount ? ' ' + count(carvedDrumsCount, 'drum track') + ' of yours step' + (carvedDrumsCount === 1 ? 's' : '') + ' back in the drops.' : '')
+            + ' Press Space to play them with your song.';
           if (warnings.length) {
             const shown = warnings.slice(0, 3).join('; ');
             const more = warnings.length > 3 ? ' (+' + (warnings.length - 3) + ' more)' : '';
-            msg += ' Warnings: ' + shown + more;
+            msg += ' What did not work: ' + shown + more + '.';
           }
           state.notice = msg;
           if (HX.toast) HX.toast(state.notice, warnings.length ? 5200 : 3600);
@@ -2325,6 +2293,9 @@
         state.prefs[k] = p[k];
       }
     });
+    /* a preset saved when there were more ways to choose from */
+    if (!DELIVERY_MODES.some((m) => m.id === state.prefs.delivery_mode)) state.prefs.delivery_mode = DELIVERY_MODES[0].id;
+    state.prefs.engine_mode = 'daw_native';
     state.remix = null;
     state.notice = 'Loaded preset “' + preset.name + '” — click One-Click Auto-Remix to apply.';
     render();
@@ -2441,14 +2412,6 @@
       selected: s.id === state.prefs.substyle,
     }, s.label)));
 
-    const engineSeg = h('div.gs-seg.gs-seg-3', { role: 'radiogroup', 'aria-label': 'Engine Mode' },
-      ENGINE_MODES.map((m) => h('button.gs-seg-btn' + (state.prefs.engine_mode === m.id ? '.on' : ''), {
-        type: 'button',
-        'data-engine-mode': m.id,
-        'aria-pressed': state.prefs.engine_mode === m.id ? 'true' : 'false',
-        onclick: () => { state.prefs.engine_mode = m.id; state.activePresetId = ''; render(); },
-      }, m.label)));
-
     // ── Quick 2-Click Setup Card (Presets + 2 Essential Toggles + One-Click Auto-Remix) ──
     const presetPills = h('div.gs-preset-grid', { id: 'gsPresetGrid', role: 'group', 'aria-label': 'Quick Presets' },
       allPresets.map((pr) => h('button.gs-preset-pill' + (state.activePresetId === pr.id ? '.on' : ''), {
@@ -2509,7 +2472,7 @@
     const oneClickLabel = state.busy && state.busyLabel
       ? state.busyLabel
       : (state.prefs.delivery_mode === 'transform_existing_fx'
-        ? '✦ One-Click Transform FX'
+        ? '✦ Put Effects on My Tracks'
         : '✦ One-Click Auto-Remix');
 
     frag.append(h('div.gs-card.gs-quick-card', { id: 'gsQuickCard' },
@@ -2571,14 +2534,11 @@
     const advBody = h('div.gs-adv-body');
 
     advBody.append(h('div.gs-card', null,
-      h('div.gs-card-h', null, h('span', null, 'Style & Engine')),
+      h('div.gs-card-h', null, h('span', null, 'Style')),
       h('div.gs-field', null,
         h('label.gs-label', { for: 'gsSubstyle' }, 'Sub-Style'),
         subSel,
-        activeSub && activeSub.desc ? h('div.gs-hint', null, activeSub.desc) : null),
-      h('div.gs-field', null,
-        h('span.gs-label', null, 'Engine Mode'),
-        engineSeg)));
+        activeSub && activeSub.desc ? h('div.gs-hint', null, activeSub.desc) : null)));
 
     // 2. Original Instrumentation card
     const stemDefs = [
@@ -2749,7 +2709,7 @@
     const deliveryModeSeg = h('div.gs-seg.gs-seg-2', {
       id: 'gsDeliveryMode',
       role: 'radiogroup',
-      'aria-label': 'Studio Delivery Mode',
+      'aria-label': 'What You Get',
     }, DELIVERY_MODES.map((m) => h('button.gs-seg-btn' + (activeDeliveryMode.id === m.id ? '.on' : ''), {
       type: 'button',
       'data-delivery-mode': m.id,
@@ -2760,7 +2720,7 @@
     advBody.append(h('div.gs-card', null,
       h('div.gs-card-h', null, h('span', null, 'Manual Steps & DAW Output')),
       h('div.gs-field', null,
-        h('span.gs-label', null, 'Studio Delivery Mode'),
+        h('span.gs-label', null, 'What You Get'),
         deliveryModeSeg,
         h('div.gs-hint', { id: 'gsDeliveryModeHint' }, activeDeliveryMode.desc)),
       h('div.gs-actions', null,
@@ -2788,7 +2748,7 @@
           type: 'button',
           disabled: state.busy || (!hasRemix && state.prefs.delivery_mode !== 'transform_existing_fx'),
           onclick: () => applyToStudio(),
-        }, state.prefs.delivery_mode === 'transform_existing_fx' ? 'Transform Existing FX' : 'Apply to Studio')),
+        }, state.prefs.delivery_mode === 'transform_existing_fx' ? 'Put Effects on My Tracks' : 'Apply to Studio')),
       h('div.gs-actions-full', null,
         h('button.gs-btn', {
           id: 'gsBtnExportAls',
@@ -2950,7 +2910,7 @@
         follow_human_groove: !!sg.follow_human_groove,
         include_midi: !!sg.include_midi,
         bpm: ctx.bpm,
-        beats_per_bar: beatsPerBar(),
+        beats_per_bar: beatsPerBar(sg.start_bar),
         root: ctx.root,
         scale: ctx.scale,
       };
@@ -3126,7 +3086,6 @@
     const palReport = getPaletteReport();
     const rec = palReport && palReport.recommendation;
     const synths = normalizePaletteEntries(pal.synths || pal.plugins || (palReport && palReport.synths), DEFAULT_SYNTHS);
-    const models = normalizePaletteEntries(pal.models || pal.ai_models || (palReport && palReport.models), DEFAULT_AI_MODELS);
     const genreLabel = getCurrentGenreLabel();
     const nodes = [];
 
@@ -3208,7 +3167,7 @@
     nodes.push(
       h('div.gs-card', null,
         h('div.gs-card-h', null,
-          h('span', null, 'Local Synth & FX Palette'),
+          h('span', null, 'Your Synths and Effects'),
           h('button.gs-btn', {
             id: 'gsBtnRefreshEngines',
             type: 'button',
@@ -3218,12 +3177,6 @@
           synths.map((item) => h('div.gs-engine-row', null,
             h('span.gs-engine-name', null, item.name),
             h('span.gs-badge' + (item.available ? '.ready' : '.missing'), null, item.available ? 'Installed' : 'Not found'))))),
-      h('div.gs-card', null,
-        h('div.gs-card-h', null, h('span', null, 'Local & Cloud AI Models')),
-        h('div.gs-track-list', null,
-          models.map((item) => h('div.gs-engine-row', null,
-            h('span.gs-engine-name', null, item.name),
-            h('span.gs-badge' + (item.available ? '.ready' : '.missing'), null, item.available ? 'Ready' : 'Fallback'))))),
       h('div.gs-hint', null,
         'Active DAW target: ' + (state.activeDaw === 'live' ? 'Ableton Live' : 'HypnoDAW') + '.'));
 

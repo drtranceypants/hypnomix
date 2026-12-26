@@ -134,6 +134,15 @@
     const at = G.where(vb);
     return at.bar + '. ' + at.beat + '. ' + (Math.min(3, Math.floor(at.part * 4)) + 1);
   };
+  /* "bar.beat.sixteenth" inside a clip that starts at view beat `at`, `d` view beats after its start: 1.1.1 is the clip's
+     first moment, and its bars are as long as the song's bars there */
+  HX.bbtInClip = G.bbtInClip = function (at, d) {
+    const tm = G.get(), from = Math.max(0, Number(at) || 0), first = Math.floor(G.barOf(from));
+    let q = Math.max(0, G.viewToNote(from, Math.max(0, Number(d) || 0))) + ON_LINE, bar = 1, m = tm.meterAtBar(first);
+    while (q >= m.barQ && bar < 9999) { q -= m.barQ; bar++; m = tm.meterAtBar(first + bar - 1); }
+    const beat = Math.min(m.divisionsPerBar - 1, Math.floor(q / m.divQ));
+    return bar + '.' + (beat + 1) + '.' + (Math.max(0, Math.min(3, Math.floor((q / m.divQ - beat) * 4))) + 1);
+  };
   /* The same bars as a number: 3 = where bar 3 starts, 3.5 = the middle of it. What a dialog shows and takes when it
      asks for a bar: (view beat / 4 + 1) is only right in a 4/4 song that keeps one tempo. A position within a
      millisecond of a bar line is on it (audio starts on whole samples). */
@@ -142,6 +151,8 @@
     return Math.abs(bar - Math.round(bar)) < 5e-4 ? Math.round(bar) : bar;
   };
   HX.barStart = G.barStart = (bar) => Math.max(0, tidy(G.view(G.get().barToBeat(Math.max(1, Number(bar) || 1)))));
+  /* how long bar `bar` is, in quarter notes: a new part for some bars is written in the meter those bars have */
+  G.barLength = (bar) => G.get().meterAtBar(Math.max(1, Math.floor(Number(bar) || 1))).barQ;
   /* A clip's notes count beats of the music from the start of the clip, as the engine keeps them; the clip itself lies
      on the view's axis. From one to the other, for a clip that starts at view beat `at`: */
   HX.noteToView = G.noteToView = (at, t) => (G.map ? G.view(G.music(at) + t) - at : t);

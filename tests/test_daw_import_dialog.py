@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from hypnomix.app import daw as DW
+from tests import _pagejs
 from tests.test_daw_keys import FAKE_DOM, TRACKS, run_js  # noqa: F401
 
 DAW = Path(__file__).resolve().parent.parent / "hypnomix" / "app" / "daw"
@@ -99,7 +100,29 @@ HX.importAudio(['/x/Lead.wav'], { trackId: null, beat: 0 }).then(function () {
 
     def test_other_calls_are_not_sent_while_an_import_is_in_flight(self):
         a = read("js/mcp.js")
-        self.assertIn("throw new Error('busy importing; try again')", a)
+        self.assertEqual(a.count("throw new Error(IMPORTING)"), 2)
+
+    def test_waiting_for_an_import_is_said_plainly_and_is_not_logged_as_a_fault(self):
+        r = _pagejs.run(self, """
+P.load(['util.js']);
+global.location = { protocol: 'http:', port: '8765', hash: '', search: '' };
+global.document = { querySelector: () => null, addEventListener() {} };
+P.load(['mcp.js']);
+run(async () => {
+  const logged = []; HX.log = (kind, text) => logged.push([kind, text]);
+  const say = async () => { try { await HX.mcp.call('track_rename', { id: '1', newName: 'x' }); return ''; } catch (e) { return e.message; } };
+  HX.mcp._importing = 1; const own = await say();
+  HX.mcp._importing = 0;
+  const reply = (error) => { global.fetch = async () => ({ ok: false, status: 503, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, error }) }); };
+  reply({ code: -32000, message: 'busy importing; try again' }); const app = await say();
+  reply({ code: -32602, message: 'no such track' }); const fault = await say();
+  out({ own, app, fault, kinds: logged.map((l) => l[0]) });
+});
+""")
+        self.assertEqual(r["own"], "your audio is still being added to the song. Try again in a moment")
+        self.assertEqual(r["app"], r["own"])
+        self.assertEqual(r["fault"], "no such track")
+        self.assertEqual(r["kinds"], ["mcp", "mcp", "err"])
 
 
 class AppBusyImporting(unittest.TestCase):

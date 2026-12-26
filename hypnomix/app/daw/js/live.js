@@ -661,11 +661,11 @@
       const now = new Set(routes.map((r) => r.id));
       if (routes.length !== have.size || routes.some((r) => !have.has(r.id))) {
         /* a track was added or removed elsewhere: read the session again */
-        await HX.loadFromEngine();
+        /* (tracks that are only new leave the undo list as it is) */
+        await ([...have].every((id) => now.has(id)) && HX.reloadKeepingHistory ? HX.reloadKeepingHistory() : HX.loadFromEngine());
         HX.log('mcp', 'the engine\'s track list changed: the session was read again');
         return;
       }
-      void now;
       let structural = applyOrder(routes);
       for (const r of slice('info', routes, S.ui.trackId)) {
         if (g !== gen) return;

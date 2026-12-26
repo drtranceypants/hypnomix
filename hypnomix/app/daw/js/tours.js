@@ -442,6 +442,11 @@
       const topbarR = visRect('.topbar');
       const browserR = visRect('#browser');
       const asR = visRect('#assistant');
+      const genR = visRect('#genSidebar');
+      const noRoom = !!genR && genR.left - 12 - 220 < (browserR ? browserR.right + 16 : 8);       // the panel is all there is: the offer waits behind it
+      const wait = noRoom || !!visRect('#viewCreate');              // Compose fills the page with takes to hear and put in: the offer waits there too
+      el.style.visibility = wait ? 'hidden' : '';
+      if (wait) return;
       let minBottom = statusR ? Math.max(12, Math.ceil(vh - statusR.top) + 10) : 44;
       const topFloor = topbarR ? Math.ceil(topbarR.bottom) + 8 : 8;
       if (asR && asR.top > topFloor + 160) {
@@ -450,8 +455,8 @@
       el.style.top = 'auto';
       el.style.bottom = minBottom + 'px';
       if (vw > 600) {
-        const rightGap = 16;
-        const maxAllowedW = browserR ? Math.max(220, Math.floor(vw - browserR.right - rightGap - 16)) : Math.min(312, vw - 32);
+        const rightGap = genR ? Math.ceil(vw - genR.left) + 12 : 16;       // the Gen AI panel fills the right edge: beside it
+        const maxAllowedW = browserR ? Math.max(220, Math.floor(vw - browserR.right - rightGap - 16)) : Math.min(312, vw - rightGap - 16);
         const targetW = Math.min(312, maxAllowedW);
         el.style.left = 'auto';
         el.style.right = rightGap + 'px';
@@ -471,7 +476,7 @@
       }
       /* Final safety: if #browser is visible and still intersects on any layout, shift right of #browser */
       const over = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-      if (browserR && over(el.getBoundingClientRect(), browserR) && vw - browserR.right >= 180) {
+      if (!genR && browserR && over(el.getBoundingClientRect(), browserR) && vw - browserR.right >= 180) {
         el.style.left = Math.round(browserR.right + 12) + 'px';
         el.style.right = '12px';
         el.style.width = 'auto';

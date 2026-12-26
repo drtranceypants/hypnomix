@@ -65,7 +65,12 @@ class TestStudioGuide(unittest.TestCase):
         self.assertIn("⇧⌘E", emu)
 
         mod = SG.search_guide("modular rack")
-        self.assertIn("⌘8", mod)
+        self.assertIn("Tools -> Modular Rack Plug-in", mod)
+        self.assertNotIn("⌘8", mod.split("Remix Mode")[0])   # ⌘8 opens Remix Mode, not the Modular Rack
+
+        remix = SG.search_guide("how do I make a remix of my song?")
+        self.assertIn("Remix Mode", remix)
+        self.assertIn("⌘8", remix)
 
         fallback = SG.search_guide("zzzz_nonexistent_widget_xyz")
         self.assertIn("Arrange (⌘1)", fallback)

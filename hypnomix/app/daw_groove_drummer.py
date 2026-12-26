@@ -319,8 +319,10 @@ def apply_song_to_engine(
             ok, res = _engine_call(eng, "track_add_midi", args_tm)
             if ok:
                 trk = res.get("track") if isinstance(res.get("track"), dict) else {}
-                track_id = str(res.get("track_id") or res.get("id") or trk.get("id") or "")
-                proc_id = res.get("processor_id") or res.get("processorId")
+                inst = res.get("instrument") if isinstance(res.get("instrument"), dict) else {}
+                track_id = str(res.get("trackId") or res.get("track_id") or res.get("id") or trk.get("id") or "")
+                proc_id = (res.get("processor_id") or res.get("processorId")
+                           or inst.get("processorId") or inst.get("processor_id"))
         if not track_id and "tracks_add" in avail_tools:
             ok, res = _engine_call(eng, "tracks_add", {"type": "midi", "count": 1, "name": track_name})
             if ok:
@@ -387,7 +389,8 @@ def apply_song_to_engine(
         if not kit_loaded and kit_info.get("sf2_path") and "instrument_set" in avail_tools and "sf2_load" in avail_tools:
             ok_i, r_i = _engine_call(eng, "instrument_set", {"track_id": track_id, "instrument": FLUIDSYNTH_URI})
             if ok_i:
-                pid = r_i.get("processor_id") or r_i.get("processorId")
+                inst = r_i.get("instrument") if isinstance(r_i.get("instrument"), dict) else {}
+                pid = inst.get("processorId") or inst.get("processor_id") or r_i.get("processorId") or r_i.get("processor_id")
                 arg_sf2 = {"track_id": track_id, "path": kit_info["sf2_path"]}
                 if pid is not None:
                     arg_sf2["processor_id"] = str(pid)

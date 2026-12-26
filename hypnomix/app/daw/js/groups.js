@@ -312,6 +312,9 @@
     return null;
   };
 
+  /* "Group Drums", but never "Group Group 1" */
+  const groupNamed = (name) => (/^group\b/i.test(String(name || '')) ? String(name) : 'Group ' + name);
+
   function recordGroupUndo(label, undoFn, redoFn) {
     if (typeof HX.commitUndoable === 'function') {
       HX.commitUndoable(label, { undo: undoFn, redo: redoFn, skipDo: true });
@@ -426,7 +429,7 @@
     G.closeMenu();
     const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: 16, bottom: 16 };
     const pop = h('div.grp-pop', {
-      role: 'dialog', 'aria-label': 'Group ' + g.name + ' options',
+      role: 'dialog', 'aria-label': groupNamed(g.name) + ' options',
       style: { left: Math.max(8, Math.min(r.left, (window.innerWidth || 800) - 224)) + 'px', top: (r.bottom + 4) + 'px' },
     });
     pop.append(h('div.grp-pop-hd', null, g.name + ' · Share'));
@@ -541,7 +544,7 @@
       const arm = el.querySelector('.tog.r'); if (arm) arm.remove();   // a bus is not recorded onto
       const n = el.querySelector('.s-name');
       if (n) {
-        n.dataset.info = 'Group ' + g.name + ' · Right-click group button for options & Delete / Ungroup';
+        n.dataset.info = groupNamed(g.name) + ' · Right-click group button for options & Delete / Ungroup';
         if (!n._hxGroupMenu) {   /* a strip that is decorated again keeps one listener, and opens the group as it is now */
           n._hxGroupMenu = true;
           n.addEventListener('contextmenu', (e) => {
@@ -652,7 +655,7 @@
     catch (e) { HX.toast('Grouped as ' + made + ', but the view could not read the session again: ' + errMsg(e) + ' (it tries again in a few seconds)', 5200); }
     if (liveGroupId) {
       recordGroupUndo(
-        'Group ' + made,
+        'Group ' + groupedIds.length + ' track' + (groupedIds.length > 1 ? 's' : '') + (/^group$/i.test(made) ? '' : ' as ' + made),
         async () => {
           if (!liveGroupId) return;
           await HX.mcp.call('group_delete', { group_id: liveGroupId, confirm: true });
@@ -689,7 +692,7 @@
     if (prevMemberIds.length) {
       let restoredGroupId = null;
       recordGroupUndo(
-        'Ungroup ' + prevName,
+        'Ungroup ' + (/^group$/i.test(prevName) ? 'tracks' : prevName),
         async () => {
           const recreated = await HX.mcp.call('group_create', { name: prevName, track_ids: prevMemberIds });
           restoredGroupId = (recreated && recreated.group && recreated.group.groupId) || null;

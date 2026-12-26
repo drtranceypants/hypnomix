@@ -173,10 +173,9 @@ def write(a, p, pts, bpb, what, meters=None):
                 sys.exit(f"the engine at {eng.url} does not answer, or has no tempo map tools (an older HypnoMix "
                          f"engine); {AG.WHERE_URL}")
             AG.require_open(eng, p.path)
-            if has_meters and eng.has("tempo_set_meter"):
-                for m in meters:
-                    eng.call("tempo_set_meter", {"bar": int(m["bar"]), "divisions_per_bar": int(m["num"]), "note_value": int(m["den"])})
-            r = AA.write_tempo_engine(eng, pts, bpb) or {}
+            if has_meters and not eng.has("tempo_set_meter"):
+                raise ValueError("this engine cannot change the meter, and the map needs it")
+            r = AA.write_tempo_engine(eng, pts, bpb, meters if has_meters else None) or {}
             back = eng.call("tempo_get_map", {})
         except (AG.EngineError, ValueError) as e:
             sys.exit(f"nothing written: {e}")
@@ -212,6 +211,31 @@ def write(a, p, pts, bpb, what, meters=None):
     return 0
 
 
+def lead_in(lead, num, den, bpm):
+    """What comes before the first bar line of the music, `lead` seconds into the song: (bars, their meter (num, den),
+    their tempo). Whole bars at about the tempo of the music where they fit. Music that starts at once has no room for a
+    whole bar (one bar in 0.3 s would be 800 BPM): then the first bar is a short one, a few beats or a part of a beat."""
+    if lead <= 0.01:
+        return 0, (num, den), bpm
+    whole = num * 4.0 / den
+    bars = max(1, int(round(lead * bpm / 60.0 / whole)))
+    while bars * whole * 60.0 / lead < 20.0:
+        bars += 1
+    while bars > 1 and bars * whole * 60.0 / lead > 400.0:
+        bars -= 1
+    v = bars * whole * 60.0 / lead
+    if v <= 400.0:
+        return bars, (num, den), v
+    for d in (den, 8, 16, 32, 64):
+        if d < den:
+            continue
+        n = min(num - 1 if d == den else 1, max(1, int(round(lead * bpm / 60.0 * d / 4.0))))
+        v = n * 240.0 / d / lead
+        if n and v <= 400.0:
+            return 1, (n, d), v
+    return 0, (num, den), bpm
+
+
 # ---------------------------------------------------------------- tempomap --follow
 def follow(a, p, t, clip, m):
     """The bar grid follows the take (it stays as played)."""
@@ -239,10 +263,21 @@ def follow(a, p, t, clip, m):
     if res_map and real_bars and res_map.get("steady") and len(res_map.get("meters") or []) <= 1:
         bpm0 = round(float(res_map["bpm"]), 2)
         num0, den0 = int(real_bars[0]["num"]), int(real_bars[0]["den"])
+        first = next((float(b["start"]) + offset_s for b in real_bars if float(b["start"]) + offset_s >= -0.02), 0.0)
+        bars_in, (n1, d1), v1 = lead_in(first if first > 0.02 else 0.0, num0, den0, bpm0)
+        q1 = n1 * 4.0 / d1
+        if bars_in and (n1, d1) == (num0, den0) and abs(bars_in * q1 * 60.0 / bpm0 - first) < 0.01:
+            bars_in = 0                                    # the bars before the music have its tempo: one tempo from the start
         pts = [dict(beat=0, bpm=bpm0, bpm_end=bpm0)]
         meters = [dict(beat=0.0, bar=1, num=num0, den=den0)]
+        if bars_in:
+            at = bars_in * q1
+            pts = [dict(beat=0, bpm=round(v1, 4), bpm_end=round(v1, 4)), dict(beat=at, bpm=bpm0, bpm_end=bpm0)]
+            if (n1, d1) != (num0, den0):
+                meters = [dict(beat=0.0, bar=1, num=n1, den=d1), dict(beat=at, bar=bars_in + 1, num=num0, den=den0)]
         who = t.name if t is not None else Path(p.path).stem
-        print(f"\nfollow: fixed grid — one tempo {bpm0:.2f} BPM ({num0}/{den0}); audio stays exactly as played")
+        print(f"\nfollow: fixed grid — one tempo {bpm0:.2f} BPM ({num0}/{den0})"
+              + (f" from bar {bars_in + 1}, where the music starts" if bars_in else "") + "; audio stays exactly as played")
         return write(a, p, pts, num0, f"a steady tempo map ({bpm0:.2f} BPM) for {who}", meters=meters)
 
     # Rich bar-by-bar map with meter changes when available
@@ -250,19 +285,10 @@ def follow(a, p, t, clip, m):
         in_bars = [b for b in real_bars if clip is None or (clip.start - 0.02 <= b["start"] + offset_s <= clip.end + 0.02)]
         if len(in_bars) >= 2:
             num0, den0 = int(in_bars[0]["num"]), int(in_bars[0]["den"])
-            q_bar0 = num0 * 4.0 / den0
             lead = float(in_bars[0]["start"] + offset_s)
             bpm0 = float(np.clip(in_bars[0]["bpm"], 20.0, 400.0))
-            K = 0
-            if lead > 0.02:
-                K = max(1, int(round(lead / (q_bar0 * 60.0 / bpm0))))
-                while K > 1 and K * q_bar0 * 60.0 / lead > 400.0:
-                    K -= 1
-                bpm0 = K * q_bar0 * 60.0 / lead
-                while bpm0 < 20.0:
-                    K += 1
-                    bpm0 = K * q_bar0 * 60.0 / lead
-            q_cur = K * q_bar0
+            K, (num0, den0), bpm0 = lead_in(lead if lead > 0.02 else 0.0, num0, den0, bpm0)
+            q_cur = K * num0 * 4.0 / den0
             bar_cur = K + 1
             pts = [dict(beat=0.0, bpm=round(bpm0, 4), bpm_end=round(bpm0, 4))] if K else []
             meters = [dict(beat=0.0, bar=1, num=num0, den=den0)]
@@ -298,27 +324,27 @@ def follow(a, p, t, clip, m):
     if not all(20 <= v <= 400 for v in tempos):
         sys.exit("a bar of the take reads outside 20-400 BPM: check the map with --click first")
     lead = float(T[d])
-    K, bpm0 = 0, tempos[0]
-    if lead > 0.01:
-        K = max(1, int(round(lead / (bpb * 60.0 / tempos[0]))))
-        while K > 1 and K * bpb * 60.0 / lead > 400:
-            K -= 1
-        bpm0 = K * bpb * 60.0 / lead
-        while bpm0 < 20:
-            K += 1
-            bpm0 = K * bpb * 60.0 / lead
-    line = [(0.0, bpm0)]
+    K, (n1, d1), bpm0 = lead_in(lead, bpb, 4, tempos[0])
+    q0 = K * n1 * 4.0 / d1                                            # quarter notes before the take's first bar line
+    line = []
     for n, v in enumerate(tempos):
-        b0 = K * bpb + n * step
-        line += [(b0, line[-1][1]), (b0, v), (b0 + step, v)]
-    pts = AA.from_beats(line, bpb)
-    got = np.array(AA.seconds(pts, [K * bpb + k * bpb for k in range(nbars + 1)]))
+        b0 = n * step
+        line += [(b0, line[-1][1])] if line else []
+        line += [(b0, v), (b0 + step, v)]
+    pts = [dict(x, beat=x["beat"] + q0) for x in AA.from_beats(line, bpb)]
+    if K and abs(pts[0]["bpm"] - bpm0) > 1e-6:
+        pts.insert(0, dict(beat=0, bpm=bpm0, bpm_end=bpm0))
+    pts[0]["beat"] = 0
+    meters = [dict(beat=0.0, bar=1, num=n1, den=d1)]
+    if (n1, d1) != (bpb, 4):
+        meters.append(dict(beat=q0, bar=K + 1, num=bpb, den=4))
+    got = np.array(AA.seconds(pts, [q0 + k * bpb for k in range(nbars + 1)]))
     want = T[d:e + 1:bpb][:nbars + 1]
     err = float(np.abs(got - want).max()) * 1000
     print(f"\nfollow: one tempo a {a.per} over {nbars} bars ({min(tempos):.1f} to {max(tempos):.1f} BPM), "
           f"{K} bar(s) of lead-in at {bpm0:.2f} BPM; the take's first bar line is bar {K + 1}; bar lines land within "
           f"{err:.1f} ms of the take's. The take itself stays exactly as played")
-    return write(a, p, pts, bpb, f"a tempo map that follows {t.name}")
+    return write(a, p, pts, bpb, f"a tempo map that follows {t.name}", meters=meters)
 
 
 # ---------------------------------------------------------------- tempomap --conform

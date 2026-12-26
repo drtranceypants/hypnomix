@@ -2027,7 +2027,7 @@
     }
 
     if (!job && typeof HX.loadFromEngine === 'function') {
-      try { await HX.loadFromEngine(); } catch (_) {}
+      try { await (HX.reloadKeepingHistory || HX.loadFromEngine)(); } catch (_) {}
     }
     return { tracksAdded, scenesAdded, padTrackId, trackIds: Object.values(stemIdToTrackId) };   /* what plays: the A/B switch must not open the muted note tracks */
   }
@@ -2486,10 +2486,15 @@
     state.busyText = 'Pasting track/clips into this remix version…';
     render();
     try {
-      const res = await apiPost('/api/daw/remix/clipboard/paste', {});
-      if (!res || !res.ok) throw new Error((res && res.error) || 'Paste failed');
-      if (typeof HX.loadFromEngine === 'function') {
-        try { await HX.loadFromEngine(); } catch (_) {}
+      const paste = async () => {
+        const got = await apiPost('/api/daw/remix/clipboard/paste', {});
+        if (!got || !got.ok) throw new Error((got && got.error) || 'Paste failed');
+        return got;
+      };
+      const one = HX.mcp && HX.mcp.connected && HX.engineJob && HX.engineJob.around;
+      const res = one ? await HX.engineJob.around('Paste into this remix', paste) : await paste();
+      if (!one && typeof HX.loadFromEngine === 'function') {
+        try { await (HX.reloadKeepingHistory || HX.loadFromEngine)(); } catch (_) {}
       }
       state.notice = 'Pasted into active version: ' + (res.summary || 'Track') + ' (' + (res.pasted_regions || 0) + ' clips)';
     } catch (err) {
@@ -2560,12 +2565,34 @@
         }, cb ? ('Paste: ' + String(cb.summary || 'Item').slice(0, 26)) : 'Paste Here')));
   }
 
+  /* Remixes that were in the song when it was opened: this page's own list is empty then, their "R2 · …" tracks and markers are not. */
+  function earlierRemixes() {
+    const sess = getSession(), found = new Map();
+    const known = new Set(state.history.map((it) => Number(it.version)));
+    const at = (ver) => { if (!found.has(ver)) found.set(ver, { version: ver, tracks: 0, beat: Infinity }); return found.get(ver); };
+    getSessionTracks().forEach((tr) => {
+      const ver = tr && !tr.isMaster && !tr.isReturn && tr.kind !== 'bus' ? Number(tr.generatedRemixVersion) || remixVersionOf(tr.name) : 0;
+      if (!ver || known.has(ver)) return;
+      const it = at(ver); it.tracks++;
+      (Array.isArray(tr.clips) ? tr.clips : []).forEach((cl) => { if (cl) it.beat = Math.min(it.beat, Number(cl.start) || 0); });
+    });
+    [sess.markers, sess.sections, sess.locators].forEach((list) => {
+      if (Array.isArray(list)) list.forEach((mk) => {
+        const ver = mk ? remixVersionOf(mk.name) : 0, b = mk ? Number(mk.beat != null ? mk.beat : mk.start) : NaN;
+        if (found.has(ver) && Number.isFinite(b)) found.get(ver).beat = Math.min(found.get(ver).beat, b);
+      });
+    });
+    return [...found.values()].sort((a, b) => b.version - a.version)
+      .map((it) => ({ version: it.version, tracks: it.tracks, startBar: Number.isFinite(it.beat) ? sessionBeatToBBT(it.beat).bar : 0 }));
+  }
+
   function renderHistoryCard() {
+    const earlier = earlierRemixes(), count = state.history.length + earlier.length;
     return h('div.rmx-card#rmxHistoryCard', null,
       h('div.rmx-card-head', null,
-        h('h3.rmx-card-title', null, 'Remixes in This Session'),
-        h('span.rmx-meta-pill', null, state.history.length + ' added')),
-      state.history.length === 0
+        h('h3.rmx-card-title', null, 'Remixes in This Song'),
+        count ? h('span.rmx-meta-pill', null, String(count)) : null),
+      count === 0
         ? h('p.rmx-empty', null, 'Each remix you generate is placed right beside your song in Arrangement View (and optionally added as Session View scenes). Stack as many versions as you like.')
         : h('div.rmx-history#rmxHistoryList', null,
             ...state.history.map((item) =>
@@ -2605,7 +2632,16 @@
                         },
                       }, 'Pad Kit')
                     : null),
-                HX.tasteRating ? HX.tasteRating({ what: 'remix', id: item.rateId, about: 'Remix #' + item.version + ' · ' + item.genreLabel }) : null))));
+                HX.tasteRating ? HX.tasteRating({ what: 'remix', id: item.rateId, about: 'Remix #' + item.version + ' · ' + item.genreLabel }) : null)),
+            ...earlier.map((item) =>
+              h('div.rmx-hist-item', { 'data-remix-version': String(item.version) },
+                h('div.rmx-hist-meta', null,
+                  h('span.rmx-hist-title', null, 'Remix #' + item.version),
+                  h('span.rmx-hist-sub', null,
+                    (item.startBar ? 'From bar ' + item.startBar + ' · ' : '') + item.tracks + (item.tracks === 1 ? ' track' : ' tracks'))),
+                item.startBar
+                  ? h('div.rmx-hist-btns', null, h('button.btn.sm', { type: 'button', onclick: () => jumpToBarInArrange(item.startBar) }, 'Jump'))
+                  : null))));
   }
 
   function render() {
@@ -2803,7 +2839,7 @@
                   render();
                 },
               }),
-              h('span', null, 'Extreme Quality: End-to-End Release-Ready Mix & Master Pass (takes longer — full gain staging, vocal balance, bus glue & true-peak mastering)'))),
+              h('span', null, 'Keep the loudest peaks of the new parts just below clipping. Your own tracks and the Main track are not changed.'))),
 
           // Source & Generation Policy (Sample-Only vs Hybrid vs Full Generative + Allowed Instruments)
           h('section.rmx-card#rmxPolicyCard', null,
@@ -3502,6 +3538,7 @@
     generateAndAddRemix,
     scanSong,
     previewPlanOnly,
+    earlierRemixes,
     computeNextAppendStartBar,
     defaultPrefs,
     beatsPerBar,

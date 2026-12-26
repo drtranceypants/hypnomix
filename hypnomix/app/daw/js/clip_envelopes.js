@@ -479,8 +479,9 @@
     return spec.unit ? (signed + ' ' + spec.unit) : signed;
   }
 
-  function fmtBeatBbt(b) {
+  function fmtBeatBbt(b, c) {
     const beats = Math.max(0, Number(b) || 0);
+    if (HX.bbtInClip) return HX.bbtInClip(c && c.start, beats);
     const bar = Math.floor(beats / 4) + 1;
     const rem = beats - Math.floor(beats / 4) * 4;
     const beat = Math.floor(rem) + 1;
@@ -871,7 +872,7 @@
       lenWrap.style.opacity = env.linked !== false ? '0.55' : '1';
       clearBtn.disabled = !pts.length;
       if (activePt) {
-        readout.textContent = fmtVal(activePt.value, spec) + ' · ' + fmtBeatBbt(activePt.beat);
+        readout.textContent = fmtVal(activePt.value, spec) + ' · ' + fmtBeatBbt(activePt.beat, clip);
       } else {
         readout.textContent = pts.length
           ? (pts.length + ' pt' + (pts.length === 1 ? '' : 's') + ' · ' + (isSCurve ? 'S-curve' : 'Linear') + ' · ' + (env.linked !== false ? 'Linked' : ('Loop ' + len + ' bt')))
@@ -913,7 +914,7 @@
           'data-idx': idx,
         });
         const title = elSvg('title');
-        title.textContent = fmtBeatBbt(p.beat) + ' · ' + fmtVal(p.value, spec);
+        title.textContent = fmtBeatBbt(p.beat, clip) + ' · ' + fmtVal(p.value, spec);
         dot.appendChild(title);
 
         dot.addEventListener('pointerdown', (e) => {

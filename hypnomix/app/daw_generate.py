@@ -26,6 +26,8 @@ from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
+from hypnomix.app import daw_drum_kits
+
 ROOT_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
 ROOT_ALIASES = {
     "C": 0, "C#": 1, "DB": 1, "D": 2, "D#": 3, "EB": 3, "E": 4,
@@ -631,6 +633,8 @@ def get_status(daw_name: str | None = None) -> dict[str, Any]:
             "desc": "Open-weight local texture, soundscape, and rhythmic loop generator (~2.4 GB weights in ~/.hypnomix/models/stable-audio).",
         },
     ]
+    # Notes always work. A model of the person's own is only worth naming when it is there: this build does not install one here.
+    engines = [e for e in engines if e["ready"]]
     return {
         "allowed": allowed,
         "active_daw": active_daw,
@@ -746,9 +750,9 @@ def generate(body: dict[str, Any]) -> dict[str, Any]:
     if engine != "midi":
         st = get_status()
         eng_info = next((e for e in st["engines"] if e["id"] == engine), None)
-        if eng_info and not eng_info["ready"]:
-            note = f"{eng_info['name']} is not installed/configured yet — generated editable MIDI + Studio Synth takes in {root_name} {scale_name} at {bpm:.0f} BPM so you can audition and edit right away."
-        elif eng_info:
+        if not eng_info:
+            note = f"These are notes you can edit, played by the built-in instruments, in {root_name} {scale_name} at {bpm:.0f} BPM."
+        else:
             note = f"Prepared {root_name} {scale_name} ({bpm:.0f} BPM) editable MIDI blueprint ready for {eng_info['name']} or Studio Synth playback."
 
     return {
@@ -780,6 +784,12 @@ SELECTION_ROLES: dict[str, dict[str, str]] = {
     "percussion":  {"label": "Percussion",  "instrument": "percussion",  "name": "AI Percussion",  "color": "#c99a5b", "plugin": "Drum Rack · Organic Percussion"},
     "sample_loop": {"label": "Sample Loop", "instrument": "sample_loop", "name": "AI Sample Loop", "color": "#5fb4c8", "plugin": "HypnoSampler · Slicer Loop"},
     "one_shot":    {"label": "One-Shot",    "instrument": "one_shot",    "name": "AI One-Shot",    "color": "#cf72b2", "plugin": "HypnoSampler · One-Shot"},
+}
+
+# the beat a style plays -> its drum kit (app/daw_drum_kits.py), the same one a whole remix in that style gets
+_STYLE_BEAT: dict[str, str] = {
+    "indie": "indie_alt", "lofi": "lofi_swing", "neosoul": "rnb_pocket", "house": "four_on_the_floor", "funk": "funk_16th",
+    "trap": "half_time_808", "synthwave": "gated_80s_drive", "ambient": "sparse_cinematic", "dubstep": "melodic_halftime",
 }
 
 _SELECTION_ROLE_ALIASES: dict[str, str] = {
@@ -1545,6 +1555,8 @@ def generate_selection_part(
             "length_beats": length_beats,
             "notes": notes,
         }
+        if role_id in ("drums", "percussion"):
+            track_payload["drum_kit"] = daw_drum_kits.kit_for(genre_id, _STYLE_BEAT.get(genre_id))
 
         take_lanes.append({
             "id": f"lane_{code.lower()}",
