@@ -46,10 +46,10 @@ name: tests
 
 on:
   push:
-    # only branches are listed, so tag pushes (v1.6.0) do not run this workflow: the release branch already ran it
-    branches-ignore:
-      - "dependabot/**"
-      - "wip/**"          # scratch branches run only their own wip-*.yml workflow (e.g. one Windows job), not the whole suite
+    # Run push CI on main and release branches only; PR branches run once via pull_request (avoids duplicate CI matrices on every PR push)
+    branches:
+      - main
+      - "release/**"
   pull_request:
   workflow_dispatch:
   schedule:
@@ -65,24 +65,71 @@ concurrency:
 jobs:
   already-tested:
     # A push of a commit that already has a successful run of this workflow (main fast-forwarded to a tested release
-    # branch) skips the other jobs. Scheduled and manual runs always test.
+    # branch) skips the other jobs. On feature branches / PRs, also classifies changed paths (failing open on main,
+    # release/*, schedule, workflow_dispatch, or API errors) so backend-only changes skip the 15-job Playwright matrix
+    # and UI-only changes skip engine-contract/smoke-newest.
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      pull-requests: read
     outputs:
       done: ${{ steps.look.outputs.done }}
+      run_browser: ${{ steps.look.outputs.run_browser }}
+      run_engine: ${{ steps.look.outputs.run_engine }}
+      run_smoke: ${{ steps.look.outputs.run_smoke }}
     steps:
       - id: look
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           done=false
-          if [[ "${{ github.event_name }}" == "push" ]]; then
+          if [[ "$EVENT_NAME" == "push" ]]; then
             n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.total_count' || echo 0)
             if [[ "$n" != "0" ]]; then done=true; echo "Commit $GITHUB_SHA already passed this workflow: skipping the test jobs."; fi
           fi
           echo "done=$done" >> "$GITHUB_OUTPUT"
+
+          # Fail-open defaults: run everything on schedule, manual runs, main, and release branches.
+          run_browser=true
+          run_engine=true
+          run_smoke=true
+          if [[ "$done" == "true" ]]; then
+            run_browser=false; run_engine=false; run_smoke=false
+          elif [[ "$EVENT_NAME" == "pull_request" || ( "$EVENT_NAME" == "push" && "$REF_NAME" != "main" && "$REF_NAME" != release/* ) ]]; then
+            files=""
+            if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_NUMBER" ]]; then
+              files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" --jq '.[].filename' 2>/dev/null || true)
+            elif [[ "$EVENT_NAME" == "push" ]]; then
+              files=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.files[].filename' 2>/dev/null || true)
+            fi
+            if [[ -n "$files" ]]; then
+              run_browser=false; run_engine=false; run_smoke=false
+              while IFS= read -r f; do
+                case "$f" in
+                  .github/workflows/tests.yml|pyproject.toml)
+                    run_browser=true; run_engine=true; run_smoke=true ;;
+                  hypnomix/app/daw/*|hypnomix/app/server.py|hypnomix/app/ui.py|hypnomix/app/chat*|hypnomix/app/voice*|tests/*browser*|tests/_browserjob.py|tests/test_daw_*|tests/test_button_corners.py|tests/test_theme_*|tests/test_step_sequencer*|tests/test_arranger_*|tests/test_tuner_*|tests/test_master_analyzer*|tests/test_tempo_calc*|tests/test_full_app_*|tests/test_interactive_controls*|tests/test_review_*|tests/test_remix_*|tests/test_m4l_chat*|tests/test_assistant_memory*|tests/test_welcome_card*|tests/test_studio_tools*|tests/test_fx_chains*|tests/test_mixer_*|tests/test_tune_align*|tests/test_v132_*|tests/test_chord_track*|tests/test_custom_device*|tests/test_ci_browser_job_coverage.py)
+                    run_browser=true ;;
+                esac
+                case "$f" in
+                  hypnomix/ardour*|hypnomix/app/engine*|hypnomix/app/daw.py|hypnomix/app/daw_*|packaging/fetch_engine_kit.py|tests/test_engine_contract.py)
+                    run_engine=true ;;
+                esac
+                case "$f" in
+                  hypnomix/core/*|hypnomix/cli*|tools/smoke_*.py)
+                    run_smoke=true ;;
+                esac
+              done <<< "$files"
+              echo "Path gate: run_browser=$run_browser run_engine=$run_engine run_smoke=$run_smoke"
+            fi
+          fi
+          echo "run_browser=$run_browser" >> "$GITHUB_OUTPUT"
+          echo "run_engine=$run_engine" >> "$GITHUB_OUTPUT"
+          echo "run_smoke=$run_smoke" >> "$GITHUB_OUTPUT"
 
   unittest:
     needs: already-tested
@@ -99,8 +146,9 @@ jobs:
         # five slices of the test files per system and Python, dealt by tools/fasttest.py from tests/.durations.json (the same
         # slices on every run)
         shard: [1, 2, 3, 4, 5]
-        # 3.9 on the Mac only in the nightly and manual runs (header)
-        exclude: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '[{"os":"macos-15","python":"3.9"}]' || '[]') }}
+        # Python 3.9 runs in the nightly scheduled run and manual runs on both systems; push/PR runs 3.12 only
+        # (halving Windows unittest compute and keeping both platforms symmetric)
+        exclude: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '[{"os":"macos-15","python":"3.9"},{"os":"windows-latest","python":"3.9"}]' || '[]') }}
     env:
       CI: "true"
       # where `uv venv` puts the interpreter: bin on a Mac, Scripts on Windows
@@ -175,6 +223,13 @@ jobs:
               trap - EXIT
             fi
           fi
+      - name: Cache Numba JIT compilation cache
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ~/.cache/hypnomix-numba
+          key: numba-${{ runner.os }}-${{ runner.arch }}-py${{ matrix.python }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            numba-${{ runner.os }}-${{ runner.arch }}-py${{ matrix.python }}-
       - name: Install hypnomix with the Assistant extra
         shell: bash
         run: |
@@ -219,7 +274,10 @@ jobs:
           probe "stock HTTPServer bind"
       - name: Run the tests
         shell: bash
+        env:
+          NUMBA_CACHE_DIR: ${{ runner.os == 'Windows' && format('{0}\.cache\hypnomix-numba', env.USERPROFILE) || format('{0}/.cache/hypnomix-numba', env.HOME) }}
         run: |
+          mkdir -p "$HOME/.cache/hypnomix-numba"
           # one slice of the files (tools/fasttest.py --shard i/5), three parallel groups inside it, each with its own scratch home;
           # it uses unittest here (pytest is not installed on the runners). Locally, `python tools/fasttest.py` runs it all.
           "$PY" tools/fasttest.py --runner unittest --jobs 3 --shard ${{ matrix.shard }}/5
@@ -229,7 +287,7 @@ jobs:
     # release that breaks a command fails here, daily and on every push, before a release is cut. publish-release.yml runs
     # the same thing again on the release tag, and skip_checks cannot skip that one.
     needs: already-tested
-    if: needs.already-tested.outputs.done != 'true'
+    if: needs.already-tested.outputs.done != 'true' && needs.already-tested.outputs.run_smoke == 'true'
     runs-on: ${{ (github.event_name != 'pull_request' && vars.MAC_RUNNER) || 'macos-15' }}
     timeout-minutes: 30
     strategy:
@@ -266,7 +324,7 @@ jobs:
     # way the installers fetch it (packaging/fetch_engine_kit.py checks its SHA-256) and cached by that SHA-256, so a new
     # pinned engine is fetched once. GitHub's macos-15 is Apple silicon, the kit's platform. About 2 minutes.
     needs: already-tested
-    if: needs.already-tested.outputs.done != 'true'
+    if: needs.already-tested.outputs.done != 'true' && needs.already-tested.outputs.run_engine == 'true'
     runs-on: macos-15
     timeout-minutes: 10
     env:
@@ -331,7 +389,7 @@ jobs:
     # HX_BROWSER_JOB=1 makes a missing Playwright or browser FAIL these files instead of skipping them: a skip says OK.
     # Playwright's browsers are cached in ~/.cache/ms-playwright (PLAYWRIGHT_BROWSERS_PATH), keyed by Playwright's version.
     needs: already-tested
-    if: needs.already-tested.outputs.done != 'true'
+    if: needs.already-tested.outputs.done != 'true' && needs.already-tested.outputs.run_browser == 'true'
     runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || ((github.event_name != 'pull_request' && vars.MAC_RUNNER) || 'macos-15') }}
     timeout-minutes: 60
     name: ui-browser-geometry (${{ matrix.os }}, ${{ matrix.group }})
@@ -355,22 +413,9 @@ jobs:
             files: >-
               tests/test_ui_matrix_all_devices_browser.py
           - os: macos-15
-            group: geometry
+            group: geometry-and-emulator-chromium
             files: >-
               tests/test_daw_ui_geometry_browser.py
-          # the emulator file's tests in two groups: the 6 that run every engine, and the 10 that run Chromium only
-          - os: macos-15
-            group: emulator-engines
-            files: >-
-              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_unified_appbar_above_every_layout_no_duplicates_and_every_view_one_click
-              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_switching_to_a_layout_preset_matches_reloading_with_it_saved
-              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_theme_popover_explains_layout_colors_and_popovers_stay_on_screen
-              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_theme_and_accent_picked_inside_a_layout_show_when_back_in_native
-              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_rapid_layout_switching_and_simple_advanced_toggles_leak_nothing
-              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_ableton_appbar_is_deduplicated_on_first_load_and_after_reload
-          - os: macos-15
-            group: emulator-chromium
-            files: >-
               tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_all_emulators_zero_header_overflow_and_authentic_workspaces
               tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_plug_and_play_hotkeys_and_single_browser_selection
               tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_reaper_tcp_fx_button_opens_fx_chain_and_io_buttons_fit
@@ -381,18 +426,25 @@ jobs:
               tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_gb_smart_controls_deck_header_is_one_type_scale
               tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_all_emulators_zero_clipped_button_text
               tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_theme_layout_note_copy_is_plain_and_names_native
+          # the emulator file's 6 multi-engine tests stay in their own balanced group
+          - os: macos-15
+            group: emulator-engines
+            files: >-
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_unified_appbar_above_every_layout_no_duplicates_and_every_view_one_click
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_switching_to_a_layout_preset_matches_reloading_with_it_saved
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_theme_popover_explains_layout_colors_and_popovers_stay_on_screen
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_theme_and_accent_picked_inside_a_layout_show_when_back_in_native
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_rapid_layout_switching_and_simple_advanced_toggles_leak_nothing
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_ableton_appbar_is_deduplicated_on_first_load_and_after_reload
           - os: macos-15
             group: stress-chaos
             files: >-
               tests/test_daw_heavy_load_stress_browser.py
               tests/test_browser_chaos_and_perf_v170.py
           - os: macos-15
-            group: a11y
+            group: a11y-targets-views-chords
             files: >-
               tests/test_daw_a11y.py
-          - os: macos-15
-            group: targets-views-chords
-            files: >-
               tests/test_daw_hit_targets_browser.py
               tests/test_daw_view_switch_quiet_and_fast_browser.py
               tests/test_chord_track_browser.py
@@ -508,6 +560,7 @@ jobs:
           echo "Playwright $v"
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright's browsers
+        id: pw-cache
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: ~/.cache/ms-playwright
@@ -516,10 +569,12 @@ jobs:
         shell: bash
         run: |
           export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            uv run --no-project --with playwright --with pytest python -m playwright install chromium webkit
-          else
-            uv run --no-project --with playwright --with pytest python -m playwright install chromium
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
+            if [ "$RUNNER_OS" = "macOS" ]; then
+              uv run --no-project --with playwright --with pytest python -m playwright install chromium webkit
+            else
+              uv run --no-project --with playwright --with pytest python -m playwright install chromium
+            fi
           fi
           # with the package and its main dependencies: the app server needs its own dependencies (numpy and the rest), or every
           # route that loads them answers 500 and the gates fail on the setup, not on the app
@@ -563,6 +618,13 @@ jobs:
         run: |
           command -v node >/dev/null || { echo "::error::Node.js is not on this runner: the page and device script tests would be skipped"; exit 1; }
           if ! command -v ffmpeg >/dev/null 2>&1; then choco install ffmpeg -y --no-progress; fi
+      - name: Cache Numba JIT compilation cache
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ~/.cache/hypnomix-numba
+          key: numba-${{ runner.os }}-${{ runner.arch }}-py${{ matrix.python }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            numba-${{ runner.os }}-${{ runner.arch }}-py${{ matrix.python }}-
       - name: Install hypnomix with the Assistant extra
         shell: bash
         run: |
