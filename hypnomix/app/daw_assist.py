@@ -983,6 +983,31 @@ def automation_state_problem(args, read):
     return AR.sentence(problems) if problems else ""
 
 
+def page_command_problem(tool, args, read):
+    """Why this engine tool must not be called from the chat, with the command of the DAW page that does it right, or ''.
+    Measured with engine 0.6.2: among tempo or time signature changes its insert and delete time put the changes on
+    other bars; its flatten has no Undo and cuts off what rings on; its freeze of a MIDI track renders nothing and only
+    switches the instrument off, so the track is silent. The page's own commands do all of these with one Undo."""
+    if tool in ("session_insert_time", "session_delete_time"):
+        m = read("tempo_get_map", {}) or {}
+        if max(len(m.get("tempos") or []), len(m.get("meters") or [])) < 2:
+            return ""
+        name, keys = ("Insert Silence", "Cmd+I") if tool == "session_insert_time" else ("Delete Time", "Shift+Cmd+Backspace")
+        return ("this song changes its tempo or time signature, and this tool would put those changes on the wrong bars. "
+                f"Tell the person: put the loop over the bars, then press {keys} ({name}; Ctrl on Windows). It moves the "
+                "tempo changes along, and one Undo takes it back")
+    if tool == "track_flatten":
+        return ("this tool can't be undone and cuts off what rings on. Tell the person: right-click the track and choose "
+                "Bounce Track in Place. It puts the sound on a track beside it, keeps the original, and one Undo takes it back")
+    if tool == "track_freeze":
+        a = args or {}
+        info = read("track_get_info", {"id": str(a.get("track_id") or "")}) or {}
+        if "midi" in str(info.get("type") or ""):
+            return ("on a MIDI track this tool only switches the instrument off, so the track would be silent. Tell the "
+                    "person: right-click the track and choose Freeze Track. It renders the sound first, and one Undo takes it back")
+    return ""
+
+
 # The mixer settings Hear it may set (and put back): plain setters whose value the page knows.
 PREVIEW_UNDO_TOOLS = ("track_set_fader_db", "track_set_fader_position", "track_set_pan", "track_set_mute", "track_set_solo",
                       "track_set_send_level_db", "track_set_send_level_position", "plugin_set_enabled",

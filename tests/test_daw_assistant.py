@@ -1186,6 +1186,14 @@ class Hardening(Flow):
             self.assertEqual(old.read_bytes(), b"RIFF....")
             self.assertEqual(next(i for i in items if i.get("id") == c["id"])["answer"], "failed")
 
+    def test_a_tool_the_page_does_better_is_no_card_and_the_command_is_named(self):
+        with mock.patch.object(DA, "page_command_problem", lambda tool, args, read: "Tell the person: choose Freeze Track" if tool == "track_set_mute" else ""):
+            self.run_chat("mute the bass", [[("daw_track_set_mute", {"id": "149", "value": True})], "ok"])
+            self.done()
+        self.assertIn("nothing was proposed", self.results()[0])
+        self.assertIn("Freeze Track", self.results()[0])
+        self.assertEqual([w for w in self.e.writes() if w[0] == "track_set_mute"], [])
+
     def test_an_export_path_with_a_nul_never_becomes_a_card(self):
         with tempfile.TemporaryDirectory() as td:
             (Path(td) / "stem.wav").write_bytes(b"RIFF")

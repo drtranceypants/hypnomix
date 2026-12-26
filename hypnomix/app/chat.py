@@ -1195,6 +1195,8 @@ def daw_tool(name, inp):
             bad = judge(inp, _engine_read)           # the smooth-automation rules: no card for a write, clear or switch they refuse
             if bad:                                  # it names the session's tracks: the engine's text, fenced as data
                 bad = engine_text(bad)
+        if not bad:
+            bad = DA.page_command_problem(t["engine"], inp, _engine_read)      # the DAW page has a command that does it right
         if bad:                                      # a card that cannot work is not shown: the model is told why
             return "error (nothing was proposed): " + bad
         stale = _moved_since_read(t["engine"], inp)
