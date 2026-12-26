@@ -121,11 +121,12 @@ class Together(Library, unittest.TestCase):
     def test_the_player_keeps_room_for_the_position_and_the_name(self):
         """At 1024 the position bar was 45 pixels wide, and at 700 the name read "Night ..."."""
         self.ready()
+        p = self.open()
+        self.play(p, "Night Drive", "2")
+        p.evaluate("Listening.pause()")
         for size in ((1024, 720), (700, 900)):
-            p = self.open(size)
-            self.play(p, "Night Drive", "2")
-            p.evaluate("Listening.pause()")
-            p.wait_for_timeout(200)
+            p.set_viewport_size(dict(width=size[0], height=size[1]))
+            p.wait_for_timeout(400)
             seek, name = p.evaluate("(() => { const b = document.querySelector('.ls-bar'), n = b.querySelector('.ls-what b'); return [b.querySelector('[data-seek]').clientWidth, n.scrollWidth <= n.clientWidth]; })()")
             self.assertGreater(seek, size[0] / 2)
             self.assertTrue(name, size)
