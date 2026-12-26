@@ -5,7 +5,9 @@
 
    The queue belongs to the app (hypnomix/app/daw_stem_batch.py), so it goes on through a reload. This page shows it in a
    small panel (#hxStemBatch) and, at the end, puts the stems into the song as ONE step of the undo list: each clip gets
-   its own folded group of new tracks, under the clip's track and at the clip's place, and the clip itself is muted. */
+   its own folded group of new tracks, under the clip's track and at the clip's place, and the clip itself is muted.
+   What was done to the original is done to the stems (track_copy.js): the clip's gain, fades, line and warp to each stem's
+   clip, the track's effects, sends, fader and pan to the group they play through. One split clip comes in the same way. */
 (function () {
   'use strict';
   const HX = (window.HX = window.HX || {});
@@ -145,7 +147,7 @@
           h('p', null, names.slice(0, 4).join(', ') + (names.length > 4 ? ' and ' + (names.length - 4) + ' more' : '')),
           h('p', null, 'Each clip gets its own folded group of new tracks, at the same place. The clips themselves are kept, muted. One Undo takes it all back.'));
         if (st.clips.stretched) {
-          what.append(h('p', null, plural(st.clips.stretched, 'clip is', 'clips are') + ' stretched to the song’s tempo: those stems come at the recording’s own speed.'));
+          what.append(h('p', null, plural(st.clips.stretched, 'clip is', 'clips are') + ' stretched to the song’s tempo: the stems are stretched the same way.'));
         }
         what.append(h('button.btn.ghost.sm', { type: 'button', onclick: () => { st.clips = null; title(); draw(); } }, 'Choose files instead…'));
       } else {
@@ -222,11 +224,12 @@
       const key = track && it.clip_id ? track + '|' + it.stems.map((s) => s.path).join('|') : '';
       let g = key && byKey[key];
       if (!g) {
-        g = { name: it.name, after: track, stems: it.stems, at: [], items: [], clips: [] };
+        g = { name: it.name, after: track, stems: it.stems, at: [], from: [], items: [], clips: [] };
         groups.push(g);
         if (key) byKey[key] = g;
       }
       g.at.push(pos);
+      g.from.push(hit ? String(it.clip_id) : '');
       g.items.push(it.id);
       if (it.clip_id) g.clips.push(String(it.clip_id));
     });
@@ -238,12 +241,13 @@
     return groups;
   }
 
-  async function addGroup(job, g, last) {
-    const had = job.tracks.length, muted = [];
+  async function addGroup(job, g, last, left) {
+    const had = job.tracks.length, muted = [], copy = HX.trackCopy;
+    let gid = null;
     try {
-      const ids = [];
+      const ids = [], faders = [];
       for (const s of g.stems) {
-        const args = { type: 'audio', count: 1, name: g.name + ' · ' + s.label };
+        const args = { type: 'audio', count: 1, name: s.name || g.name + ' · ' + s.label };
         const anchor = ids[ids.length - 1] || last[g.after] || g.after;
         if (anchor) Object.assign(args, { insert: 'after', relativeToId: anchor });
         await job.call('tracks_add', args, { quiet: true });
@@ -251,7 +255,8 @@
         if (job.tracks.length !== had + ids.length + 1) throw new Error('the engine made no track');
         ids.push(id);
         if (s.color) await job.call('track_set_color', { track_id: id, color: s.color }, { quiet: true }).catch(() => {});
-        for (const pos of g.at) {
+        for (let n = 0; n < g.at.length; n++) {
+          const pos = g.at[n], clip = copy && g.from && g.from[n];
           /* not through the job: it would list the tracks before and after each file, and there is no new one. The page asks
              the engine nothing else while it reads a file (mcp.js) */
           let r;
@@ -260,7 +265,13 @@
           finally { HX.mcp._importing = Math.max(0, HX.mcp._importing - 1); }
           const no = ((r && r.failed) || [])[0];
           if (no) throw new Error(no.error || no.reason || 'a stem could not be read');
+          const made = ((r && r.imported) || [])[0];
+          if (clip && made && made.regionId != null) left.push(...await copy.clip(job.call, clip, String(made.regionId)));
         }
+        /* a stem with one side is played 3 dB down in the middle, one with two sides is not */
+        const low = copy && g.after ? await copy.monoDb(job.call, id) : 0;
+        faders.push({ id, db: low });
+        if (low) await job.call('track_set_fader_db', { id, db: low }, { quiet: true });
       }
       for (const id of g.clips) {
         const hit = HX.findClip(id);
@@ -273,12 +284,14 @@
         try { made = await job.call('group_create', { name: g.name + ' · stems' + (n > 1 ? ' ' + n : ''), track_ids: ids }, { quiet: true }); }
         catch (e) { if (n >= 20 || !/exists already/.test(errText(e))) throw e; }
       }
-      const gid = made && made.group && made.group.groupId;
+      gid = made && made.group && made.group.groupId;
+      if (copy && g.after && made.group && made.group.busId != null) left.push(...await copy.strip(HX.mcp.call.bind(HX.mcp), g.after, String(made.group.busId), faders));   // it goes with its group
       if (gid != null) await job.call('group_set', { group_id: String(gid), folded: true }, { quiet: true }).catch(() => {});
       if (g.after) last[g.after] = ids[ids.length - 1];
       return ids;
     } catch (e) {                                      // half a split is no split
       for (const id of muted) await job.call('region_mute', { region_id: id, muted: false }, { quiet: true }).catch(() => {});
+      if (gid != null) await job.call('group_delete', { group_id: String(gid), confirm: true }, { quiet: true }).catch(() => {});
       for (const id of job.tracks.slice(had).reverse()) {
         await job.call('track_remove', { track_id: id, confirm: true }, { quiet: true }).catch(() => {});
       }
@@ -297,30 +310,31 @@
     }));
   }
 
-  /* one step of the undo list; resolves to { items: [ids that are in the song], failed: [words] } */
-  function putIn(groups, onEach) {
+  /* one step of the undo list; resolves to { items: [ids that are in the song], failed: [words], left: [what the stems
+     do not have of the original], ids: [the new tracks] } */
+  function putIn(groups, onEach, label) {
     const run = async () => {
       const job = await HX.engineJob.begin();
       if (!job) throw new Error('the engine is not ready');
       const fill = async (j, list, each) => {
-        const done = [], failed = [], last = {}, song = songFolder();
+        const done = [], failed = [], left = [], last = {}, song = songFolder();
         for (const g of list) {
           if (each) await each(null, done.length + failed.length + 1);
           let ids = null;
-          try { ids = await addGroup(j, g, last); done.push({ g, ids }); } catch (e) { failed.push(g.name + ': ' + errText(e)); }
+          try { const lost = []; ids = await addGroup(j, g, last, lost); left.push(...lost); done.push({ g, ids }); } catch (e) { failed.push(g.name + ': ' + errText(e)); }
           /* tracks of this song have no meaning in another one: nothing more is touched, not even taken back */
           if (!sameFolder(song, songFolder())) throw Object.assign(new Error('another song was opened'), { left: true });
           if (each && ids) await each(g, 0);
         }
-        return { done, failed };
+        return { done, failed, left };
       };
       let got;
       try { got = await fill(job, groups, onEach); } catch (e) { if (!e.left) await job.drop(); throw e; }
-      if (!got.done.length) { await job.drop(); return { items: [], failed: got.failed }; }
+      if (!got.done.length) { await job.drop(); return { items: [], failed: got.failed, left: [], ids: [] }; }
       const kept = got.done.map((d) => d.g);
       const n = kept.reduce((sum, g) => sum + g.items.length, 0);
       let now = got.done;
-      await job.finish('Split stems of ' + plural(n, 'clip', 'clips'), {
+      await job.finish(label || 'Split stems of ' + plural(n, 'clip', 'clips'), {
         redo: async (again) => {
           const r = await fill(again, kept, null);
           if (r.failed.length) throw new Error(r.failed[0]);
@@ -329,10 +343,12 @@
         redone: () => tag(now),
       });
       tag(now);
-      return { items: kept.reduce((all, g) => all.concat(g.items), []), failed: got.failed };
+      return { items: kept.reduce((all, g) => all.concat(g.items), []), failed: got.failed, left: got.left, ids: now.reduce((all, d) => all.concat(d.ids), []) };
     };
     return typeof HX.serial === 'function' ? HX.serial(run) : run();
   }
+
+  const notSame = (left) => (left && left.length ? '. Not carried over from the original: ' + HX.trackCopy.words(left) : '');
 
   /* this page, also after a reload: it may go on with what it had begun to put in */
   const pageId = (() => {
@@ -357,7 +373,7 @@
       });
       await post('placed', { id: b.id, items: r.items }).catch(() => {});
       if (r.failed.length) { tried.add(b.id); said = 'Some stems could not be added: ' + r.failed[0]; } else if (r.items.length) {
-        toast('The stems of ' + plural(r.items.length, 'clip are', 'clips are') + ' in the song, ' + (r.items.length === 1 ? 'in a folded group' : 'each in a folded group'), 9000,
+        toast('The stems of ' + plural(r.items.length, 'clip are', 'clips are') + ' in the song, ' + (r.items.length === 1 ? 'in a folded group' : 'each in a folded group') + notSame(r.left), 9000,
           { action: { label: 'Undo', onClick: () => HX.undo && HX.undo() } });
       }
       if (r.items.length && HX.timeTravel && typeof HX.timeTravel.autoSnapshot === 'function') {
@@ -514,7 +530,7 @@
     return [{ sep: true }, { label: 'Split Stems for ' + clips.length + ' Clips…', run: () => open({ found: clips }) }];
   }
 
-  HX.stemBatch = { open, menuItems, refresh, plan, putIn, clipNames, count: () => chosenClips().length };
+  HX.stemBatch = { open, menuItems, refresh, plan, putIn, notSame, clipNames, count: () => chosenClips().length };
   if (typeof HX.on === 'function') {
     let soon = 0;
     HX.on('session', () => { clearTimeout(soon); soon = setTimeout(() => { if (!ui.placing) refresh(); }, 600); });

@@ -1083,13 +1083,13 @@ __JS__
   const deep = HX.stemSeparate.deepMenuItems(tr, cl);
   const ctx = HX.stemSeparate.clipContextActions(tr, cl);
   const created = await HX.stemSeparate.separateClip(tr, cl, 'drum_explode');
-  const parentMutedAfter = tr.mute;
+  const parentMutedAfter = [tr.mute, !!cl.muted];
   const parentStillExists = HX.S.session.tracks.some((t) => t.id === 't1');
   const groupParents = created.map((t) => t.groupParentId);
   const roles = created.map((t) => t.stemRole);
 
   await HX.undo();
-  const parentMutedAfterUndo = tr.mute;
+  const parentMutedAfterUndo = [tr.mute, !!cl.muted];
 
   const container = makeEl('div');
   HX.stemSeparate.renderModeSelector(container, { track: tr, clip: cl });
@@ -1111,8 +1111,8 @@ __JS__
         out = _run_node(script)
         self.assertEqual(out["roles"], ["kick", "snare", "toms", "hihat", "crash", "ride"])
         self.assertTrue(out["parentStillExists"])
-        self.assertTrue(out["parentMutedAfter"])
-        self.assertFalse(out["parentMutedAfterUndo"])
+        self.assertEqual(out["parentMutedAfter"], [False, True])        # the clip that was split, not its track
+        self.assertEqual(out["parentMutedAfterUndo"], [False, False])
         self.assertEqual(out["groupParents"], ["t1"] * 6)
         self.assertEqual(out["autoSnapsCount"], 1)
         self.assertEqual(out["selectorCount"], 6)
@@ -1523,15 +1523,15 @@ __BODY__
   out.split = [srcMutes(), !!clip.muted, !!second.muted, HX.S.session.tracks.length];
   await HX.undo();
   out.undone = [srcMutes(), !!clip.muted, !!second.muted, HX.S.session.tracks.length];
-  second.muted = true;                                  /* nothing else is heard on the track: the track is muted */
+  second.muted = true;                                  /* nothing else is heard on the track: still only the clip */
   await split();
   out.alone = [srcMutes(), !!clip.muted];
-  out.regions = regions;
+  out.regions = regions.slice();
 """)
         self.assertEqual(out["split"], [[False, False], True, False, 3])
         self.assertEqual(out["undone"], [[False, False], False, False, 1])
-        self.assertEqual(out["alone"], [[True, True], False])
-        self.assertEqual(out["regions"], [["c1", True], ["c1", False]])
+        self.assertEqual(out["alone"], [[False, False], True])
+        self.assertEqual(out["regions"], [["c1", True], ["c1", False], ["c1", True]])
 
     def test_the_split_picker_closes_with_escape_or_a_click_elsewhere(self):
         js = (DAW_JS_DIR / "stem_separate.js").read_text(encoding="utf-8")

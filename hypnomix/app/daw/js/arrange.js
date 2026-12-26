@@ -5047,6 +5047,12 @@
       HX.toast('Select an audio or MIDI track to duplicate');
       return false;
     }
+    if (HX.mcp && HX.mcp.connected && t.real !== false && HX.trackCopy && HX.engineJob && HX.engineJob.able()) {
+      HX.toast('Duplicating ' + t.name + '…');
+      return HX.trackCopy.duplicate(t).then(
+        (r) => { HX.toast('Duplicated ' + t.name + (r.left.length ? '. Not copied: ' + HX.trackCopy.words(r.left) : ''), r.left.length ? 7000 : undefined); return true; },
+        (e) => { HX.toast(t.name + ' could not be duplicated: ' + ((e && e.message) || e), 6000); return false; });
+    }
     const copy = JSON.parse(JSON.stringify(t));
     copy.id = 't_' + Date.now().toString(36) + '_' + (++dupSeq);
     copy.name = t.name + ' (Copy)';

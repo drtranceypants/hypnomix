@@ -727,13 +727,12 @@
       if (!now) throw new Error('the clip is no longer in the song. ' + saved);
       const name = (now.track.name || 'Track') + ' · ' + tone;
       const made = await HX.stemSeparate.addCompanionTrack(now.track, now.clip, {
-        path: res.import_path, name, label: tone, color: now.track.color,
+        path: res.import_path, name, label: tone, color: now.track.color, gainIn: true,
       }, 'Print Amp Tone: ' + name);
       if (!made) throw new Error('the engine did not add the track, so the song is as it was. ' + saved);
       // Back to the dry clip: the next Audition or Print starts from it, never from an already amped sound
       if (typeof HX.select === 'function') HX.select(now.track.id, clipId);
-      const others = (now.track.clips || []).length > 1 ? ' (with every clip on it)' : '';
-      state.statusText = 'Printed “' + name + '” on a new track, as loud as the dry one. The dry track is kept and muted' + others + '; Undo brings it back.';
+      state.statusText = 'Printed “' + name + '” on a new track, as loud as the dry one. The dry clip is kept, muted; Undo brings it back.';
       toast(state.statusText, 6000);
     });
   }

@@ -3,6 +3,7 @@ after a cut or a trim, or on another computer, the line that is drawn is the lin
 import json
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
@@ -33,9 +34,28 @@ class TheLineInTheSong(unittest.TestCase):
         self.main.write_text(SESSION, encoding="utf-8")
 
     def test_the_points_of_a_clip(self):
-        self.assertEqual(CL.line_in(self.main, "12"), {"active": True, "points": [[0, 1.0], [96000, 0.5]]})
-        self.assertEqual(CL.line_in(self.main, "13"), {"active": False, "points": []})     # a line that is off is not heard
+        self.assertEqual(CL.line_in(self.main, "12"), {"active": True, "points": [[0, 1.0], [96000, 0.5]], "fade_in": "", "fade_out": ""})
+        self.assertEqual(CL.line_in(self.main, "13"), {"active": False, "points": [], "fade_in": "", "fade_out": ""})     # a line that is off is not heard
         self.assertIsNone(CL.line_in(self.main, "99"))
+
+    def test_the_shape_of_a_fade(self):
+        def fade(*points):
+            events = "\n".join(f"a{t} {g}" for t, g in points)
+            return CL._fade(ET.fromstring(f"<Region><FadeIn><AutomationList><events>{events}</events></AutomationList></FadeIn></Region>"), "FadeIn")
+        self.assertEqual(fade((0, 0), (58800000, 1)), "linear")
+        self.assertEqual(fade((0, 0), (100, 0.70710678), (200, 1)), "constant_power")
+        self.assertEqual(fade((0, 0), (50, 0.004), (100, 0.0972), (200, 1)), "slow")
+        self.assertEqual(fade((0, 0), (100, 0.3), (200, 1)), "")          # none that the engine makes by name
+
+    def test_the_order_of_a_track(self):
+        self.main.write_text("""<Session><Routes><Route id="7"><IO direction="Input"><Port type="audio"/></IO>
+          <Processor type="trim"/><Processor type="intsend"/>
+          <Processor type="lv2"><ConfiguredOutput><Channels type="audio" count="2"/></ConfiguredOutput></Processor>
+          <Processor type="amp"/><Processor type="intsend"/><Processor type="meter"/><Processor type="main-outs"/></Route>
+          <Route id="8"><IO direction="Input"><Port type="audio"/></IO><Processor type="amp"/></Route></Routes></Session>""", encoding="utf-8")
+        self.assertEqual(CL.chain_in(self.main, "7"), {"chain": [["send", 0], ["plugin", 0], ["fader", 0], ["send", 1]], "sides": 2})
+        self.assertEqual(CL.chain_in(self.main, "8"), {"chain": [["fader", 0]], "sides": 1})
+        self.assertIsNone(CL.chain_in(self.main, "9"))
 
     def test_the_app_reads_a_copy_and_leaves_nothing_behind(self):
         def write(main, copy):

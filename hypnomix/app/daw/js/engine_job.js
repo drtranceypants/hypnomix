@@ -227,5 +227,5 @@
     return typeof HX.serial === 'function' ? HX.serial(run) : run();
   }
 
-  HX.engineJob = { begin, around, pruneRedo, PROBE, depth: () => (able() ? depth() : Promise.resolve(null)), backTo };
+  HX.engineJob = { able, begin, around, pruneRedo, PROBE, depth: () => (able() ? depth() : Promise.resolve(null)), backTo };
 })();
