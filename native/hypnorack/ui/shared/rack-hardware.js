@@ -305,7 +305,32 @@ window.HypnoRack = (function () {
     return { el: wrap, render };
   }
 
+  /* Ring finder (HypnoChannel, HypnoVocal): one parameter block at the end of the list, see src/hr_rings.h */
+  const RINGS = 8;
+  const RING_DEFAULTS = [0, 70, 0];
+  for (let b = 0; b < RINGS; b++) RING_DEFAULTS.push(1000, 0, 1);
+  const RING_LISTENING = 1, RING_FOUND = 2, RING_NONE = 3, RING_HELD = 4, RING_QUIET = 5;
+
+  function fmtHz(hz) {
+    return hz >= 1000 ? `${(hz / 1000).toFixed(hz >= 9950 ? 1 : 2)}k` : `${Math.round(hz)}`;
+  }
+
   function boot(spec) {
+    const ringBase = spec.ringBase;
+    const hasRings = ringBase !== undefined;
+    if (hasRings) spec.defaults = spec.defaults.slice(0, ringBase).concat(RING_DEFAULTS);
+    const isRing = (id) => hasRings && id >= ringBase;
+    const R = hasRings ? {
+      FIND: ringBase, AMOUNT: ringBase + 1, SOLO: ringBase + 2,
+      freq: (b) => ringBase + 3 + 3 * b, cut: (b) => ringBase + 4 + 3 * b, on: (b) => ringBase + 5 + 3 * b
+    } : null;
+    /* "Find rings" and "Listen" happen now: never part of undo, A/B or a preset */
+    function settled(arr) {
+      const c = arr.slice();
+      if (R) { c[R.FIND] = 0; c[R.SOLO] = 0; }
+      return c;
+    }
+
     const state = spec.defaults.slice();
     const targetState = state.slice();
     const widgets = new Map();
@@ -330,7 +355,7 @@ window.HypnoRack = (function () {
 
     function pushUndoSnapshot() {
       userEdited = true;
-      const cur = targetState.slice();
+      const cur = settled(targetState);
       const top = undoStack[undoIdx];
       let same = true;
       for (let i = 0; i < cur.length; i++) {
@@ -389,8 +414,14 @@ window.HypnoRack = (function () {
     }
 
     function loadSnapshot(arr, notifyNative = true) {
+      const values = arr.slice();
+      if (R) { /* a search or a ring being listened to goes on: null is skipped by the plug-in */
+        arr = arr.slice();
+        arr[R.FIND] = targetState[R.FIND]; arr[R.SOLO] = targetState[R.SOLO];
+        values[R.FIND] = null; values[R.SOLO] = null;
+      }
       applyStateAnimated(arr);
-      if (notifyNative) postNative({ type: 'loadPreset', values: arr.slice() });
+      if (notifyNative) postNative({ type: 'loadPreset', values });
       if (genreSel && spec.aiTargetParamId !== undefined) {
         genreSel.value = Math.round(arr[spec.aiTargetParamId] || 0);
       }
@@ -416,14 +447,14 @@ window.HypnoRack = (function () {
       redoBtn = document.getElementById('redo-btn');
 
       abBtn.addEventListener('click', () => {
-        abSlots[abActive] = state.slice();
+        abSlots[abActive] = settled(state);
         abActive = 1 - abActive;
         abBtn.textContent = abActive === 0 ? 'A' : 'B';
         abCopyBtn.textContent = abActive === 0 ? 'A→B' : 'B→A';
         loadSnapshot(abSlots[abActive], true);
       });
       abCopyBtn.addEventListener('click', () => {
-        abSlots[1 - abActive] = state.slice();
+        abSlots[1 - abActive] = settled(state);
         abCopyBtn.classList.add('active');
         setTimeout(() => abCopyBtn.classList.remove('active'), 260);
       });
@@ -581,6 +612,146 @@ window.HypnoRack = (function () {
       grid.appendChild(panel);
     });
 
+    const rings = hasRings ? createRingBar(grid) : null;
+
+    /* One row over the modules: Find rings, Amount, the rings that were found, Clear all */
+    function createRingBar(before) {
+      const bar = document.createElement('div');
+      bar.className = 'ring-bar';
+      bar.innerHTML = `
+        <span class="mod-title">Rings</span>
+        <button id="ring-find" class="ring-find" type="button" title="Listens for 3 seconds and marks tones that ring at the same place while the notes change"><span class="ring-fill"></span><span class="ring-find-txt">Find rings</span></button>
+        <label class="ring-amount" title="How much of each cut is used">Amount <input id="ring-amount" type="range" min="0" max="100" step="1" aria-label="Ring amount"><span id="ring-amount-val"></span></label>
+        <div id="ring-list" class="ring-list" role="group" aria-label="Rings that were found"></div>
+        <span id="ring-note" class="ring-note" role="status"></span>
+        <button id="ring-clear" class="hw-btn mini" type="button" title="Remove all ring cuts">Clear all</button>
+      `;
+      before.parentElement.insertBefore(bar, before);
+      const find = bar.querySelector('#ring-find'), fill = bar.querySelector('.ring-fill');
+      const findTxt = bar.querySelector('.ring-find-txt'), amount = bar.querySelector('#ring-amount');
+      const amountVal = bar.querySelector('#ring-amount-val'), list = bar.querySelector('#ring-list');
+      const note = bar.querySelector('#ring-note'), clear = bar.querySelector('#ring-clear');
+      const IDLE = 'Finds tones that stand still while the notes change. Play the song and press Find rings.';
+      let result = 0, noteUntil = 0, startedMs = 0, askUntil = 0, demoUntil = 0, wasListening = false, stopped = false, drawn = '';
+
+      const chips = [];
+      for (let b = 0; b < RINGS; b++) {
+        const chip = document.createElement('span');
+        chip.className = 'ring-chip';
+        chip.innerHTML = '<button type="button" class="ring-on"></button><button type="button" class="ring-solo"><svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M1 4.5h2.2L6 2v8L3.2 7.5H1z" fill="currentColor"/><path d="M7.8 4a3 3 0 0 1 0 4M9.4 2.6a5 5 0 0 1 0 6.8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg></button>';
+        const on = chip.querySelector('.ring-on'), solo = chip.querySelector('.ring-solo');
+        on.addEventListener('click', () => { setParam(R.on(b), targetState[R.on(b)] > 0.5 ? 0 : 1); pushUndoSnapshot(); });
+        solo.addEventListener('click', () => send(R.SOLO, Math.round(targetState[R.SOLO]) === b + 1 ? 0 : b + 1));
+        list.appendChild(chip);
+        chips.push({ chip, on, solo });
+      }
+
+      /* buttons, not sound settings: no automation gesture, and the preset stays unmodified */
+      function send(id, v) {
+        state[id] = v; targetState[id] = v;
+        postNative({ type: 'param', id, value: v });
+      }
+
+      find.addEventListener('click', () => {
+        userEdited = true; /* what was there before stays the first undo step */
+        const stop = targetState[R.FIND] > 0.5;
+        result = 0; askUntil = 0; stopped = stop;
+        startedMs = performance.now();
+        send(R.FIND, stop ? 0 : 1);
+        if (!stop) send(R.SOLO, 0);
+        demoUntil = !isNative && !stop ? startedMs + 3000 : 0;
+      });
+      let sliding = false;
+      amount.addEventListener('input', () => {
+        if (!sliding) { sliding = true; activeDrags.add(R.AMOUNT); postNative({ type: 'paramBegin', id: R.AMOUNT }); }
+        setParam(R.AMOUNT, Number(amount.value), true, false);
+      });
+      amount.addEventListener('change', () => {
+        if (sliding) { sliding = false; activeDrags.delete(R.AMOUNT); postNative({ type: 'paramEnd', id: R.AMOUNT }); }
+        pushUndoSnapshot();
+      });
+      clear.addEventListener('click', () => {
+        for (let b = 0; b < RINGS; b++) if (targetState[R.cut(b)] > 0) setParam(R.cut(b), 0);
+        send(R.SOLO, 0);
+        result = 0;
+        pushUndoSnapshot();
+      });
+
+      function demoResult() { /* the page outside a DAW */
+        [[412, 5.5], [1380, 7.5], [3150, 6]].forEach(([f, c], b) => {
+          setParam(R.freq(b), f); setParam(R.cut(b), c); setParam(R.on(b), 1);
+        });
+        send(R.FIND, 0);
+        result = RING_FOUND;
+        pushUndoSnapshot();
+      }
+
+      function frameRings(ctx, W, H) {
+        const now = performance.now();
+        if (demoUntil && now >= demoUntil) { demoUntil = 0; demoResult(); }
+        const st = targetState, tick = latestTick;
+        const listening = st[R.FIND] > 0.5;
+        const progress = isNative ? (tick.ringP || 0) : (demoUntil ? 1 - (demoUntil - now) / 3000 : 0);
+        if (wasListening && !listening && isNative && !stopped) askUntil = now + 1000;
+        if (listening) stopped = false;
+        wasListening = listening;
+        if (now < askUntil && tick.ring > RING_LISTENING) { /* its last word can arrive a moment after the parameters */
+          askUntil = 0; result = tick.ring; noteUntil = now + 7000;
+        }
+
+        const amt = st[R.AMOUNT], solo = Math.round(st[R.SOLO]);
+        let count = 0;
+        for (let b = 0; b < RINGS; b++) if (st[R.cut(b)] > 0) count++;
+        const speak = result === RING_HELD || result === RING_QUIET ? now < noteUntil : false;
+        let text = '';
+        if (listening) text = progress > 0 || now - startedMs < 1500 ? 'Listening\u2026 keep the song playing.' : 'Play the song: no sound has arrived yet.';
+        else if (result === RING_HELD && (speak || !count)) text = 'Only one held note or chord so far. Play a part where the notes change and search again.';
+        else if (result === RING_QUIET && (speak || !count)) text = 'No sound arrived. Play the song, then press Find rings.';
+        else if (!count) text = result === RING_NONE ? 'Nothing rings here. Nothing was changed.' : IDLE;
+
+        const key = [listening, Math.round(progress * 100), amt, solo, text].concat(st.slice(ringBase + 3)).join();
+        if (key !== drawn) {
+          drawn = key;
+          find.classList.toggle('listening', listening);
+          findTxt.textContent = listening ? 'Stop' : 'Find rings';
+          fill.style.width = `${listening ? Math.round(progress * 100) : 0}%`;
+          if (!sliding) amount.value = String(Math.round(amt));
+          amountVal.textContent = `${Math.round(amt)}%`;
+          note.textContent = text;
+          note.style.display = text ? '' : 'none';
+          list.style.display = text ? 'none' : '';
+          clear.disabled = !count;
+          chips.forEach(({ chip, on, solo: ear }, b) => {
+            const cut = st[R.cut(b)], isOn = st[R.on(b)] > 0.5, hz = st[R.freq(b)];
+            chip.style.display = cut > 0 ? '' : 'none';
+            chip.classList.toggle('off', !isOn);
+            chip.classList.toggle('solo', solo === b + 1);
+            on.textContent = `${fmtHz(hz)} \u2212${Math.round(cut * amt / 100)}`;
+            on.title = `${Math.round(hz)} Hz: ${isOn ? `cut by ${(cut * amt / 100).toFixed(1)} dB. Click to switch this cut off` : 'not cut. Click to switch this cut on'}`;
+            on.setAttribute('aria-pressed', String(isOn));
+            ear.title = solo === b + 1 ? 'Back to the full sound' : `Listen to ${Math.round(hz)} Hz alone (at a safe level, for up to 15 seconds)`;
+            ear.setAttribute('aria-label', ear.title);
+            ear.setAttribute('aria-pressed', String(solo === b + 1));
+          });
+        }
+
+        /* the same rings in the display */
+        ctx.save();
+        for (let b = 0; b < RINGS; b++) {
+          const cut = st[R.cut(b)];
+          if (cut <= 0) continue;
+          const x = freqToX(st[R.freq(b)], W), heard = solo === b + 1;
+          ctx.globalAlpha = st[R.on(b)] > 0.5 ? 1 : 0.35;
+          ctx.strokeStyle = ctx.fillStyle = heard ? '#ffffff' : '#ff7a86';
+          ctx.lineWidth = heard ? 2 : 1.2;
+          ctx.beginPath(); ctx.moveTo(x - 4, 0); ctx.lineTo(x + 4, 0); ctx.lineTo(x, 7); ctx.closePath(); ctx.fill();
+          ctx.beginPath(); ctx.moveTo(x, 7); ctx.lineTo(x, 7 + (H - 14) * Math.min(1, (cut * amt / 100) / 14)); ctx.stroke();
+        }
+        ctx.restore();
+      }
+      return { frame: frameRings, reset() { result = 0; askUntil = 0; demoUntil = 0; stopped = true; state[R.FIND] = targetState[R.FIND] = 0; state[R.SOLO] = targetState[R.SOLO] = 0; } };
+    }
+
     /* Preset Browser (Factory + User Presets persisted per plugin) */
     const presetSel = document.getElementById('preset-select');
     const presetPrev = document.getElementById('preset-prev');
@@ -661,6 +832,7 @@ window.HypnoRack = (function () {
           Object.keys(pr.values).forEach((k) => { next[Number(k)] = pr.values[k]; });
         }
       }
+      if (R) for (let i = ringBase; i < next.length; i++) next[i] = targetState[i]; /* rings belong to the recording, not to a preset */
       loadSnapshot(next, true);
       markModified(false);
       pushUndoSnapshot();
@@ -704,7 +876,7 @@ window.HypnoRack = (function () {
             const clean = (inp.value || '').trim().slice(0, 48);
             if (clean) {
               const list = loadUserPresets().filter((x) => x.name !== clean);
-              list.push({ name: clean, values: state.slice() });
+              list.push({ name: clean, values: settled(state) });
               saveUserPresets(list);
               rebuildPresetSelect(flatPresets.length);
               const newIdx = flatPresets.findIndex((p) => p._user && p.name === clean);
@@ -851,6 +1023,7 @@ window.HypnoRack = (function () {
           const t = Number(aiIntSlider.value) / 100;
           if (aiIntVal) aiIntVal.textContent = `${Math.round(t * 100)}%`;
           const blended = preAiSnapshot.map((v0, i) => {
+            if (isRing(i)) return targetState[i];
             const v1 = aiResultSnapshot[i];
             if (v1 === undefined) return v0;
             // Stepped params (power/mode) switch cleanly at t >= 0.5
@@ -930,6 +1103,7 @@ window.HypnoRack = (function () {
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
         loadSnapshot(spec.defaults, false);
+        if (rings) rings.reset();
         postNative({ type: 'reset' });
         if (presetSel && flatPresets.length) presetSel.value = '0';
         markModified(false);
@@ -1045,11 +1219,13 @@ window.HypnoRack = (function () {
 
     let awaitingNativeAiResult = false;
     window.__hrApplyState = (arr) => {
+      const searched = R && targetState[R.FIND] > 0.5 && arr[R.FIND] <= 0.5;
       applyStateAnimated(arr);
+      if (searched) pushUndoSnapshot();
       if (!userEdited && undoStack.length <= 1) {
-        undoStack[0] = targetState.slice();
-        abSlots[0] = targetState.slice();
-        abSlots[1] = targetState.slice();
+        undoStack[0] = settled(targetState);
+        abSlots[0] = settled(targetState);
+        abSlots[1] = settled(targetState);
         undoIdx = 0;
         updateUndoUi();
       }
@@ -1305,6 +1481,8 @@ window.HypnoRack = (function () {
       if (spec.drawOverlay) {
         spec.drawOverlay(ctx, W, H, state, latestTick, cachedAccent, cachedAccent2, phase, { freqToX, hoveredNode, draggedNode });
       }
+
+      if (rings) rings.frame(ctx, W, H);
 
       /* Floating Tooltip for Hovered / Dragged Interactive EQ Node */
       const activeNode = draggedNode || hoveredNode;
