@@ -1048,6 +1048,7 @@ loadJs('js/tempogrid.js');
   /* Case B: region_resize_samples fails on recovered ID too -> falls back to region_resize_bbt! */
   calls.length = 0; toasts.length = 0; mode = 'bbt';
   HX.locate(8);
+  if (!HX.T.rec) HX.toggleRec();      // Stop switched Record off
   await HX.launch('t1', 0);
   nowMs = 5000; /* +1s = 2 beats -> beat 10 = 240000 */
   const resB = await HX.stop();
@@ -1056,6 +1057,7 @@ loadJs('js/tempogrid.js');
   /* Case C: BOTH resize tools fail -> NEVER swallowed, shows one-sentence error toast! */
   calls.length = 0; toasts.length = 0; mode = 'fail';
   HX.locate(8);
+  if (!HX.T.rec) HX.toggleRec();      // Stop switched Record off
   await HX.launch('t1', 0);
   nowMs = 6000; /* +1s = 2 beats */
   const resC = await HX.stop();
@@ -1136,8 +1138,7 @@ loadJs('js/tempogrid.js');
   HX.toggleRec();
   await HX.launch('t2', 0);
   nowMs = 3000;
-  await HX.stop();
-  HX.toggleRec();
+  await HX.stop();                                   // Stop switches Record off, in the engine too
   const engRecCalls = calls.filter((c) => c[0] === 'session_set_arrangement_record').map((c) => c[1]);
   const appCaptureCalls = calls.filter((c) => c[0] === 'cue_capture_to_arrangement');
   console.log(JSON.stringify({ hasEngine: HX.cues.hasEngineArrRec(), engRecCalls, appCaptureCount: appCaptureCalls.length }));
@@ -1185,6 +1186,7 @@ loadJs('js/tempogrid.js');
   /* Stopping DURING waiting_to_start before bar 2 MUST write 0 regions (also catches M8!) */
   nowMs = 1200;
   await HX.stop();
+  if (!HX.T.rec) HX.toggleRec();      // Stop switched Record off
   const stopDuringWaitCaptures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').length;
 
   /* Now repeat mid-bar launch and let it cross bar 2 into running -> 1 clean region [96000..144000] */
@@ -1210,6 +1212,7 @@ loadJs('js/tempogrid.js');
   /* Stop at beat 6 (144000) */
   nowMs = 3500;
   await HX.stop();
+  if (!HX.T.rec) HX.toggleRec();      // Stop switched Record off
   const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
   const resizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
   console.log(JSON.stringify({
@@ -1294,6 +1297,7 @@ loadJs('js/tempogrid.js');
   nowMs = 4000; /* beat 42 = 1008000 */
   HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 1008000, rolling: false }; };
   await HX.stop();
+  if (!HX.T.rec) HX.toggleRec();      // Stop switched Record off
   const wrapCaps = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
   const wrapResizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
 
@@ -1317,6 +1321,7 @@ loadJs('js/tempogrid.js');
   HX.T.anchorBeat = 41; HX.T.anchorT = 7500;
   HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 984000, rolling: false }; };
   await HX.stop();
+  if (!HX.T.rec) HX.toggleRec();      // Stop switched Record off
   const fastWrapCaps = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
   const fastWrapResizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
 
@@ -1339,6 +1344,7 @@ loadJs('js/tempogrid.js');
   HX.T.anchorBeat = 40.5; HX.T.anchorT = 13250;
   HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 972000, rolling: false }; };
   await HX.stop();
+  if (!HX.T.rec) HX.toggleRec();      // Stop switched Record off
   const loopStartWrapCaps = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
   const loopStartWrapResizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
 
@@ -2145,6 +2151,7 @@ function bootTab(enginePid) {
   }, HX.cues._seq());
   HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 1008000, rolling: false }; };
   await HX.stop();
+  if (!HX.T.rec) HX.toggleRec();      // Stop switched Record off
   const capsBeforeLoop = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
   const resizesBeforeLoop = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
 
@@ -2162,6 +2169,7 @@ function bootTab(enginePid) {
     ] }],
   }, HX.cues._seq());
   await HX.stop();
+  if (!HX.T.rec) HX.toggleRec();      // Stop switched Record off
   const capsAfterLoop = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
 
   /* (3) Loop OFF, stopped at beat 0, engine transport_play reports actual start at sample 96000 (beat 4) */
@@ -2175,6 +2183,7 @@ function bootTab(enginePid) {
   HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 144000, rolling: false }; };
   nowMs = 6000;
   await HX.stop();
+  if (!HX.T.rec) HX.toggleRec();      // Stop switched Record off
   const capsFromPlayRes = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
 
   console.log(JSON.stringify({
@@ -2265,6 +2274,7 @@ loadJs('js/tempogrid.js');
   nowMs = 2750;
   HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 1392000, rolling: false }; };
   await HX.stop();
+  if (!HX.T.rec) HX.toggleRec();      // Stop switched Record off
   const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
   const resizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
 
@@ -2283,10 +2293,12 @@ loadJs('js/tempogrid.js');
   await HX.launch('t1', 0);
   const resolvedFromStoreLen = HX.cues.arrRec.active.t1 && HX.cues.arrRec.active.t1.clipLenSamples;
   await HX.stop();
+  if (!HX.T.rec) HX.toggleRec();      // Stop switched Record off
   await HX.locate(0);
   await HX.launch('t1', 1);
   const resolvedFromLengthBeats = HX.cues.arrRec.active.t1 && HX.cues.arrRec.active.t1.clipLenSamples;
   await HX.stop();
+  if (!HX.T.rec) HX.toggleRec();      // Stop switched Record off
 
   console.log(JSON.stringify({ queuedBeforeWrap, activeAfterWrap, captures, resizes, resolvedFromStoreLen, resolvedFromLengthBeats }));
 })();

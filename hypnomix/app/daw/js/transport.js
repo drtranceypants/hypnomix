@@ -313,7 +313,10 @@
           stopRes = await HX.mcp.stop();
           sent(stopRes);
           /* the engine takes Record off when it stops: the button follows, or the next press would switch it off instead of on */
-          if (wasRec && T.rec) { T.rec = false; HX.emit('transport'); }
+          if (wasRec && T.rec) {
+            T.rec = false; HX.emit('transport');
+            if (HX.cues && HX.cues.hasEngineArrRec && HX.cues.hasEngineArrRec()) HX.cues.onRecChange(false);      // an engine that records the Session view itself
+          }
           if (wasRec && HX.refreshRegions) setTimeout(() => HX.refreshRegions(HX.allTracks().filter((t) => t.arm && t.real).map((t) => t.id)), 300);
         } catch (e) {
           if (seq === playSeq) refused(e);
