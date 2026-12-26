@@ -495,6 +495,28 @@ class TheSession(Base):
         d = self.call("POST", "track", {"id": "117", "mute": True}, token=token)[1]    # as it is already: nothing is sent
         self.assertEqual((len(self.engine.writes()), d["rev"]), (before, 2))
 
+    def test_what_the_desktops_undo_gets_of_a_change(self):
+        """A finger's drag is one change with the value from before it; a mute is one of its own (js/store.js phoneEdits)."""
+        token, clock = self.pair(), [100.0]
+        old, SL.EDITS = SL.EDITS, SL.Edits(now=lambda: clock[0])
+        self.addCleanup(setattr, SL, "EDITS", old)
+        send = lambda **body: self.assertEqual(self.call("POST", "track", dict(body, id="117"), token=token)[0], 200)
+        for db in (-4, -5.5, -120):
+            send(gain_db=db)
+            clock[0] += 1.5
+        send(mute=True)
+        send(mute=False)
+        send(pan=-0.5)
+        clock[0] += 5
+        send(pan=0.25)
+        self.refused(self.call("POST", "track", {"id": "999", "mute": True}, token=token), 404)
+        got = [(e["n"], e["id"], e["key"], e["before"], e["after"]) for e in SL.phone_edits()]
+        self.assertEqual(got, [(1, "117", "gain_db", -3.0, -193.0), (2, "117", "mute", False, True), (3, "117", "mute", True, False),
+                               (4, "117", "pan", 0.0, -0.5), (5, "117", "pan", -0.5, 0.25)])
+        for i in range(100):
+            SL.EDITS.add("117", "mute", bool(i % 2), not i % 2)
+        self.assertEqual((len(SL.EDITS.list()), SL.EDITS.list()[-1]["n"]), (64, 105))
+
     def test_a_change_that_cannot_be_made_changes_nothing(self):
         token = self.pair()
         self.refused(self.call("POST", "track", {"id": "999", "mute": True}, token=token), 404)

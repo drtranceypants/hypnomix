@@ -5886,7 +5886,8 @@ def handle_get(path, q, token, headers=None, *, host_context=False, client_addr=
             addon = engine_addon.brief()                  # the add-on: added, or a newer one wanted (the view says so)
         except Exception:
             addon = {}
-        return 200, dict(st, daw_mode=STATE["daw"], available=available(), studio_supported=bool(addon.get("supported", True)), addon=addon, autosave=autosave_info())
+        link = sys.modules.get("hypnomix.app.studio_link")    # what a paired phone changed: the page's Undo takes it back
+        return 200, dict(st, phone_edits=link.phone_edits() if link else None, daw_mode=STATE["daw"], available=available(), studio_supported=bool(addon.get("supported", True)), addon=addon, autosave=autosave_info())
     if path == "/api/daw/recent":
         raw_refresh = q.get("refresh") if isinstance(q, dict) else None
         if isinstance(raw_refresh, (list, tuple)):
