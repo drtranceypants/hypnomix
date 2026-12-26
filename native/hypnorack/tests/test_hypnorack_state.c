@@ -137,6 +137,11 @@ int main(void) {
     if (v == d->def) v = d->min;
     B[i] = hr_clampf(v, d->min, d->max);
   }
+#ifdef HR_RING_BASE
+  /* "Find Rings" and "Listen to Ring" are never part of a saved sound */
+  B[HR_RING_BASE + HR_RP_FIND] = 0.0f;
+  B[HR_RING_BASE + HR_RP_SOLO] = 0.0f;
+#endif
   const uint32_t N = HR_NUM_PARAMS;
   mem_t m;
   clap_istream_t is = {&m, mem_read};

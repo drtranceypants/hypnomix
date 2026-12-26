@@ -189,4 +189,8 @@ if(HYPNORACK_BUILD_TESTS)
     hr_add_c_test(test_hypnorack_state_${HR_PL} test_hypnorack_state.c HR_PLUGIN_${HR_P}=1)
     hr_add_c_test(test_hypnorack_audit_${HR_PL} test_hypnorack_audit.c HR_PLUGIN_${HR_P}=1)
   endforeach()
+  foreach(HR_P CHANNEL VOCAL) # the two that find and cut rings
+    string(TOLOWER ${HR_P} HR_PL)
+    hr_add_c_test(test_hypnorack_rings_${HR_PL} test_hypnorack_rings.c HR_PLUGIN_${HR_P}=1)
+  endforeach()
 endif()
