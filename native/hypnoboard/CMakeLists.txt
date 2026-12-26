@@ -114,7 +114,8 @@ endif()
 # --- VST3 ---
 add_library(HypnoBoard_vst3 MODULE ${HB_SRC})
 hb_common(HypnoBoard_vst3 VST3_v1)
-target_add_vst3_wrapper(TARGET HypnoBoard_vst3 OUTPUT_NAME "HypnoBoard" BUNDLE_VERSION "${PROJECT_VERSION}")
+target_add_vst3_wrapper(TARGET HypnoBoard_vst3 OUTPUT_NAME "HypnoBoard"
+  BUNDLE_IDENTIFIER "${HB_BUNDLE_ID}.vst3" BUNDLE_VERSION "${PROJECT_VERSION}")
 set_target_properties(HypnoBoard_vst3 PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${HB_ART}")
 hb_bundle_ui(HypnoBoard_vst3 "${HB_ART}/HypnoBoard.vst3")
 hx_finalize_bundle(HypnoBoard_vst3 "${HB_ART}/HypnoBoard.vst3")

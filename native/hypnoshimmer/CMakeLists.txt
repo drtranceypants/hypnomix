@@ -82,7 +82,8 @@ target_link_libraries(HypnoShimmer_vst3 PRIVATE clap)
 if(NOT WIN32)
   target_link_libraries(HypnoShimmer_vst3 PRIVATE m)
 endif()
-target_add_vst3_wrapper(TARGET HypnoShimmer_vst3 OUTPUT_NAME "HypnoShimmer")
+target_add_vst3_wrapper(TARGET HypnoShimmer_vst3 OUTPUT_NAME "HypnoShimmer"
+  BUNDLE_IDENTIFIER "org.hypnomix.hypnoshimmer.vst3" BUNDLE_VERSION "${PROJECT_VERSION}")
 set_target_properties(HypnoShimmer_vst3 PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${HX_ART}")
 hx_finalize_bundle(HypnoShimmer_vst3 "${HX_ART}/HypnoShimmer.vst3")
 

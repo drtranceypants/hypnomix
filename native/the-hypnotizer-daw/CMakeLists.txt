@@ -101,7 +101,8 @@ hx_configure_macos_gui(TheHypnotizer_vst3 Vst3)
 if(NOT WIN32)
   target_link_libraries(TheHypnotizer_vst3 PRIVATE m)
 endif()
-target_add_vst3_wrapper(TARGET TheHypnotizer_vst3 OUTPUT_NAME "The Hypnotizer")
+target_add_vst3_wrapper(TARGET TheHypnotizer_vst3 OUTPUT_NAME "The Hypnotizer"
+  BUNDLE_IDENTIFIER "org.hypnomix.hypnotizer.vst3" BUNDLE_VERSION "${PROJECT_VERSION}")
 set_target_properties(TheHypnotizer_vst3 PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${HX_ART}")
 hx_finalize_bundle(TheHypnotizer_vst3 "${HX_ART}/The Hypnotizer.vst3")
 

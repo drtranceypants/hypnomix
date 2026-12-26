@@ -67,6 +67,8 @@ jobs:
             archs="$(lipo -archs "$exe")"
             echo "$f: $archs"
             case "$archs" in *arm64*x86_64*|*x86_64*arm64*) ;; *) echo "::error::$f is not universal ($archs)"; exit 1 ;; esac
+            v="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$f/Contents/Info.plist")"
+            case "$v" in [0-9]*.[0-9]*) ;; *) echo "::error::$f has no version in Info.plist ($v)"; exit 1 ;; esac
           done
       # The compiled amp engine (native/hypnoamp, C11, no dependencies) travels in the same artifact, in lib/. build_dmg.sh puts
       # it beside the app's code; the mac job fails when it is not there or does not play.

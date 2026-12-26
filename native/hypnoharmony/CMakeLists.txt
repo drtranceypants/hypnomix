@@ -115,7 +115,8 @@ endif()
 if(APPLE)
   target_link_libraries(HypnoHarmony_vst3 PRIVATE "-framework Cocoa" "-framework WebKit")
 endif()
-target_add_vst3_wrapper(TARGET HypnoHarmony_vst3 OUTPUT_NAME "HypnoHarmony")
+target_add_vst3_wrapper(TARGET HypnoHarmony_vst3 OUTPUT_NAME "HypnoHarmony"
+  BUNDLE_IDENTIFIER "org.hypnomix.hypnoharmony.vst3" BUNDLE_VERSION "${PROJECT_VERSION}")
 set_target_properties(HypnoHarmony_vst3 PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${HH_ART}")
 hh_bundle_ui(HypnoHarmony_vst3 "${HH_ART}/HypnoHarmony.vst3")
 

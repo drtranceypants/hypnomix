@@ -634,6 +634,17 @@ class PackagingTests(unittest.TestCase):
         self.assertTrue(all(re.fullmatch(r"\d+\.\d+\.\d+", p["version"]) for p in m["plugins"]))
         self.assertEqual({p["id"] for p in m["plugins"] if p.get("needs_optional")}, {"hypnojam"})
 
+    def test_every_vst3_bundle_is_given_its_version(self):
+        """Without BUNDLE_VERSION clap-wrapper leaves the text MACOSX_BUNDLE_SHORT_VERSION_STRING in Info.plist."""
+        spec = json.loads((ROOT / "native" / "plugins.json").read_text(encoding="utf-8"))
+        for d in sorted({p["dir"] for p in spec["plugins"]}):
+            text = (ROOT / "native" / d / "CMakeLists.txt").read_text(encoding="utf-8")
+            calls = re.findall(r"target_add_vst3_wrapper\(([^)]*)\)", text)
+            self.assertTrue(calls, d)
+            for c in calls:
+                self.assertIn('BUNDLE_VERSION "${PROJECT_VERSION}"', c, d)
+                self.assertRegex(c, r'BUNDLE_IDENTIFIER "[\w.${}]+\.vst3"', d)
+
     def test_manifest_can_leave_out_what_windows_could_not_build(self):
         sys.path.insert(0, str(ROOT / "tools"))
         try:
