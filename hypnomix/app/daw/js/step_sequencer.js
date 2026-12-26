@@ -447,7 +447,14 @@
     const heard = Number.isFinite(livePos) ? livePos : (S.transport && Number.isFinite(S.transport.beat) ? S.transport.beat : 0);
     /* the beat of the music the playhead is in, and the pattern's length from there (js/tempogrid.js) */
     const G = HX.grid && HX.grid.map ? HX.grid : null;
-    const startBeat = Math.max(0, G ? G.view(Math.floor(G.music(heard) + 1e-6)) : Math.floor(heard));
+    let startBeat = Math.max(0, G ? G.view(Math.floor(G.music(heard) + 1e-6)) : Math.floor(heard));
+    const viewLen = () => (G ? HX.noteToView(startBeat, lenBeats) : lenBeats);
+    /* the pattern never goes over a clip that is already on these bars: on another track of drums, or else after that clip */
+    const inTheWay = (t) => (t.clips || []).find((c) => c && c.start < startBeat + viewLen() - 1e-3 && c.start + c.len > startBeat + 1e-3);
+    let after = '';
+    if (target && !canMakeTrack) {
+      for (let c = inTheWay(target); c; c = inTheWay(target)) { startBeat = Math.ceil(c.start + c.len - 1e-3); after = ', after the clip that is already there'; }
+    }
     const clipName = 'Step Pattern (' + (PRESETS[state.preset] ? PRESETS[state.preset].label.split('·')[0].trim() : 'Custom') + ')';
 
     if (live && (hasTool('midi_region_add_samples') || hasTool('midi_region_add_bbt'))
@@ -459,8 +466,7 @@
         const rawTempo = Number(S.session && (S.session.tempo || S.session.bpm));
         const bpm = Number.isFinite(rawTempo) && rawTempo > 0 ? rawTempo : currentBpm();
         const startSample = Math.round((startBeat * 60 / bpm) * sr);
-        const viewLen = G ? HX.noteToView(startBeat, lenBeats) : lenBeats;
-        const endSample = startSample + Math.max(1, Math.round((viewLen * 60 / bpm) * sr));
+        const endSample = startSample + Math.max(1, Math.round((viewLen() * 60 / bpm) * sr));
         const mt = sessionMeter();
         const bpb = mt.bpb;
         const startBar = Math.floor(startBeat / bpb + 1e-9) + 1;
@@ -471,8 +477,10 @@
         /* E = one job of the undo list (js/engine_job.js), or the engine itself where that can't be had */
         const put = async (E) => {
           let on = target && (currentTracks().find((t) => String(t.id) === String(target.id)) || currentTracks().find((t) => isMidi(t) && t.name === target.name));
+          const full = on && inTheWay(on) ? on.name : '';
+          if (full) on = currentTracks().find((t) => isMidi(t) && /^Step Drums( \d+)?$/.test(t.name) && !inTheWay(t));
           if (!on) {
-            const name = target ? target.name : newTrackName();
+            const name = target && !full ? target.name : newTrackName();
             const made = await HX.sliceMidi.soundingTrack({ name, soundPlan: { kit: HX.sliceMidi.DRUM_KITS }, devices: [] }, E);
             if (!made) throw new Error('no drum kit for a new track');
             on = { id: made.id, name, drums: true };
@@ -492,7 +500,7 @@
               probability: Math.round(n.chance * 100),
             })),
           });
-          return { trackId: on.id, name: on.name, regionId: rid };
+          return { trackId: on.id, name: on.name, regionId: rid, full };
         };
         const done = await (HX.serial || ((fn) => fn()))(async () => {
           const job = HX.engineJob ? await HX.engineJob.begin() : null;
@@ -503,7 +511,7 @@
             return r;
           } catch (e) { await job.drop(); throw e; }
         });
-        if (HX.toast) HX.toast('Printed ' + notes.length + ' notes to ' + done.name, 2600);
+        if (HX.toast) HX.toast('Printed ' + notes.length + ' notes to ' + done.name + (done.full ? ', because ' + done.full + ' already has a clip there' : after), done.full ? 5000 : 2600);
         return { ok: true, count: notes.length, trackId: done.trackId, regionId: done.regionId };
       } catch (e) {
         if (HX.toast) HX.toast('Could not print to a MIDI clip: ' + (e.message || e), 2600);
@@ -544,7 +552,7 @@
     };
     show(true);
     if (typeof HX.commitUndoable === 'function') HX.commitUndoable('Print step pattern', { undo: () => show(false), redo: () => show(true), skipDo: true });
-    if (HX.toast) HX.toast('Printed ' + notes.length + ' MIDI notes to ' + target.name, 2600);
+    if (HX.toast) HX.toast('Printed ' + notes.length + ' MIDI notes to ' + target.name + after, 2600);
     return { ok: true, count: notes.length, trackId: target.id, clipId };
   }
 

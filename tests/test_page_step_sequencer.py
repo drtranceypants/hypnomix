@@ -77,6 +77,49 @@ run(async () => {
         self.assertEqual(r["none"], {"names": ["Keys"], "clips": 0, "keys": True})
         self.assertEqual(r["again"], {"names": ["Keys", "Step Drums"], "clips": 2, "together": 1, "history": 2})
 
+    def test_it_is_never_printed_over_a_clip_that_is_already_there(self):
+        r = _pagejs.run(self, """
+P.load(['util.js', 'store.js', 'engine_job.js']);
+HX.opHandlers = HX.opHandlers || {};
+P.load(['slice_midi.js', 'step_sequencer.js']);
+const said = []; HX.toast = (m) => said.push(m);
+HX.classifyTrackRole = (t) => (/drum/i.test(t.name) ? 'drums' : 'other');
+HX.api = { inApp: true, post: async () => ({ path: '/kits/studio.sf2', name: 'Studio Kit', instrument: 'lv2:urn:test:sf2' }) };
+HX.S.session = { tempo: 120, sampleRate: 48000, tracks: [], returns: [], master: { id: 'master' }, meter: [4, 4], locators: [] };
+HX.allTracks = () => HX.S.session.tracks;
+const beat = (x) => x / 24000;
+HX.reloadKeepingHistory = async () => { HX.S.session.tracks = E.tracks.map((t) => ({ id: t.id, name: t.name, kind: 'midi',
+  clips: E.regionsOf(t.id).map((x) => ({ id: x.regionId, start: beat(x.startSample), len: beat(x.endSample - x.startSample) })) })); };
+let at = 8; HX.pos = () => at;
+run(async () => {
+  const drums = (await E.call('track_add_midi', { name: 'Drums', instrument: 'x' })).trackId;
+  await E.call('midi_region_add_samples', { trackId: drums, name: 'mine', startSample: 0, endSample: 10 * 24000 });
+  await HX.reloadKeepingHistory();
+  HX.S.ui.trackId = drums;
+  const where = () => E.tracks.map((t) => [t.name, E.regionsOf(t.id).map((x) => beat(x.startSample))]);
+  const steps = [];
+  const go = async (b) => { at = b; await HX.stepSequencer.printToMidiClip(); steps.push([where(), said[said.length - 1].replace(/^Printed \\d+ notes to /, '')]); };
+  await go(8);                                            // the clip ends in the middle of these bars
+  await go(12);                                           // free bars: onto the track that is selected
+  await go(12);                                           // taken by now, but the first new track is free there
+  await HX.undo(); await HX.undo(); await HX.undo();
+  steps.push(where());
+  await HX.redo();
+  steps.push(where());
+  const has = HX.mcp.has; HX.mcp.has = (n) => n !== 'track_add_midi' && has(n);
+  at = 4; await HX.stepSequencer.printToMidiClip();
+  out({ steps, last: said[said.length - 1], after: where() });
+});
+""")
+        why = ", because Drums already has a clip there"
+        self.assertEqual(r["steps"][0], [[["Drums", [0]], ["Step Drums", [8]]], "Step Drums" + why])
+        self.assertEqual(r["steps"][1], [[["Drums", [0, 12]], ["Step Drums", [8]]], "Drums"])
+        self.assertEqual(r["steps"][2], [[["Drums", [0, 12]], ["Step Drums", [8, 12]]], "Step Drums" + why])
+        self.assertEqual(r["steps"][3], [["Drums", [0]]])
+        self.assertEqual(r["steps"][4], [["Drums", [0]], ["Step Drums", [8]]])
+        self.assertEqual(r["after"], [["Drums", [0, 10]], ["Step Drums", [8]]])                # no new track possible: behind the clip
+        self.assertTrue(r["last"].endswith(" notes to Drums, after the clip that is already there"), r["last"])
+
 
 if __name__ == "__main__":
     unittest.main()
