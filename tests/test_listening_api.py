@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
 import soundfile as sf
 
 from hypnomix.app import access as AC
@@ -108,6 +109,40 @@ class Sound(Base):
         letter = next(r["letter"] for r in self.songs()["Bounces"]["remixes"] if r["name"] == "Broken")
         status, answer = self.ask("GET", f"audio/bounces/{letter}-v1.aif?wav=1")
         self.assertEqual((status, answer["error"]), (415, "That file cannot be read. It may be damaged."))
+
+    def test_an_m4a_the_browser_cannot_play_becomes_a_wav_or_a_clear_word(self):
+        from hypnomix.core import audio_convert as AC
+        (self.renders / "Phone").mkdir()
+        song = self.renders / "Phone" / "Idea.m4a"
+        song.write_bytes(b"not music")
+        os.utime(song, (time.time() - 60,) * 2)
+        route = "audio/phone/" + self.songs()["Phone"]["remixes"][0]["versions"][0]["file"] + "?wav=1"
+
+        def made(src, out, **kind):
+            return tone(Path(out) / "x.wav", 1)
+        with mock.patch.object(AC, "find_ffmpeg", return_value=None), mock.patch.object(LA, "AFCONVERT", str(self.root / "none")):
+            status, answer = self.ask("GET", route)
+            self.assertEqual(status, 415)
+            self.assertIn("needs FFmpeg", answer["error"])
+            self.assertEqual(self.ok("GET", "loudness/phone/A/1"), {"lufs": None, "peak": None})
+        with mock.patch.object(AC, "find_ffmpeg", return_value="ffmpeg"), mock.patch.object(AC, "transcode_to_wav", made):
+            status, h, body = self.raw("GET", route)
+        self.assertEqual((status, h["Content-Type"], body[:4]), (200, "audio/wav", b"RIFF"))
+        self.assertEqual([p.name for p in (self.desk.home / "playable").iterdir() if p.is_dir()], [])
+        self.assertEqual(song.read_bytes(), b"not music")
+
+    def test_loudness_is_measured_once_and_again_when_the_file_changes(self):
+        loud = tone(self.renders / "Pair" / "Pair v1.wav", 2, 1000, rate=48000)
+        got = self.ok("GET", "loudness/pair/A/1")
+        self.assertAlmostEqual(got["lufs"], -23.0, delta=0.3)         # a 1 kHz tone of -20 dBFS in one channel
+        self.assertAlmostEqual(got["peak"], -20.0, delta=0.1)
+        with mock.patch.object(LA, "_measure", side_effect=AssertionError("measured twice")):
+            self.assertEqual(self.ok("GET", "loudness/pair/A/1"), got)
+        sf.write(str(loud), np.zeros(48000), 48000)
+        os.utime(loud, (time.time() - 30,) * 2)
+        self.assertEqual(self.ok("GET", "loudness/pair/A/1"), {"lufs": None, "peak": None})
+        self.assertEqual(self.ask("GET", "loudness/pair/A/9")[0], 404)
+        self.assertEqual(self.ask("GET", "loudness/pair")[0], 404)
 
 
 class Feedback(Base):

@@ -4,7 +4,7 @@
 //   Listening.mount(el, {mode: 'browser' | 'radio', compact, advanced})   draw the zone into el (again: it moves or changes, the music goes on)
 //   Listening.unmount()                                          take the zone away; the music and the bar stay
 //   Listening.mountBar(el)                                       the player bar that stays on every page
-//   Listening.now()                                              null, or {slug, letter, version, song, remix, t, duration, rating, playing}
+//   Listening.now()                                              null, or {slug, letter, version, song, remix, t, duration, rating, playing, gain}
 //   Listening.playing()   Listening.play(slug, letter, version, t)   Listening.pause()   Listening.refresh()
 //   Listening.openSendJob({kind: 'fix' | 'next', note, t})       the order box; the music goes on
 //   Listening.addSong()                                          pick files on this computer and add them
@@ -69,6 +69,7 @@ const Z = {
   open: {}, takes: {}, cur: null, at: 0, dur: 0, playing: false, busy: false, seen: false,
   shuffle: kept.shuffle === true, loop: LOOPS.includes(kept.loop) ? kept.loop : 'off', volume: typeof kept.volume === 'number' && kept.volume >= 0 && kept.volume <= 1 ? kept.volume : 0.9, muted: false,
   order: [], back: [], cmp: null, notes: {}, draft: '', draftAt: null, timed: true, more: false, asking: '', spoken: null, folderBox: false,
+  even: kept.even !== false, loud: {}, compared: '',
   box: null, hidden: Array.isArray(kept.hidden) ? kept.hidden : [], el: null, bar: null, drag: null,
 };
 const songOf = slug => Z.songs.find(s => s.slug === slug);
@@ -117,7 +118,7 @@ function refresh() {
     try {
       const [o, j] = await Promise.all([ask('GET', 'overview'), ask('GET', 'jobs')]);
       const a = take(o), b = takeJobs(j.jobs || []);
-      if (a || b || !Z.seen) { Z.seen = true; draw(); emit(true); }
+      if (a || b || !Z.seen) { Z.seen = true; if (Z.cur) measure(Z.cur); draw(); emit(true); }
       const v = versionOf(Z.cur), had = v && Z.notes[place(Z.cur)];
       if (v && (!had || had.length !== v.commentCount)) loadNotes(true);           // a note written elsewhere: on a phone, in another window
     } catch (e) {
@@ -206,6 +207,12 @@ const go = (c, t, silent) => start(c, t == null ? 0 : t, silent);
 
 // ---------------------------------------------------------------- the player: its sounds are not part of the page's drawing
 let ctx = null, master = null, taps = null, deck = null, coming = null, seq = 0, ducked = 1;
+// WebKit (the app's own window on a Mac, Safari) takes about 0.3 s from a jump to the sound. And through Web Audio it goes on with the old place for up to
+// 1.5 s after a jump and stays a second behind after a pause (measured on the samples): there each song plays without it, so without the level meter,
+// and versions are matched in loudness by turning the louder one down only.
+const LATE = /AppleWebKit/.test(navigator.userAgent) && !/Chrom|Edg|Android/.test(navigator.userAgent), START = 0.29;
+let lead = LATE ? START + 0.06 : 0;                                   // how far ahead to jump, so that both versions are at the same second; the last jump tells
+sound.no = LATE;
 function sound() {
   if (ctx || sound.no) return;
   const A = window.AudioContext || window.webkitAudioContext;
@@ -220,12 +227,12 @@ function sound() {
 function volume() {
   const v = Z.muted ? 0 : Math.pow(Z.volume, 2) * ducked;
   if (master) master.gain.setTargetAtTime(v, ctx.currentTime, 0.03);
-  else for (const d of [deck, coming]) if (d) d.audio.volume = v * d.level;
+  else for (const d of [deck, coming]) if (d) d.audio.volume = v * d.level * d.even;
 }
 function duck(on) { ducked = on ? 0.2 : 1; volume(); }
 const urlOf = (c, wav) => { const v = versionOf(c); return v ? API + 'audio/' + c.slug + '/' + encodeURIComponent(v.file) + (wav ? '?wav=1' : '') : ''; };
 function makeDeck(c) {
-  const audio = new Audio(), d = {audio, c, level: 1, gain: null, wav: false, dead: false};
+  const audio = new Audio(), d = {audio, c, level: 1, even: times10(evenBy(c)), gain: null, trim: null, wav: false, dead: false};
   audio.preload = 'auto';
   const aiff = /\.aiff?$/i.test((versionOf(c) || {}).file || '');
   d.wav = aiff && !audio.canPlayType('audio/aiff');
@@ -239,12 +246,13 @@ function makeDeck(c) {
 const finite = n => (isFinite(n) && n > 0 ? n : 0);
 function wire(d) {
   if (!ctx || d.gain) return;
-  try { d.gain = ctx.createGain(); d.gain.gain.value = d.level; ctx.createMediaElementSource(d.audio).connect(d.gain); d.gain.connect(master); }
+  try { d.gain = ctx.createGain(); d.gain.gain.value = d.level; d.trim = ctx.createGain(); d.trim.gain.value = d.even; ctx.createMediaElementSource(d.audio).connect(d.trim); d.trim.connect(d.gain); d.gain.connect(master); }
   catch (e) { d.gain = null; }
 }
-function level(d, to, seconds) {
+// Versions of one song are nearly the same sound: a straight crossfade is never louder than the louder of the two. Other songs: equal power.
+function level(d, to, seconds, straight) {
   const from = d.gain ? d.gain.gain.value : d.level, up = to > from;
-  const at = p => up ? from + (to - from) * Math.sin(p * Math.PI / 2) : to + (from - to) * Math.cos(p * Math.PI / 2);     // equal power
+  const at = p => straight ? from + (to - from) * p : up ? from + (to - from) * Math.sin(p * Math.PI / 2) : to + (from - to) * Math.cos(p * Math.PI / 2);
   d.level = to;
   if (d.gain) {
     const g = d.gain.gain, curve = new Float32Array(64);
@@ -255,7 +263,51 @@ function level(d, to, seconds) {
     return;
   }
   const t0 = performance.now(), v = () => (Z.muted ? 0 : Math.pow(Z.volume, 2) * ducked);
-  const id = setInterval(() => { const p = seconds ? Math.min(1, (performance.now() - t0) / 1000 / seconds) : 1; d.audio.volume = at(p) * v(); if (p >= 1 || d.dead) clearInterval(id); }, 20);
+  const id = setInterval(() => { const p = seconds ? Math.min(1, (performance.now() - t0) / 1000 / seconds) : 1; d.audio.volume = at(p) * v() * d.even; if (p >= 1 || d.dead) clearInterval(id); }, 20);
+}
+// ---- the versions of one song, equally loud: only the player's own gain changes, no file does
+const TOP = -1, REACH = 12;                                           // dBFS that a louder-made version may peak at; a version this much quieter than the loudest does not pull the others down
+const times10 = db => Math.pow(10, db / 20);
+const loudKey = c => { const v = versionOf(c); return place(c) + '@' + ((v || {}).created || ''); };
+const evens = slug => { const s = songOf(slug); return s ? s.remixes.reduce((all, r) => all.concat(hear(r).map(v => ({slug, letter: r.letter, version: v.version}))), []) : []; };
+/** What a version's own loudness is changed by, in dB: null while the song's versions are not all measured, and for a file that cannot be. */
+function evenOut(c) {
+  const all = evens(c.slug).map(x => Z.loud[loudKey(x)]), m = Z.loud[loudKey(c)];
+  if (all.length < 2 || !m || m.lufs == null || all.some(x => !x)) return null;
+  const known = all.filter(x => x.lufs != null), reach = x => x.lufs + (sound.no ? 0 : Math.max(0, TOP - x.peak)), top = Math.max(...known.map(x => x.lufs));
+  if (known.length < 2) return null;
+  const to = Math.min(top, ...known.map(reach).filter(x => x > top - REACH));
+  return Math.min(to, reach(m)) - m.lufs;
+}
+const matching = c => Z.even && (Z.mode !== 'radio' || Z.compared === c.slug);
+function evenBy(c) { return (matching(c) && evenOut(c)) || 0; }
+function even() {                                                     // slowly, so that nobody hears a step
+  for (const d of [deck, coming]) if (d && !d.dead) {
+    const to = times10(evenBy(d.c)); if (Math.abs(to - d.even) < 0.001) continue;
+    if (d.trim) { d.even = to; d.trim.gain.setTargetAtTime(to, ctx.currentTime, 0.25); continue; }
+    const from = d.even, t0 = performance.now(); clearInterval(d.easing);
+    d.easing = setInterval(() => { const p = Math.min(1, (performance.now() - t0) / 700); d.even = from + (to - from) * p; volume(); if (p >= 1 || d.dead) clearInterval(d.easing); }, 20);
+  }
+}
+let measuring = '';
+/** Asks for the loudness of every version of a song, one after the other: the one that plays first. */
+async function measure(c) {
+  if (!Z.even || measuring === c.slug) return;
+  const mine = measuring = c.slug, todo = () => [c].concat(evens(c.slug)).find(x => !Z.loud[loudKey(x)]);
+  let x, some = false;
+  while (evens(c.slug).length > 1 && (x = todo())) {
+    const k = loudKey(x); some = true;
+    try { Z.loud[k] = await ask('GET', 'loudness/' + place(x)); } catch (e) { Z.loud[k] = {lufs: null, peak: null, again: true}; }
+    if (measuring !== mine) return;                                   // another song plays by now
+  }
+  measuring = ''; even(); if (some) { draw(); emit(true); }
+}
+function evenButton(c) {
+  if (evens(c.slug).length < 2 || (Z.mode === 'radio' && Z.compared !== c.slug)) return '';
+  const db = evenOut(c), m = Z.loud[loudKey(c)], n = db == null ? 0 : Math.round(db * 10) / 10;
+  const what = !Z.even ? '' : measuring === c.slug ? 'measuring…' : db == null ? 'not for this file' : (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toFixed(1) + ' dB';
+  return btn('even', 'Same loudness' + (what ? ` <small class="ls-db">${what}</small>` : ''), {cls: 'ls-tog', on: Z.even, tip: (Z.even ? 'The versions of this song play equally loud, so that louder does not seem better.' : 'Each version plays as loud as its file is.')
+    + ' Only what you hear changes, never a file.' + (m && m.lufs != null ? ' This file has ' + String(m.lufs.toFixed(1)).replace('-', '−') + ' LUFS.' : '')});
 }
 function drop(d, late) {
   if (!d) return;
@@ -268,7 +320,7 @@ const once = (a, names, ms) => new Promise(ok => {
 });
 /** The song a reload left off at: shown with its length, and played only when asked. */
 function prepare() {
-  const d = makeDeck(Z.cur); deck = d;
+  const d = makeDeck(Z.cur); deck = d; measure(Z.cur);
   once(d.audio, ['loadedmetadata', 'error'], 20000).then(() => { if (!d.dead && d === deck && !Z.playing) { Z.dur = finite(d.audio.duration); if (Z.at < Z.dur) d.audio.currentTime = Z.at; times(); emit(true); } });
 }
 
@@ -283,7 +335,7 @@ async function start(c, t, keepBack) {
   if (deck && same(deck.c, c) && !deck.audio.error) {
     wire(deck); level(deck, 1, 0);
     if (t != null) deck.audio.currentTime = t; else if (deck.audio.ended) deck.audio.currentTime = 0;
-    Z.playing = true; Z.cur = c;
+    Z.playing = true; Z.cur = c; measure(c);
     return begin(deck, mine);
   }
   const follow = song && t == null;
@@ -291,45 +343,52 @@ async function start(c, t, keepBack) {
   sound(); wire(d); d.level = 0; if (d.gain) d.gain.gain.value = 0; else d.audio.volume = 0;
   if (was && !follow && !keepBack && !same(was, c)) { Z.back.push(was); if (Z.back.length > 100) Z.back.shift(); }
   if (!same(was, c)) { Z.draft = ''; Z.draftAt = null; Z.asking = ''; }
-  if (!song) Z.cmp = null;
+  if (!song) { Z.cmp = null; Z.compared = ''; } else if (follow && !same(was, c)) Z.compared = c.slug;
   Z.cur = c; Z.playing = true; Z.busy = true;
   if (!song) { Z.at = t || 0; Z.dur = 0; } else if (t != null) Z.at = t;
-  changed(); loadNotes();
+  changed(); loadNotes(); measure(c);
   const asked = d.audio.play();                                        // now, while the click still counts for the browser: silent until it is in place
   const why = asked ? asked.then(() => '', e => (e && e.name) || 'Error') : Promise.resolve('');
   let got = d.audio.readyState >= 1 ? 'loadedmetadata' : await once(d.audio, ['loadedmetadata', 'error'], 30000);
   if (mine !== seq) return false;
-  if (got !== 'loadedmetadata' && !d.wav && /\.aiff?$/i.test((versionOf(c) || {}).file || '')) {
+  if (got !== 'loadedmetadata' && !d.wav && !/\.wav$/i.test((versionOf(c) || {}).file || '')) {        // an AIFF, or an M4A with Apple Lossless in it: HypnoMix makes a WAV copy to listen to
     d.wav = true; d.audio.src = urlOf(c, true); d.audio.play().catch(() => {});
     got = await once(d.audio, ['loadedmetadata', 'error'], 60000);
     if (mine !== seq) return false;
   }
   if (got !== 'loadedmetadata') {
-    coming = null; drop(d); drop(deck); deck = null; Z.playing = Z.busy = false; changed();
-    const kind = ((versionOf(c) || {}).file || '').split('.').pop().toUpperCase();
-    say(d.audio.error && d.audio.error.code === 4 ? 'This ' + kind + ' file cannot be played here. It may be damaged, or this browser does not know the format.' : 'That song could not be loaded. Is its disk still there?', 'bad');
+    coming = null; drop(deck); deck = null; Z.playing = Z.busy = false; changed();
+    const kind = ((versionOf(c) || {}).file || '').split('.').pop().toUpperCase(), known = d.audio.error && d.audio.error.code === 4;
+    drop(d);
+    if (d.wav) try { await ask('GET', urlOf(c, true).slice(API.length), undefined, {Range: 'bytes=0-0'}); } catch (e) { say(e.message, 'bad'); return false; }     // the server knows why
+    say(known ? 'This ' + kind + ' file cannot be played here. It may be damaged, or this browser does not know the format.' : 'That song could not be loaded. Is its disk still there?', 'bad');
     return false;
   }
   const old = deck && deck.audio.src && !deck.dead ? deck : null, length = finite(d.audio.duration);
-  let to = follow ? (old ? old.audio.currentTime : Z.at) : (t || 0);
+  let to = follow ? (old ? old.audio.currentTime + (old.audio.paused ? 0 : lead) : Z.at) : (t || 0);
   if (length && to > length - 0.25) to = 0;
-  if (to) { d.audio.currentTime = to; await once(d.audio, ['seeked'], 5000); }
+  if (to) {
+    const t0 = performance.now(); d.audio.currentTime = to; await once(d.audio, ['seeked'], 5000);
+    if (LATE) lead = Math.min(0.8, START + (performance.now() - t0) / 1000);
+  }
   const refused = await Promise.race([why, wait(5000).then(() => '')]);
   if (mine !== seq) return false;
   if (refused === 'NotAllowedError') { Z.playing = false; say('Press Play to start.'); }
   if (follow && old && !old.audio.paused && Z.playing) {               // both run now, the new one silently: bring them together
-    for (let n = 0; n < 3; n++) {
+    if (LATE) await wait(START * 1000);                                // its sound begins only now
+    else for (let n = 0; n < 3; n++) {
       const off = old.audio.currentTime - d.audio.currentTime;
       if (Math.abs(off) < 0.03 || old.audio.ended || old.audio.currentTime > length - 0.5) break;
       d.audio.currentTime = old.audio.currentTime + 0.03;
       await once(d.audio, ['seeked'], 3000); await wait(40);
       if (mine !== seq) return false;
     }
+    if (mine !== seq) return false;
   }
   const fade = !old || old.audio.paused || !Z.playing ? 0 : song ? FADE : CUT;
   deck = d; coming = null; Z.busy = false; Z.dur = length;
-  level(d, 1, fade || 0.02);
-  if (old) { level(old, 0, fade); drop(old, fade); }
+  level(d, 1, fade || 0.02, follow); even();
+  if (old) { level(old, 0, fade, follow); drop(old, fade); }
   if (!Z.playing) d.audio.pause();
   tick(); changed();
   return Z.playing;
@@ -384,7 +443,7 @@ const arrangeIfNew = () => { if (!Z.order.length) arrange(); };
 function now() {
   const v = versionOf(Z.cur); if (!v) return null;
   const s = songOf(Z.cur.slug), r = takeOf(Z.cur.slug, Z.cur.letter);
-  return {slug: s.slug, letter: r.letter, version: v.version, song: s.title, remix: r.name, t: Math.round(Z.at * 100) / 100, duration: Math.round(Z.dur * 100) / 100, rating: v.rating || null, playing: Z.playing};
+  return {slug: s.slug, letter: r.letter, version: v.version, song: s.title, remix: r.name, t: Math.round(Z.at * 100) / 100, duration: Math.round(Z.dur * 100) / 100, rating: v.rating || null, playing: Z.playing, gain: Math.round(evenBy(Z.cur) * 10) / 10};
 }
 function media() {                                                    // the keyboard's media keys, and the system's own player
   const m = navigator.mediaSession, n = now(); if (!m || !n || !window.MediaMetadata) return;
@@ -596,7 +655,7 @@ font-size:max(.8rem,13.5px);line-height:1.45;color:var(--ls-ink);text-align:left
 .ls .ls-stars button:hover svg,.ls-bar .ls-stars button:hover svg{stroke:var(--ls-acc);stroke-width:2}
 .ls-seek{display:flex;align-items:center;gap:.6em;min-width:0;font-variant-numeric:tabular-nums}
 .ls-seek span{color:var(--ls-soft);flex:none;min-width:2.6em}.ls-seek span:last-child{text-align:right}
-.ls input[type=range],.ls-bar input[type=range]{-webkit-appearance:none;appearance:none;flex:1 1 0;width:100%;min-width:0;height:1.8em;margin:0;padding:0;background:none;border:0;box-shadow:none;cursor:pointer;border-radius:.4em}
+.ls input[type=range],.ls-bar input[type=range]{font:inherit;-webkit-appearance:none;appearance:none;flex:1 1 0;width:100%;min-width:0;height:1.8em;margin:0;padding:0;background:none;border:0;box-shadow:none;cursor:pointer;border-radius:.4em}
 .ls input[type=range]::-webkit-slider-runnable-track,.ls-bar input[type=range]::-webkit-slider-runnable-track{height:.36em;border-radius:1em;background:linear-gradient(90deg,var(--ls-acc) var(--p,0%),var(--ls-rail,var(--ls-line2)) var(--p,0%))}
 .ls input[type=range]::-webkit-slider-thumb,.ls-bar input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:1em;height:1em;margin-top:-.32em;border-radius:50%;background:var(--ls-ink);border:2px solid var(--ls-acc)}
 .ls input[type=range]::-moz-range-track,.ls-bar input[type=range]::-moz-range-track{height:.36em;border-radius:1em;background:linear-gradient(90deg,var(--ls-acc) var(--p,0%),var(--ls-rail,var(--ls-line2)) var(--p,0%))}
@@ -604,6 +663,7 @@ font-size:max(.8rem,13.5px);line-height:1.45;color:var(--ls-ink);text-align:left
 .ls-tr{display:flex;align-items:center;justify-content:center;gap:.35em;flex:none}
 .ls .ls-tr .ls-playb,.ls-bar .ls-tr .ls-playb{width:2.7em;min-height:2.7em;height:2.7em;border-radius:50%;padding:0;background:var(--ls-acc);border-color:var(--ls-acc);color:var(--ls-on)}
 .ls .ls-big .ls-playb{width:3.8em;height:3.8em;font-size:1.1em}
+.ls-db{color:var(--ls-soft);font-size:.92em;font-variant-numeric:tabular-nums}
 .ls-meter{display:block;width:100%;height:1.1em}
 .ls-notes li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.15em .6em;align-items:start;padding:.5em 0;border-top:1px solid var(--ls-line)}
 .ls-notes li p{overflow-wrap:anywhere;white-space:pre-wrap;padding-top:.35em}
@@ -755,9 +815,9 @@ function drawNow() {
   return `<div class="ls-now"><div class="ls-tile" style="--c:${esc(r.color)};--ci:${ink(r.color)}" aria-hidden="true">${esc(r.letter)}</div><div><h3>${esc(s.title)}</h3><p class="ls-sub">${esc(sub(s, r, c.version))}${state(v, r)}</p></div>` +
     (radio || !Z.bar ? `<div class="ls-all">${scrub('nowseek')}</div><div class="ls-all ls-line ls-big" style="justify-content:center">` +
       (radio ? btn('shuffle', I.shuffle, {cls: 'ls-ic ls-tog', on: Z.shuffle, name: 'Shuffle'}) : '') + transport() + btn('loop', I.loop + (Z.loop === 'one' ? '1' : ''), {cls: 'ls-ic ls-tog', on: Z.loop !== 'off', name: LOOP_WORD[Z.loop]}) + '</div>' : '') +
-    (radio && !reduced() ? '<canvas class="ls-meter ls-all" width="600" height="28" role="img" aria-label="Level, left and right"></canvas>' : '') +
+    (radio && !reduced() && !sound.no ? '<canvas class="ls-meter ls-all" width="600" height="28" role="img" aria-label="Level, left and right"></canvas>' : '') +
     (v.note ? `<p class="ls-all ls-soft">${esc(v.note)}</p>` : '') +
-    `<div class="ls-all ls-line">${stars(c, v.rating, 'now')}${o ? btn('compare', esc(o.label), {cls: 'ls-tog', on: !!Z.cmp, tip: 'The song goes on at the same place'}) : ''}</div>` +
+    `<div class="ls-all ls-line">${stars(c, v.rating, 'now')}${o ? btn('compare', esc(o.label), {cls: 'ls-tog', on: !!Z.cmp, tip: 'The song goes on at the same place'}) : ''}${evenButton(c)}</div>` +
     '<div class="ls-all ls-line">' + (v.pending ? btn('approve', 'Approve', {c: p, cls: 'ls-main1', tip: 'You like this version. No file is changed.'}) : '') + (v.isDefault ? '' : btn('default', 'Make default', {c: p, tip: 'This version plays first from now on. The others stay.'})) +
     btn('box', I.send + 'Send to fix', {cls: v.pending ? '' : 'ls-main1', tip: 'Ask an AI agent for a better version while you listen'}) + '</div></div>';
 }
@@ -901,7 +961,8 @@ const ACTS = {
   shownotes: async c => { c = pick(c); if (!same(c, Z.cur)) await start(c, null); Z.more = true; await loadNotes(); draw(); const n = Z.root._p.notes; if (n.scrollIntoView) n.scrollIntoView({block: 'nearest', behavior: reduced() ? 'auto' : 'smooth'}); },
   rate: c => { const p = c.split('/'); rate(pick(c), +p[3]); },
   approve: c => decide(pick(c), 'approve'), default: c => decide(pick(c), 'default'),
-  mode: c => { Z.mode = c; store.set({mode: c}); draw(); }, filter: c => { Z.filter = c; store.set({filter: c}); arrange(); draw(); },
+  even: () => { Z.even = !Z.even; store.set({even: Z.even}); if (Z.cur) { for (const k in Z.loud) if (Z.loud[k].again) delete Z.loud[k]; measure(Z.cur); } even(); draw(); tell(Z.even ? 'Versions play equally loud' : 'Each version plays as loud as its file'); },
+  mode: c => { Z.mode = c; store.set({mode: c}); even(); draw(); }, filter: c => { Z.filter = c; store.set({filter: c}); arrange(); draw(); },
   clear: () => { Z.q = ''; Z.filter = 'all'; store.set({filter: 'all'}); arrange(); draw(); },
   shuffle: () => { Z.shuffle = !Z.shuffle; store.set({shuffle: Z.shuffle}); arrange(true); draw(); tell(Z.shuffle ? 'Shuffle is on' : 'Shuffle is off'); },
   loop: () => { Z.loop = LOOPS[(LOOPS.indexOf(Z.loop) + 1) % 3]; store.set({loop: Z.loop}); draw(); tell(LOOP_WORD[Z.loop]); },
@@ -973,7 +1034,7 @@ document.addEventListener('keydown', e => {
 });
 
 // ---------------------------------------------------------------- the parts of the page
-const sizes = window.ResizeObserver ? new ResizeObserver(all => all.forEach(x => fit(x.target))) : null;
+const sizes = window.ResizeObserver ? new ResizeObserver(all => requestAnimationFrame(() => all.forEach(x => fit(x.target)))) : null;
 function fit(n) {
   const em = n.clientWidth / (parseFloat(getComputedStyle(n).fontSize) || 16); if (!em) return;
   if (n === Z.bar) { n.classList.toggle('ls-thin', em < 40); n.classList.toggle('ls-mid', em >= 40 && em < 62); }
