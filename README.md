@@ -10,7 +10,7 @@ What you can do in **HypnoDAW**:
 2. **Get new parts that follow your playing:** select four bars and ask for drums, bass, guitar or keys. Each take lands on its own new track.
 3. **Remix and sample:** hear a clip in another style with a free music model on your own computer, split a song into stems, turn audio into notes, chop a clip onto up to 64 pads.
 4. **Find sounds and effects:** our own plug-ins, the Amp & Tone Studio, free instruments from the Store, 20 genre starting points.
-5. **Mix and master:** Review finds clicks, late hits, flat notes and clashing sounds. You hear each fix and say yes or no, then master for release.
+5. **Mix and master:** Review finds clicks, late hits, flat notes and clashing sounds. You say yes or no to each fix, and can take it back. Then master for release.
 6. **Ask, learn and share:** an Assistant (AI is optional), a free course, and songs your bandmates can hear and mark up on their phones.
 
 **HypnoMix** brings the helper to the DAW you already have: listen to your versions and rate them, talk about your song, fix what is off, mix, master and make new parts, plus our own plug-ins. It works with Ableton Live and REAPER directly, and with any other DAW through exported tracks.

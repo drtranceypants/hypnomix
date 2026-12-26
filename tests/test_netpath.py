@@ -74,8 +74,8 @@ class Names(Base):
         for n in (f"file://{EVIL}/share/x.wav", f"file:////{EVIL}/share/x.wav", f"FILE:///%5C%5C{EVIL}/share/x.wav",
                   f"file://localhost//{EVIL}/s/x.wav", f"  \\\\{EVIL.upper()}\\s\\x"):
             self.assertEqual(netpath.host(n), EVIL, n)
-        for n in ("", None, "x.wav", "a/b//c.wav", "C:\\Music\\x.wav", "C:/x.wav", "\\\\?\\C:\\x.wav", "/Users/a/x.wav", "..\\x.wav",
-                  "file:///C:/x.wav", "file://C:/x.wav", "file:///Users/a/x.wav", "file://localhost/C:/x.wav", "http://a/b"):
+        for n in ("", None, "x.wav", "a/b//c.wav", "C:\\Music\\x.wav", "C:/x.wav", "\\\\?\\C:\\x.wav", "/Users/me/x.wav", "..\\x.wav",
+                  "file:///C:/x.wav", "file://C:/x.wav", "file:///Users/me/x.wav", "file://localhost/C:/x.wav", "http://a/b"):
             self.assertIsNone(netpath.host(n), n)
         self.assertEqual(netpath.host("\\\\.\\GLOBALROOT\\Device\\Mup\\h\\s"), "?")
 
@@ -134,7 +134,7 @@ class Readers(Base):
         self.each(lambda n: reaper.resolve("y.wav", self.d, record_path=n.rsplit("x.wav")[0]))
         self.each(lambda n: ardour.resolve(n, n, self.d, [self.d]))
 
-    def test_logic_and_garageband(self):
+    def test_logic_and_band_songs(self):
         from hypnomix.project import import_band, import_logic
         band = types.SimpleNamespace(bundle=self.d, _index=None, warn=[], _refused_names=[], _bundle_resolved=self.d)
         self.each(lambda n: import_band.BandXmlReader._resolve_media(band, n, {})[0])

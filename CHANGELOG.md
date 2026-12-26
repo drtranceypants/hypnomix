@@ -147,8 +147,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   meter in a mix, a single take, or a Live, HypnoDAW or REAPER project, says how sure it is of every bar, and marks passages
   without a beat instead of inventing one. It writes the map into REAPER, Live and HypnoDAW projects. `--guide TRACK` chooses the
   track to follow, and `--unsure-click` makes a click for only the spots worth checking by ear.
-- **Ten dubstep styles in Remix Mode and the Assistant:** five that change only the bass and keep your drums (the default), and five
-  with a whole new drop, played by HypnoBass and HypnoDAW's built-in drums.
+- **Ten dubstep styles in Remix Mode and the Assistant:** five that add only a bass and keep every part of your song (the default),
+  and five with a whole new drop, played by HypnoBass and HypnoDAW's built-in drums.
 - **Three more free plug-ins in the Store:** Neural Amp Modeler (NAM), OpenHorn (wind and brass) and Vorago (drones). The
   Store in HypnoDAW now shows how far an install is, asks when it needs your answer, and says when something went wrong.
 - **Clip commands in the Command Palette (`⇧⌘P`):** select an audio clip and type "separate", "melody", "slice" or "remix" to

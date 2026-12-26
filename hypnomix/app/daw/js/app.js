@@ -3905,7 +3905,7 @@
     if (!bar) return;
     clearEngineNoticeTimer();
     bar.onmouseenter = null; bar.onmouseleave = null;
-    bar._keep = !!(text && opts && opts.keep);     // an offer about this song: neither a save nor the engine check takes it away
+    bar._keep = (text && opts && opts.keep) || false;     // an offer with a button: neither a save nor the engine check takes it away
     if (!text) { bar.hidden = true; bar.replaceChildren(); return; }
     const hideBar = () => {
       clearEngineNoticeTimer();
@@ -5582,6 +5582,7 @@
         const v = String(st.addon.installed || st.addon.version).trim();
         if (v && v !== HX.engineVersion) { HX.engineVersion = v; syncVersion(); }
       }
+      if (st.addon && !st.addon.needs_update && HX.$('#engineNotice') && HX.$('#engineNotice')._keep === 'update') showEngineNotice('');      // it is updated
       if (st.addon && st.addon.needs_update && !watchEngine.toldUpdate) {      /* a newer engine is wanted by this version of the app */
         watchEngine.toldUpdate = true;
         if (st.addon.available) {
@@ -5600,7 +5601,7 @@
               }
             },
           }, 'Update Engine to ' + st.addon.version);
-          showEngineNotice(st.addon.message, [updNow]);
+          showEngineNotice(st.addon.message, [updNow], { keep: 'update' });      // it went with the next check, 3 seconds later
         } else {
           HX.toast(st.addon.message + ' Setup → Extras has the button.', 12000);
         }
