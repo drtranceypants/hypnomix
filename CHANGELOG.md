@@ -42,6 +42,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the terminal.
 - **Wavetables for Surge XT:** the Custom Instrument builder and the Assistant write a wavetable script in one of eight
   styles into Surge XT's own wavetable folder, when you click Save. It needs the free Surge XT 1.4.0 or newer.
+- **Bounce Track in Place** puts the sound of a track on a new track beside it. The original is kept, muted, and one Undo has it
+  back.
 - **Next-step suggestions in the Assistant:** up to three buttons picked from what is in your song, such as "Add bass to
   my groove" or "Save Time Travel milestone". Each opens a tool; none changes a take by itself.
 - **Share & Mobile Collab:** make a link and QR code, and bandmates on the same Wi-Fi hear the song in the browser on an
@@ -65,7 +67,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **The Listening Zone:** play your songs, and what you mixed, mastered or exported. Switch versions at the same second, give
   stars, and write or speak a note at a moment. Ask the chat about what you are hearing: the AI is told which file and which
   second to measure. **Send to fix** orders a better version. If you allow it, that starts an AI agent (T3 Code), and the new
-  version waits for your approval. No sound file is changed.
+  version waits for your approval. The versions of a song play equally loud, so the louder one does not seem better: **Same
+  loudness** shows by how much a version is turned, and switches it off. A file the browser does not know gets a copy it can
+  play. No sound file is changed.
 - **A first start that talks to you:** a short guide in the chat finds the AI programs on your computer, connects one or takes a
   key, asks for your music program and adds a first song. It needs no AI itself, and every step can be skipped. HypnoDAW keeps
   its own setup.
@@ -101,7 +105,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   waits for your OK, and never counts as your word. New commands: `hypnomix memory` and `hypnomix mcp`.
 - **The AI agent folder comes with the app:** instructions, skills and the MCP file for your AI program are in
   `AI agent` inside your songs folder after the first start, and are brought up to date with the app. A file you changed is kept.
-- **More dubstep:** six new Dubstep Mode styles and four new bass effects in DJ Mode, where growl, drive and pump move
+- **More dubstep:** nine new Dubstep Mode styles and seven new bass effects in DJ Mode, where growl, drive and pump move
   together, and twenty-three new HypnoBass sounds in two packs ("Coupled-Mod Dubstep Lab" and "Sunburst FM Dubstep Lab"), with eight
   automation clips and four DJ chains. HypnoBass now has 200 sounds.
 - **Find rings in HypnoChannel and HypnoVocal:** a room, a drum or a microphone can ring at one pitch while the music moves on.
@@ -110,7 +114,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   all, and Undo takes a search back. It would rather miss a ring than cut a note, so it finds most in drums, voices and room
   recordings, and less under dense chords. Songs you already made sound as they did, and it adds no delay. The plug-ins' own
   window is on Mac only: on Windows, Find Rings, Ring Amount and Listen to Ring are in the list of controls your DAW shows.
-- **The app offers the new HypnoBass, HypnoChannel and HypnoVocal** as an update when you already have the older ones.
+- **Type a value in the plug-in windows:** in HypnoBass, The Hypnotizer, HypnoMaster, HypnoChannel, HypnoVocal and
+  HypnoBalance, click the number under a knob, type, and press Enter. A double click on the knob still brings back its normal
+  setting, and the names of sounds and presets have more room.
+- **The app offers the new HypnoBass, HypnoMaster, HypnoChannel, HypnoVocal, HypnoBalance, HypnoHarmony, HypnoShimmer,
+  HypnoSampler and The Hypnotizer** as an update when you already have the older ones.
 - **One Assistant chat in every view:** the same conversation follows you from Arrange to Review. Answers appear while they
   are written, long jobs show their progress and can be paused or cancelled, and you can queue, edit or resend a message.
   Dock the chat left, right or at the bottom, or let it float; HypnoDAW remembers the place for each view. Suggestions
@@ -159,7 +167,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   song people played, and cut the chops from your own tracks. When there is nothing to listen to, they say so.
 - **The chops are an instrument:** a sampler track with up to 64 pads and notes you can edit, ready for a pad controller,
   instead of a finished audio clip.
-- **Every style has its own drum kit:** played kits for rock, pop, hip-hop, jazz and indie, machine kits for club styles, the
+- **Every style has a drum kit that fits it:** played kits for rock, pop, hip-hop, jazz and indie, machine kits for club styles, the
   same kit as audio and as notes. Before, every style shared one.
 - **New parts sit level with yours or a little under.** Each one is measured beside your tracks before you hear it. Parts that
   would double one of yours come in muted, and your drums are lowered by 3 dB at most and never filtered.
@@ -169,8 +177,52 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   remix that fails leaves nothing behind.
 - **The Gen AI panel starts gently:** it adds to your song and leaves your beat and bass alone unless you ask.
 - **Pads and presets are named after what they do.** Songs saved with the old names still open.
+- **Duplicate Track makes a true copy:** clips, effects with their settings, sends, volume and pan, and the pads of HypnoMix
+  Sampler, with one Undo. It tells you what could not come along.
+- **Split stems sound like the clip did.** They keep its gain, fades and warp, and their group has the track's effects, sends,
+  fader and pan. Only the clip you split is muted. Amp prints and new voices keep the track's sound in the same way.
+- **The automation under a clip goes with it** when you move or duplicate it, and one Undo takes both back. Switch on Lock
+  Envelopes to leave it where it is.
+- **The colours of clips are kept with the song,** so they are there on another computer.
+- **With no AI connected, the Assistant says so** and offers to connect one. It understands short wishes such as "the drums are
+  too loud" by itself, and offers **Make a beat** in an empty song.
+- **The open song's name stands in the row of menus** and in the window's title, with a dot when something is not saved.
+- **HypnoHarmony needs less of your computer,** above all with small audio buffers.
+- The Store puts the plug-in whose name you typed first.
 
 ### Fixed
+- **Songs with several tempos stay right.** Tempo and time signature changes go with their bars when you insert, delete,
+  duplicate or paste time, MIDI clips are shown where they play, the BPM field shows the tempo at the playhead, and Undo and
+  Redo put everything back in its place.
+- **One song open in two copies of the app or on two computers:** the last save no longer erases the other version. It is kept
+  beside the song, and HypnoDAW tells you its name.
+- **A full or read-only disk is named.** When a song cannot be saved, autosaved or imported because the disk is full, read-only
+  or not there, HypnoDAW says so.
+- **A fader, pan, send or knob you drag always leaves its last value in the song,** also on a busy computer, and Undo and Redo
+  pressed quickly take one step for each press.
+- **Undo of Ungroup brings the group back with its channel.** Deleting a group's channel ungroups its tracks instead of leaving
+  them silent, and grouping again after an export no longer stops the audio engine.
+- **Freeze on a MIDI track** keeps its level, pan, sends and what rings on. It can be undone, and unfrozen after you open the
+  song again.
+- **Clip edits do what the picture shows:** Cut and Paste, Delete or Duplicate of a selection in the middle of a clip, and
+  stretching a clip by its edge. The gain line you draw in a clip is the one you hear, also after you cut or trim it.
+- **The tail you set for a mix export is in the file.**
+- **Songs with very many clips are calmer.** With more than 900 clips in view, HypnoDAW asked for the same waveforms again and
+  again for as long as the song was open.
+- **Takes from bandmates go into the song their link was made for,** and into no other. The link, its QR code, notes, ratings
+  and takes are still there after the page is loaded again.
+- **Names are read as names.** The name of a song folder, a file or a track in somebody else's session can no longer pass as an
+  instruction from you, neither in the Assistant nor in a remix order.
+- **Downloaded stem models are checked.** Each file must match a known checksum, and a damaged or cut-short download is not kept.
+- **The live support log hides more:** the same keys, sign-ins, e-mail addresses and account names as the problem reports. A
+  signed repair can only be used for seven days after it was made.
+- **Disk care and Time Travel are more careful:** audio counts as used however its name is spelled, also when only an older
+  Time Travel version uses it. Moved files keep their 14 days on a full disk too.
+- **A bypassed HypnoMaster, HypnoChannel, HypnoVocal or HypnoBalance passes the sound through exactly as it came in,** and The
+  Hypnotizer keeps its settings when a song is saved at the moment playback is reset.
+- **A sampler kit from a file can no longer make a pad louder than +24 dB.**
+- **HypnoJam no longer promises what it can not do.** Its engine is not released yet: the panel says so, and nothing silent is
+  added to your song.
 - **Menu entries that did nothing or left your song:** Create → AI Compose / Add Instrument Part and Open Full Compose Studio
   now open when Generative Music is switched off, and Tools → Free Plug-In Store opens over your song.
 - **Setup is no longer hidden behind an open side panel** in HypnoDAW.
