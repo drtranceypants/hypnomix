@@ -357,6 +357,16 @@
     /* always sent: the page already shows them under the source (apply put them there), the engine does not yet */
     try { await HX.mcp.call('track_reorder', { order: next }); } catch (e) { /* the variants stay at the end */ }
   }
+  /* What the engine wrote down in its own undo list while variants were put in (each file is a step), last one last. A
+     track that goes leaves its steps there, and every edit made before it could not be undone any more: they go with it. */
+  const adds = [];
+  async function takeSteps(ids) {
+    const J = HX.engineJob, there = (id) => !ids.includes(id) && !!liveTrack(id);
+    while (J && adds.length && !adds[adds.length - 1].ids.some(there)) {
+      const a = adds.pop();
+      try { await J.backTo(a.base, a.end); } catch (e) { if (HX.log) HX.log('err', 'undo of the AI variants · ' + (e && e.message ? e.message : e)); }
+    }
+  }
   HX.opHandlers = HX.opHandlers || {};
   HX.opHandlers.aiArrangerTracks = {
     storeOwned: true,
@@ -384,7 +394,7 @@
         return;
       }
       if (Array.isArray(v) && v.length) {
-        const made = [];
+        const made = [], depth = async () => (HX.engineJob ? HX.engineJob.depth().catch(() => null) : null), base = await depth();
         for (let i = 0; i < v.length; i++) {
           const tr = v[i], prev = tr.id;
           const add = await HX.mcp.call('tracks_add', { type: 'audio', count: 1, name: tr.name });
@@ -393,6 +403,10 @@
             tr.id = id; tr.real = true; made.push(id);
             remapLanded(tr.aiJob, prev, id);
             const S = getS();
+            /* the other entries of the undo list about this track mean the new one from now on */
+            if (S) (S.history || []).concat(S.future || []).forEach((e) => (e.ops || []).forEach((o) => {
+              if (o.param === 'aiArrangerTracks') (o.tracks || []).forEach((t) => { if (t && t !== tr && t.id === prev) t.id = id; });
+            }));
             if (S && S.ui && S.ui.trackId === prev) S.ui.trackId = id;
             if (mcpHas('track_rename')) { try { await HX.mcp.call('track_rename', { id: id, newName: tr.name }); } catch (e) { /* the name is cosmetic */ } }
             if (tr.color && mcpHas('track_set_color')) { try { await HX.mcp.call('track_set_color', { track_id: id, color: tr.color }); } catch (e) { /* so is the colour */ } }
@@ -403,12 +417,16 @@
             const M = HX.mcp;
             M._importing = (M._importing || 0) + 1;
             try { await M.call('session_import_audio', args, { timeoutMs: 600000 }); } finally { M._importing = Math.max(0, (M._importing || 1) - 1); }
+            if (id && HX.songParts) await HX.songParts.nameClips(M, id, tr.name);   // the engine calls the file's second clip "name.1"
           }
         }
+        const end = await depth();
+        if (base != null && end != null) adds.push({ base: base, end: end, ids: made });
         await placeUnder(op.srcTrackId, made);             /* before the reload, so the reload shows them in place */
         if (typeof HX.reloadKeepingHistory === 'function') { try { await HX.reloadKeepingHistory(); } catch (e) { /* the next reload shows them */ } }
         render();
       } else {
+        await takeSteps(specs.filter((t) => t && t.id).map((t) => String(t.id)));
         for (let i = specs.length - 1; i >= 0; i--) {
           if (specs[i] && specs[i].id && specs[i].real !== false && (!HX.mcp.tools || !HX.mcp.tools.length || mcpHas('track_remove'))) {
             await HX.mcp.call('track_remove', { track_id: specs[i].id, confirm: true });
