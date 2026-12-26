@@ -2521,6 +2521,7 @@
       if (/\btime\s*travel\b/.test(q)) return open('timeTravel', undefined, 'Opened Time Travel.');
       if (/\bshare\b.*\b(link|bandmate|band)\b|\bsend\b.*\blink\b|\bmobile\s+collab\b/.test(q)) return open('collab', undefined, 'Opened Share &amp; Mobile Collab.');
       if (/\bvoice\s+conver|\bin\s+another\s+voice\b/.test(q)) return open('voiceConvert', undefined, 'Opened Voice Convert.');
+      if (/\bopen\s+auto-?mix\b/.test(q)) return open('automixGenres', undefined, 'Opened Auto-Mix &amp; Master Genres.');
       if (/\bhuman\s+feel\b/.test(q)) return open('humanFeel', undefined, 'Opened your Human Feel Profile.');
     }
 
@@ -2692,6 +2693,30 @@
     const t = S.session && (S.session.tracks || [])[0], name = t && t.name.toLowerCase();
     return { say: WANTS_AI, chips: ['Connect an AI', ...(name ? ['Turn the ' + name + ' down 2 dB'] : []), 'Scan the mix'] };
   }
+  /* No AI is there to do it, but the app has a tool that needs none: it is named, with buttons that open it. Every chip is a
+     phrase localStudioCommand knows. null: not a wish we have a tool for. */
+  const PART_ROLES = { drum: 'drums', drums: 'drums', drummer: 'drums', beat: 'drums', beats: 'drums', bass: 'bass', bassline: 'bass', guitar: 'guitar', guitars: 'guitar', keys: 'keys', piano: 'keys', organ: 'keys', synth: 'synth', synths: 'synth', percussion: 'percussion', shaker: 'percussion' };
+  function toolForWish(q) {
+    if (/^what\s+(can|does|do)\s+(you|it|i|this(\s+(app|program|thing))?|hypnodaw|the\s+app)\s+(do|make)\b/.test(q) && typeof window !== 'undefined' && typeof window.openWhatItCanDo === 'function') {
+      window.openWhatItCanDo();
+      return { say: 'This is what HypnoDAW can do. The buttons open each part.' };
+    }
+    if (/^(where|how|which|what|find|shortcut)\b/.test(q) || /\b(un)?mute|\bsolo\b/.test(q) || louderOrQuieter(q)) return null;
+    const tool = (say, chips) => ({ say: 'No AI is connected yet, so I can not do this for you. You can do it yourself without one: ' + say, chips: [...chips, 'Connect an AI'] });
+    if (/\bremix/.test(q)) return tool('Remix Mode is where a song or a clip becomes a new version.', ['Open Remix Mode']);
+    const verb = '\\b(?:add|write|create|compose|generate|make|give|want|need|put|play|get)\\b';
+    if (new RegExp(verb + '.*\\b(?:reverb|echo|delay|compressor|compression|eq|effects?)\\b').test(q)) return tool('click the track, then choose an effect in the Devices panel at the bottom.', ['Show devices']);
+    const part = new RegExp(verb + '(?: (?!the\\b|my\\b|to\\b|in\\b|on\\b|for\\b|with\\b|of\\b)[a-z-]+){0,4} (' + Object.keys(PART_ROLES).join('|') + ')\\b').exec(q);
+    if (part) {
+      const role = PART_ROLES[part[1]];
+      return tool('choose a style, press Regenerate Selection, and add the take you like. It comes on its own new track.'
+        + (role === 'drums' ? ' Or let Groove Drummer play a beat.' : ''), ['Add ' + role + ' to my groove', ...(role === 'drums' ? ['Open Groove Drummer'] : [])]);
+    }
+    if (/\bmaster(ing|ed)?\b|\bmix (it|this|my|the)\b|\bsounds? (better|good|great|professional|finished)\b/.test(q)) {
+      return tool('Review finds what may need fixing and lets you hear each fix first. Auto-Mix &amp; Master adds gentle tone and compression for your style.', ['Open Review', 'Open Auto-Mix']);
+    }
+    return null;
+  }
   /* "the drums are too loud", "less bass", "make the vocal quieter": which way, or 0 */
   function louderOrQuieter(q) {
     if (/\b(down|quieter|softer|lower|reduce|cut|too loud)\b/.test(q)) return -1;
@@ -2707,6 +2732,8 @@
     const lead = T('Lead Vocal'), h1 = T('Harmony 1'), h2 = T('Harmony 2');
     const num = q.match(/(-?\d+(?:\.\d+)?)\s*(db|decibel)?/);
 
+    const wish = real && (/\?\s*$/.test(q) || /^(help me|what)\b/.test(q)) ? toolForWish(q) : null;   // "can you add drums?" asks for drums, not for a menu
+    if (wish) return wish;
     const helpHit = localStudioHelp(text);
     if (helpHit) return helpHit;
 
@@ -2886,6 +2913,8 @@
       db = HX.clamp(db, -60, 6);
       return { say: 'Setting <b>' + HX.esc(t.name) + '</b> from ' + HX.fmtDb(t.faderDb) + ' to ' + HX.fmtDb(db) + ' dB.', card: { title: t.name + ' volume', ops: [fader(t, db)] }, reads: [readTrack(t)].filter(Boolean) };
     }
+    const late = real ? toolForWish(q) : null;
+    if (late) return late;
     if (t && real) return { say: 'I am not sure what to do with <b>' + HX.esc(t.name) + '</b>. ' + WANTS_AI, chips: ['Connect an AI', 'Turn the ' + t.name.toLowerCase() + ' down 2 dB', 'Mute the ' + t.name.toLowerCase(), 'Solo the ' + t.name.toLowerCase()] };
     if (t) return { say: 'What would you like to do with <b>' + HX.esc(t.name) + '</b>?', chips: ['Turn the ' + t.name.toLowerCase() + ' down 2 dB', 'Mute the ' + t.name.toLowerCase(), 'Solo the ' + t.name.toLowerCase()] };
     if (real) return noAiYet();
@@ -3919,11 +3948,11 @@
     renderBody();
   }
   HX.on('tempo-change', freshenIntro);
-  HX.on('session', () => { cards.forEach((c) => { if (c.audition) stopAudition(c, 'the session was read again', false).catch(() => {}); if (c.state === 'pending') c.state = 'cancelled'; }); if (root && HX.mcp.connected) {
+  HX.on('session', () => { let closed = 0; cards.forEach((c) => { if (c.audition) stopAudition(c, 'the session was read again', false).catch(() => {}); if (c.state === 'pending') { c.state = 'cancelled'; closed++; } }); if (root && HX.mcp.connected) {
     if (greeting) { const gi = msgs.indexOf(greeting); if (gi >= 0) msgs.splice(gi, 1); greeting = null; }   /* the mock session's greeting is not true any more */
     if (announced !== S.session.name) {                  /* said once per session, again only when its name changes (a re-read says nothing) */
       announced = S.session.name;
-      sys('Your song is open now. The cards of the demo song were closed.');
+      sys('Your song is open now.' + (closed ? ' The cards that were still open for the song before it were closed.' : ''));
       const say = sessionLine();
       ai(say.line, say.chips);
       msgs[msgs.length - 1].intro = true;

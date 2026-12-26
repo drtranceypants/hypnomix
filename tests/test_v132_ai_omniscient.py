@@ -687,6 +687,45 @@ console.log(JSON.stringify(out));
         self.assertEqual(out["the vocal is too quiet"]["op"], ["3", "fader", 1.5])
         self.assertEqual(out["set the bass to -6"]["op"], ["2", "fader", -6])
 
+    def test_without_an_ai_a_wish_is_answered_with_the_tool_that_needs_none(self):
+        """"Can you add drums?" and "make a gentle remix" got the same line about connecting an AI, although the app has
+        tools for both that need no AI. Every button is a phrase the page itself carries out."""
+        out = self._run_assistant_node(r"""
+const A = HX._assistant;
+const trk = (id, name) => ({ id, name, faderDb: 0, pan: 0, mute: false, solo: false, sends: [], devices: [], clips: [] });
+const T4 = [trk('1', 'Bass'), trk('2', 'Claps'), trk('3', 'Guitar'), trk('4', 'Vocal')];
+HX.S.session = { name: 'Mine', tracks: T4, returns: [], master: trk('m', 'Master') };
+HX.allTracks = () => T4; HX.track = (id) => T4.find((t) => t.id === id); HX.fmtDb = String; HX.clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+HX.S.findings = []; HX.mcp.connected = true;
+const opened = [];
+windowObj.openWhatItCanDo = () => opened.push('overview');
+HX.studioTools = new Proxy({}, { get: (o, k) => (...a) => { opened.push(String(k)); return true; } });
+const ask = (q) => { const r = A.brain(q); return { say: r.say, chips: r.chips || [], card: !!r.card }; };
+const out = {};
+['can you add drums?', 'please write a gentle drum part for my song', 'make a gentle remix', 'can you master my song?', 'make it sound better', 'put some reverb on the vocal',
+ 'how do I add drums?', 'mute the bass', 'turn the bass down'].forEach((q) => { out[q] = ask(q); });
+out.overview = ask('what can you do?'); out.opened = opened.slice();
+opened.length = 0; ask('Open Auto-Mix'); out.automix = opened.slice();
+console.log(JSON.stringify(out));
+""")
+        for q, chip in (("can you add drums?", "Add drums to my groove"), ("please write a gentle drum part for my song", "Add drums to my groove"),
+                        ("make a gentle remix", "Open Remix Mode"), ("can you master my song?", "Open Auto-Mix"), ("make it sound better", "Open Review"),
+                        ("put some reverb on the vocal", "Show devices")):
+            self.assertIn(chip, out[q]["chips"], q)
+            self.assertIn("Connect an AI", out[q]["chips"], q)
+            self.assertIn("without one", out[q]["say"], q)
+            self.assertFalse(out[q]["card"], q)
+        self.assertNotIn("without one", out["how do I add drums?"]["say"])       # a question gets the page's help
+        self.assertTrue(out["mute the bass"]["card"])
+        self.assertTrue(out["turn the bass down"]["card"])
+        self.assertEqual(out["opened"], ["overview"])
+        self.assertEqual(out["automix"], ["automixGenres"])
+
+    def test_opening_a_song_does_not_speak_of_a_demo_song_nobody_opened(self):
+        code = (Path(__file__).resolve().parent.parent / "hypnomix" / "app" / "daw" / "js" / "assistant.js").read_text(encoding="utf-8")
+        self.assertNotIn("cards of the demo song", code)
+        self.assertIn("'Your song is open now.' + (closed ?", code)
+
     def test_offline_help_and_action_router_and_simple_mode_voice_ux(self):
         out = self._run_assistant_node(r"""
 const A = HX._assistant;
