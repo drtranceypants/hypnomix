@@ -268,7 +268,7 @@
     },
       h('div', { style: { fontWeight: 600, marginBottom: '4px' } }, 'Personalize your AI first (recommended)'),
       h('p.rvi-help', { style: { margin: '0 0 8px 0' } },
-        'Train on 2–5 of your Ableton sets or mixes, type your favorite artists, or upload reference songs so Review matches your ear — or skip and let our listening agent auto-detect your vibe.'),
+        'Train on 2–5 of your Ableton sets or mixes, type your favorite artists, or upload reference songs so Review matches your ear. You can skip this.'),
       artistInput,
       refChips,
       h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
@@ -308,7 +308,7 @@
     if (I.err) root.append(h('div.rvi-err', { role: 'alert' }, I.err, h('button.btn.ghost', { type: 'button', onclick: () => { I.err = ''; redraw(); } }, 'Dismiss')));
     if (simple) {
       root.append(h('h3.rvi-title', null, 'Ready when you are'),
-        h('p.rvi-sub', null, 'Pick your preferences or leave Genre on Auto-detect so the first listening agent figures out your song\u2019s style.'),
+        h('p.rvi-sub', null, 'Say what kind of music it is and how polished it should be, or leave both as they are and start.'),
         guidedTasteCallout(redraw) || '',
         genreRow(redraw),
         seg('How polished?', POLISH, 'polish', redraw, 'Keep it raw changes the least; Radio polish is the most finished. Fixes stay gentle either way'),

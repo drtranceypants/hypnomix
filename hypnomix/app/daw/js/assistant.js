@@ -2713,7 +2713,7 @@
         + (role === 'drums' ? ' Or let Groove Drummer play a beat.' : ''), ['Add ' + role + ' to my groove', ...(role === 'drums' ? ['Open Groove Drummer'] : [])]);
     }
     if (/\bmaster(ing|ed)?\b|\bmix (it|this|my|the)\b|\bsounds? (better|good|great|professional|finished)\b/.test(q)) {
-      return tool('Review finds what may need fixing and lets you hear each fix first. Auto-Mix &amp; Master adds gentle tone and compression for your style.', ['Open Review', 'Open Auto-Mix']);
+      return tool('Review finds what may need fixing, and you say yes or no to each fix. Auto-Mix &amp; Master adds gentle tone and compression for your style.', ['Open Review', 'Open Auto-Mix']);
     }
     return null;
   }
@@ -2773,6 +2773,7 @@
 
     /* ── Multi-Model AI Listener Reports & interactive Review Findings bridge ── */
     if (/gemini\s*listener|google\s*listener|digital\s*hearing|submit.*listener|ai\s*listeners?|tinymu|music\s*flamingo|qwen\s*3?-?omni|gemini\s*4\s*(carbon|hydrogen)|mir\s*(pipeline|tagging|embedding)|hybrid\s*listener/.test(q)) {
+      if (real) return { say: 'What was found in this song is in <b>Review</b>. The checks there measure on this computer. An AI only listens too when you have connected one and it is ticked for the scan.', chips: ['Open Review', 'Connect an AI'] };
       const song = (S.session && S.session.name) || 'Current Track';
       const fs = (S.findings || []);
       const hi = fs.filter((f) => f.sev === 'high' && f.status === 'open').length;
@@ -2805,8 +2806,10 @@
           : ['Scan the mix'],
       };
     }
+    /* The commands below work on the demo song's findings; those of a real song are heard, approved and put in the song in Review */
+    if (real && /\bfindings?\b|\bapproved?\b.*\b(all|high|fix(es)?)\b|review summary/.test(q)) return { say: 'The findings of this song are in <b>Review</b>. There you approve or skip each one, and put the approved ones in the song.', chips: ['Open Review'] };
     const rvApi = HX.reviewApi;
-    if (rvApi && (S.findings || []).length) {
+    if (!real && rvApi && (S.findings || []).length) {
       const fs = S.findings;
       const numMatch = q.match(/(?:finding\s*#?|#)\s*(\d+)/i);
       const idx = numMatch ? (parseInt(numMatch[1], 10) - 1) : -1;
@@ -3935,7 +3938,7 @@
   function sessionLine() {
     const n = S.session.tracks.length, r = S.session.returns.length;
     return {
-      line: 'Now I can see <b>' + HX.esc(S.session.name) + '</b>: ' + n + ' track' + (n === 1 ? '' : 's') + (r ? ', ' + r + ' bus' + (r === 1 ? '' : 'es') : '') + ', ' + S.session.tempo + ' BPM.' + (n ? ' Ask by track name, for example:' : ' Add a track, then ask about it by name.'),
+      line: 'Now I can see <b>' + HX.esc(S.session.name) + '</b>: ' + n + ' track' + (n === 1 ? '' : 's') + (r ? ', ' + r + ' bus' + (r === 1 ? '' : 'es') : '') + ', ' + S.session.tempo + ' BPM.' + (n ? ' Ask by track name, for example “turn the ' + HX.esc(S.session.tracks[0].name.toLowerCase()) + ' down 2 dB”.' : ' Add a track, then ask about it by name.'),
       chips: (S.session.tracks[0] ? ['Turn the ' + S.session.tracks[0].name.toLowerCase() + ' down 2 dB', 'Mute the ' + S.session.tracks[0].name.toLowerCase()] : []),
     };
   }

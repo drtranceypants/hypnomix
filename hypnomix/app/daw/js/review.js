@@ -360,7 +360,7 @@
 
     const listenerNames = modelList.length
       ? modelList.map((m) => m.chip || m.short || m.name).filter(Boolean).join(' + ')
-      : 'AI Listener & DSP Scanner';
+      : 'HypnoMix’s measurements';
     const trackList = Array.from(tracks).slice(0, 3).join(', ');
     let shortSummary = '';
     if (listenerTakeaways.length) {
@@ -2485,7 +2485,9 @@
     const extraListenerNotes = []
       .concat(Array.isArray(R.data && R.data.listener_comments) ? R.data.listener_comments : [])
       .concat((R.data && typeof R.data.critique === 'string' && R.data.critique.trim()) ? [R.data.critique.trim()] : []);
-    const realSum = buildListenerMixMasterSummary(L, activeModels, extraListenerNotes);
+    /* A ticked listener has not listened yet: it is named only when there are words from one */
+    const listened = extraListenerNotes.length > 0;
+    const realSum = buildListenerMixMasterSummary(L, listened ? activeModels : [], extraListenerNotes);
     const noTicks = (t) => String(t || '').replace(/`/g, '');   // finding text quotes names in backticks; the card shows plain text
     const mixCount = realSum.mixRecs.length;
     const masterCount = realSum.masteringRecs.length;
@@ -2493,8 +2495,8 @@
       style: { cursor: 'pointer' },
       onclick: () => { R.summaryCollapsed = !R.summaryCollapsed; draw(); },
     },
-      h('span.rv-rep-tab.on', null, '✦ AI Listener Summary & Mix / Mastering Plan'),
-      h('span.rv-rep-sub', null, `Mix (${mixCount}) · Mastering (${masterCount})` + (activeModels.length ? ' · ' + realSum.listenerNames : '')),
+      h('span.rv-rep-tab.on', null, listened ? '✦ AI Listener Summary & Mix / Mastering Plan' : '✦ Summary & Mix / Mastering Plan'),
+      h('span.rv-rep-sub', null, `Mix (${mixCount}) · Mastering (${masterCount})` + ' · ' + realSum.listenerNames),
       h('button.btn.ghost.sm', {
         type: 'button', style: { marginLeft: 'auto' },
         'aria-expanded': String(!R.summaryCollapsed),

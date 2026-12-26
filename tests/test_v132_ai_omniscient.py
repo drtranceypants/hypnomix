@@ -721,6 +721,32 @@ console.log(JSON.stringify(out));
         self.assertEqual(out["opened"], ["overview"])
         self.assertEqual(out["automix"], ["automixGenres"])
 
+    def test_a_real_song_is_never_told_what_an_ai_heard_in_the_demo_song(self):
+        """With the engine on, "what did the AI listener find" got three models' made-up notes about a "Verse 2 B" the song does not
+        have, "summarize open findings" got a list of "undefined", and "approve" said it had approved what stayed open."""
+        out = self._run_assistant_node(r"""
+const A = HX._assistant;
+const T1 = [{ id: '1', name: 'Vocal', faderDb: 0, pan: 0, mute: false, solo: false, sends: [], devices: [], clips: [] }];
+HX.S.session = { name: 'Mine', tracks: T1, returns: [], master: { id: 'm', name: 'Master', devices: [] } };
+HX.allTracks = () => T1; HX.track = (id) => T1.find((t) => t.id === id); HX.fmtDb = String;
+HX.S.findings = [{ id: 'timing-1', at: 5, track: '1', status: 'open', sev: 'high' }];
+HX.LISTENER_MODELS = [{ id: 'gemini-4-carbon', chip: 'Gemini 4 Carbon', report: () => ({ headline: 'x', notes: ['MADE UP'], priority: '' }) }];
+const touched = [];
+HX.reviewApi = new Proxy({}, { get: (o, k) => () => { touched.push(String(k)); return 1; } });
+HX.mcp.connected = true;
+const out = {};
+['what did the AI listener find', 'run hybrid listener', 'summarize open findings', 'approve all high-priority findings', 'apply approved findings', 'focus finding #1'].forEach((q) => { const r = A.brain(q); out[q] = [r.say, r.chips]; });
+HX.mcp.connected = false;
+const demo = A.brain('what did the AI listener find').say;
+console.log(JSON.stringify({ out, touched, demo }));
+""")
+        for q, (say, chips) in out["out"].items():
+            self.assertIn("<b>Review</b>", say, q)
+            self.assertIn("Open Review", chips, q)
+            self.assertNotRegex(say, "MADE UP|undefined|Approved <b>|Gemini", q)
+        self.assertEqual(out["touched"], [])
+        self.assertIn("MADE UP", out["demo"])                                   # the demo song keeps its story
+
     def test_opening_a_song_does_not_speak_of_a_demo_song_nobody_opened(self):
         code = (Path(__file__).resolve().parent.parent / "hypnomix" / "app" / "daw" / "js" / "assistant.js").read_text(encoding="utf-8")
         self.assertNotIn("cards of the demo song", code)
