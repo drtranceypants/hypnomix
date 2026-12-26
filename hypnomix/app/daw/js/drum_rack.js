@@ -213,6 +213,10 @@
       }
     });
 
+    return sendZones(t, d, zones);
+  }
+
+  function sendZones(t, d, zones) {
     d.zones = zones;
     const serialized = (HX.samplerUI && typeof HX.samplerUI.serializeZones === 'function')
       ? HX.samplerUI.serializeZones(zones)
@@ -333,6 +337,52 @@
     const t = trackObj || (HX.track && HX.track(trackId)) || null;
     if (t && findSamplerDevice(t)) syncSamplerZonesForTrack(t);
     return st.soloed.has(note);
+  }
+
+  /* What a person changes on one pad (Mute, Solo, Choke, Gain, Pan, Tune) is one entry of the undo list; a drag is one
+     entry, made when the mouse is let go. */
+  const PAD_FIELDS = ['gainDb', 'pan', 'tuneCents', 'chokeGroup'];
+  function padNow(t, note) {
+    const st = getState(t.id), cfg = getPadConfig(t.id, note), d = findSamplerDevice(t), out = { zones: d ? d.zones : null };
+    PAD_FIELDS.forEach((k) => { out[k] = cfg[k]; });
+    return Object.assign(out, { muted: st.muted.has(note), soloed: st.soloed.has(note) });
+  }
+  const refreshPads = (trackId) => mountedRacks.forEach((r) => { if (r.refresh && String(r.track.id) === String(trackId)) r.refresh(); });
+  function padBlocked() {
+    const why = HX.editBlocked && HX.editBlocked();
+    if (why && HX.toast) HX.toast(why, 3600);
+    return !!why;
+  }
+  async function putPad(track, note, from, to) {
+    const t = (HX.track && HX.track(track.id)) || track, st = getState(t.id), cfg = getPadConfig(t.id, note), d = findSamplerDevice(t);
+    const set = (a, b) => {
+      PAD_FIELDS.forEach((k) => { if (a[k] !== b[k]) cfg[k] = b[k]; });
+      [['muted', st.muted], ['soloed', st.soloed]].forEach(([k, on]) => { if (a[k] !== b[k]) { if (b[k]) on.add(note); else on.delete(note); } });
+    };
+    set(from, to);
+    /* nothing else touched the sounds since: exactly the ones from before, also when this change had made the pads */
+    const had = d && d.zones, same = !!d && had === from.zones;
+    const ok = !d || await (same ? sendZones(t, d, to.zones || []) : syncSamplerZonesForTrack(t));
+    if (same && ok) to.zones = d.zones;
+    if (!ok) { set(to, from); d.zones = had; }
+    refreshPads(t.id);
+    if (!ok) throw new Error('the sampler did not take it');
+  }
+  function recordPad(t, note, label, was) {
+    const now = padNow(t, note);
+    if (!HX.commitUndoable || !['muted', 'soloed', ...PAD_FIELDS].some((k) => was[k] !== now[k])) return;
+    HX.commitUndoable((t.name ? t.name + ' · ' : '') + label, { alreadyApplied: true,
+      undo: () => putPad(t, note, now, was), redo: () => putPad(t, note, was, now) });
+  }
+  function padStep(t, note, label, change) {
+    if (padBlocked()) return null;
+    const wait = zonesReady(t);
+    if (wait) return wait.then((ok) => (ok ? padStep(t, note, label, change) : null));
+    const was = padNow(t, note);
+    change();
+    recordPad(t, note, label, was);
+    refreshPads(t.id);
+    return null;
   }
 
   function chokePeers(t, note, padEl) {
@@ -924,21 +974,25 @@
       tuneInp.value = String(cfg.tuneCents || 0);
       tuneVal.textContent = (cfg.tuneCents >= 0 ? '+' : '') + Math.round(cfg.tuneCents || 0) + ' ct';
     }
+    const padName = () => getPadConfig(t.id, st.selectedNote).name || defaultPadName(st.selectedNote);
     chokeSel.addEventListener('change', () => {
-      setPadParam(t, st.selectedNote, { chokeGroup: Number(chokeSel.value) || 0 });
+      const note = st.selectedNote, chokeGroup = Number(chokeSel.value) || 0;
+      padStep(t, note, padName() + ' choke group', () => setPadParam(t, note, { chokeGroup }));
       syncInspector();
     });
-    gainInp.addEventListener('input', () => {
-      setPadParam(t, st.selectedNote, { gainDb: Number(gainInp.value) || 0 });
-      syncInspector();
-    });
-    panInp.addEventListener('input', () => {
-      setPadParam(t, st.selectedNote, { pan: Number(panInp.value) || 0 });
-      syncInspector();
-    });
-    tuneInp.addEventListener('input', () => {
-      setPadParam(t, st.selectedNote, { tuneCents: Number(tuneInp.value) || 0 });
-      syncInspector();
+    [[gainInp, 'gainDb', ' gain'], [panInp, 'pan', ' pan'], [tuneInp, 'tuneCents', ' tune']].forEach(([inp, field, word]) => {
+      let held = null;                                   /* the pad as it was when the drag began */
+      inp.addEventListener('input', () => {
+        if (padBlocked()) return syncInspector();
+        const note = st.selectedNote;
+        if (!held && !zonesReady(t)) held = { note, was: padNow(t, note) };
+        setPadParam(t, note, { [field]: Number(inp.value) || 0 });
+        syncInspector();
+      });
+      inp.addEventListener('change', () => {
+        if (held) recordPad(t, held.note, padName() + word, held.was);
+        held = null;
+      });
     });
     const inspBar = h('div.dr-insp', {
       style: { display: 'flex', flexWrap: 'wrap', gap: '5px', alignItems: 'center', marginTop: '5px', padding: '4px 5px', borderRadius: '4px', background: 'rgba(15,17,22,0.5)', fontSize: '10px' },
@@ -1001,7 +1055,8 @@
         'data-info': 'Mute ' + slotRef.info.name + ' (' + slotRef.info.label + ')',
         onclick: (e) => {
           if (e && e.stopPropagation) e.stopPropagation();
-          toggleMute(t.id, slotRef.info.note, t);
+          const note = slotRef.info.note, off = getState(t.id).muted.has(note);
+          padStep(t, note, (off ? 'Unmute ' : 'Mute ') + slotRef.info.name, () => toggleMute(t.id, note, t));
           syncPadClasses();
         },
       }, 'M');
@@ -1014,7 +1069,8 @@
         'data-info': 'Solo ' + slotRef.info.name + ' (' + slotRef.info.label + ')',
         onclick: (e) => {
           if (e && e.stopPropagation) e.stopPropagation();
-          toggleSolo(t.id, slotRef.info.note, t);
+          const note = slotRef.info.note, off = getState(t.id).soloed.has(note);
+          padStep(t, note, (off ? 'Unsolo ' : 'Solo ') + slotRef.info.name, () => toggleSolo(t.id, note, t));
           syncPadClasses();
         },
       }, 'S');
@@ -1108,6 +1164,7 @@
       slots,
       resolvePadForPitch,
       refreshDescriptorsInPlace,
+      refresh: () => { syncPadClasses(); syncInspector(); },
     };
     mountedRacks.forEach((old) => {
       if (old.wrap && old.wrap.isConnected === false) mountedRacks.delete(old);
@@ -1281,6 +1338,7 @@
     toggleMute,
     toggleSolo,
     syncSamplerZonesForTrack,
+    zonesChanged: (t) => { hydratePadConfigsFromSampler(t); refreshPads(t.id); },
     extractPadToTrack,
     velocityFromClick,
     previewPad,

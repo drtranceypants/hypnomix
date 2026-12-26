@@ -546,11 +546,49 @@ class Desktop:
             if None in replies:
                 self._state = None
                 raise Refused(409, "The desktop did not accept that change.")
+            level = lambda k, v: ENGINE_SILENT_DB if k == "gain_db" and v <= SILENT_DB else v
+            for k, v in new.items():
+                if now[k] is not None:
+                    EDITS.add(row["id"], k, level(k, now[k]), level(k, v))
             flags = {k: v for k, v in new.items() if k in ("mute", "solo")}
             if flags:
                 self._until_true(read, lambda d: all(d.get(k) is v for k, v in flags.items()), deadline)
             return True
         return self._change(work)
+
+
+# ---------------------------------------------------------------- what the desktop's Undo takes back
+class Edits:
+    """The changes the phones made, for the undo list of the DAW's page (js/store.js phoneEdits; they come with
+    GET /api/daw/state). A gain or pan that goes on changing within DRAG_SECONDS is one finger's drag: one change."""
+    DRAG_SECONDS, KEEP = 2.0, 64
+
+    def __init__(self, now=time.monotonic):
+        self._now, self._lock, self._list, self._n = now, threading.Lock(), [], 0
+
+    def add(self, track, key, before, after):
+        with self._lock:
+            last, at = self._list[-1] if self._list else None, self._now()
+            if last and key in ("gain_db", "pan") and (last["id"], last["key"]) == (track, key) and at - last["_at"] <= self.DRAG_SECONDS:
+                last.update(after=after, _at=at)
+                return
+            self._n += 1
+            self._list = [*self._list[1 - self.KEEP:],
+                          {"n": self._n, "id": track, "key": key, "before": before, "after": after, "t": round(time.time() * 1000), "_at": at}]
+
+    def list(self):
+        with self._lock:
+            return [{k: v for k, v in e.items() if k != "_at"} for e in self._list]
+
+
+EDITS = Edits()
+
+
+def phone_edits():
+    """The phones' changes, or None while no phone can make one and none did."""
+    with _LINKS_LOCK:
+        links = list(_LINKS.values())
+    return EDITS.list() or ([] if any(x.running for x in links) else None)
 
 
 # ---------------------------------------------------------------- the second server

@@ -737,7 +737,7 @@
   };
   /* region edits on the engine are undone by the engine (session_undo / session_redo, js/regions.js);
      everything else re-sends its "before" (or "after") value */
-  const viaEngine = (o) => !!(HX.engineUndoOp && HX.engineUndoOp(o));
+  const viaEngine = (o) => o.gone || !!(HX.engineUndoOp && HX.engineUndoOp(o));
   /* undo (dir 'undo': send each op's "before") or redo (send its "after"). An op the engine refuses is put back where it
      was (locally, and its entry stays on the stack it came from), the engine's reason is shown, and the view is read
      back from the engine: the history never says something the engine did not do. */
@@ -880,9 +880,35 @@
       return await runHistoryStep(dir, onDone);
     } finally { turns--; done(); }
   }
+  /* Gain, pan, mute and solo changed from a paired phone (hypnomix/app/studio_link.py) come with the app's state. Each is
+     one entry of the undo list, a drag too: its last value may still change here. The engine has them, nothing is sent. */
+  const PHONE = { gain_db: ['fader', 'gain'], pan: ['pan', 'pan'], mute: ['mute', 'mute'], solo: ['solo', 'solo'] };
+  const phoneEntries = new Map();
+  let phoneSeen = null;                                // the last one there is; those from before this page was opened are not its own
+  HX.phoneEdits = function (st) {
+    const list = (st && st.phone_edits) || [], first = phoneSeen === null, seen = phoneSeen || 0;
+    phoneSeen = list.reduce((m, e) => Math.max(m, e.n), seen);
+    if (first) return;
+    let news = false;
+    list.forEach((e) => {
+      const had = phoneEntries.get(e.n), t = HX.track(e.id), what = PHONE[e.key];
+      if (had) { had.ops[0].after = e.after; return; }
+      if (e.n <= seen || !t || !what || !HX.mcp.connected) return;
+      const entry = { label: t.name + ' ' + what[1] + ' (from the phone)', ops: [{ trackId: t.id, param: what[0], before: e.before, after: e.after }], source: 'phone', t: e.t };
+      let i = S.history.length;
+      while (i > 0 && S.history[i - 1].t > e.t) i--;   // something was changed here after it
+      S.history.splice(i, 0, entry);
+      phoneEntries.set(e.n, entry);
+      news = true;
+    });
+    if (news) { S.future = []; HX.emit('history'); }
+  };
   HX.undo = async () => {
     if (HX.dragging) return;
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+    if (HX.engineState && HX.engineState.phone_edits) {   // the state is read every 3 seconds: the phone may have changed something since
+      try { HX.phoneEdits(await HX.api.get('/api/daw/state')); } catch (e) { /* the list as it is */ }
+    }
     return historyStep('undo', (h) => { HX.emit('undone', h); });
   };
   HX.redo = async () => {

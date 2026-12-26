@@ -870,6 +870,32 @@ console.log(JSON.stringify({
         self.assertTrue(out["ccMomOn"])
         self.assertFalse(out["ccMomOff"])
 
+    def test_a_low_latency_button_turns_the_real_mode_on_and_off(self):
+        """It changed only a flag of the page: the plug-ins stayed on and the engine was never told."""
+        out = _run_node(
+            _base_harness(with_dom=False, with_midi=False)
+            + "eval(fs.readFileSync(" + json.dumps(str(ROOT / "js/low_latency.js")) + ", 'utf8'));"
+            + """
+const M = HX.midiMap, LL = HX.lowLatency, t = HX.track('t1');
+t.real = true; t.devices = [{ index: 0, name: 'Linear Phase EQ', on: true, enabled: true, real: true }];
+const sent = [];
+HX.mcp = { connected: true, has: () => true, tools: [], call: async (n, a) => { sent.push(n); return {}; } };
+const send = (s, d1, d2) => M.handleMidiMessage({ data: new Uint8Array([s, d1, d2]) }, { id: 'in-1', name: 'Launchpad' });
+const rest = () => new Promise((r) => setTimeout(r, 60));
+(async () => {
+  const seen = [];
+  M.addBinding({ type: 'note', ch: 0, num: 50, mode: 'toggle', targetKind: 'action', param: 'lowLatency', label: 'Low Latency' });
+  for (let i = 0; i < 2; i++) { send(0x90, 50, 100); await rest(); seen.push([LL.state.enabled, t.devices[0].on]); }
+  M.addBinding({ type: 'note', ch: 0, num: 51, mode: 'momentary', targetKind: 'action', param: 'lowLatency', label: 'Low Latency' });
+  send(0x90, 51, 100); await rest(); seen.push([LL.state.enabled, t.devices[0].on]);
+  send(0x80, 51, 0); await rest(); seen.push([LL.state.enabled, t.devices[0].on]);
+  console.log(JSON.stringify({ seen, told: sent.length > 0 }));
+})();
+"""
+        )
+        self.assertEqual(out["seen"], [[True, False], [False, True], [True, False], [False, True]])
+        self.assertTrue(out["told"])
+
     def test_mapping_browser_panel_dom_and_badges(self):
         out = _run_node(
             _base_harness(with_dom=True, with_midi=False)

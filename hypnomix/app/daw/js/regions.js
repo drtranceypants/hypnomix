@@ -2465,7 +2465,7 @@
   HX.isRegionOp = (op) => !!H[op.param] && !H[op.param].storeOwned;
   /* an op whose undo is the engine's own (session_undo), not re-sending the "before" value */
   HX.engineUndoOp = (op) => HX.mcp.connected && !!H[op.param] && (H[op.param].undo !== undefined)
-    && (op.param !== 'clipGain' || !!(findC(op.key) || {}).real)
+    && (op.param !== 'clipGain' || op.gone || !!(findC(op.key) || {}).real)
     && (op.param !== 'timeTracks' || (Array.isArray(op.engineSteps) && op.engineSteps.length > 0));
   HX.describeRegionOp = function (op) {
     const h = H[op.param]; if (!h || h.storeOwned) return null;
@@ -2524,6 +2524,7 @@
     return r;
   };
   const opTracks = (ops) => ops.flatMap((o) => (H[o.param] && H[o.param].tracks ? H[o.param].tracks(o) : [o.trackId])).filter(Boolean);
+  HX.engineOpTracks = (op) => opTracks([op]);
   HX.afterEngineOps = async function (ops) {
     /* a clip-gain edit: its gain read back from the engine (region_get_info) */
     for (const o of ops) if (o.param === 'clipGain') { const c = findC(o.key); if (c && c.real) await readGain(c).catch(() => {}); }
@@ -2608,20 +2609,20 @@
   /* undo / redo of the engine ops of one history entry, one engine step at a time; each step's name is checked
      against the op, and when it does not match (someone else changed the session since) it is put back */
   HX.engineUndo = async function (entry, dir) {
-    const eops = entry.ops.filter(HX.engineUndoOp);
-    if (!eops.length) return true;
-    if (dir === 'redo' && eops.length === 1 && importTracksGone(eops[0])) {
+    const all = entry.ops.filter(HX.engineUndoOp), eops = all.filter((o) => !o.gone);   // o.gone: of a track that was deleted (js/live.js)
+    if (!all.length) return true;
+    if (dir === 'redo' && all.length === 1 && eops.length === 1 && importTracksGone(eops[0])) {
       try { await importAgain(eops[0]); return true; } catch (e) {
         HX.toast('Not redone: ' + e.message, 4200); HX.log('err', 'redo of an import · ' + e.message);
         return false;
       }
     }
-    const seq = dir === 'undo' ? [...eops].reverse() : eops;
+    const steps0 = dir === 'undo' ? [...all].reverse() : all, seq = steps0.filter((o) => !o.gone);
     const tool = dir === 'undo' ? 'session_undo' : 'session_redo', back = dir === 'undo' ? 'session_redo' : 'session_undo';
     let done = 0, bad = null;
     /* one engine step per op, or the steps it recorded when it was sent (op.engineSteps: a paste that carved, ...) */
     const steps = [];
-    for (const o of seq) {
+    for (const o of steps0) {
       const h = H[o.param];
       /* an op the engine keeps as several steps names them all, last step first (h.undo as an array: a new region and its
          notes); an op that recorded its steps as it sent them (op.engineSteps, in send order) uses those instead */
@@ -2664,6 +2665,7 @@
       done++;
     }
     if (bad && done) await HX.mcp.call(back, { count: done }).catch(() => {});
+    if (!eops.length) { if (bad) entry.ops = entry.ops.filter((o) => !o.gone); return true; }   // nothing of this entry itself is the engine's
     if (!bad && passed && HX.liveEngine && HX.liveEngine.readLoop) await HX.liveEngine.readLoop();
     /* an older engine does not report fades: the view puts the undone (or redone) lengths back itself;
        custom fade shapes are always restored from op history because region_get_info does not carry shapes */

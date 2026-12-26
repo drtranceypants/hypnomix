@@ -5535,6 +5535,7 @@
     try {
       const st = await HX.api.get('/api/daw/state');
       HX.engineState = st;
+      if (HX.phoneEdits) HX.phoneEdits(st);
       syncEngineIdentity(st);
       if (st.autosave) {
         if (typeof st.autosave.interval_sec === 'number') autosaveSec = st.autosave.interval_sec;
