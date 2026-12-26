@@ -890,6 +890,12 @@
           ops.push({ trackId: tr.id, param: 'mute', before: !!tr.mute, after: muteTarget });
         }
       });
+      /* the person's own drums or bass that this remix replaces are heard in "A" only */
+      (item.mutedClips || []).forEach((c) => {
+        const tr = tracks.find((t) => t && String(t.id) === c.trackId);
+        const cl = tr && (tr.clips || []).find((x) => x && String(x.id) === c.id);
+        if (cl && !!cl.muted === muteTarget) ops.push({ trackId: tr.id, param: 'regionMute', key: cl.id, before: !!cl.muted, after: !muteTarget });
+      });
       if (ops.length && typeof HX.commit === 'function') {
         try {
           await HX.commit(muteTarget ? ('A/B: Audition Original') : ('A/B: Audition Remix #' + item.version), ops);
@@ -1776,6 +1782,9 @@
         }))),
       });
     };
+    /* "replace" and "mute" are about the person's own parts: the remix plays without them, and nothing is deleted */
+    const leftOut = new Set(((renderRes && renderRes.left_out_tracks) || []).map(String));
+    const mutedClips = [];
     const origSongEndBeat = Math.max(sessionBarToBeat(computeSongSessionBars() + 1), computeSongEndBeat());
     if (
       prefs.preserve_editable_tracks &&
@@ -1801,6 +1810,7 @@
       let copiedCount = 0;
       for (let ti = 0; ti < origTracks.length; ti++) {
         const tr = origTracks[ti];
+        if (leftOut.has(String(tr.id))) continue;
         const clips = Array.isArray(tr.clips) ? tr.clips : [];
         for (let ci = 0; ci < clips.length; ci++) {
           const cl = clips[ci];
@@ -1825,6 +1835,16 @@
       }
       if (copiedCount > 0 && HX.toast) {
         HX.toast('Copied ' + copiedCount + ' original clips non-destructively to Bar ' + startBar, 2200);
+      }
+    } else if (prefs.placement_mode === 'overlay_existing' && leftOut.size && job && toolsList.includes('region_mute')) {
+      const to = startBeat + (Number(remix.bars) || 32) * 4 * (viewBpm / bpm);
+      for (const tr of getSessionTracks().filter((t) => t && leftOut.has(String(t.id)))) {
+        for (const cl of (Array.isArray(tr.clips) ? tr.clips : [])) {
+          const at = Number(cl && cl.start) || 0;
+          if (!cl || !cl.id || cl.muted || at >= to - 0.01 || at + (Number(cl.len) || 0) <= startBeat + 0.01) continue;
+          await job.call('region_mute', { region_id: String(cl.id), muted: true }, { quiet: true });
+          mutedClips.push({ trackId: String(tr.id), id: String(cl.id) });
+        }
       }
     }
 
@@ -2047,7 +2067,7 @@
     if (!job && typeof HX.loadFromEngine === 'function') {
       try { await (HX.reloadKeepingHistory || HX.loadFromEngine)(); } catch (_) {}
     }
-    return { tracksAdded, scenesAdded, padTrackId, trackIds: Object.values(stemIdToTrackId) };   /* what plays: the A/B switch must not open the muted note tracks */
+    return { tracksAdded, scenesAdded, padTrackId, mutedClips, trackIds: Object.values(stemIdToTrackId) };   /* what plays: the A/B switch must not open the muted note tracks */
   }
 
   /* one plain sentence about the render's Release Gate result (the same checks the HypnoRemix Live device runs) */
@@ -2156,6 +2176,8 @@
           host_audio_paths: allHost,
           vocal_paths: sources.vocal_paths,
           host_mix: Array.isArray(sources.host_mix) && sources.host_mix.length ? sources.host_mix : undefined,
+          note_tracks: getSessionTracks().filter((tr) => tr && tr.kind === 'midi' && !tr.mute && !isGeneratedTrack(tr) && !state.prefs.untouched_track_ids.map(String).includes(String(tr.id)))
+            .map((tr) => ({ id: String(tr.id), name: String(tr.name || '') })),
           session_dir: sources.session_dir || undefined,
           techniques: activeTechniqueIds(),
           selective_fx: activeSelectiveFxIds(),
@@ -2227,7 +2249,7 @@
               undone: forget,
               redo: async (again) => {
                 const back = await putIn(again);
-                Object.assign(item, { trackIds: back.trackIds, padTrackId: back.padTrackId || null });
+                Object.assign(item, { trackIds: back.trackIds, padTrackId: back.padTrackId || null, mutedClips: back.mutedClips });
               },
               redone: () => {
                 state.history = [item].concat(state.history);
@@ -2264,6 +2286,7 @@
         padsAdded: resultCounts.padsAdded || 0,
         padTrackId: resultCounts.padTrackId || null,
         trackIds: Array.isArray(resultCounts.trackIds) ? resultCounts.trackIds : [],
+        mutedClips: resultCounts.mutedClips || [],
         placementMode: state.prefs.placement_mode,
         techniquesCount: activeTechniqueIds().length,
         rateId: 'v' + version + '-' + Date.now().toString(36),
@@ -3556,6 +3579,7 @@
     generateAndAddRemix,
     scanSong,
     previewPlanOnly,
+    applyLiveEngineStemsAndScenes,
     earlierRemixes,
     computeNextAppendStartBar,
     defaultPrefs,

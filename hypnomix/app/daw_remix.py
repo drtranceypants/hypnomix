@@ -7894,6 +7894,24 @@ FADER_MAX_DB = 6.0
 _UNDER_BY_BALANCE = {"tucked": 2.0, "balanced": 1.0, "forward": 0.0}
 
 
+def _left_out(body: dict[str, Any], remix: dict[str, Any]) -> list[str]:
+    """The song's tracks this remix plays without: "replace" and "mute" are about the person's own drums, bass and so on.
+    Their clips in host_mix are marked "replaced" (a new part is still set beside them, the sum is judged without them), and
+    the ids of the tracks come back, for the page to leave them out of the remix's bars. A locked track is never one."""
+    from hypnomix.app import daw_song_parts as SP
+    acts = remix.get("instrument_actions") or body.get("instrument_actions")
+    gone = {r for r, a in acts.items() if str(a) in ("replace", "replace_midi", "mute")} if isinstance(acts, dict) else set()
+    ids: dict[str, None] = {}
+    for x in body.get("host_mix") if gone and isinstance(body.get("host_mix"), list) else []:
+        if isinstance(x, dict) and not x.get("keep") and SP.role(x) in gone:
+            x["replaced"] = True
+            ids[str(x.get("track") or "")] = None
+    for x in body.get("note_tracks") if gone and isinstance(body.get("note_tracks"), list) else []:
+        if isinstance(x, dict) and SP.role({"name": x.get("name")}) in gone:
+            ids[str(x.get("id") or "")] = None
+    return [i for i in ids if i]
+
+
 def _own_profiles(body: dict[str, Any], host_paths: list[Any], host_path: Any, render_mod: Any, sr: int, n: int,
                   bar_s: float, bars: int) -> list[dict[str, Any]]:
     """How loud each part of the song itself is, bar by bar: what a new part is set beside."""
@@ -8013,6 +8031,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 host_audio_paths.extend(vals)
 
     host_audio_path = body.get("host_audio_path") or body.get("audio_path")
+    left_out = _left_out(body, remix)
     # The clips of the open song, each at its place and level. A clip's file read from its start is not what it plays.
     from hypnomix.app import daw_song_parts as SP
     song_clips = SP.clips(body.get("host_mix"))
@@ -8541,6 +8560,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             res["dropout_plan"] = remix.get("dropout_plan")
         if remix.get("reference_profile") is not None:
             res["reference_profile"] = remix.get("reference_profile")
+        res["left_out_tracks"] = left_out
         # The finished stems are judged like a HypnoRemix capture: song + stems at their faders through the Release
         # Gate, then the critic's bounded fader moves, offline, so the panel adds the remix already balanced.
         stub_names: list[str] = []

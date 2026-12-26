@@ -2,6 +2,7 @@
 from the "R2 · …" tracks and markers they left. Before, the list said "0 added". Run in node."""
 import unittest
 
+from hypnomix.app import daw_remix
 from tests import _pagejs
 
 
@@ -23,6 +24,38 @@ run(async () => {
         self.assertEqual(r["all"], [{"version": 3, "tracks": 1, "startBar": 0}, {"version": 2, "tracks": 1, "startBar": 33},
                                     {"version": 1, "tracks": 2, "startBar": 17}])
         self.assertEqual(r["rest"], [3, 1])
+
+    def test_replaced_drums_do_not_play_in_the_remix(self):
+        """"A new beat instead" copied the old drums into the remix as well, so both played."""
+        r = _pagejs.run(self, """
+P.load(['util.js', 'store.js', 'timemap.js', 'tempogrid.js', 'song_parts.js', 'remix_mode.js']);
+run(async () => {
+  const clip = (id) => ({ id, start: 0, len: 64 });
+  HX.S.session = { tempo: 120, sampleRate: 48000, meter: [4, 4], returns: [], master: { id: 'm' }, markers: [],
+    tracks: [{ id: '1', name: 'Voice', clips: [clip('v')] }, { id: '2', name: 'Drums', clips: [clip('d')] }] };
+  HX.mcp.tools = ['region_copy_to_bbt', 'region_mute'];
+  const R = HX.remixMode, got = {};
+  for (const mode of ['append_after', 'overlay_existing']) {
+    const calls = [];
+    const job = { tracks: [], takeBack() {}, call: async (tool, a) => { calls.push([tool, a.regionId || a.region_id]); return {}; } };
+    const r = await R.applyLiveEngineStemsAndScenes({ bars: 16, target_bpm: 120 }, { stems: [], left_out_tracks: ['2'] },
+      mode === 'append_after' ? 17 : 1, 1, job, Object.assign(R.defaultPrefs(), { placement_mode: mode, add_to_session_scenes: false }));
+    got[mode] = { calls: calls.filter((c) => /^region/.test(c[0])), muted: r.mutedClips };
+  }
+  out(got);
+});
+""")
+        self.assertEqual(r["append_after"], {"calls": [["region_copy_to_bbt", "v"]], "muted": []})
+        self.assertEqual(r["overlay_existing"], {"calls": [["region_mute", "d"]], "muted": [{"trackId": "2", "id": "d"}]})
+
+    def test_the_server_says_which_tracks_a_remix_plays_without(self):
+        mix = [{"track": "1", "name": "Voice", "path": "/a/v.wav", "vocal": True}, {"track": "2", "name": "Audio 2", "path": "/a/Drums.wav"},
+               {"track": "3", "name": "Old kit", "path": "/a/k.wav", "keep": True}, {"track": "4", "name": "Bass", "path": "/a/b.wav"}]
+        body = {"host_mix": mix, "note_tracks": [{"id": "5", "name": "Kick notes"}, {"id": "6", "name": "Keys"}]}
+        acts = {"drums": "replace", "bass": "layer_overdub"}
+        self.assertEqual(daw_remix._left_out(body, {"instrument_actions": acts}), ["2", "5"])      # a locked track (3) stays
+        self.assertEqual([bool(x.get("replaced")) for x in mix], [False, True, False, False])
+        self.assertEqual(daw_remix._left_out(body, {"instrument_actions": {"drums": "keep"}}), [])
 
     def test_no_zero_is_shown(self):
         js = (_pagejs.DAW_JS / "remix_mode.js").read_text(encoding="utf-8")
