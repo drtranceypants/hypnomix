@@ -5041,12 +5041,60 @@
     },
   };
 
+  /* A copy of a track as the engine has it: clips, volume, pan, colour, sends, and the plug-ins with their settings and files.
+     One Undo takes it away. Gives back what a plug-in may keep beyond that (a sampler's zones): no tool reads those. */
+  async function duplicateInEngine(t, name) {
+    const call = (tool, args) => HX.mcp.call(tool, args);
+    const src = await call('track_get_info', { id: String(t.id) });
+    const made = await call('tracks_add', { type: t.kind === 'midi' ? 'midi' : 'audio', count: 1, name, insert: 'after', relativeToId: String(t.id) });
+    const id = String(made.created.routes[0].id);
+    if (src.fader && Number.isFinite(src.fader.db)) await call('track_set_fader_db', { id, db: src.fader.db });
+    if (src.pan && Number.isFinite(src.pan.position)) await call('track_set_pan', { id, position: src.pan.position });
+    if (/^#[0-9a-f]{6}$/i.test(String(t.color || ''))) await call('track_set_color', { track_id: id, color: t.color }).catch(() => {});
+    const own = [];
+    const known = (src.plugins || []).length ? (await call('plugin_list_available', {})).plugins || [] : [];
+    for (const p of src.plugins || []) {
+      const d = await call('plugin_get_description', { id: String(t.id), pluginIndex: p.index });
+      const k = known.find((x) => x.uniqueId === (d.plugin || {}).uniqueId) || known.find((x) => x.name === p.name);
+      if (!k) { own.push(p.displayName || p.name); continue; }
+      const add = await call('plugin_add_by_plugin_id', { id, pluginId: k.pluginId || k.type + ':' + k.uniqueId });
+      const at = { id, pluginIndex: add.pluginIndex };
+      for (const q of d.parameters || []) {
+        if (q.isInput !== false && !q.isOutput && Number.isFinite(q.currentValue) && q.currentValue !== q.default) await call('plugin_set_parameter_by_index_value', Object.assign({ parameterIndex: q.index, value: q.currentValue }, at));
+      }
+      const got = await call('plugin_get_files', { id: String(t.id), pluginIndex: p.index }).catch(() => null);
+      for (const f of (got && (got.files || got.properties)) || []) {
+        const path = f.path || f.value, property = f.property || f.uri || f.propertyUri;
+        if (path && property) await call('plugin_set_file', Object.assign({ property, path }, at)).catch(() => {});
+      }
+      if (/sampler|simpler|drum rack|sound ?font|fluid/i.test(p.name || '')) own.push(p.displayName || p.name);
+      if (p.postFader) await call('plugin_set_position', Object.assign({ postFader: true }, at)).catch(() => {});
+      if (p.enabled === false) await call('plugin_set_enabled', Object.assign({ enabled: false }, at));
+    }
+    for (const s of src.sends || []) {
+      if (s.targetId != null) await call('track_add_send', Object.assign({ id, targetId: String(s.targetId) }, Number.isFinite(s.db) ? { db: s.db } : {}, typeof s.postFader === 'boolean' ? { postFader: s.postFader } : {})).catch(() => {});
+    }
+    for (const r of (await call('track_get_regions', { id: String(t.id) })).regions || []) {
+      await call('region_copy_to_sample', { regionId: String(r.regionId), sample: r.startSample, trackId: id });
+    }
+    return { id, own };
+  }
+
   HX.duplicateTrack = function (trackId) {
     if (!S.session) return false;
     const t = HX.track && HX.track(trackId || S.ui.trackId);
     if (!t || t.isMaster || t.isReturn) {
       HX.toast('Select an audio or MIDI track to duplicate');
       return false;
+    }
+    if (HX.mcp && HX.mcp.connected && HX.engineJob) {
+      if (HX.editBlocked && HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
+      const name = t.name + ' (Copy)';
+      return HX.engineJob.around('Duplicate ' + t.name, () => duplicateInEngine(t, name)).then((r) => {
+        HX.select(r.id);
+        HX.toast('Duplicated ' + t.name + (r.own.length ? '. Check ' + r.own.join(', ') + ' in the copy: its knobs were copied, the sounds loaded into it may not be.' : ''), r.own.length ? 6000 : undefined);
+        return true;
+      }, (e) => { HX.toast('Could not duplicate ' + t.name + ': ' + (e && e.message ? e.message : e), 4200); return false; });
     }
     const copy = JSON.parse(JSON.stringify(t));
     copy.id = 't_' + Date.now().toString(36) + '_' + (++dupSeq);

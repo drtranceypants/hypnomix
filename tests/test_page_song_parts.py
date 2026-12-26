@@ -305,5 +305,34 @@ run(async () => {
         self.assertEqual(r, {"flat": [[3, 4], [3, 5]], "slow": [4, 5], "three": [7, 8], "chords": [1, 5], "drawn": [1, 5]})
 
 
+class DuplicateTrackTests(unittest.TestCase):
+    def test_a_copy_has_the_clips_the_level_and_the_plug_ins(self):
+        """It made an empty track called "Audio 1", and Undo refused."""
+        src = (_pagejs.DAW_JS / "arrange.js").read_text(encoding="utf-8")
+        i, j = src.index("  async function duplicateInEngine"), src.index("  HX.duplicateTrack = function")
+        r = _pagejs.run(self, SETUP + src[i:j] + """
+run(async () => {
+  const told = [], ANSWER = {
+    track_get_info: { fader: { db: -6 }, pan: { position: 0.7 }, plugins: [{ index: 0, name: 'HypnoMix AutoPan', enabled: false }], sends: [{ targetId: '9', db: -12 }] },
+    tracks_add: { created: { routes: [{ id: '77' }] } },
+    plugin_list_available: { plugins: [{ name: 'HypnoMix AutoPan', pluginId: 'lv2:pan', uniqueId: 'pan' }] },
+    plugin_get_description: { plugin: { uniqueId: 'pan' }, parameters: [{ index: 0, isInput: true, currentValue: 80, default: 50 }, { index: 1, isInput: true, currentValue: 2, default: 2 }] },
+    plugin_add_by_plugin_id: { pluginIndex: 0 }, plugin_get_files: { files: [] },
+    track_get_regions: { regions: [{ regionId: 'r1', startSample: 0 }, { regionId: 'r2', startSample: 96000 }] } };
+  HX.mcp.call = async (tool, args) => { await E.call(tool, args).catch((e) => { if (/tool of the shipped|argument|required/i.test(e.message)) throw e; }); if (!/get_|list_/.test(tool)) told.push([tool, args]); return ANSWER[tool] || {}; };
+  const got = await duplicateInEngine({ id: '5', kind: 'audio', color: '#112233' }, 'Keys (Copy)');
+  out({ got, told });
+});
+""")
+        self.assertEqual(r["got"], {"id": "77", "own": []})
+        told = [(t, a) for t, a in r["told"]]
+        self.assertEqual(told[0], ("tracks_add", {"type": "audio", "count": 1, "name": "Keys (Copy)", "insert": "after", "relativeToId": "5"}))
+        self.assertIn(("track_set_fader_db", {"id": "77", "db": -6}), told)
+        self.assertEqual([a for t, a in told if t == "plugin_set_parameter_by_index_value"], [{"parameterIndex": 0, "value": 80, "id": "77", "pluginIndex": 0}])
+        self.assertIn(("plugin_set_enabled", {"enabled": False, "id": "77", "pluginIndex": 0}), told)
+        self.assertIn(("track_add_send", {"id": "77", "targetId": "9", "db": -12}), told)
+        self.assertEqual([(a["regionId"], a["sample"], a["trackId"]) for t, a in told if t == "region_copy_to_sample"], [("r1", 0, "77"), ("r2", 96000, "77")])
+
+
 if __name__ == "__main__":
     unittest.main()
