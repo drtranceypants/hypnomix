@@ -164,10 +164,20 @@
   R.createFromInputs = async function (inputs) {
     const chosen = inputs || R.inputs.filter((inp) => R.selectedInputs[inp.id]);
     if (!chosen.length) { HX.toast && HX.toast('Select at least one input first'); return { trackIds: [] }; }
-    const res = await callTool('tracks_from_inputs', { ports: chosen.map((inp) => inp.id) });
+    const make = () => callTool('tracks_from_inputs', { ports: chosen.map((inp) => inp.id) });
+    const real = !!(HX.mcp && HX.mcp.connected && HX.loadFromEngine);
+    const one = real && HX.engineJob && HX.engineJob.around;
+    /* a real session: the new tracks are made and armed as one undo step, and read back from the engine */
+    const res = one
+      ? await HX.engineJob.around('Add ' + chosen.length + ' track' + (chosen.length === 1 ? '' : 's') + ' to record on', async () => {
+        const got = await make();
+        for (const id of (got && got.trackIds) || []) await callTool('track_set_rec_enable', { id: String(id), value: true });
+        return got;
+      })
+      : await make();
     const ids = (res && res.trackIds) || [];
-    if (HX.mcp && HX.mcp.connected && HX.loadFromEngine) {   /* a real session: read the new tracks back from the engine, then arm them (one undo step) */
-      await HX.loadFromEngine();
+    if (real && !one) {
+      await (HX.reloadKeepingHistory || HX.loadFromEngine)();
       const ops = ids.filter((id) => HX.track(id) && !HX.track(id).arm).map((id) => ({ trackId: id, param: 'arm', before: false, after: true }));
       if (ops.length && HX.commit) await HX.commit('Arm ' + ops.length + ' new track(s)', ops);
     }

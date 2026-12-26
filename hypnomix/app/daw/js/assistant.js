@@ -3424,19 +3424,34 @@
     R.pending = null; renderBody(); realPoll(false);
     HX.emit('assistant', { what: 'answered', how: ok ? 'approved' : 'cancelled' });
   }
+  /* The whole song read again. New tracks, and effects added at the end of a chain, change nothing the undo list points at,
+     so what was done before can still be undone. When a track or an effect is gone or has moved, the list starts again. */
+  async function readAll() {
+    let onlyNew = typeof HX.reloadKeepingHistory === 'function';
+    if (onlyNew) {
+      const there = new Set((((await HX.mcp.tracksList()) || {}).tracks || []).map((r) => String(r.id)));
+      for (const t of HX.allTracks().filter((x) => x.real)) {
+        if (!there.has(String(t.id))) { onlyNew = false; break; }
+        const was = t.devices.filter((d) => d.real).map((d) => d.index + d.name).join('|');
+        const is = (((await HX.mcp.trackInfo(t.id)) || {}).plugins || []).map((p) => p.index + (p.displayName || p.name)).join('|');
+        if (was && is !== was && !is.startsWith(was + '|')) { onlyNew = false; break; }
+      }
+    }
+    await (onlyNew ? HX.reloadKeepingHistory() : HX.loadFromEngine());
+  }
   /* after approved engine calls: read the mix again, so faders, mutes, sends and plug-ins show what the engine has */
   async function refreshFromEngine(full) {
     if (!HX.mcp.connected) return;
     try {
-      if (full === 'all') { await HX.loadFromEngine(); return; }
+      if (full === 'all') { await readAll(); return; }
       const tl = await HX.mcp.tracksList(), routes = (tl && tl.tracks) || [];
       const real = HX.allTracks().filter((t) => t.real);
-      if (routes.length !== real.length || routes.some((r) => !HX.track(r.id))) { await HX.loadFromEngine(); return; }
+      if (routes.length !== real.length || routes.some((r) => !HX.track(r.id))) { await readAll(); return; }
       for (const t of real) {
         const ti = await HX.mcp.trackInfo(t.id);
         /* a plug-in added, removed or moved: read the whole session again (the device chain is built there) */
         const was = t.devices.filter((d) => d.real).map((d) => d.index + d.name).join('|');
-        if ((ti.plugins || []).map((p) => p.index + (p.displayName || p.name)).join('|') !== was) { await HX.loadFromEngine(); return; }
+        if ((ti.plugins || []).map((p) => p.index + (p.displayName || p.name)).join('|') !== was) { await readAll(); return; }
         if (ti.fader) t.faderDb = ti.fader.db;
         if (ti.pan) t.pan = 1 - 2 * ti.pan.position;
         t.mute = !!ti.mute; t.solo = !!ti.solo; t.arm = !!ti.recEnabled;

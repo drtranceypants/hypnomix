@@ -65,7 +65,7 @@ class GroupDialogByKeyboard(unittest.TestCase):
         self.assertIn("but the view could not read the session again", g)
         # since 1.0.3 Ungroup is in the group's right-click options menu (and Shift-Cmd-G), not a button on the header
         self.assertIn("h('button.grp-pop-un', { onclick: () => { G.closeMenu(); G.ungroup(g); } }, 'Ungroup…')", g)
-        self.assertIn("'aria-label': 'Group ' + g.name + ' options'", g)
+        self.assertIn("'aria-label': groupNamed(g.name) + ' options'", g)
         self.assertIn("if (!G.available()) return HX.toast('Groups need the engine", g)
 
 

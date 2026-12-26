@@ -331,20 +331,29 @@
     st.statusKind = '';
     render();
     try {
-      const res = await apiPost('/api/daw/custom-device/build', {
-        plan: plan,
-        name: plan.name,
-        macros: plan.macros,
-        track_id: trackId,
-        save_to_library: true,
-      });
+      let first = true;                                      // a redo builds it again and does not save it a second time
+      const build = async () => {
+        const got = await apiPost('/api/daw/custom-device/build', {
+          plan: plan,
+          name: plan.name,
+          macros: plan.macros,
+          track_id: trackId,
+          save_to_library: first,
+        });
+        first = false;
+        return got;
+      };
+      const live = !!(HX.mcp && HX.mcp.connected && HX.engineJob && HX.engineJob.around);
+      const res = live
+        ? await HX.engineJob.around('Build ' + plan.name, build, { tracks: trackId ? [trackId] : [], done: (r) => !!(r && r.built) })
+        : await build();
       st.builtResult = res || null;
       if (res && res.built) {
         st.statusText = 'Built "' + plan.name + '": ' + res.summary + '. ' +
           (res.library_note ? res.library_note : (res.saved_chain ? 'Saved to your Library.' : ''));
         st.statusKind = 'ok';
         if (HX.toast) HX.toast('Built "' + plan.name + '"', 3200);
-        if (typeof HX.loadFromEngine === 'function') { try { await (HX.reloadKeepingHistory || HX.loadFromEngine)(); } catch (_) {} }
+        if (!live && typeof HX.loadFromEngine === 'function') { try { await (HX.reloadKeepingHistory || HX.loadFromEngine)(); } catch (_) {} }
       } else {
         st.statusText = (res && res.offline_note) || ('Saved "' + plan.name + '" to your Library. It is not on a track.');
         st.statusKind = 'err';

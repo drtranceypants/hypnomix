@@ -417,7 +417,7 @@
     try {
       await (HX.serial || ((fn) => fn()))(async () => {
         const job = HX.engineJob ? await HX.engineJob.begin() : null;
-        if (!job) { await put(HX.mcp); if (HX.loadFromEngine) await HX.loadFromEngine(); return; }
+        if (!job) { await put(HX.mcp); if (HX.loadFromEngine) await (HX.reloadKeepingHistory || HX.loadFromEngine)(); return; }
         try { await put(job); } catch (e) { await job.drop(); throw e; }
         await job.finish(what, { redo: put, undone: () => setKey(keyBefore), redone: () => setKey(key) });
       });

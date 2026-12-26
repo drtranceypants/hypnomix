@@ -473,6 +473,26 @@ class ChosenTempoOutsideTheTransport(unittest.TestCase):
             with mock.patch.object(DW, "ENGINE", eng), mock.patch.object(GD, "_engine_call", side_effect=answer):
                 self.assertIs(GD.apply_song_to_engine(song, None, sync_tempo=sync)["tempo_set"], want)
 
+    def test_the_groove_drummer_makes_one_track_with_the_ids_the_engine_gives(self):
+        from unittest import mock
+
+        from hypnomix.app import daw as DW
+        from hypnomix.app import daw_groove_drummer as GD
+        song = {"style": sorted(GD.GD.STYLES)[0], "bpm": 95, "clips": [], "locators": []}
+        eng = mock.Mock()
+        eng.connected.return_value = True
+        eng.tools.return_value = [{"name": n} for n in ("track_add_midi", "tracks_add", "plugin_add_by_unique_id", "plugin_set_property")]
+        calls = []
+
+        def answer(e, tool, args):
+            calls.append((tool, args))
+            return True, ({"trackId": "7", "instrument": {"processorId": "9", "pluginIndex": 0}} if tool == "track_add_midi" else {})
+        kit = {"label": "Studio", "sfz_path": "/k.sfz"}
+        with mock.patch.object(DW, "ENGINE", eng), mock.patch.object(GD, "_engine_call", side_effect=answer):
+            got = GD.apply_song_to_engine(song, kit)
+        self.assertEqual((got["track_id"], got["kit_loaded"]), ("7", True))
+        self.assertEqual([t for t, _ in calls], ["track_add_midi", "plugin_set_property"])      # no second, empty track
+
     def test_the_app_says_whether_it_made_the_session(self):
         from hypnomix.app import daw as DW
         e = DW.Engine(attach_url="http://127.0.0.1:9/mcp")

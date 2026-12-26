@@ -798,7 +798,7 @@
       } catch (_) {}
     }
 
-    const folder = String((HX && HX.S && HX.S.session && HX.S.session.folder) || '').replace(/[\\/]+$/, '');
+    const folder = HX && HX.songParts ? HX.songParts.folder() : '';
     const sessName = String((HX && HX.S && HX.S.session && HX.S.session.name) || '').replace(/\.ardour$/i, '').trim();
     if (folder && srcFile) {
       const sep = folder.includes('\\') ? '\\' : '/';
@@ -1189,38 +1189,47 @@
     try {
       let song = null;
       let kitInfo = null;
-      let engineApplied = false, tempoSet = false;
+      let engineApplied = false, tempoSet = false, inJob = false;
 
       try {
-        const res = await fetch('/api/daw/groove_drummer/generate', {
-          method: 'POST',
-          headers: authHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({
-            style: state.style,
-            bpm: effectiveBpm(),
-            arrangement: state.arrangement,
-            sections: state.sections,
-            complexity: state.complexity,
-            energy: state.energy,
-            swing: state.swing,
-            pocket_ms: state.pocket_ms,
-            humanize: state.humanize,
-            fill_amount: state.fill_amount,
-            seed: state.seed,
-            seed_mode: state.seed_mode,
-            seed_dna: state.seed_mode !== 'none' ? state.seed_dna : null,
-            audio_path: state.seed_mode === 'audio_clip' ? state.seed_audio_path : '',
-            seed_name: state.seed_name,
-            variation: state.variation,
-            kit_mode: state.kit_mode,
-            kit_preset: state.kit_preset,
-            target_track_id: targetTid,
-            apply_to_engine: engineLive,
-            sync_tempo: !state.syncBpm,
-          }),
+        const ask = JSON.stringify({
+          style: state.style,
+          bpm: effectiveBpm(),
+          arrangement: state.arrangement,
+          sections: state.sections,
+          complexity: state.complexity,
+          energy: state.energy,
+          swing: state.swing,
+          pocket_ms: state.pocket_ms,
+          humanize: state.humanize,
+          fill_amount: state.fill_amount,
+          seed: state.seed,
+          seed_mode: state.seed_mode,
+          seed_dna: state.seed_mode !== 'none' ? state.seed_dna : null,
+          audio_path: state.seed_mode === 'audio_clip' ? state.seed_audio_path : '',
+          seed_name: state.seed_name,
+          variation: state.variation,
+          kit_mode: state.kit_mode,
+          kit_preset: state.kit_preset,
+          target_track_id: targetTid,
+          apply_to_engine: engineLive,
+          sync_tempo: !state.syncBpm,
         });
-        const d = await res.json();
-        if (!d.ok) throw new Error(d.error || 'Generation failed');
+        const write = async () => {
+          const res = await fetch('/api/daw/groove_drummer/generate', {
+            method: 'POST',
+            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            body: ask,
+          });
+          const got = await res.json();
+          if (!got.ok) throw new Error(got.error || 'Generation failed');
+          return got;
+        };
+        /* the app writes the track, its clips, the section markers and the tempo: all of it is one Undo */
+        inJob = Boolean(engineLive && HX.engineJob && HX.engineJob.around);
+        const d = inJob
+          ? await HX.engineJob.around('Groove Drummer', write, { done: (got) => Boolean(got.engine && got.engine.applied) })
+          : await write();
         song = d.song;
         kitInfo = d.kit;
         engineApplied = Boolean(d.engine && d.engine.applied);
@@ -1235,7 +1244,7 @@
       if (engineApplied && HX && typeof HX.loadFromEngine === 'function') {
         /* the song's tempo is the session's now: a file dropped later never replaces it */
         if (tempoSet && HX.S && HX.S.session) HX.S.session._userSetTempo = true;
-        await HX.loadFromEngine();
+        if (!inJob) await (HX.reloadKeepingHistory || HX.loadFromEngine)();
         if (tempoSet && HX.S && HX.S.session) HX.S.session._userSetTempo = true;
         if (HX.setView) HX.setView('arrange');
         if (HX.toast) HX.toast(`Groove Drummer added ${song.clips.length} sections (${song.total_bars} bars) to session!`, 3800);

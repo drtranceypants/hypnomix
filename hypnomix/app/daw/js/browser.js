@@ -3318,34 +3318,49 @@
   DK.canMake = () => DK.ready() && hasTools('track_add_midi');
   DK.isDrums = (t) => /(^|[^a-z])(drums?|kit|kick|snare|hats?|hi-?hat|claps?|perc(ussion)?|toms?|cymbals?|beat|808)([^a-z]|$)/i.test(t.name || '');
   DK.silent = (t) => !!(t && t.real && t.kind === 'midi' && !t.devices.length);
-  const procId = (r) => (r && (r.processor_id != null ? r.processor_id : r.processorId != null ? r.processorId : r.instrument && r.instrument.processor_id != null ? r.instrument.processor_id : r.id));
+  /* the engine names what it made trackId and instrument.processorId (older ones: track_id, processor_id) */
+  const firstOf = (...ids) => { const id = ids.find((x) => x != null && x !== ''); return id == null ? undefined : String(id); };
+  const procId = (r) => { const i = (r && r.instrument) || {}; return firstOf(i.processorId, i.processor_id, r && r.processorId, r && r.processor_id); };
+  const trackId = (r) => firstOf(r && r.trackId, r && r.track_id, r && r.track && r.track.id, r && r.id);
+  /* the kit says { uri, name } of its player; the engine takes the uri alone */
+  const playerOf = (k) => { const i = k.instrument; return String((i && typeof i === 'object' ? i.uri || i.pluginId || i.name : i) || ''); };
+  /* an instrument or a new track is no step of the engine's undo list: js/engine_job.js makes it one of the page's */
+  const asOne = async (label, work, o) => {
+    if (HX.engineJob && HX.engineJob.around) return HX.engineJob.around(label, work, o);
+    const got = await work();
+    await (HX.reloadKeepingHistory ? HX.reloadKeepingHistory() : HX.loadFromEngine());
+    return got;
+  };
   /* give one silent MIDI track a kit (the Clean Kit unless one is named) */
-  DK.give = async function (t, kitId, quiet) {
+  const give = async (t, kitId) => {
+    const k = await HX.api.post('/api/daw/sounds/kit', kitId ? { id: kitId } : {});
+    const r = await HX.mcp.call('instrument_set', { track_id: t.id, instrument: playerOf(k) });
+    await HX.mcp.call('sf2_load', { track_id: t.id, processor_id: procId(r), path: k.path });
+    return k;
+  };
+  /* `shown`: a person asked for it on a track of the open song: one Undo takes the kit off again */
+  DK.give = async function (t, kitId, quiet, shown) {
     if (!DK.silent(t)) return false;
     if (!DK.ready()) { if (!quiet) HX.toast('A drum kit on a track waits for the next engine: this one cannot load instruments yet', 4600); return false; }
     if (HX.editBlocked && HX.editBlocked()) { if (!quiet) HX.toast(HX.editBlocked(), 3200); return false; }
     try {
-      const k = await HX.api.post('/api/daw/sounds/kit', kitId ? { id: kitId } : {});
-      const r = await HX.mcp.call('instrument_set', { track_id: t.id, instrument: k.instrument });
-      await HX.mcp.call('sf2_load', { track_id: t.id, processor_id: procId(r), path: k.path });
+      const k = shown ? await asOne('Drum kit on ' + t.name, () => give(t, kitId), { tracks: [t.id] }) : await give(t, kitId);
       if (!quiet) HX.toast(t.name + ' now plays the ' + k.name, 3600);
       return true;
     } catch (e) { HX.log('err', 'drum kit · ' + e.message); if (!quiet) HX.toast('No kit added: ' + e.message, 4200); return false; }
   };
   /* a click on a silent MIDI track's "no instrument" line (arrange.js) */
-  /* an instrument or a new track is no step of the engine's undo list: what was done before can still be undone */
-  const reread = () => (HX.reloadKeepingHistory ? HX.reloadKeepingHistory() : HX.loadFromEngine());
-  DK.giveAndShow = async function (t) { if (await DK.give(t)) await reread(); };
+  DK.giveAndShow = (t) => DK.give(t, null, false, true);
   /* double-click on a kit in Drums: a new drum track that plays it */
   DK.newTrack = async function (it) {
     if (!DK.canMake()) return HX.toast('A drum track that plays a kit waits for the next engine', 4200);
     if (HX.editBlocked && HX.editBlocked()) return HX.toast(HX.editBlocked(), 3200);
     try {
       const k = await HX.api.post('/api/daw/sounds/kit', { id: it.id });
-      const r = await HX.mcp.call('track_add_midi', { name: k.name, instrument: k.instrument });
-      const tid = r && (r.track_id != null ? r.track_id : r.id != null ? r.id : r.track && r.track.id);
-      await HX.mcp.call('sf2_load', { track_id: tid, processor_id: procId(r), path: k.path });
-      await reread();
+      await asOne('Add drum track ' + k.name, async () => {
+        const r = await HX.mcp.call('track_add_midi', { name: k.name, instrument: playerOf(k) });
+        await HX.mcp.call('sf2_load', { track_id: trackId(r), processor_id: procId(r), path: k.path });
+      });
       HX.toast('New drum track: ' + k.name + '. Draw notes on it and they play the kit.', 4600);
     } catch (e) { HX.log('err', 'drum kit · ' + e.message); HX.toast('No drum track: ' + e.message, 4200); }
   };
@@ -3363,7 +3378,7 @@
     const got = [];
     for (const t of drums) if (await DK.give(t, null, true)) got.push(t.name);
     if (!got.length) return;
-    await HX.loadFromEngine();
+    await (HX.reloadKeepingHistory || HX.loadFromEngine)();
     HX.toast('Default kit (the original kit could not be loaded) added to ' + got.join(', ') + ': swap or remove it in Devices', 7000);
   };
 

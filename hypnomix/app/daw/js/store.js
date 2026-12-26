@@ -766,6 +766,23 @@
     HX.emit('history');
     if (!bad.length) HX.toast((dir === 'undo' ? 'Undo: ' : 'Redo: ') + h.label);
   }
+  /* the engine's own name of a step ("insert file", "split region") in the words the page uses */
+  const STEP_WORDS = { 'insert file': 'Import audio', 'import notes': 'Notes', 'write automation': 'Automation', 'add marker': 'Add marker', 'remove marker': 'Delete marker' };
+  function plainStep(name) {
+    const raw = String(name || '').trim();
+    if (STEP_WORDS[raw.toLowerCase()]) return STEP_WORDS[raw.toLowerCase()];
+    const said = raw.replace(/_/g, ' ').replace(/\bregions?\b/gi, (w) => (/s$/i.test(w) ? 'clips' : 'clip')).replace(/\bplaylist\b/gi, 'track');
+    return said ? said[0].toUpperCase() + said.slice(1) : 'last edit';
+  }
+  /* The redo just done was only the marker js/engine_job.js sets to count the engine's steps: it goes again. */
+  async function redidProbe(er) {
+    const name = HX.engineJob && HX.engineJob.PROBE;
+    if (!name || !/marker/i.test(String(er.nextUndo || 'marker'))) return false;
+    const r = await HX.mcp.call('markers_list', {}, { quiet: true });
+    if (!((r && r.markers) || []).some((m) => m && m.name === name)) return false;
+    await HX.mcp.call('session_undo', { count: 1 }, { quiet: true });
+    return true;
+  }
   async function runHistoryStep(dir, onDone) {
     const isUndo = dir === 'undo';
     for (let attempt = 0; attempt < 16; attempt++) {
@@ -799,8 +816,9 @@
               const moved = isUndo
                 ? (er && er.undoDepthAfter < er.undoDepthBefore)
                 : (er && er.redoDepthAfter < er.redoDepthBefore);
+              if (moved && !isUndo && await redidProbe(er)) return HX.toast('Nothing to redo');
               if (moved) {
-                const stepName = (isUndo ? er.nextRedo : er.nextUndo) || 'edit';
+                const stepName = plainStep(isUndo ? er.nextRedo : er.nextUndo);
                 if (typeof HX.refreshRegions === 'function') {
                   const allTids = HX.allTracks().filter((t) => !t.isMaster && !t.isReturn).map((t) => t.id);   // a bus has no clips
                   await HX.refreshRegions(allTids, { fromUndo: true });

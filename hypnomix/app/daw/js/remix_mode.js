@@ -2025,7 +2025,7 @@
     }
 
     if (!job && typeof HX.loadFromEngine === 'function') {
-      try { await HX.loadFromEngine(); } catch (_) {}
+      try { await (HX.reloadKeepingHistory || HX.loadFromEngine)(); } catch (_) {}
     }
     return { tracksAdded, scenesAdded, padTrackId, trackIds: Object.values(stemIdToTrackId) };   /* what plays: the A/B switch must not open the muted note tracks */
   }
@@ -2480,10 +2480,15 @@
     state.busyText = 'Pasting track/clips into this remix version…';
     render();
     try {
-      const res = await apiPost('/api/daw/remix/clipboard/paste', {});
-      if (!res || !res.ok) throw new Error((res && res.error) || 'Paste failed');
-      if (typeof HX.loadFromEngine === 'function') {
-        try { await HX.loadFromEngine(); } catch (_) {}
+      const paste = async () => {
+        const got = await apiPost('/api/daw/remix/clipboard/paste', {});
+        if (!got || !got.ok) throw new Error((got && got.error) || 'Paste failed');
+        return got;
+      };
+      const one = HX.mcp && HX.mcp.connected && HX.engineJob && HX.engineJob.around;
+      const res = one ? await HX.engineJob.around('Paste into this remix', paste) : await paste();
+      if (!one && typeof HX.loadFromEngine === 'function') {
+        try { await (HX.reloadKeepingHistory || HX.loadFromEngine)(); } catch (_) {}
       }
       state.notice = 'Pasted into active version: ' + (res.summary || 'Track') + ' (' + (res.pasted_regions || 0) + ' clips)';
     } catch (err) {

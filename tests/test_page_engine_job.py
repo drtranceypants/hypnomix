@@ -110,5 +110,128 @@ run(async () => {
         self.assertEqual(r["b"], [])
 
 
+AROUND = SETUP + """
+const see = () => ({ history: HX.S.history.map((h) => h.label), future: HX.S.future.map((h) => h.label), steps: E.undo.length,
+  tracks: E.tracks.map((t) => t.name + ':' + t.plugins.map((p) => p.name || p.uniqueId).join('+')), regions: Object.keys(E.regions).length,
+  markers: Object.values(E.markers).map((m) => m.name) });
+/* what the app's own server does in the engine, unseen by the page */
+const server = async (fx) => {
+  const t = await E.call('track_add_midi', { name: 'Drums', instrument: 'kit' });
+  await E.call('midi_note_import_json_to_new_region_samples', { trackId: t.trackId, name: 'Verse', startSample: 0, endSample: 96000,
+    midi: { midi_events: [{ bar: 1, b: 1, n: 36, v: 100, l: 0.5, channel: 10 }] } });
+  await E.call('markers_add', { name: 'Verse', type: 'section', bar: 1, beat: 1 });
+  if (fx) await E.call('plugin_add_by_unique_id', { id: fx, uniqueId: 'echo' });
+};
+"""
+
+
+class WorkOfTheServerTests(unittest.TestCase):
+    """HX.engineJob.around: what the app's server did in the engine is one Undo, and what was done before stays undoable."""
+
+    def test_one_undo_takes_all_of_it_back_and_a_redo_does_it_again(self):
+        r = _pagejs.run(self, AROUND + """
+run(async () => {
+  const own = await E.call('track_add_midi', { name: 'Bass', instrument: 'synth' });
+  HX.S.history.push({ label: 'Fader', ops: [], undo: async () => {}, redo: async () => {} });
+  const got = await HX.engineJob.around('Groove Drummer', async () => { await server(own.trackId); return { ok: 7 }; }, { tracks: [own.trackId] });
+  const made = see(); await HX.undo();
+  const undone = see(); await HX.redo();
+  const redone = see(); await HX.undo(); await HX.undo();
+  out({ got, made, undone, redone, last: see() });
+});
+""")
+        full = ["Bass:synth+echo", "Drums:kit"]
+        self.assertEqual(r["got"], {"ok": 7})
+        self.assertEqual(r["made"], {"history": ["Fader", "Groove Drummer"], "future": [], "steps": 2, "tracks": full, "regions": 1, "markers": ["Verse"]})
+        self.assertEqual(r["undone"], {"history": ["Fader"], "future": ["Groove Drummer"], "steps": 0, "tracks": ["Bass:synth"], "regions": 0, "markers": []})
+        self.assertEqual(r["redone"], r["made"])
+        self.assertEqual((r["last"]["history"], r["last"]["future"]), ([], ["Groove Drummer", "Fader"]))
+
+    def test_work_that_failed_or_did_nothing_leaves_nothing_and_no_entry(self):
+        r = _pagejs.run(self, AROUND + """
+run(async () => {
+  let said = '';
+  await HX.engineJob.around('X', async () => { await server(); throw new Error('no kit'); }).catch((e) => { said = e.message; });
+  const failed = see();
+  await HX.engineJob.around('X', async () => { await server(); return { applied: false }; }, { done: (a) => a.applied });
+  out({ said, failed, nothing: see() });
+});
+""")
+        empty = {"history": [], "future": [], "steps": 0, "tracks": [], "regions": 0, "markers": []}
+        self.assertEqual((r["said"], r["failed"], r["nothing"]), ("no kit", empty, empty))
+
+    def test_redo_never_brings_the_marker_that_counts_the_steps(self):
+        r = _pagejs.run(self, AROUND + """
+run(async () => {
+  const toasts = []; HX.toast = (m) => toasts.push(m);
+  HX.allTracks = () => []; HX.refreshRegions = async () => {};
+  await HX.engineJob.around('X', async () => ({}), { done: () => false });
+  const redoable = E.redo.length;
+  await HX.redo();
+  const probe = { redoable, marks: see().markers, said: toasts.slice() };
+  /* a page opened again on a song the engine still has steps of */
+  E.redo.length = 0; await E.call('markers_add', { name: 'Verse', type: 'section', bar: 1, beat: 1 });
+  E.undo[E.undo.length - 1].name = 'split regions';
+  toasts.length = 0; await HX.undo(); await HX.redo();
+  out({ probe, said: toasts, marks: see().markers });
+});
+""")
+        self.assertEqual(r["probe"], {"redoable": 1, "marks": [], "said": ["Nothing to redo"]})
+        self.assertEqual((r["said"], r["marks"]), (["Undo: Split clips", "Redo: Split clips"], ["Verse"]))
+
+
+class DrumKitTracks(unittest.TestCase):
+    """browser.js: a kit on a new track, or on a silent one, is loaded with the ids the engine really gives, as one Undo."""
+
+    def test_a_kit_is_loaded_and_taken_back(self):
+        r = _pagejs.run(self, AROUND + """
+P.load(['browser.js']);
+run(async () => {
+  HX.api = { post: async (path, body) => ({ path: '/kits/house.sf2', name: 'House Kit', instrument: { uri: 'urn:fluid', name: 'fluid' }, asked: body }) };
+  const toasts = []; HX.toast = (m) => toasts.push(m);
+  await HX.drumKit.newTrack({ id: 'gen:kit:house' });
+  const made = see(), kit = E.tracks[0] && E.tracks[0].kit;
+  await HX.undo(); const undone = see();
+  const t = await E.call('tracks_add', { type: 'midi', name: 'Drum' });
+  const id = t.created.routes[0].id;
+  await HX.drumKit.giveAndShow({ id, name: 'Drum', real: true, kind: 'midi', devices: [] });
+  const given = see(), kit2 = E.tracks[0].kit; await HX.undo();
+  out({ made, kit, undone, given, kit2, last: see(), toasts });
+});
+""")
+        self.assertEqual((r["made"]["tracks"], r["made"]["history"], r["kit"]), (["House Kit:urn:fluid"], ["Add drum track House Kit"], "/kits/house.sf2"), r["toasts"])
+        self.assertEqual(r["undone"]["tracks"], [])
+        self.assertEqual((r["given"]["tracks"], r["given"]["history"], r["kit2"]), (["Drum:urn:fluid"], ["Drum kit on Drum"], "/kits/house.sf2"), r["toasts"])
+        self.assertEqual(r["last"]["tracks"], ["Drum:"])
+
+
+class GroupUndoNames(unittest.TestCase):
+    """groups.js: the undo step of a new group reads as a sentence, whatever the group is called."""
+
+    def test_no_group_group(self):
+        r = _pagejs.run(self, SETUP + """
+HX.h = (tag, at, ...kids) => ({ tag, value: at && at.value, kids: kids.flat(), dataset: {}, append(...x) { this.kids.push(...x); },
+  querySelectorAll() { return this.kids.flatMap((k) => (k && k.kids ? k.kids : [])).filter((k) => k && k.checked); } });
+document.head = { append() {}, appendChild() {} };
+HX.liveEngine = { quiet: async () => ({ groups: [] }) };
+P.load(['groups.js']);
+run(async () => {
+  const real = E.call;
+  E.call = async (t, a) => (t === 'group_create' ? { group: { groupId: 'g1', name: a.name } } : t === 'groups_list' ? { groups: [] } : real(t, a));
+  HX.S.session.tracks = [{ id: '1', name: 'Bass', real: true, kind: 'audio' }, { id: '2', name: 'Drums', real: true, kind: 'audio' }];
+  HX.editBlocked = () => '';
+  const names = [];
+  for (const typed of ['Group', 'Rhythm']) {
+    HX.confirm = async (title, body) => { const find = (o) => (o && o.tag === 'input.grp-name' ? o : ((o && o.kids) || []).map(find).find(Boolean)); find(body).value = typed; return true; };
+    await HX.groups.create(['1', '2']);
+    await new Promise((ok) => setTimeout(ok, 20));
+    names.push(HX.S.history[HX.S.history.length - 1].label);
+  }
+  out(names);
+});
+""")
+        self.assertEqual(r, ["Group 2 tracks", "Group 2 tracks as Rhythm"])
+
+
 if __name__ == "__main__":
     unittest.main()
