@@ -84,6 +84,40 @@
     return m && m.divisionsPerBar > 0 && m.noteValue > 0 ? [m.divisionsPerBar, m.noteValue] : null;
   };
 
+  /* The song's tempo map written for other time signatures ([{ bar, divisions_per_bar, note_value }]), as points for
+     tempo_set_points. The engine keeps a tempo change at its bar number, so 4 / 4 turned into 3 / 4 would leave every change a
+     beat too early for each bar before it, and the bars beside the music. Here every beat stays at its second. A point
+     sits on a beat: a change between two beats of the new time signature becomes the tempo of that whole beat. */
+  G.pointsIn = function (meters) {
+    const old = G.get(), now = HX.timemap({ tempos: [{ beat: 0, bpm: 120 }], meters: meters.map((m) => ({ bar: m.bar, divisionsPerBar: m.divisions_per_bar, noteValue: m.note_value })) }, 48000);
+    const lineAt = (q) => {
+      const bar = Math.max(1, Math.floor(now.beatToBar(q + EPS) + EPS)), m = now.meterAtBar(bar), q0 = now.barToBeat(bar);
+      const beat = Math.min(m.divisionsPerBar - 1, Math.max(0, Math.floor((q - q0) / m.divQ + 1e-6)));
+      return { q: q0 + beat * m.divQ, bar, beat: beat + 1, next: q0 + (beat + 1) * m.divQ };
+    };
+    const tempos = G.map ? G.map.tempos : fallback().tempos;
+    const from = tempos.map((p) => (p.bbt ? old.barToBeat(p.bbt.bar) + (p.bbt.beat - 1 + (p.bbt.ticks || 0) / 1920) * old.meterAtBar(p.bbt.bar).divQ : p.beat || 0));
+    const lines = new Map(), add = (l) => { if (!lines.has(tidy(l.q))) lines.set(tidy(l.q), l); return l; };
+    from.forEach((q, i) => {
+      let l = add(lineAt(q));
+      const end = tempos[i].ramped && i + 1 < from.length ? from[i + 1] : q;
+      while (l.q < end - 1e-6 && lines.size < 4000) l = add(lineAt(l.next));
+    });
+    const list = [...lines.values()].sort((a, b) => a.q - b.q), out = [];
+    let clock = 0, bpm = 0;
+    list.forEach((l, i) => {
+      const z = list[i + 1], dq = z ? z.q - l.q : 0, due = z ? old.beatToSec(z.q) : 0;
+      if (!z || !bpm || Math.abs(clock + (dq * 60) / bpm - due) > 2e-4) {
+        const v = z ? (dq * 60) / Math.max(0.01, due - clock) : old.bpmAt(l.q + EPS);
+        const r = Math.max(20, Math.min(400, Math.round(v * 1000) / 1000));
+        if (r !== bpm) out.push({ bar: l.bar, beat: l.beat, bpm: r, time: Math.round(clock * 1e4) / 1e4 });
+        bpm = r;
+      }
+      clock += (dq * 60) / bpm;
+    });
+    return out;
+  };
+
   /* view beat <-> music beat (quarter notes from the session start) */
   G.music = (vb) => G.get().secToBeat(HX.beatsToSec(vb));
   G.view = (mb) => HX.secToBeats(G.get().beatToSec(mb));

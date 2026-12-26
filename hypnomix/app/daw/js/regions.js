@@ -2929,6 +2929,29 @@
       return r;
     });
   }
+  /* A tempo or a time signature typed, tapped or turned by hand (js/transport.js). HX.tempoEdit() keeps how it was;
+     .sent(label, answer, step) puts the edit on the Undo list as soon as the engine has it, so that the list and the
+     engine's own steps stay in one order; .shown() keeps how it looks once the page has read it back. A knob or a tap
+     that sends many tempos in a row is one entry. */
+  HX.tempoEdit = function (was) {
+    const at = S.session, before = Object.assign(captureTempoSnapshot(), was);
+    let op = null;
+    return {
+      sent(label, r, step) {
+        if (S.session !== at || (r && r.undoable === false)) return;
+        const last = S.history[S.history.length - 1], now = Date.now();
+        if (last && last.tempoRun && last.label.split(':')[0] === label.split(':')[0] && now - last.t < 1200 && !S.future.length) {
+          op = last.ops[0]; op.engineSteps.push(step); last.t = now; last.label = label;
+        } else {
+          op = { trackId: '__tempo', param: 'tempoMapApply', key: 'tempo', before, engineSteps: [step] };
+          S.history.push({ label, source: 'you', t: now, tempoRun: true, ops: [op] }); S.future = [];
+        }
+        op.after = captureTempoSnapshot();
+        HX.emit('history'); HX.emit('edit', S.history[S.history.length - 1]);
+      },
+      shown() { if (op && S.session === at) op.after = captureTempoSnapshot(); },
+    };
+  };
   HX.applyTempoMapToSession = (pts, meters, bpm, opts) => commitTempoMap((opts && opts.label) || 'Apply tempo map', pts, meters, bpm, opts);
 
   async function reorderTracksBelow(freshIds, belowTrackId) {

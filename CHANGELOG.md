@@ -186,9 +186,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   a tempo no longer changes how long your recordings are drawn.
 - **Stems recorded to a click get that click's tempo,** even when the drummer drags for a few bars.
 - **Bar numbers follow the tempo map everywhere:** in dialogs, exports, markers, takes, lyrics and slices.
+- **A typed tempo or time signature can be undone.** It was missing from the Undo list, and Undo then refused the edits before
+  it. In a song whose tempo changes, another time signature now leaves every beat on the music.
 - **MIDI clips are as long as you asked in songs whose tempo changes.** Their last notes could be cut off.
 - **Slicing, audio to MIDI, playable pads, Voice Convert, Tune & Align, chord detection, lyrics and the groove tools work on
   songs you open again and on cut clips.** Slicing never makes up notes, and lyrics appear where the voice is in the song.
+  Chords are found, and sent to MIDI, on the bars of songs whose tempo changes or that are not in 4/4.
 - **A remix's bass, pads and chops are really heard,** and its sections, markers and scenes start on the right bar.
 - **New beats hear your kick, snare and hats as they are.** Every eighth note could be taken for a snare.
 - **Reverb and Delay returns, the HypnoMix Synth and Looper buttons, and the Step Sequencer's "print to MIDI clip" work.** The

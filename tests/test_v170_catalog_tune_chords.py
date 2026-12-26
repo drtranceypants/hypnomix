@@ -428,6 +428,26 @@ class ChordTrackAudioMidiAndState(unittest.TestCase):
         with self.assertRaises(ValueError):
             CT.detect_chords_from_audio(wav, 0)
 
+    def test_chords_are_read_at_the_bar_lines_of_a_song_whose_tempo_changes(self):
+        """half a second before the first bar, then bars that get longer: one chord a bar, none made up at a bar line"""
+        prog, lens = [("A", "min"), ("F", "maj"), ("C", "maj"), ("G", "maj")], [1.7, 1.7, 2.6, 2.6]
+        y = np.concatenate([np.zeros(SR // 2)] + [self.pad(CT.chord_notes(r, q, octave=3) + CT.chord_notes(r, q), d)
+                                                 for (r, q), d in zip(prog, lens)])
+        wav = self.td / "drift.wav"
+        sf.write(str(wav), y, SR)
+        lines = [0, 0.5]                                       # in seconds: every bar line and the middle of every bar
+        for d in lens:
+            lines += [lines[-1] + d / 2, lines[-1] + d]
+        edges = [round(s * 2, 6) for s in lines]               # 120 BPM: two beats a second
+        got = CT._route_detect({"path": str(wav), "bpm": 120, "edges": edges, "offset_s": 0})["chords"]
+        self.assertEqual([c["label"] for c in got], ["Am", "F", "C", "G"])
+        for c, a, d in zip(got, (0.5, 2.2, 3.9, 6.5), lens):
+            self.assertAlmostEqual(c["start_beat"], a * 2, places=2)
+            self.assertAlmostEqual(c["duration_beats"], d * 2, places=2)
+        for bad in ([0], [0, 2, 1], [0, float("nan")], "0,1", [-1, 2]):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                CT.detect_chords_from_audio(wav, 120, edges=bad)
+
     def test_midi_export(self):
         from hypnomix.project import mpe as MP
         chords, _ = CT.starter_progression("lofi-chill", "C major")
