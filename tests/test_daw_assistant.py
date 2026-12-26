@@ -1237,7 +1237,7 @@ class Hardening(Flow):
         reads = [c[0] for c in self.e.calls]
         self.assertEqual(reads.count("track_get_info"), 30)
         self.assertEqual(reads.count("track_get_regions"), 0)                       # a big session: regions are read per track
-        self.assertEqual(len(reads), 32)                                            # one each, not two each
+        self.assertEqual(len(reads), 33)                                            # one each, not two each, and the tempo map
         self.assertGreater(self.e.max_active, 1)                                    # they overlap
         self.assertLess(took, 30 * 0.05)        # quicker than one after another (a slow test machine took 1.09 s of the 1.5 s)
 

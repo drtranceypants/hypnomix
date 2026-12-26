@@ -71,11 +71,27 @@ class Ruler:
         first, q, div, whole = [m for m in self.m if m[0] <= max(bar, self.m[0][0])][-1]
         return q + (bar - first) * whole + (beat - 1.0) * div
 
+    def bar_seconds(self, bar: float) -> float:
+        """Where bar `bar` starts (3.5: the middle of bar 3), in seconds."""
+        return self.seconds(self.at(bar, 1.0))
+
+    def bpm_range(self) -> tuple[float, float]:
+        v = [p[2] for p in self.t] + [p[3] for p in self.t if p[3]]
+        return min(v), max(v)
+
     def bbt(self, quarters: float) -> tuple[int, float]:
         ticks = round(quarters / TICK) * TICK
         first, q, div, whole = [m for m in self.m if m[1] <= max(ticks, self.m[0][1]) + 1e-9][-1]
         n = math.floor((ticks - q) / whole + 1e-9)
         return first + n, round(1.0 + max(0.0, ticks - q - n * whole) / div, 6)
+
+
+def ruler(tempo_map: Any) -> Ruler | None:
+    """The song's Ruler, or None when the engine's answer is not a tempo map."""
+    try:
+        return Ruler(tempo_map)
+    except (KeyError, TypeError, ValueError, IndexError):
+        return None
 
 
 def fitted(args: dict[str, Any], tempo_map: Any) -> dict[str, Any] | None:

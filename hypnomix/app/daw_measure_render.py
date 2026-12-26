@@ -584,8 +584,10 @@ def _resolve_bounds(
     body: dict[str, Any],
     default_bpm: float = 120.0,
     default_bpb: float = 4.0,
+    ruler: Any = None,
 ) -> tuple[float, float, bool]:
-    """Validate and resolve excerpt time bounds -> (start_sec, end_sec, explicit_end)."""
+    """Validate and resolve excerpt time bounds -> (start_sec, end_sec, explicit_end). ruler: the song's own bars
+    (daw_midi_clip_length.Ruler), used where the caller did not say the tempo and the meter himself."""
     start_sec = _parse_finite(body, "start_sec")
     end_sec = _parse_finite(body, "end_sec")
     start_bar = _parse_finite(body, "start_bar")
@@ -602,6 +604,9 @@ def _resolve_bounds(
     eff_bpm = bpm if bpm is not None else (default_bpm if default_bpm > 0 else 120.0)
     eff_bpb = bpb if bpb is not None else (default_bpb if default_bpb > 0 else 4.0)
     bar_sec = (60.0 / eff_bpm) * eff_bpb
+
+    def bar_at(bar: float) -> float:
+        return ruler.bar_seconds(bar) if ruler is not None and bpm is None and bpb is None else (bar - 1.0) * bar_sec
 
     if start_sec is not None and start_bar is not None:
         raise ValueError("provide either start_sec or start_bar, not both")
@@ -622,7 +627,7 @@ def _resolve_bounds(
         raise ValueError(f"duration_sec must be > 0 and <= {MAX_EXCERPT_SEC:.0f} s")
 
     if start_bar is not None:
-        start_s = (start_bar - 1.0) * bar_sec
+        start_s = bar_at(start_bar)
     elif start_sec is not None:
         start_s = start_sec
     else:
@@ -632,7 +637,7 @@ def _resolve_bounds(
     if end_bar is not None:
         if start_bar is not None and end_bar <= start_bar:
             raise ValueError("end_bar must be greater than start_bar")
-        end_s = (end_bar - 1.0) * bar_sec
+        end_s = bar_at(end_bar)
         explicit_end = True
     elif end_sec is not None:
         end_s = end_sec
@@ -739,9 +744,16 @@ def render_and_measure(body: dict[str, Any] | None, engine: Any = None) -> tuple
             bpb = float(ts["numerator"])
     except Exception:
         pass
+    ruler = None
+    if body.get("start_bar") is not None or body.get("end_bar") is not None:      # the tempo above is the one at the playhead
+        from hypnomix.app import daw_midi_clip_length as MCL
+        try:
+            ruler = MCL.ruler(_engine_tool(engine, "tempo_get_map", {}, timeout=10.0))
+        except Exception:
+            ruler = None
 
     try:
-        start_s, end_s, explicit_end = _resolve_bounds(body, default_bpm=bpm, default_bpb=bpb)
+        start_s, end_s, explicit_end = _resolve_bounds(body, default_bpm=bpm, default_bpb=bpb, ruler=ruler)
     except ValueError as e:
         return 400, {"ok": False, "error": str(e)}
 

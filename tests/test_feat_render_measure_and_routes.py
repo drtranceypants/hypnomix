@@ -218,6 +218,27 @@ class TestMeasureAudioArrayAndRender(unittest.TestCase):
         # Temporary scratch bounce must be cleaned up in finally:
         self.assertFalse(eng.written_paths[0].exists())
 
+    def test_bars_of_a_song_whose_tempo_and_meter_change_are_its_own_bars(self):
+        """Bars 3 to 5 used to be counted at the tempo of the playhead, so another part of the song was measured."""
+        from hypnomix.app import daw_measure_render as DMR
+
+        class _Mapped(_FakeExportEngine):
+            def call(self, method, params=None, timeout=None):
+                if (params or {}).get("name") == "tempo_get_map":        # 120 BPM in 4/4, then 60 BPM in 3/4 from bar 3
+                    return {"structuredContent": {
+                        "tempos": [{"quarters": 0, "time": 0, "bpm": 120.0}, {"quarters": 8, "time": 4.0, "bpm": 60.0}],
+                        "meters": [{"bbt": {"bar": 1}, "divisionsPerBar": 4, "noteValue": 4},
+                                   {"bbt": {"bar": 3}, "divisionsPerBar": 3, "noteValue": 4}]}}
+                return super().call(method, params, timeout)
+
+        eng = _Mapped(_sine(220.0, 12.0), sr=48000, bpm=120.0)
+        code, res = DMR.render_and_measure({"start_bar": 3, "end_bar": 5}, engine=eng)
+        self.assertEqual(code, 200, res)
+        self.assertEqual(res["range"]["start_sec"], 4.0)
+        self.assertAlmostEqual(res["range"]["end_sec"], 10.0, delta=0.02)
+        code, res = DMR.render_and_measure({"start_bar": 3, "end_bar": 5, "bpm": 120, "beats_per_bar": 4}, engine=eng)
+        self.assertAlmostEqual(res["range"]["end_sec"], 8.0, delta=0.02)      # a tempo said by the caller still counts
+
     def test_render_and_measure_invalid_bounds_and_missing_source_return_400(self):
         from hypnomix.app import daw_measure_render as DMR
 

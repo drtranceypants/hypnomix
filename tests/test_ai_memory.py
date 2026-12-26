@@ -564,6 +564,23 @@ class TestAIMemoryBugs(unittest.TestCase):
         self.assertIn("Transport: stopped", note)
         self.assertNotIn("123456", note)
 
+    def test_a_song_whose_tempo_changes_is_not_told_as_one_tempo(self):
+        tempos = [{"quarters": 0, "time": 0, "bpm": 92.0}, {"quarters": 16, "time": 10.4348, "bpm": 104.5}]
+        meters = [{"bbt": {"bar": 1}, "divisionsPerBar": 4, "noteValue": 4}]
+        info = {"sessionName": "S", "tempoBpm": 104.5}
+        from unittest import mock
+        reads = {"session_get_info": info, "tracks_list": {"tracks": []}, "tempo_get_map": {"tempos": tempos, "meters": meters}}
+        self._fake_engine(info, [])
+        with mock.patch.object(CH, "_engine_read", lambda tool, args, **kw: reads.get(tool)):
+            note = CH._session_map_dynamic_note()
+            self.assertIn("Tempo: 92 to 104.5 BPM through the song", note)
+            self.assertNotIn("BPM: 104.5", note)
+            self.assertIn("92 to 104.5 BPM", json.loads(CH.session_overview())["tempo_changes"])
+            tempos.pop()
+            info["tempoBpm"] = 92.0
+            self.assertIn("BPM: 92.0", CH._session_map_dynamic_note())
+            self.assertNotIn("tempo_changes", json.loads(CH.session_overview()))
+
     def test_session_map_reads_never_hold_a_message_for_8_seconds(self):
         calls = []
         self._fake_engine({"sessionName": "S"}, [{"id": "1", "name": "Vox"}], calls)

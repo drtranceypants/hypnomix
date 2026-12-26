@@ -966,6 +966,18 @@ def _engine_read(tool, args, timeout=8):
     return sc if isinstance(sc, dict) else None
 
 
+def _tempo_changes(timeout=8):
+    """What to say about the tempo of a song whose tempo or meter changes, or "": session_get_info knows only the tempo at
+    the playhead."""
+    from hypnomix.app import daw_midi_clip_length as MCL
+    ruler = MCL.ruler(_engine_read("tempo_get_map", {}, timeout=timeout))
+    if ruler is None or (ruler.steady() and len(ruler.m) < 2):
+        return ""
+    low, high = ruler.bpm_range()
+    what = "one tempo, but the meter changes" if ruler.steady() else f"{low:.4g} to {high:.4g} BPM"
+    return f"{what} through the song (daw_tempo_get_map has every change; do not count bars at one tempo)"
+
+
 def session_overview():
     """The whole session in one text: one read per track, all in flight together (a few at a time, 20 s at most, 80
     tracks at most), never two reads one after the other for each track. A track not read in time, or past the cap, is
@@ -1012,6 +1024,9 @@ def session_overview():
                transport=s.get("transport"), pan_convention="0 = right, 0.5 = centre, 1 = left", tracks=tracks)
     if not small:
         out["regions"] = "not listed for a session this size: daw_track_get_regions {id} reads one track's"
+    changes = _tempo_changes()
+    if changes:
+        out["tempo_changes"] = changes
     size = lambda: len(json.dumps(out, default=str, separators=(",", ":")))
     if size() > OVERVIEW_CHARS:                # a big session: the regions go first (each track keeps a count)
         for row in tracks:
@@ -2392,7 +2407,10 @@ def _session_map_dynamic_note():
         if isinstance(tr, dict):      # the engine sends {rolling, speed, sample, state}: the playhead sample changes all the time
             tr = tr.get("state") or ("playing" if tr.get("rolling") else "stopped")
         hdr = [f"Session: {name}"]
-        if bpm is not None:
+        changes = _tempo_changes(MAP_READ_SECONDS)
+        if changes:                   # the tempo at the playhead would be another one in every message
+            hdr.append(f"Tempo: {changes}")
+        elif bpm is not None:
             hdr.append(f"BPM: {bpm}")
         if sr is not None:
             hdr.append(f"Rate: {sr} Hz")

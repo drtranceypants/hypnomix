@@ -598,10 +598,13 @@ def paste_into_session(
     first_bar = min((int(r.get("start_bar") or 1) for r in regs), default=1)
     bar_shift = (int(target_bar) - first_bar) if target_bar is not None else 0
 
-    shift_samples = 0
-    bar_samples = 0
+    def bar_sample(bar: float) -> int:
+        """Where a bar of this song starts, in samples: by its tempo map, or by its one tempo."""
+        return int(round(ruler.bar_seconds(bar) * sr)) if ruler is not None else int(round((bar - 1) * bar_sec * sr))
+
+    ruler, sr, bar_sec = None, 48000, 2.0
     if bar_shift != 0 or any(rg.get("start_sample") is None for rg in regs):
-        sr, bpm, ts_num, ts_den = 48000, 120.0, 4.0, 4.0
+        bpm, ts_num, ts_den = 120.0, 4.0, 4.0
         try:
             sinfo = _tool_json(engine, "session_get_info", {}) or {}
             if isinstance(sinfo, dict):
@@ -617,8 +620,11 @@ def paste_into_session(
         except Exception:
             pass
         bar_sec = (60.0 / max(1.0, bpm)) * (ts_num * 4.0 / max(1.0, ts_den))
-        bar_samples = int(round(bar_sec * sr))
-        shift_samples = int(round(bar_shift * bar_sec * sr))
+        from hypnomix.app import daw_midi_clip_length as MCL
+        try:                                               # tempoBpm is only the tempo at the playhead
+            ruler = MCL.ruler(_tool_json(engine, "tempo_get_map", {}))
+        except Exception:
+            ruler = None
 
     for rg in regs:
         rtype = str(rg.get("type") or track_type).lower()
@@ -643,9 +649,11 @@ def paste_into_session(
             src_paths = [str(p) for p in rg["source_files"] if Path(str(p)).is_file()]
             if src_paths:
                 if rg.get("start_sample") is not None:
-                    pos_samples = max(0, int(rg["start_sample"]) + shift_samples)
+                    was = max(1, int(rg.get("start_bar") or 1))      # as far into its bar as it was
+                    shift = bar_sample(was + bar_shift) - bar_sample(was) if bar_shift else 0
+                    pos_samples = max(0, int(rg["start_sample"]) + shift)
                 else:
-                    pos_samples = max(0, (sb - 1) * bar_samples)
+                    pos_samples = max(0, bar_sample(sb))
                 imp_args: dict[str, Any] = {
                     "paths": src_paths,
                     "mode": "to_track",

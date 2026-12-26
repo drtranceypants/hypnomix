@@ -2117,8 +2117,9 @@
     return m + ':' + (s < 10 ? '0' : '') + s;
   }
   function fmtBbt(beat) {
-    const bpb = barBeats() || 4;
     const b = Math.max(0, Number(beat) || 0);
+    if (HX.grid && HX.grid.where) { const at = HX.grid.where(b); return `${at.bar}.${at.beat}`; }
+    const bpb = barBeats() || 4;
     const bar = Math.floor(b / bpb) + 1;
     const bt = Math.floor(b % bpb) + 1;
     return `${bar}.${bt}`;
