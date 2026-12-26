@@ -53,7 +53,7 @@ stops or restarts that window, and opening a session is done in its own window.
 The browser talks to the engine only through the app (POST /mcp, same origin, the page's token), and the
 Assistant uses the engine's own tools through the same path, asking before anything that changes the session.
 """
-import concurrent.futures, contextlib, errno, hashlib, http.client, io, json, math, os, re, secrets, select, shlex, shutil, signal, socket, stat, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import concurrent.futures, contextlib, errno, filecmp, hashlib, http.client, io, json, math, os, re, secrets, select, shlex, shutil, signal, socket, stat, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -1255,12 +1255,23 @@ def pending_path_for(session_path):
     return ap.parent / (ap.name[:-len(".autosave.ardour")] + ".pending") if ap is not None else None
 
 
+def _soon_after(copy, main):
+    """Is `copy` from the two seconds after `main` was saved, and does it hold something else? The clock alone cannot
+    say whether that is work done after the save, so such a copy is offered, and never loaded by itself."""
+    try:
+        return (0.0 < copy.stat().st_mtime - main.stat().st_mtime <= 2.0 and autosave_file_ok(copy)
+                and not filecmp.cmp(str(copy), str(main), shallow=False))
+    except OSError:
+        return False
+
+
 def recovery_choice(session_path):
     """Which copy of unsaved work wins when both the engine's recovery copy (.pending) and the app's autosave exist:
     "pending" (the engine loads it by itself on its next start), "autosave" (the app offers it), or None. The newest
     valid copy wins: the autosave only beats the .pending when it is more than 2 s newer. A copy that is not valid
     XML, or not more than 2 s newer than the saved file, is not a copy (a .pending left from before the last save
-    must never load over it: see set_aside_stale_pending)."""
+    must never load over it: see set_aside_stale_pending); an autosave from within those 2 s with other content is
+    still offered (_soon_after)."""
     ap = autosave_path_for(session_path)
     pp = pending_path_for(session_path)
     if ap is None or pp is None:
@@ -1272,7 +1283,7 @@ def recovery_choice(session_path):
         p_mt = pp.stat().st_mtime if autosave_file_ok(pp) else 0.0
     except OSError:
         return None
-    a_ok, p_ok = a_mt > m_mt + 2.0, p_mt > m_mt + 2.0
+    a_ok, p_ok = a_mt > m_mt + 2.0 or _soon_after(ap, main), p_mt > m_mt + 2.0
     if p_ok and not (a_ok and a_mt > p_mt + 2.0):
         return "pending"
     return "autosave" if a_ok else None
@@ -1280,8 +1291,9 @@ def recovery_choice(session_path):
 
 def set_aside_stale_pending(session_path):
     """A valid .pending that is not newer than the saved file is from before the last save: the engine would load it by
-    itself over the saved work, so it is renamed to <Stem>.pending.stale (kept, never deleted) before a start. Returns
-    the new path or None."""
+    itself over the saved work, so it is renamed to <Stem>.pending.stale (kept, never deleted) before a start. One from
+    the 2 s after the save that holds something else becomes the autosave instead, which the app offers. Returns the
+    new path or None."""
     pp = pending_path_for(session_path)
     if pp is None or not pp.is_file():
         return None
@@ -1290,6 +1302,9 @@ def set_aside_stale_pending(session_path):
         if not main.is_file() or not autosave_file_ok(pp) or pp.stat().st_mtime > main.stat().st_mtime + 2.0:
             return None
         dst = pp.parent / (pp.name + ".stale")
+        auto = autosave_path_for(session_path)
+        if _soon_after(pp, main) and not (autosave_file_ok(auto) and auto.stat().st_mtime >= pp.stat().st_mtime):
+            dst = auto
         os.replace(str(pp), str(dst))
         return dst
     except OSError:
@@ -1468,7 +1483,7 @@ def autosave_info(session_path=None):
             a_mt = float(auto_p.stat().st_mtime)
             m_mt = float(main_p.stat().st_mtime)
             recovery_mtime = a_mt
-            if (a_mt > m_mt + 2.0 and not getattr(ENGINE, "_autosave_live", False)
+            if ((a_mt > m_mt + 2.0 or _soon_after(auto_p, main_p)) and not getattr(ENGINE, "_autosave_live", False)
                     and not getattr(ENGINE, "_pending_expected", False) and not getattr(ENGINE, "_pending_loaded", False)):
                 recovery_available = True      # (not when the engine loads its own newer .pending copy: one offer, never two)
         except OSError:
@@ -3470,6 +3485,8 @@ class Engine:
             self._stopping = False
             self._failed = ""
             lost = bool(_restart_gen is not None and (self.dirty or self.edirty))   # the engine died with changes the file does not have
+            if self.session and not self.new:
+                set_aside_stale_pending(self.session)  # from before the last save: never loaded over the saved file
             choice = recovery_choice(self.session) if (self.session and not self.new) else None
             cause_note, self._last_exit = (self._last_exit if _restart_gen is not None else None), None
             self._exit_line, self._drained = None, threading.Event()
@@ -3497,8 +3514,6 @@ class Engine:
                 pp = pending_path_for(self.session)    # the newest valid copy wins: the older .pending must not load over the autosave
                 if pp is not None:
                     pp.unlink(missing_ok=True)
-            elif choice is None and self.session and not self.new:
-                set_aside_stale_pending(self.session)  # from before the last save: never loaded over the saved file
             elif choice == "pending":
                 self._pending_expected = True          # decided after READY, by what this engine can do (see _check_pending)
             if cause_note is not None:
