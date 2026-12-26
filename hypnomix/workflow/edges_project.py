@@ -122,7 +122,7 @@ def scan(p, vocal_tracks, look=LOOK_MS, rng=25, max_fade_ms=40, loss=6, cut_rang
 def findings(p, found, where, daw_words):
     """Live's edge findings, with REAPER words, the bar from seconds, and each target as an item locator."""
     for f in found:
-        f["beat"] = f["beat"] * p.tempo / 60.0                 # seconds -> beats, for Live's bar numbering
+        f["beat"] = p.beats_at(f["beat"])                 # seconds -> beats, for Live's bar numbering
     out = ED.findings(found)
     for f in out:
         f["targets"] = [[where[t[0]], *t[1:]] for t in f.get("targets", [])]

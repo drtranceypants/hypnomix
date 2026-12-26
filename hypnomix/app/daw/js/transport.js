@@ -312,6 +312,8 @@
         try {
           stopRes = await HX.mcp.stop();
           sent(stopRes);
+          /* the engine takes Record off when it stops: the button follows, or the next press would switch it off instead of on */
+          if (wasRec && T.rec) { T.rec = false; HX.emit('transport'); }
           if (wasRec && HX.refreshRegions) setTimeout(() => HX.refreshRegions(HX.allTracks().filter((t) => t.arm && t.real).map((t) => t.id)), 300);
         } catch (e) {
           if (seq === playSeq) refused(e);
@@ -410,6 +412,9 @@
     T.rec = !T.rec; HX.emit('transport');
     if (T.rec && HX.tabLeader && HX.tabLeader.claim) HX.tabLeader.claim(true);
     if (HX.cues && HX.cues.onRecChange) HX.cues.onRecChange(T.rec);
+    if (T.rec && S.session && !HX.allTracks().some((t) => t.arm) && !(S.launched && Object.keys(S.launched).length)) {
+      HX.toast('Nothing will be recorded yet: no track is armed. Click ● on a track first, or add one with + Audio.', 5200);
+    }
     if (HX.mcp.connected) HX.liveEngine.rec(T.rec);
     else HX.log('mock', 'transport_set_record_enable {"enabled":' + T.rec + '}');
     const startWithRec = !(opts && opts.noPlay) && HX.settings && typeof HX.settings.get === 'function' && HX.settings.get('record_warp_launch', 'start_playback_with_rec') === true;

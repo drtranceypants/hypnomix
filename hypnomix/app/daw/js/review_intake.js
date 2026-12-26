@@ -103,7 +103,7 @@
         redraw();
         suggestFor(redraw);
       },
-    }, h('option', { value: '' }, 'Auto-detect (track names and sound)'),
+    }, h('option', { value: '' }, 'Guess from the song'),
       list.map((g) => h('option', Object.assign({ value: g }, g === cur ? { selected: '' } : {}), g + (g === I.guess ? ' (my guess)' : ''))),
       h('option', Object.assign({ value: OTHER }, cur === OTHER ? { selected: '' } : {}), 'Other…'));
     if (cur) sel.value = cur;
@@ -308,7 +308,7 @@
     if (I.err) root.append(h('div.rvi-err', { role: 'alert' }, I.err, h('button.btn.ghost', { type: 'button', onclick: () => { I.err = ''; redraw(); } }, 'Dismiss')));
     if (simple) {
       root.append(h('h3.rvi-title', null, 'Ready when you are'),
-        h('p.rvi-sub', null, 'Two questions, then the scan. Not sure of the genre? Auto-detect guesses it from your track names and the measured sound.'),
+        h('p.rvi-sub', null, 'Two questions, then the scan. Not sure of the genre? It is guessed from your track names and the measured sound.'),
         guidedTasteCallout(redraw) || '',
         genreRow(redraw),
         seg('How polished?', POLISH, 'polish', redraw, 'Keep it raw changes the least; Radio polish is the most finished. Fixes stay gentle either way'),

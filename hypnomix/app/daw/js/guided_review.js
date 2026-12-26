@@ -91,6 +91,8 @@
       G.layout = 'guided';
       G.explicit = false;
       G.showTryNote = false;
+      /* Remembered: the first fix put into a song leaves a key behind that would make this person an earlier user */
+      lsSet(PREF_LAYOUT_KEY, 'guided');
     }
     return G.layout;
   }

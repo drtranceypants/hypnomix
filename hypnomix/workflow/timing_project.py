@@ -164,7 +164,7 @@ def analyse(p, tracks, to_grid=False, melodic=(), bass=(), drums=()):
                 continue
             notes["all_onsets"][id(c)] = sorted(h["src"] for h in found)
             for h in found:
-                h.update(beat=h["t"] / spb, sec=h["src"], clip=c, track=name)
+                h.update(beat=p.beats_at(h["t"]), sec=h["src"], clip=c, track=name)
                 hits.append(h)
         if not hits:
             continue
@@ -219,7 +219,7 @@ def findings(p, tracks, issues, notes, strength=1.0):
             # HypnoDAW has no stretch markers: it moves whole clips, and this one would take every other hit with it
             why = "the clip holds other hits too: open it in Tune & Align, or slice it first and move only this hit"
         how_word = "with stretch markers" if daw_kind == "reaper" else "in HypnoDAW"
-        f = dict(id=i["id"], tool="timing", kind=i["kind"], severity=sev, track=i["track"], where=TM.where(i["beat"]),
+        f = dict(id=i["id"], tool="timing", kind=i["kind"], severity=sev, track=i["track"], where=TM.where(i["beat"]), t=round(h["t"], 4),
                  problem=(("OPTIONAL (melodic part: its looseness is part of the feel). " if i.get("optional") else "")
                           + ("LOW END: " if i.get("low") else "")
                           + (f"bass {abs(i['off']) * 1000:.0f} ms {late} against the drums on the {i['kind']}" if i.get("lock")

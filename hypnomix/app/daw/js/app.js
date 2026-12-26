@@ -5553,6 +5553,15 @@
     showEngineNotice((asInfo && asInfo.note) || 'Crash autosave found newer unsaved changes for this session.', [restoreBtn, discardBtn]);
   }
 
+  /* The offer belongs to one song. It came up for the last song on the welcome page and stayed over a new, empty one; it is taken
+     back when the open song has none, and comes again with the song it belongs to. */
+  function endRecoveryOffer() {
+    if (!recoveryBannerActive) return;
+    recoveryBannerActive = false;
+    recoveryPromptKey = '';
+    clearEngineNotice();
+  }
+
   /* in the app: connect by itself once the engine is up (unless you chose the demo), and say when it goes */
   async function watchEngine() {
     if (!HX.api.inApp) return;
@@ -5567,6 +5576,7 @@
       if (st.autosave) {
         if (typeof st.autosave.interval_sec === 'number') autosaveSec = st.autosave.interval_sec;
         if (st.autosave.recovery_available) showRecoveryBanner(st.autosave);
+        else endRecoveryOffer();
       }
       if (st.addon && (st.addon.installed || st.addon.version)) {
         const v = String(st.addon.installed || st.addon.version).trim();
@@ -6439,7 +6449,7 @@
     const ts = S.ui.timeSel, lp = S.session && S.session.loop;
     if (ts && ts.end > ts.start + 1e-6) return { startBeat: ts.start, endBeat: ts.end };
     if (lp && lp.on && lp.end > lp.start) return { startBeat: lp.start, endBeat: lp.end };
-    return { startBeat: 0, endBeat: Math.max(16, Math.min(128, Number(S.session && S.session.lengthBeats) || 32)) };
+    return { startBeat: HX.grid && HX.grid.pickup && HX.grid.pickup() ? HX.barStart(2) : 0, endBeat: Math.max(16, Math.min(128, Number(S.session && S.session.lengthBeats) || 32)) };
   }
   const missing = (what) => { HX.toast(what + ' could not be loaded. Reload the page and try again.', 5000); return null; };
   HX.studioTools = {

@@ -42,6 +42,7 @@ from pathlib import Path
 WRITTEN = ("fade", "cut", "dip", "timing", "mixer", "mpe-discrete", "ace-comp", "ace-sidechain", "masking")      # what fix_ardour writes into the new snapshot
 MIX_NAME = "mix (engine bounce).wav"
 _GRID = {}
+_BAR_TIMES = {}      # session -> beats -> seconds, for one whose tempo changes or whose first bar is short (None: count from the tempo)
 _MEDIA_IDX = {}
 
 
@@ -600,8 +601,10 @@ def _grid(source):
             from hypnomix import project as PJ
             pr = PJ.load(p)
             _GRID[key] = (pr.tempo or 120.0, pr.beats_per_bar or 4, [t.name for t in pr.tracks])
+            _BAR_TIMES[key[0]] = pr.seconds_at if pr.clock or pr.lead_in else None
         except (Exception, SystemExit):     # the reader stops with SystemExit on a session it cannot read
             _GRID[key] = (120.0, 4, [])
+            _BAR_TIMES[key[0]] = None
     return _GRID[key]
 
 
@@ -614,12 +617,15 @@ def _clock(s):
         return None
 
 
-def seconds_of(f, tempo, bpb):
-    """Where a finding is, in seconds from the session start, or None (a whole-take or whole-song finding)."""
+def seconds_of(f, tempo, bpb, bar_time=None):
+    """Where a finding is, in seconds from the session start, or None (a whole-take or whole-song finding).
+    bar_time: beats -> seconds in a session whose tempo changes or whose first bar is short (Project.seconds_at)."""
     e = f.get("edit") if isinstance(f.get("edit"), dict) else {}
     for k in ("t0", "t", "start"):
         if isinstance(e.get(k), (int, float)):
             return float(e[k])
+    if isinstance(f.get("t"), (int, float)):
+        return float(f["t"])
     w = str(f.get("where") or "")
     m = re.search(r"\((-?\d+(?:\.\d+)?) s\)", w)
     if m:
@@ -628,9 +634,9 @@ def seconds_of(f, tempo, bpb):
     if m:
         return _clock(m.group(1))
     m = re.match(r"\s*(?:bars?\s+)?(\d+)(?:\.(\d+))?", w)
-    if m and not w.startswith("whole"):
+    if m and not w.startswith("whole") and not re.match(r"\s*[\d.]+\s*k?Hz\b", w):      # "887 Hz" is a tone, not bar 887
         beats = (int(m.group(1)) - 1) * bpb + (int(m.group(2)) - 1 if m.group(2) else 0)
-        return beats * 60.0 / tempo
+        return bar_time(beats) if bar_time else beats * 60.0 / tempo
     notes = f.get("flagged_notes") or []
     if notes and notes[0].get("time"):
         return _clock(notes[0]["time"])
@@ -859,6 +865,7 @@ def findings(srv, d):
     from hypnomix.workflow import oversight as O
     p = srv.review_payload(d, light=True)
     tempo, bpb, names = _grid(p["source"]) if p.get("source") else (120.0, 4, [])
+    bar_time = _BAR_TIMES.get(str(Path(p["source"]))) if p.get("source") else None
     from hypnomix.core import atomic
     meta = atomic.load_json(d / "daw-session.json", {}, warn=False)
     meta = meta if isinstance(meta, dict) else {}
@@ -867,7 +874,7 @@ def findings(srv, d):
     ipref = _IN.prefs_for(d)                       # this scan's intake laid over the saved preferences (None: no intake)
     intake = _IN.read_intake(d)
     for f in p["findings"]:
-        f["at_s"] = seconds_of(f, tempo, bpb)
+        f["at_s"] = seconds_of(f, tempo, bpb, bar_time)
         f["engine_track"] = engine_track(f.get("track"), names)
         if f["at_s"] is None or not f["engine_track"]:
             _mp, _ms, _mt = _lookup_media(p.get("source"), f.get("track"), f.get("engine_track"))
