@@ -4834,7 +4834,10 @@
           setConn('busy', isNew ? 'Making…' : (isRecover ? 'Restoring…' : 'Opening…'));
           HX.showProjectLoading(loadHeading, 'Starting audio engine and reading session tracks…');
         } });
-      if (st == null) return;                     // cancelled: nothing was touched
+      if (st == null) {                           // cancelled: nothing was touched
+        if (watchEngine.busy) HX.mcp.connected ? setConn('on', 'Engine') : setConn(null, idleLabel());   /* the question came after "Opening…" */
+        return;
+      }
       if (!st.connected) throw new Error(st.error || ('the engine is ' + st.state));
       HX.showProjectLoading(loadHeading, 'Loading tracks, clips, and waveforms…');
       HX.mcp.disconnect();

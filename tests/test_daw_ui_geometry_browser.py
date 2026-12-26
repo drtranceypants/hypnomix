@@ -483,6 +483,96 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             finally:
                 browser.close()
 
+    def _small_window_page(self, p):
+        try:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+        except Exception:
+            browser = p.chromium.launch(headless=True)
+        page = browser.new_context(viewport={"width": 1024, "height": 720}).new_page()
+        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', JSON.stringify({offered: 'declined'})); } catch (e) {}")
+        page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+        page.wait_for_function("() => window.HX && HX.exportDialog && HX.ampModeler && HX.guardedPost", timeout=15000)
+        return browser, page
+
+    def test_export_footer_and_amp_status_in_small_windows(self) -> None:
+        """No row of the Export window shows beneath its footer, a field reached by Tab stops above it, and the
+        status line of the Amp & Tone Studio is in view without scrolling."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._small_window_page(p)
+            try:
+                for vw, vh in ((1024, 720), (1280, 800)):
+                    page.set_viewport_size({"width": vw, "height": vh})
+                    page.evaluate("() => { HX.exportDialog.open(); }")
+                    page.wait_for_selector(".export-dlg .exp-actions", timeout=5000)
+                    page.wait_for_timeout(300)
+                    got = page.evaluate("""() => {
+                        const d = document.querySelector('.export-dlg'), f = d.querySelector('.exp-actions');
+                        d.scrollTop = 0;
+                        const box = d.getBoundingClientRect(), foot = f.getBoundingClientRect();
+                        const under = [];
+                        for (let y = foot.top + 2; y < box.bottom - 2; y += 4) {
+                            const el = document.elementFromPoint(foot.left + foot.width / 2, y);
+                            if (el && d.contains(el) && !f.contains(el)) under.push(el.id || el.className || el.tagName);
+                        }
+                        d.querySelector('#expName').focus();
+                        const name = d.querySelector('#expName').getBoundingClientRect();
+                        return { scrolls: d.scrollHeight > d.clientHeight, gap: box.bottom - foot.bottom, under,
+                                 name: name.bottom, foot: f.getBoundingClientRect().top };
+                    }""")
+                    if (vw, vh) == (1024, 720):
+                        self.assertTrue(got["scrolls"], got)   # else this proves nothing
+                    self.assertLessEqual(got["gap"], 2, got)
+                    self.assertEqual(got["under"], [], got)
+                    self.assertLessEqual(got["name"], got["foot"], got)
+                    page.keyboard.press("Escape")
+                    page.wait_for_selector(".export-dlg", state="hidden", timeout=5000)
+
+                    page.evaluate("() => { HX.ampModeler.open(); }")
+                    page.wait_for_selector(".hx-amp-status", timeout=5000)
+                    page.wait_for_timeout(300)
+                    amp = page.evaluate("""() => {
+                        const b = document.querySelector('.hx-amp-body'), s = document.querySelector('.hx-amp-status').getBoundingClientRect();
+                        const el = document.elementFromPoint(s.left + s.width / 2, s.top + s.height / 2);
+                        return { scrolls: b.scrollHeight > b.clientHeight, top: s.top, bottom: s.bottom, h: innerHeight,
+                                 seen: !!(el && el.closest('.hx-amp-status')) };
+                    }""")
+                    self.assertTrue(amp["scrolls"], amp)
+                    self.assertLessEqual(amp["bottom"], amp["h"], amp)
+                    self.assertTrue(amp["seen"], amp)
+                    page.evaluate("() => { HX.ampModeler.close(); }")
+            finally:
+                browser.close()
+
+    def test_a_song_with_files_on_another_computer_is_opened_only_after_a_yes(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._small_window_page(p)
+            try:
+                page.evaluate("""() => {
+                    window._sent = [];
+                    HX.askUnsaved = async () => ({});
+                    HX.api.post = async (url, body) => {
+                        window._sent.push(body);
+                        if (body.known_computers) return { ok: true };
+                        throw Object.assign(new Error('other'), { status: 409, body: { error: 'other', other_computers: ['studio-pc'] } });
+                    };
+                }""")
+                for button, sent, result in (("Cancel", 1, None), ("Open the song", 2, {"ok": True})):
+                    page.evaluate("() => { window._sent.length = 0; window._got = 'waiting'; HX.guardedPost('/api/daw/open', { path: 'a' }, 'x').then(r => { window._got = r; }); }")
+                    box = page.get_by_text("Open files on another computer?")
+                    box.wait_for(timeout=5000)
+                    self.assertTrue(page.get_by_text("This song uses files on: studio-pc.").is_visible())
+                    page.get_by_role("button", name=button, exact=True).click()
+                    page.wait_for_function("() => window._got !== 'waiting'", timeout=5000)
+                    self.assertEqual(page.evaluate("() => window._got"), result)
+                    self.assertEqual(page.evaluate("() => window._sent.length"), sent)
+                self.assertEqual(page.evaluate("() => window._sent[1]"), {"path": "a", "known_computers": ["studio-pc"]})
+            finally:
+                browser.close()
+
     def test_native_daw_modern_ui_and_light_theme_invariants(self):
         """Real-browser CI regression gate for Native HypnoDAW (Dark & Light, 1440x900 & 1280x800)."""
         from playwright.sync_api import sync_playwright
