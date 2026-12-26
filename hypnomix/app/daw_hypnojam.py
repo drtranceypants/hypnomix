@@ -278,6 +278,22 @@ def find_weights_dir() -> str | None:
     return None
 
 
+def _engine_offer(backend: str) -> str:
+    """Where a person gets the missing engine: the exact place in Setup, or "" when this version has none for this computer."""
+    try:
+        if backend == "ggml":
+            from hypnomix import extras
+            return f"Setup > Extras > {extras.EXTRAS['hypnojam_ggml']['title']}" if extras._extra_support("hypnojam_ggml")[0] else ""
+        from hypnomix.app import native_plugins
+        for o in native_plugins.manifest()["optional"]:
+            view = native_plugins._optional_view(o)
+            if view["id"] == "hypnojam-engine" and view["published"] and view["supported"]:
+                return f"Setup > Extras > {view['name']}"
+    except Exception:
+        pass
+    return ""
+
+
 def _unavailable_details(
     apple_silicon: bool,
     binary: str | None,
@@ -288,29 +304,18 @@ def _unavailable_details(
     if eff_backend == "unsupported":
         return (
             "HypnoJam real-time accompaniment requires an Apple Silicon Mac (M1/M2/M3/M4) or a Windows/Linux PC with an NVIDIA CUDA GPU (8 GB+ VRAM).",
-            "Explore the HypnoJam workflow in Demo mode on this computer, or use Groove Drummer and Studio instruments.",
+            _INSTEAD,
         )
-    if not binary:
-        if eff_backend == "ggml":
-            return (
-                "HypnoJam GGML sidecar binary (hypnomix-mrt3d-ggml) was not found.",
-                "Install hypnomix-mrt3d-ggml and libmrt-runtime into ~/.hypnomix/bin/ or set HYPNOMIX_MRT3D_BIN.",
-            )
-        return (
-            "HypnoJam sidecar binary (hypnomix-mrt3d) was not found.",
-            "Install hypnomix-mrt3d into ~/Library/Application Support/HypnoMix/bin/hypnomix-mrt3d or set HYPNOMIX_MRT3D_BIN.",
-        )
-    if not weights_dir:
-        if eff_backend == "ggml":
-            return (
-                "Magenta RealTime 3 GGUF weights were not found.",
-                "Place Magenta RealTime 3 GGUF files in ~/.hypnomix/models/mrt3/ or set HYPNOMIX_MRT3_WEIGHTS.",
-            )
-        return (
-            "Magenta RealTime 3 weights were not found.",
-            "Place Magenta RealTime 3 weights in ~/Documents/Magenta/magenta-rt-v3/ or set HYPNOMIX_MRT3_WEIGHTS.",
-        )
+    if not binary or not weights_dir:
+        offer = _engine_offer(eff_backend)
+        what = "engine binary" if not binary else "model weights"
+        if offer:
+            return f"HypnoJam needs a download before it can play (missing: {what}).", f"Get it in {offer}."
+        return f"HypnoJam can not play in this version yet: its engine is not released (missing: {what}).", _INSTEAD
     return "", ""
+
+
+_INSTEAD = "For drums use Groove Drummer. For bass, guitar or keys, select some bars and choose Ask AI."
 
 
 # ---------------------------------------------------------------------------
@@ -1173,9 +1178,12 @@ def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
         active_prompt = str(_CONFIG["prompt"])
         active_role = int(_CONFIG["role"])
 
-    # Auto-start local daemon if available (gracefully reports status if unavailable)
+    # Auto-start local daemon if available. Without an engine the tracks would stay silent: say so, and leave the song alone.
     if auto_start:
         daemon_st = ensure_started(prompt=active_prompt, role=active_role)
+        if not daemon_st.get("available") and _engine_connected(_resolve_engine(engine)):
+            return 409, {"ok": False, "connected": True, "daemon": daemon_st,
+                         "error": f"{daemon_st.get('reason') or 'HypnoJam can not play here.'} Nothing was added to your song."}
     else:
         daemon_st = get_status()
 

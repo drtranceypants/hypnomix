@@ -180,6 +180,8 @@ def _extra_support(name):
         try:
             from hypnomix.app import daw_hypnojam as DHJ
             if DHJ.has_cuda_gpu() and _platform_key() in MRT_CPP_RUNTIME_ASSETS:
+                if DHJ.find_daemon_binary() is None:        # the download holds the runtime and the model, not the program that plays with them
+                    return False, "Not in this version yet: the program that plays with this model is not released."
                 return True, ""
         except Exception:
             pass

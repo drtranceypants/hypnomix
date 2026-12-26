@@ -1625,7 +1625,8 @@
         const p = HX.pickPath ? await HX.pickPath('audio') : '';
         if (p && HX.importAudio) await HX.importAudio([p]);
       });
-      add('jam', 'Jam with an AI bandmate', 'Opens HypnoJam: it listens and follows your tempo', 70, () => HX.openHypnoJam && HX.openHypnoJam());
+      if (HX.hypnoJam && HX.hypnoJam.canPlay && HX.hypnoJam.canPlay()) add('jam', 'Jam with an AI bandmate', 'Opens HypnoJam: it listens and follows your tempo', 75, () => HX.openHypnoJam && HX.openHypnoJam());
+      add('beat', 'Make a beat', 'Opens Groove Drummer: pick a style, hear it, then add it as a drum track', 70, () => HX.openGrooveDrummer && HX.openGrooveDrummer());
       return out.slice(0, 3);
     }
     const drums = byRole('drums'), bass = byRole('bass'), guitar = byRole('guitar').filter(audio), vox = byRole('vox').filter(audio);

@@ -285,6 +285,14 @@
     }
   }
 
+  function inRealSong() { return HX.mode === 'engine'; }
+
+  // For the places that suggest a jam: only where an engine was found here (the panel asks each time it opens, this remembers the answer).
+  var CAN_KEY = 'hx.hypnojam.can';
+  function canPlay() {
+    try { return state.available || localStorage.getItem(CAN_KEY) === '1'; } catch (_) { return state.available; }
+  }
+
   function statusLabelText() {
     if (state.running) {
       if (state.starting) return 'Loading Model...';
@@ -294,7 +302,7 @@
       return 'Running';
     }
     if (state.starting) return 'Starting...';
-    if (!state.available) return 'Needs Apple Silicon + Weights';
+    if (!state.available) return state.reason ? 'Can not play yet' : 'Checking\u2026';
     if (state.state === 'error') return 'Engine Error';
     return 'Standby';
   }
@@ -435,14 +443,16 @@
       refs.telemetryRow.textContent = 'Compute ' + busyTxt + '  ·  ' + frameTxt;
     }
 
+    // In a real song nothing is added for an engine that is not there: the track would stay silent. The demo song shows how it would look.
     if (refs.ctaBtn) {
-      refs.ctaBtn.disabled = !!state.busy;
+      refs.ctaBtn.disabled = !!state.busy || (inRealSong() && !state.available);
       refs.ctaBtn.textContent = state.busy
         ? 'Wiring HypnoJam Track...'
         : '+ Add AI Jam Track & Wire Recording';
     }
 
     if (refs.stopBtn) {
+      refs.stopBtn.disabled = !state.available && !state.running;
       refs.stopBtn.textContent = state.running ? 'Stop Engine' : 'Start Engine';
       refs.stopBtn.setAttribute('data-action', state.running ? 'stop' : 'start');
     }
@@ -453,7 +463,10 @@
   function applyStatusPayload(data, opts) {
     if (!data || typeof data !== 'object') return;
     var skipConfig = !!(opts && opts.skipConfig);
-    if (typeof data.available === 'boolean') state.available = data.available;
+    if (typeof data.available === 'boolean') {
+      state.available = data.available;
+      try { if (data.available) localStorage.setItem(CAN_KEY, '1'); else localStorage.removeItem(CAN_KEY); } catch (_) {}
+    }
     if (typeof data.running === 'boolean') state.running = data.running;
     if (typeof data.starting === 'boolean') state.starting = data.starting;
     if (typeof data.managed === 'boolean') state.managed = data.managed;
@@ -1258,6 +1271,14 @@
         return data;
       }
 
+      if (inRealSong()) {
+        var why = (data && data.error) || 'HypnoJam could not be added.';
+        state.lastSetup = { ok: false, error: why };
+        syncUI();
+        if (HX.toast) HX.toast(why, 7000);
+        return state.lastSetup;
+      }
+
       // Demo / offline mode: create HypnoJam AI + HypnoJam Rec directly in HX.S.session
       var demoRes = applyDemoJamTracks(sourceTrack, recordJam);
       if (data && data.daemon) demoRes.daemon = data.daemon;
@@ -1358,6 +1379,7 @@
     getState: getState,
     setConfig: setConfig,
     refresh: refresh,
+    canPlay: canPlay,
   };
   HX.syncHypnoJamHumanFeel = syncHumanFeel;
 

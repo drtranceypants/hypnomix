@@ -4277,14 +4277,14 @@
       ],
       "macos_arm64": true,
       "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
-      "about": "Real-time AI live accompaniment: it listens to what you play and answers with Magenta RealTime 3 running locally on Apple Silicon.",
+      "about": "A live AI bandmate that listens to what you play, with a model on your own computer. Its engine is not released yet, so it makes no sound in this version.",
       "source": {
         "type": "page",
         "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
       },
       "method": "page",
       "size": "2 MB",
-      "note": "First-party: made by HypnoMix and installed with the HypnoMix app (Setup, then Extras), not downloaded on its own; the MIT licence is HypnoMix's own. The accompaniment model runs in a separate local helper that HypnoMix sets up; the plug-in alone makes no sound.",
+      "note": "First-party: made by HypnoMix and installed with the HypnoMix app (Setup, then Extras), not downloaded on its own; the MIT licence is HypnoMix's own. The plug-in alone makes no sound: its engine and model are not released yet.",
       "category": "instrument",
       "plugin_type": "Instrument & Sampler",
       "tags": [
