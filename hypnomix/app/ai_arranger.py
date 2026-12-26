@@ -992,6 +992,7 @@ REMIX_STRENGTHS = {
     "freest": {"label": "Freest", "task_type": "cover", "audio_cover_strength": 1.0},
 }
 REMIX_COLOR = "#c77dd8"
+REST_S, RING_S = 1.0, 0.4        # a rest this long in the clip stays a rest at Close and Free; what rang out before it gets RING_S
 
 
 def _go_round(src_path, start_s, end_s, w0, w1, most_s):
@@ -1007,6 +1008,32 @@ def _go_round(src_path, start_s, end_s, w0, w1, most_s):
         y = np.concatenate([clip[len(clip) - int(before * SR):] if before else clip[:0], y, clip[:int(after * SR)]])
         _sf().write(str(src_path), y, SR, subtype="FLOAT")
     return start_s - w0 + before
+
+
+def _rests(y):
+    """A gain for every sample of y: 0 where nothing plays for REST_S or longer, 1 elsewhere, with short ramps. What rang
+    out may ring out (RING_S), and a note may begin a little early."""
+    k = SR // 50
+    n = y.shape[0] // k
+    g = np.ones(y.shape[0], dtype=np.float32)
+    if not n:
+        return g
+    e = np.square(y[:n * k]).reshape(n, -1).mean(axis=1)
+    still = np.concatenate([[0], (e < 1e-6 * float(e.max())).astype(int), [0]])
+    turns = np.flatnonzero(np.diff(still))
+    for a, b in zip(turns[::2], turns[1::2]):
+        if (b - a) * k < REST_S * SR:
+            continue
+        i = int(a * k + RING_S * SR) if a else 0
+        j = int(b * k - 0.03 * SR) if b < n else y.shape[0]
+        g[i:j] = 0.0
+        if a:
+            m = int(RING_S * SR)
+            g[i - m:i] = np.linspace(1.0, 0.0, m, dtype=np.float32) ** 2
+        if b < n:
+            m = int(0.01 * SR)
+            g[j:j + m] = np.linspace(0.0, 1.0, m, dtype=np.float32)
+    return g
 
 
 def _remix_clip(job, progress):
@@ -1056,8 +1083,10 @@ def _remix_clip(job, progress):
         req["timesignature"] = str(p["timesignature"])
     rng, folder = random.Random(p.get("seed")), _out_folder(p, job_id)
     name0 = " ".join(str(p.get("track_name") or "Clip").split())[:60] or "Clip"
-    rests = J.longest_gap(level)
-    variants, dropped, rnd = [], [], 0
+    keep = _rests(level)
+    plays = keep > 0.0
+    rests = J.longest_gap(level[plays])
+    variants, dropped, rnd, number = [], [], 0, 0
     while len(variants) < count and rnd < REMIX_ROUNDS:
         at, say = 0.12 + 0.4 * rnd, label + (" again" if rnd else "")
         got = eng.generate(req, count - len(variants), p.get("seed") if not rnd else _new_seed(rng), job_id, work, "remix%d" % rnd,
@@ -1066,13 +1095,20 @@ def _remix_clip(job, progress):
             return {"cancelled": True, "variants": [], "dropped": [], "retries": rnd}
         for y, sd in got:
             y = _fit(y[off:], n_out)
-            gap = J.longest_gap(y) - rests if _sound(y) is None else 0.0
+            if strength != "freest" and _sound(y) != "broken":       # the model likes to fill a rest; only new music may
+                y = y * keep[:, None]
+            gap = J.longest_gap(y[plays]) - rests if _sound(y) is None else 0.0
             bad = _sound(y) or ("gap" if gap > J.GAP_S else None)
             if bad:                                                 # silent where the clip itself plays
                 dropped.append({"reason": bad, "score": round(gap, 2)})
                 continue
-            name = "%s (remix %d)" % (name0, len(variants) + 1)
-            f = _write24(_unique(folder, name), _loud_as(y, level))
+            while True:                                             # the second remix of a clip is "remix 2", also another day
+                number += 1
+                name = "%s (remix %d)" % (name0, number)
+                f = _unique(folder, name)
+                if not re.search(r"\(remix \d+\) \d+$", f.stem):
+                    break
+            _write24(f, _loud_as(y, level))
             variants.append({"path": str(f), "name": name, "color": REMIX_COLOR, "position_s": start_s,
                              "noise": round(noise_score(y, SR), 3), "copy": round(copy_score(y, level, SR), 3), "seed": sd})
         rnd += 1

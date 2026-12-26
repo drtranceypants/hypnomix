@@ -244,7 +244,9 @@ registry, `ace-step-native`, offered first. `ai_arranger._ace()` picks the insta
   | `cover` 1.0 | .27 | .49 | 5.0 dB | Freest |
 
   The model fades out where its source ends, so `_go_round` pads a clip that has nothing around it with its own end and
-  beginning. A take that is silent where the original plays is dropped and made once more.
+  beginning. A take that is silent where the original plays is dropped and made once more. The model also fills rests: a lead
+  that starts in bar 3 got 3 s of sound before it, 10 dB over its own notes. So at Close and Free `_rests` keeps every rest of
+  a second or more silent. Freest is new music and may play there.
 - **Routes:** `POST /api/daw/ai/models/install` takes `size` (`full`, `small`); `cancel-install` and `remove` take `model`;
   `GET /api/daw/ai/models/licences` gives the licence texts.
 - **Quitting:** the app ends the server at exit. If the app was killed, the next start of a model ends the one left over

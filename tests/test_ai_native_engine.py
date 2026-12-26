@@ -215,11 +215,12 @@ class JobTests(Base):
 
     def test_remix_every_strength(self):
         before = hashlib.sha256(self.src.read_bytes()).hexdigest()
-        for s in A.REMIX_STRENGTHS:
+        for k, s in enumerate(A.REMIX_STRENGTHS, 1):
             j = self.run_job("remix_clip", strength=s, sources=[self.source()], track_name="Bass")
             self.assertEqual(j["state"], "done", j.get("error"))
             v = j["result"]["variants"][0]
-            self.assertEqual((v["name"], v["position_s"]), ("Bass (remix 1)", 2.0))
+            self.assertEqual((v["name"], v["position_s"]), ("Bass (remix %d)" % k, 2.0))          # the numbers go on
+            self.assertEqual(Path(v["path"]).stem, v["name"])
             self.check_file(v, 4.0)
             r = self.seen()[-1]["request"]
             self.assertEqual(r["task_type"], A.REMIX_STRENGTHS[s]["task_type"])
@@ -250,6 +251,30 @@ class JobTests(Base):
         self.assertEqual(j["state"], "failed")
         self.assertIn("Try again", j["error"])
         self.assertEqual(len(self.seen()), A.REMIX_ROUNDS)
+
+    def test_a_rest_in_the_clip_stays_a_rest(self):
+        """The model fills the bars where the clip does not play yet. Close and Free keep them silent, Freest is new music."""
+        for s, silent in (("close", True), ("free", True), ("freest", False)):
+            j = self.run_job("remix_clip", strength=s, caption="RUMBLE", start_s=0.0, end_s=8.0, sources=[self.source(at=3.0)])
+            self.assertEqual(j["state"], "done", j.get("error"))
+            y = sf.read(j["result"]["variants"][0]["path"])[0]
+            self.assertEqual(float(np.abs(y[:int(2.9 * SR)]).max()) == 0.0, silent, s)
+            self.assertGreater(float(np.abs(y[int(3.05 * SR):int(3.5 * SR)]).max()), 0.05, s)
+
+    def test_a_hole_shows_also_when_the_clip_has_a_rest_as_long(self):
+        j = self.run_job("remix_clip", caption="HOLE", start_s=0.0, end_s=12.0, sources=[self.source(at=4.0)])
+        self.assertEqual(j["state"], "failed")
+        self.assertEqual(self.run_job("remix_clip", start_s=0.0, end_s=12.0, sources=[self.source(at=4.0)])["state"], "done")
+
+    def test_only_long_rests_count(self):
+        y = np.ones((8 * SR, 2), dtype="float32") * 0.2
+        y[2 * SR:int(2.6 * SR)] = 0.0                                       # a breath between two notes
+        y[4 * SR:6 * SR] = 0.0                                              # two seconds of rest
+        g = A._rests(y)
+        self.assertTrue((g[:4 * SR] == 1.0).all())
+        self.assertTrue(0.0 < g[int(4.2 * SR)] < 1.0)                       # rings out
+        self.assertTrue((g[int(4.4 * SR):int(5.96 * SR)] == 0.0).all())
+        self.assertTrue((g[6 * SR:] == 1.0).all())
 
     def test_what_a_remix_refuses(self):
         self.assertIn("style", self.run_job("remix_clip", caption="", sources=[self.source()])["error"])
