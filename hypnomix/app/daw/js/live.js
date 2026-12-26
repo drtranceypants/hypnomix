@@ -937,8 +937,10 @@
   /* ── 5. tracks: delete (with a confirmation) ── */
   /* a confirmation: Cancel has the focus (the safe answer), Enter and Space press the focused button only, Esc cancels
      (HX.dialog, js/util.js). Resolves true when the person chose the OK button. */
-  HX.confirm = function (title, body, okLabel) {
-    return HX.dialog({ title, body, cancel: false, buttons: [{ label: 'Cancel', value: false, focus: true }, { label: okLabel || 'OK', value: true, kind: 'danger' }] });
+  /* o.safe: nothing is lost by it (Undo takes it back), so the button isn't red and Enter says yes */
+  HX.confirm = function (title, body, okLabel, o) {
+    const safe = !!(o && o.safe);
+    return HX.dialog({ title, body, cancel: false, buttons: [{ label: 'Cancel', value: false, focus: !safe }, { label: okLabel || 'OK', value: true, kind: safe ? 'primary' : 'danger', focus: safe }] });
   };
   HX.deleteTrack = async function (t) {
     if (!t || t.isMaster) return;

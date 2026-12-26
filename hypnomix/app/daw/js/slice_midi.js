@@ -439,7 +439,8 @@
 
   /* Makes the engine track of a converted part with its instrument on it: a drum kit for drums, the app's own synth with a
      fitting sound for a melody or chords. Resolves the engine's answer, or null when that instrument is not to be had. */
-  async function makeSoundingTrack(v) {
+  async function makeSoundingTrack(v, engine) {
+    const E = engine || HX.mcp;
     const plan = v && v.soundPlan;
     if (!plan || !hasTool('track_add_midi')) return null;
     let kit = null;
@@ -449,16 +450,16 @@
     const kitPlayer = kit && kit.path && (typeof kit.instrument === 'object' && kit.instrument ? (kit.instrument.uri || kit.instrument.pluginId || kit.instrument.name) : kit.instrument);
     if (plan.kit && !kitPlayer) { if (HX.log) HX.log('err', 'audio_to_midi · no drum kit for the new track'); return null; }
     try {
-      const r = await HX.mcp.call('track_add_midi', { name: v.name, instrument: String(kitPlayer || SYNTH_ID) });
+      const r = await E.call('track_add_midi', { name: v.name, instrument: String(kitPlayer || SYNTH_ID) });
       const id = r && (r.trackId || r.track_id || r.id);
       if (!id) return null;
       const dev = v.devices && v.devices[0];
       if (kitPlayer) {
         const inst = r.instrument || {};
-        await HX.mcp.call('sf2_load', { track_id: String(id), processor_id: String(r.processorId || r.processor_id || inst.processorId || inst.processor_id || ''), path: String(kit.path) });
+        await E.call('sf2_load', { track_id: String(id), processor_id: String(r.processorId || r.processor_id || inst.processorId || inst.processor_id || ''), path: String(kit.path) });
         if (dev) dev.name = String(kit.name || dev.name);
       } else if (HX.synthSound) {
-        await HX.synthSound(HX.mcp, String(id), 0, plan.synth, S && S.session && S.session.tempo);
+        await HX.synthSound(E, String(id), 0, plan.synth, S && S.session && S.session.tempo);
       }
       if (dev) dev.real = true;
       return Object.assign({}, r, { id: String(id) });
@@ -950,6 +951,8 @@
       return runWorkflow('convert', m, t, c, title);
     },
     toClipNotes,
+    soundingTrack: makeSoundingTrack,
+    DRUM_KITS,
     computeSliceFractions,
     buildSimplerSliceDevice,
     buildSamplerDrumRackDevice,

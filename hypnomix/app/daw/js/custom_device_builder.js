@@ -344,7 +344,7 @@
           (res.library_note ? res.library_note : (res.saved_chain ? 'Saved to your Library.' : ''));
         st.statusKind = 'ok';
         if (HX.toast) HX.toast('Built "' + plan.name + '"', 3200);
-        if (typeof HX.loadFromEngine === 'function') { try { await HX.loadFromEngine(); } catch (_) {} }
+        if (typeof HX.loadFromEngine === 'function') { try { await (HX.reloadKeepingHistory || HX.loadFromEngine)(); } catch (_) {} }
       } else {
         st.statusText = (res && res.offline_note) || ('Saved "' + plan.name + '" to your Library. It is not on a track.');
         st.statusKind = 'err';

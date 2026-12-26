@@ -303,6 +303,14 @@
   document.addEventListener('pointerdown', (e) => { if (menuPop && !menuPop.contains(e.target)) G.closeMenu(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menuPop) G.closeMenu(true); });
 
+  /* Making, changing or dissolving a group is no step of the engine's own undo list: what was done before can still be
+     undone, so the page's list is kept when the session is read again. */
+  const reread = async () => {
+    if (typeof HX.reloadKeepingHistory === 'function') return HX.reloadKeepingHistory();
+    if (typeof HX.loadFromEngine === 'function') return HX.loadFromEngine();
+    return null;
+  };
+
   function recordGroupUndo(label, undoFn, redoFn) {
     if (typeof HX.commitUndoable === 'function') {
       HX.commitUndoable(label, { undo: undoFn, redo: redoFn, skipDo: true });
@@ -355,8 +363,8 @@
     const tr = HX.track(trackId);
     HX.toast('Added ' + (tr ? tr.name : trackId) + ' to ' + g.name);
     sig = '';
-    if (HX.loadFromEngine && HX.mcp.connected) {
-      try { await HX.loadFromEngine(); await G.read(); } catch (e) { await G.read(); }
+    if (HX.mcp.connected) {
+      try { await reread(); await G.read(); } catch (e) { await G.read(); }
     } else {
       g.members = (g.members || []).concat({ trackId });
       apply(G.list);
@@ -368,7 +376,7 @@
         async () => {
           await HX.mcp.call('group_remove', { group_id: g.groupId, track_ids: [trackId], confirm: true });
           sig = '';
-          if (HX.loadFromEngine && HX.mcp.connected) await HX.loadFromEngine().catch(() => {});
+          if (HX.mcp.connected) await reread().catch(() => {});
           await G.read();
         },
         () => G.addMember(g, trackId, true)
@@ -396,8 +404,8 @@
     }
     HX.toast('Removed ' + label + ' from ' + g.name);
     sig = '';
-    if (HX.loadFromEngine && HX.mcp.connected) {
-      try { await HX.loadFromEngine(); await G.read(); } catch (e) { await G.read(); }
+    if (HX.mcp.connected) {
+      try { await reread(); await G.read(); } catch (e) { await G.read(); }
     } else {
       g.members = (g.members || []).filter((m) => m.trackId !== trackId);
       apply(G.list);
@@ -584,8 +592,8 @@
       list.append(h('label', null, cb, ' ', t.name + tag));
     });
     const body = h('div.grp-form', null, h('label', null, 'Name ', name), list,
-      h('small', null, 'Selected audio tracks, MIDI tracks, or groups route into a new group bus (its fader is the group fader). Recorded in Studio Undo History.'));
-    const yes = await HX.confirm('Group tracks', body, 'Group');
+      h('small', null, 'The ticked tracks play through one new group channel: its fader and effects work on all of them. Undo takes the group apart again.'));
+    const yes = await HX.confirm('Group tracks', body, 'Group', { safe: true });
     if (!yes) return;
     const ids = [...list.querySelectorAll('input:checked')].map((x) => x.value);
     if (!ids.length) return HX.toast('Tick at least one track');
@@ -632,7 +640,7 @@
     HX.toast('Grouped ' + groupedIds.length + ' track' + (groupedIds.length > 1 ? 's' : '') + ' as ' + made + skipNote);
     /* the group is made: a failed read of the session is said as that, not as "Not grouped" */
     try {
-      await HX.loadFromEngine();
+      await reread();
       sig = '';
       await G.read();                                  // the new group's header shows now, not on the next 3 s read
       if (!liveGroupId) {
@@ -648,14 +656,14 @@
           if (!liveGroupId) return;
           await HX.mcp.call('group_delete', { group_id: liveGroupId, confirm: true });
           sig = '';
-          if (HX.loadFromEngine) await HX.loadFromEngine().catch(() => {});
+          await reread().catch(() => {});
           await G.read();
         },
         async () => {
           const recreated = await HX.mcp.call('group_create', { name: made, track_ids: groupedIds });
           liveGroupId = (recreated && recreated.group && recreated.group.groupId) || liveGroupId;
           sig = '';
-          if (HX.loadFromEngine) await HX.loadFromEngine().catch(() => {});
+          await reread().catch(() => {});
           await G.read();
         }
       );
@@ -675,7 +683,7 @@
     catch (e) { return HX.toast('Not ungrouped: ' + errMsg(e), 4200); }
     HX.toast('Ungrouped ' + g.name);
     apply(G.list.filter((x) => x !== g)); sig = '';   // the tracks are free at once: Group… does not wait for the next read
-    try { await HX.loadFromEngine(); }
+    try { await reread(); }
     catch (e) { HX.toast('Ungrouped ' + g.name + ', but the view could not read the session again: ' + errMsg(e) + ' (it tries again in a few seconds)', 5200); }
     if (prevMemberIds.length) {
       let restoredGroupId = null;
@@ -685,14 +693,14 @@
           const recreated = await HX.mcp.call('group_create', { name: prevName, track_ids: prevMemberIds });
           restoredGroupId = (recreated && recreated.group && recreated.group.groupId) || null;
           sig = '';
-          if (HX.loadFromEngine) await HX.loadFromEngine().catch(() => {});
+          await reread().catch(() => {});
           await G.read();
         },
         async () => {
           if (!restoredGroupId) return;
           await HX.mcp.call('group_delete', { group_id: restoredGroupId, confirm: true });
           sig = '';
-          if (HX.loadFromEngine) await HX.loadFromEngine().catch(() => {});
+          await reread().catch(() => {});
           await G.read();
         }
       );

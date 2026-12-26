@@ -802,7 +802,7 @@
               if (moved) {
                 const stepName = (isUndo ? er.nextRedo : er.nextUndo) || 'edit';
                 if (typeof HX.refreshRegions === 'function') {
-                  const allTids = HX.allTracks().filter((t) => !t.isMaster).map((t) => t.id);
+                  const allTids = HX.allTracks().filter((t) => !t.isMaster && !t.isReturn).map((t) => t.id);   // a bus has no clips
                   await HX.refreshRegions(allTids, { fromUndo: true });
                 } else if (typeof HX.loadFromEngine === 'function') {
                   await HX.loadFromEngine();

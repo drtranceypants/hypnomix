@@ -2085,6 +2085,12 @@
     const sendTargets = !t.isMaster
       ? (t.isReturn ? sessionReturns.filter((ret) => ret && ret.id !== t.id) : sessionReturns)
       : [];
+    /* A new song has no returns yet: Reverb and Delay are offered on every strip, and the other one stays on offer after
+       the first is made. A song with returns of its own is left alone. */
+    const returnNames = sessionReturns.map((r) => String((r && r.name) || '').trim().toLowerCase());
+    const offerReturns = !t.isMaster && !t.isReturn && (sendTargets.length
+      ? returnNames.length < 2 && returnNames.every((n) => n === 'reverb' || n === 'delay')
+      : !visibleSends.length);
     if (!t.isMaster && sendTargets.length) {
       const used = new Set();
       sendTargets.forEach((ret) => {
@@ -2105,8 +2111,8 @@
       });
     } else if (visibleSends.length) {
       visibleSends.forEach((s, si) => buildSendRow(s, String.fromCharCode(65 + si), null));
-    } else if (!t.isMaster && !t.isReturn) {
-      // Even when a session has no Return buses yet, always show ready-to-use A REV & B DLY knobs.
+    }
+    if (offerReturns) {
       // Dragging either knob (or pressing ArrowUp / clicking Post) lazily creates the Return bus + plugin + send.
       const defaultVirtualReturns = [
         /* set = its controls: a return carries only the effect (Blend / Dry-Wet all the way up), the delay follows the tempo */
@@ -2114,6 +2120,11 @@
         { letter: 'B', name: 'Delay', pluginName: 'ACE Delay', lv2Uri: 'lv2:urn:ardour:a-delay', set: { 7: 100, 4: 1 }, color: '#7986cb' },
       ];
       HX._creatingDefaultReturnBus = HX._creatingDefaultReturnBus || {};
+      /* a return and a send are no steps of the engine's undo list: what was done before can still be undone */
+      const reread = async () => {
+        if (typeof HX.reloadKeepingHistory === 'function') await HX.reloadKeepingHistory();
+        else if (typeof HX.loadFromEngine === 'function') await HX.loadFromEngine();
+      };
       const ensureDefaultReturnBus = async (spec, targetDb) => {
         const key = spec.name.toLowerCase();
         if (HX._creatingDefaultReturnBus[key]) return HX._creatingDefaultReturnBus[key];
@@ -2123,10 +2134,11 @@
           let createdBus = false;
           if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
             try {
+              if (HX.preserveHistoryWindow) HX.preserveHistoryWindow(6000);
               if (!found) {
                 await HX.mcp.call('buses_add', { type: 'audio', count: 1, name: spec.name, inputChannels: 2, outputChannels: 2 });
                 createdBus = true;
-                if (typeof HX.loadFromEngine === 'function') await HX.loadFromEngine();
+                await reread();
                 const refreshedRets = (S.session && Array.isArray(S.session.returns)) ? S.session.returns : [];
                 found = refreshedRets.find((rt) => rt && String(rt.name || '').trim().toLowerCase() === key);
                 if (found) {
@@ -2144,7 +2156,7 @@
               if (found && t.real && found.real && (!HX.mcp.has || HX.mcp.has('track_add_send'))) {
                 await HX.mcp.call('track_add_send', { id: t.id, targetId: found.id, db: targetDb, postFader: true, enabled: true });
                 sentOk = true;
-                if (typeof HX.loadFromEngine === 'function') await HX.loadFromEngine();
+                await reread();
               }
               if (sentOk) {
                 HX.toast && HX.toast((createdBus ? ('Created ' + spec.name + ' return & sent ') : ('Sent ')) + t.name + ' (' + HX.fmtDb(targetDb) + ' dB)', 2600);
@@ -2186,7 +2198,8 @@
         HX._creatingDefaultReturnBus[key] = work;
         try { return await work; } finally { delete HX._creatingDefaultReturnBus[key]; }
       };
-      defaultVirtualReturns.forEach((spec) => {
+      defaultVirtualReturns.filter((spec) => !returnNames.includes(spec.name.toLowerCase())).forEach((spec, i) => {
+        if (returnNames.length) spec.letter = String.fromCharCode(65 + returnNames.length + i);
         const lbls = formatSendLabels(spec.name, spec.letter);
         const k = knob('.virtual', 'Send to ' + spec.name + ' · drag up to create ' + spec.name + ' return bus & send');
         k.setAttribute('role', 'slider');
@@ -2256,7 +2269,7 @@
         });
         sp.append(rowTop);
       });
-    } else {
+    } else if (t.isMaster || (!sendTargets.length && !visibleSends.length)) {
       const none = t.isMaster ? 'Stereo out' : t.isReturn ? 'Post fader' : 'No sends';
       const baseOutLbl = t.isMaster ? 'Out 1/2' : '—';
       const dispOutLbl = (t.isMaster && getEmulator() === 'logic') ? 'Stereo Out' : baseOutLbl;

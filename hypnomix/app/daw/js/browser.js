@@ -3333,7 +3333,9 @@
     } catch (e) { HX.log('err', 'drum kit · ' + e.message); if (!quiet) HX.toast('No kit added: ' + e.message, 4200); return false; }
   };
   /* a click on a silent MIDI track's "no instrument" line (arrange.js) */
-  DK.giveAndShow = async function (t) { if (await DK.give(t)) await HX.loadFromEngine(); };
+  /* an instrument or a new track is no step of the engine's undo list: what was done before can still be undone */
+  const reread = () => (HX.reloadKeepingHistory ? HX.reloadKeepingHistory() : HX.loadFromEngine());
+  DK.giveAndShow = async function (t) { if (await DK.give(t)) await reread(); };
   /* double-click on a kit in Drums: a new drum track that plays it */
   DK.newTrack = async function (it) {
     if (!DK.canMake()) return HX.toast('A drum track that plays a kit waits for the next engine', 4200);
@@ -3343,7 +3345,7 @@
       const r = await HX.mcp.call('track_add_midi', { name: k.name, instrument: k.instrument });
       const tid = r && (r.track_id != null ? r.track_id : r.id != null ? r.id : r.track && r.track.id);
       await HX.mcp.call('sf2_load', { track_id: tid, processor_id: procId(r), path: k.path });
-      await HX.loadFromEngine();
+      await reread();
       HX.toast('New drum track: ' + k.name + '. Draw notes on it and they play the kit.', 4600);
     } catch (e) { HX.log('err', 'drum kit · ' + e.message); HX.toast('No drum track: ' + e.message, 4200); }
   };
