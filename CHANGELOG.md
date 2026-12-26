@@ -277,7 +277,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **The tempo map lines up with the audio,** also for recordings that were moved, trimmed or cut, or opened again later. Typing
   a tempo no longer changes how long your recordings are drawn.
 - **Stems recorded to a click get that click's tempo,** even when the drummer drags for a few bars.
-- **Bar numbers follow the tempo map everywhere:** in dialogs, exports, markers, takes, lyrics and slices.
+- **Bar numbers follow the tempo map everywhere:** in dialogs, exports, markers, takes, lyrics, slices, section detection,
+  key maps, hand-off bar lists, automation bar positions, tempo-based Review checks, and the Share & Mobile Collab bandmate
+  phone page (including non-`/4` meters such as `6/8`).
+- **DAW tools read played tempo and bar lines from the tempo map:** Piano Roll, Groove Pool, Groove Drummer, Chord Track,
+  Step Sequencer, Capture MIDI, Slip/Humanize, Automation Shapes, arrow navigation, and tempo-synced instruments follow the
+  song's tempo map, and tools that require one steady tempo (Speed Trainer, Arranger loop cutting) say so clearly instead of
+  overwriting or mis-cutting the song.
 - **A typed tempo or time signature can be undone.** It was missing from the Undo list, and Undo then refused the edits before
   it. In a song whose tempo changes, another time signature now leaves every beat on the music.
 - **MIDI clips are as long as you asked in songs whose tempo changes.** Their last notes could be cut off.
@@ -295,6 +301,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   remix, is too loud.
 - **Import audio starts with "Choose files",** Tour and Help stay on the screen on laptops, long messages can be read to the
   end, and the Undo and Redo icons are visible.
+- **Windows and reliability fixes:** cleaned up cached Windows installer Python links, tightened Dubstep output-limiter
+  aliasing at 3 kHz without loosening checks, blocked Windows NT-prefix network paths in Live sample readers, cleaned up
+  cancelled Guided Review scan folders on Windows, and kept rapid chat sends and queued messages in order.
 
 ## [2.2.0] - 2026-12-21
 
