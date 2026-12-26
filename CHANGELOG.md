@@ -35,8 +35,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   riff without changing your song, and **Print to New Track** renders the tone non-destructively onto a new track while
   muting the dry track (reversible with one Undo).
 - **Auto-Mix & Master Genres:** 20 gentle starting points, from Indie Folk to Orchestral Score, that add tone shaping and
-  gentle compression to Main. **Preserve Human Dynamics** starts at 80%, and a picture shows what the preset would do
-  before you click Add to Main.
+  gentle compression to the Master. **Preserve Human Dynamics** starts at 80%, and a picture shows what the preset would do
+  before you click Add to Master.
 - **Voice Convert (early feature):** hear your vocal in another voice, on your own computer, with your timing, vibrato and
   breaths leading. It always makes a new file, and connects to an optional free local voice engine you install yourself via
   the terminal.
@@ -70,6 +70,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   version waits for your approval. The versions of a song play equally loud, so the louder one does not seem better: **Same
   loudness** shows by how much a version is turned, and switches it off. A file the browser does not know gets a copy it can
   play. No sound file is changed.
+- **HypnoDAW tells you when an AI agent has finished a version.** A small card says so, and **Listen and decide** opens the
+  Listening Zone in a window: Approve, **Not this one**, or send it back with a note. It is also under Tools → Listening Zone.
 - **A first start that talks to you:** a short guide in the chat finds the AI programs on your computer, connects one or takes a
   key, asks for your music program and adds a first song. It needs no AI itself, and every step can be skipped. HypnoDAW keeps
   its own setup.
@@ -186,6 +188,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **The colours of clips are kept with the song,** so they are there on another computer.
 - **With no AI connected, the Assistant says so** and offers to connect one. It understands short wishes such as "the drums are
   too loud" by itself, and offers **Make a beat** in an empty song.
+- **Without an AI, a wish is still answered with the tool that needs none.** "Add drums", "make a remix" or "make it sound better"
+  opens the right place, with a button for each step.
+- **The Assistant forgets or learns a note only when you click.** It shows a card, and a note it kept by itself has an Undo.
+- **One name for the last channel: Master.** Some labels said Main. Our own plug-ins read "HypnoMix …" in every list.
 - **The open song's name stands in the row of menus** and in the window's title, with a dot when something is not saved.
 - **HypnoHarmony needs less of your computer,** above all with small audio buffers.
 - The Store puts the plug-in whose name you typed first.
@@ -202,6 +208,18 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **The Listener's question can always be seen and answered.** Without an AI set up for the Assistant it waited unseen, and in
   the guided Review it did not say what would be sent. It now says in one sentence what goes where and what it costs, with the
   details to open, and for a song over 12 minutes both ways to say yes work.
+- **Review counts on your song's own tempo.** In a song that follows people's playing, a player who was right on the beat could be
+  called late, and findings stood at the wrong bars. A finding about a tone no longer lands thousands of bars after the end.
+- **More things can be undone:** changes on the pads and zones of a sampler, gain, pan, mute and solo from a paired phone, and notes
+  sent from the Chord Track (one step now). Undo works on after you delete a track or take back a variant from the AI Arranger.
+- **"Print to MIDI clip" in the Step Sequencer never goes over a clip that is already there.** It takes another drum track.
+- **Tracks that play to nowhere are named.** When a song opens with a track whose output is not connected, HypnoDAW says which one
+  and connects it to the Master with one click.
+- **Dubstep Mode and the genre effects are no louder than your part was.**
+- **Record is off after Stop,** as it is in the engine, so the next press records again. With no track armed, Record says so.
+- **New parts fit songs that start with a pickup.** They were written in bars as short as the first one. The first files you bring
+  into an empty song land at its start, not at the playhead.
+- **Export shows its progress and where the finished file is,** also on a small screen.
 - **Songs with several tempos stay right.** Tempo and time signature changes go with their bars when you insert, delete,
   duplicate or paste time, MIDI clips are shown where they play, the BPM field shows the tempo at the playhead, and Undo and
   Redo put everything back in its place.
@@ -209,6 +227,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   beside the song, and HypnoDAW tells you its name.
 - **A full or read-only disk is named.** When a song cannot be saved, autosaved or imported because the disk is full, read-only
   or not there, HypnoDAW says so.
+- **Work autosaved right after a save is offered after a crash.** A damaged settings file is kept as `.corrupt` before a new one is
+  written.
 - **A fader, pan, send or knob you drag always leaves its last value in the song,** also on a busy computer, and Undo and Redo
   pressed quickly take one step for each press.
 - **Undo of Ungroup brings the group back with its channel.** Deleting a group's channel ungroups its tracks instead of leaving
@@ -224,6 +244,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   and takes are still there after the page is loaded again.
 - **Names are read as names.** The name of a song folder, a file or a track in somebody else's session can no longer pass as an
   instruction from you, neither in the Assistant nor in a remix order.
+- **Files from other people never make Windows sign in to an unknown computer.** A song, set or kit can name a sound on another
+  computer. HypnoMix no longer looks for it there by itself. HypnoDAW asks before it opens such a song.
+- **An order from a phone you have removed does not start.** The list says why.
+- **MusicGen asks first.** Its model may not be used commercially, so the licence is shown before anything is downloaded.
 - **Downloaded stem models are checked.** Each file must match a known checksum, and a damaged or cut-short download is not kept.
 - **The live support log hides more:** the same keys, sign-ins, e-mail addresses and account names as the problem reports. A
   signed repair can only be used for seven days after it was made.

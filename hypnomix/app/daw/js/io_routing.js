@@ -927,8 +927,8 @@
 
   /* ── tracks that play to nothing ──
      A song saved by an older version can hold tracks whose group lost its channel: their output goes nowhere, so they are
-     silent. When a song opens they are named, and one click connects them to the Main (one Undo). Left alone: a track that
-     feeds a sidechain or a return, one that plays to a hardware output, and one that records the Main itself. */
+     silent. When a song opens they are named, and one click connects them to the Master (one Undo). Left alone: a track that
+     feeds a sidechain or a return, one that plays to a hardware output, and one that records the Master itself. */
   const Q = { quiet: true };
   const silentOut = (io) => !!(io && Array.isArray(io.outputs) && io.outputs.length && io.outputs.every((x) => !(x || []).length));
   IO.lostTracks = async function () {
@@ -973,7 +973,7 @@
       const job = await HX.engineJob.begin();
       if (!job) throw new Error('the engine is not ready');
       try { await fill(job); } catch (e) { await job.drop(); throw e; }
-      await job.finish(tracks.length > 1 ? 'Connect ' + tracks.length + ' tracks to the Main' : 'Connect ' + tracks[0].name + ' to the Main', { redo: fill });
+      await job.finish(tracks.length > 1 ? 'Connect ' + tracks.length + ' tracks to the Master' : 'Connect ' + tracks[0].name + ' to the Master', { redo: fill });
     };
     return typeof HX.serial === 'function' ? HX.serial(run) : run();
   };
@@ -996,12 +996,12 @@
         await IO.connectToMain(lost);
         told = false;
         HX.showEngineNotice('');
-        if (HX.toast) HX.toast((many ? names.length + ' tracks play' : names[0] + ' plays') + ' to the Main again. Undo takes it back.', 3600);
+        if (HX.toast) HX.toast((many ? names.length + ' tracks play' : names[0] + ' plays') + ' to the Master again. Undo takes it back.', 3600);
       } catch (e) {
         go.disabled = false;
-        if (HX.toast) HX.toast('Could not connect to the Main: ' + ((e && e.message) || e), 4200);
+        if (HX.toast) HX.toast('Could not connect to the Master: ' + ((e && e.message) || e), 4200);
       }
-    } }, 'Connect to the Main');
+    } }, 'Connect to the Master');
     HX.showEngineNotice(who + ' can not be heard: the output of ' + (many ? 'these tracks' : 'this track') + ' is connected to nothing.', [go], { keep: true });
     told = true;
   }

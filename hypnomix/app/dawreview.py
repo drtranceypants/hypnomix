@@ -303,12 +303,12 @@ def bounce_clip_warning(mix, analysis):
     if isinstance(tp, (int, float)) and tp > 0.0:
         if _is_float_file(mix):
             return (f"warning: the mix goes about {tp:.1f} dB over 0 dBTP. The scan measured it unclipped, but a 16- or "
-                    "24-bit export or an MP3 of it will clip. Lower the Main fader or a bus, then scan again.")
+                    "24-bit export or an MP3 of it will clip. Lower the Master fader or a bus, then scan again.")
         return (f"warning: the mix clips by about {tp:.1f} dB, so levels and true peaks were measured on a clipped "
-                "copy. Lower the Main fader or a bus, then scan again.")
+                "copy. Lower the Master fader or a bus, then scan again.")
     if _has_full_scale_runs(mix):
         return ("warning: the mix clips (runs of full-scale samples), so levels and true peaks were measured on a "
-                "clipped copy. Lower the Main fader or a bus, then scan again.")
+                "clipped copy. Lower the Master fader or a bus, then scan again.")
     return ""
 
 

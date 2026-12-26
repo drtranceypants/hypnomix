@@ -474,7 +474,7 @@ class BounceHeadroomAndLog(unittest.TestCase):
         warn_lines = [l for l in log if "the mix clips by about 4.4 dB" in l]
         self.assertTrue(warn_lines, f"expected clip warning in log, got: {log}")
         self.assertIn("levels and true peaks were measured on a clipped copy", warn_lines[0])
-        self.assertIn("Lower the Main fader or a bus, then scan again", warn_lines[0])
+        self.assertIn("Lower the Master fader or a bus, then scan again", warn_lines[0])
 
         d = Path(r["dir"])
         fs = [

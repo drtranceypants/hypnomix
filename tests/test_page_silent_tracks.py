@@ -1,5 +1,5 @@
 """daw/js/io_routing.js: a song from an older version can hold tracks whose output goes nowhere. They are named, and one click
-connects them to the Main; a track that is silent on purpose is left alone. Run in node (tests/_pagejs.py)."""
+connects them to the Master; a track that is silent on purpose is left alone. Run in node (tests/_pagejs.py)."""
 import json
 import unittest
 
@@ -34,7 +34,7 @@ const outs = () => JSON.stringify([io.bass, io.drums]);
 class SilentTracks(unittest.TestCase):
     def test_only_the_tracks_that_lost_their_output_are_named(self):
         r = _pagejs.run(self, SETUP + "run(async () => { out({ lost: (await HX.ioRouting.lostTracks()).map((t) => t.name) }); });")
-        # bass has a send too, but its group lost its channel; dry (sends), key (sidechain), rec (records the Main), only, hw are routed on purpose
+        # bass has a send too, but its group lost its channel; dry (sends), key (sidechain), rec (records the Master), only, hw are routed on purpose
         self.assertEqual(r["lost"], ["bass", "drums"])
 
     def test_one_click_connects_them_and_one_undo_takes_it_back(self):
@@ -50,7 +50,7 @@ run(async () => {
         main = [["hypnomix:Master/audio_in 1"], ["hypnomix:Master/audio_in 2"]]
         self.assertEqual(json.loads(r["after"]), [main, main])
         self.assertEqual((r["left"], r["undone"], r["redone"]), (0, True, True))
-        self.assertEqual(r["labels"], ["Connect 2 tracks to the Main"])
+        self.assertEqual(r["labels"], ["Connect 2 tracks to the Master"])
 
     def test_a_connection_the_engine_did_not_make_is_said(self):
         r = _pagejs.run(self, SETUP + """
