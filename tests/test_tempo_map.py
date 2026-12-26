@@ -257,6 +257,15 @@ class TestTempoSolveFixesAndFirstFile(unittest.TestCase):
         ev_guide = TE.from_tracks([("Pad", y_pad, 0.0), ("Drums", y_drums, 0.0)], guide="Drums")
         self.assertEqual(dict(ev_guide.names)["Drums"], 1.0)
 
+    def test_a_guide_track_that_is_not_there_is_said(self):
+        from hypnomix.session import tempomap as TM
+        tracks = [("Drums", None, 0.0), ("Bass", None, 0.0)]
+        self.assertEqual(TM._guide_name("drums", tracks, "Song"), "Drums")
+        self.assertIsNone(TM._guide_name(None, tracks, "Song"))
+        with self.assertRaises(SystemExit) as stop:
+            TM._guide_name("Nobody", tracks, "Song")
+        self.assertEqual(str(stop.exception), "no track named 'Nobody' with audio in Song. The tracks: Drums, Bass")
+
     def test_first_file_quick_and_full_callback(self):
         wav, song = TT.song_file("fixed_grid", 101)
         seen = []

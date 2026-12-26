@@ -6110,7 +6110,8 @@ html .app.as-bottom-dock[data-view="dj"]:not(.as-view-hide):not(.dock-min):not(.
 html .app.as-bottom-dock.as-asking:not(.dock-min):not(.as-floating):not(.as-view-hide) {
   --bottom-h: max(var(--as-solo-h, 0px), min(48vh, calc(230px * var(--ui-scale)))) !important;
 }
-/* The same for a file you dropped: the question and all its buttons are in sight */
+/* The same for a file you dropped (the question and all its buttons are in sight) and for the pages of the menu:
+   Memory & Tastes, Past Chats, Undo History */
 html .app.as-bottom-dock.as-card-asks:not(.dock-min):not(.as-floating):not(.as-view-hide) {
   --bottom-h: max(var(--as-solo-h, 0px), min(48vh, calc(290px * var(--ui-scale)))) !important;
 }

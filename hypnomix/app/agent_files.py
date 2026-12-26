@@ -1,8 +1,8 @@
 """The "AI agent" folder, and what to give another AI program so that it finds HypnoMix.
 
 The folder (<songs folder>/AI agent) holds what Claude Code, Codex, Gemini CLI, Antigravity or Cursor read when they are
-opened in it: AGENTS.md (the one text), CLAUDE.md and GEMINI.md (short, they point to it), GUIDE.md, the skills, and
-.mcp.json, which registers `hypnomix mcp`. The app makes it a few seconds after its first start and brings it up to date
+opened in it: AGENTS.md (the one text), CLAUDE.md and GEMINI.md (short, they point to it), GUIDE.md, docs/ (the reference
+texts those name), the skills, and .mcp.json, which registers `hypnomix mcp`. The app makes it a few seconds after its first start and brings it up to date
 after an update. It never makes the `hypnomix` command: that stays behind the button in Setup.
 
 A file the person changed is kept: the hash of everything written here is noted in .hypnomix-files.json, a file that no
@@ -24,6 +24,11 @@ import sys
 
 NOTE = ".hypnomix-files.json"
 TEST_SECONDS = 30
+
+
+# the reference texts that AGENTS.md, GUIDE.md and the skills send the reader to (the wiki shows the same ones)
+DOCS = ("ALIGN", "APP", "CREATE", "HUMAN-FIRST", "LESSONS", "LIBRARY", "LIVE", "LOGIC", "MASTERING", "PITCH", "PLUGINS", "REAPER",
+        "ROADMAP", "TEMPO", "WORKFLOW")
 
 
 def python() -> Path:
@@ -61,7 +66,7 @@ def _short(command: str, skills: list, agents: list, who: str) -> str:
         "# HypnoMix (installed app)\n\n"
         "This folder is for an AI agent working with HypnoMix: it makes parts, fixes, mixes and masters songs in Ableton\n"
         "Live, REAPER and HypnoDAW. **Read AGENTS.md first**: the loop every job follows, the safety rules, the command map, and \"Remember and\n"
-        "learn\" (what this person likes, and how to add to it). GUIDE.md is the user's guide.\n\n"
+        "learn\" (what this person likes, and how to add to it). GUIDE.md is the user's guide, docs/ has the reference.\n\n"
         f"Run HypnoMix as {command}. Start with `doctor`, then `memory digest`.\n"
         "Every change that writes a set needs the person's OK first; HypnoMix never overwrites the original.\n"
         "The songs' scans are in the folder above this one.\n"
@@ -76,6 +81,13 @@ def wanted(command: str = "") -> dict[str, bytes]:
         src = _source(name)
         if src:
             out[name] = src.read_bytes()
+    for name in DOCS:
+        src = _source(f"docs/{name}.md")
+        if src:
+            out[f"docs/{name}.md"] = src.read_bytes()
+    src = _source("guides") or _source("docs/guides")
+    for f in sorted(src.glob("*.md")) if src else []:
+        out[f"docs/guides/{f.name}"] = f.read_bytes()
     skills, agents = [], []
     src = _source("skills")
     for s in sorted(p for p in src.iterdir() if (p / "SKILL.md").exists()) if src else []:

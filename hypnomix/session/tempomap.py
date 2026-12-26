@@ -156,6 +156,18 @@ def _load_audio_for_click(audio_or_tracks):
     return B.load(audio_or_tracks)
 
 
+def _guide_name(guide, audio, label):
+    """The guide as the project spells it. A name that is not there ends the command: the map would come from all the
+    tracks, and nobody would know."""
+    if guide is None or not isinstance(audio, (list, tuple)):
+        return guide
+    names = [t[0] for t in audio]
+    same = [n for n in names if n == guide] or [n for n in names if n.casefold() == guide.casefold()]
+    if not same:
+        sys.exit(f"no track named {guide!r} with audio in {label}. The tracks: {', '.join(dict.fromkeys(names))}")
+    return same[0]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="hypnomix tempomap", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("source", help="an audio file, or a Live set (.als), HypnoDAW session (.ardour) or REAPER project (.rpp)")
@@ -288,6 +300,7 @@ def main(argv=None):
             audio = tracks
             label = src.name
 
+    a.guide = _guide_name(a.guide, audio, label)
     try:
         m = B.track(audio, bpb=a.bpb, bpm=a.bpm, downbeat=a.downbeat, mult=mult,
                     meter=meter, fixes=fixes or None, guide=a.guide, separate=bool(a.separate))
