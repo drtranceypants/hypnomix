@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from hypnomix.app import _ed25519, update as _update
-from hypnomix.core import atomic, paths
+from hypnomix.core import atomic, paths, report
 
 DEFAULT_RELAY_URL = os.environ.get("HYPNOMIX_SUPPORT_URL") or "https://hypnodaw.bradfieldenterprises.org"
 ALLOWED_ROOT_SUBDIRS = ("app", "core", "create", "ears", "engineer", "live", "logic", "project", "reaper", "session", "store", "studio", "workflow")
@@ -47,10 +47,11 @@ _SECRET_KEY_RE = re.compile(r"(token|secret|api[_-]?key|password|passwd|auth|coo
 _SECRET_VAL_RE = re.compile(r"(sk-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]+)")
 
 
-def sanitize_value(obj: Any, *, depth: int = 0) -> Any:
-    """Recursively scrub secrets/API keys/tokens before uploading Tier 1 diagnostics."""
+def sanitize_value(obj: Any, *, depth: int = 0, scrubber: Any = None) -> Any:
+    """Recursively scrub keys, sign-ins, e-mail addresses and the home folder before uploading Tier 1 diagnostics."""
     if depth > 8:
         return "[truncated]"
+    scrubber = scrubber or report.Scrubber(keep_names=True)      # hides the same things the problem reports hide
     if isinstance(obj, dict):
         out: dict[str, Any] = {}
         for k, v in obj.items():
@@ -58,12 +59,12 @@ def sanitize_value(obj: Any, *, depth: int = 0) -> Any:
             if _SECRET_KEY_RE.search(ks):
                 out[ks] = "[redacted]"
             else:
-                out[ks] = sanitize_value(v, depth=depth + 1)
+                out[ks] = sanitize_value(v, depth=depth + 1, scrubber=scrubber)
         return out
     if isinstance(obj, list):
-        return [sanitize_value(item, depth=depth + 1) for item in obj[:200]]
+        return [sanitize_value(item, depth=depth + 1, scrubber=scrubber) for item in obj[:200]]
     if isinstance(obj, str):
-        return _SECRET_VAL_RE.sub("[redacted]", obj)
+        return report.hide_secrets(_SECRET_VAL_RE.sub("[redacted]", obj), scrubber)
     return obj
 
 

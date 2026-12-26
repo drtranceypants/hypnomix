@@ -398,6 +398,12 @@ def scrub(text, keep_names=False):
     return Scrubber(keep_names=keep_names).text(text)
 
 
+def hide_secrets(text, scrubber=None):
+    """Keys, sign-ins and e-mail addresses out, the home folder as ~. File names stay: for the live log a support helper reads."""
+    sc = scrubber or Scrubber(keep_names=True)
+    return sc._shorten_home(sc._hide_secrets(str(text)))
+
+
 # ---------------------------------------------------------------- what a report says about this computer
 def version():
     try:

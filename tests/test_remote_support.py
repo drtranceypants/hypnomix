@@ -26,6 +26,16 @@ class TestRemoteSupport(unittest.TestCase):
         self.assertEqual(clean["nested"]["auth_token"], "[redacted]")
         self.assertEqual(clean["nested"]["note"], "[redacted]")
 
+    def test_the_live_log_hides_what_the_problem_reports_hide(self):
+        """A helper sees the log as it runs: no sign-in, e-mail address or account name may be in it."""
+        home = str(Path.home())
+        log = ["Authorization: Bearer " + "x" * 40, "mail someone@example.org", "GET /x?code=123456",
+               "could not read " + str(Path.home() / "Music" / "take 1.wav")]
+        clean = RS.sanitize_value({"log": log})["log"]
+        for hidden, line in zip(("xxxx", "someone@", "123456", home), clean):
+            self.assertNotIn(hidden, line)
+        self.assertIn("take 1.wav", clean[-1])                     # the helper still sees which file it was
+
     def test_signed_hotfix_verify_apply_and_revert_roundtrip(self):
         seed = bytes(range(32))
         pub_hex = _ed25519.public_key(seed).hex()
