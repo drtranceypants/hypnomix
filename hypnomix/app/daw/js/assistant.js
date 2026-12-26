@@ -2534,7 +2534,10 @@
     /* Views */
     const viewVerb = /\b(open|show|switch\s+to|go\s+to)\b/i.test(q);
     if ((viewVerb && /\b(modular(\s+rack)?|eurorack)\b/i.test(q)) || /^modular(\s+rack)?$/i.test(q)) {
-      return runUi('set_view', { view: 'modular' }, 'Switched to Modular Rack (⌘8)');
+      return runUi('set_view', { view: 'modular' }, 'Opened the Modular Rack');
+    }
+    if ((viewVerb && /\b(remix(\s+mode|\s+view)?|(song\s+)?remixer)\b/i.test(q)) || /^(remix\s+mode|(song\s+)?remixer)$/i.test(q)) {
+      return runUi('set_view', { view: 'remix' }, 'Switched to Remix Mode (⌘8)');
     }
     if ((viewVerb && /\b(looper|loop\s+station)\b/i.test(q)) || /^(looper|loop\s+station)$/i.test(q)) {
       return runUi('set_view', { view: 'looper' }, 'Switched to 32-Track Loop Station (⌘9)');

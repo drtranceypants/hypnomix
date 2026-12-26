@@ -218,14 +218,27 @@ STUDIO_FEATURES = (
         id="view_modular",
         name="Modular Rack",
         category="Live & Generative",
-        location="Top bar -> Modular tab (or View -> Modular Rack / Create -> Open Modular Rack…)",
-        shortcut="⌘8",
+        location="Tools -> Modular Rack Plug-in (or Create -> Open Modular Rack…)",
+        shortcut="",
         keywords=("modular", "modular rack", "eurorack", "patch cables", "synth", "synthesizer", "oscillator"),
         summary=(
             "Full-screen 10-module Eurorack synthesizer with braided patch cables, collapsible keyboard strip, "
             "Follow Song MIDI Track, and direct Record to Song Track."
         ),
         ui_action={"action": "set_view", "params": {"view": "modular"}},
+    ),
+    dict(
+        id="view_remix",
+        name="Remix Mode (Song Remixer)",
+        category="Live & Generative",
+        location="Top bar -> Remix tab (or View -> Remix Mode)",
+        shortcut="⌘8",
+        keywords=("remix", "remix mode", "song remixer", "remixer", "sample flip", "make a remix"),
+        summary=(
+            "Builds a remix from your own song in the style you choose and places it beside the song on new tracks. "
+            "Your own tracks stay as they are, and one Undo takes the remix out again."
+        ),
+        ui_action={"action": "set_view", "params": {"view": "remix"}},
     ),
     dict(
         id="view_looper",
@@ -533,7 +546,7 @@ STUDIO_FEATURES = (
 # ---------------------------------------------------------------------------
 # Strict allowlist of safe client-side Studio UI actions (zero arbitrary JS)
 # ---------------------------------------------------------------------------
-_VIEWS = ("arrange", "session", "mixer", "review", "record", "dj", "modular", "looper", "controller", "create")
+_VIEWS = ("arrange", "session", "mixer", "review", "record", "dj", "remix", "modular", "looper", "controller", "create")
 _VIEW_ALIASES = {
     "arrangement": "arrange",
     "timeline": "arrange",
@@ -546,6 +559,8 @@ _VIEW_ALIASES = {
     "rack": "modular",
     "modular_rack": "modular",
     "eurorack": "modular",
+    "remix_mode": "remix",
+    "remixer": "remix",
     "loop_station": "looper",
     "loopstation": "looper",
     "push3": "controller",
@@ -713,6 +728,7 @@ _LABELS = {
         "review": "Review view",
         "record": "Record view",
         "dj": "DJ Mode",
+        "remix": "Remix Mode",
         "modular": "Modular Rack",
         "looper": "32-Track Loop Station",
         "controller": "Control Surface Companion",
@@ -938,7 +954,7 @@ def search_guide(query, limit=5):
     if not matches:
         return (
             "No exact feature matched that wording. Main HypnoDAW areas:\n"
-            "- Views: Arrange (⌘1), Session (⌘2), Mixer (⌘3), Review (⌘4), Record (⌘5), DJ (⌘6), Modular (⌘8), Looper (⌘9), Control Surface (⌥⇧P)\n"
+            "- Views: Arrange (⌘1), Session (⌘2), Mixer (⌘3), Review (⌘4), Record (⌘5), DJ (⌘6), Remix (⌘8), Looper (⌘9), Modular Rack (Tools menu), Control Surface (⌥⇧P)\n"
             "- Modes: Simple / Advanced layout, DAW Emulators (HypnoMix Native, GB-style, Logic-style, PT-style, Ableton Live · ⇧⌘E)\n"
             "- Files: New Project, Open Existing Session / Scan Local Projects (⌘O), Import Project, Export Audio/Stems (⇧⌘R), Templates\n"
             "- Tools: HypnoJam (MRT3), AI Stem Separation, Audio-to-MIDI, Arranger, Auto Scenes, Groove Drummer, Settings (⌘,), Shortcuts (?), Tour, Voice Mode (⌥⇧V)"
@@ -974,7 +990,7 @@ def system_prompt_guide():
         "Any engine/transport/undo/track/mix/plugin/region/save/scan/file action MUST use the daw_* / scan_session / "
         "run_hypnomix tools with their normal Approve / Cancel card.\n"
         "- Views: Arrange (⌘1), Session (⌘2), Mixer & Groups (⌘3, ⌘G), Review/Scan (⌘4), Record (⌘5, F9), "
-        "DJ Mode (⌘6), Modular Rack (⌘8), 32-Track Loop Station (⌘9), Control Surface Companion/Push 3 (⌥⇧P).\n"
+        "DJ Mode (⌘6), Remix Mode (⌘8), Modular Rack (Tools menu), 32-Track Loop Station (⌘9), Control Surface Companion/Push 3 (⌥⇧P).\n"
         "- Modes & Emulators: Simple vs Advanced mode (set_layout_mode); DAW Emulators (set_emulator · ⇧⌘E): "
         "HypnoMix Native (default), GB-style (gb), Logic-style (logic), PT-style (pt), Ableton Live (ableton).\n"
         "- Voice: Voice Mode (⌥⇧V) + Read Replies Aloud (voice: start/stop/speak_on/speak_off).\n"

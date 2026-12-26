@@ -13,8 +13,7 @@ class GenerativeMusicBackendTests(unittest.TestCase):
         engines = {e["id"]: e for e in st["engines"]}
         self.assertIn("midi", engines)
         self.assertTrue(engines["midi"]["ready"])
-        for eng_id in ("ace-step", "musicgen", "stable-audio"):
-            self.assertIn(eng_id, engines)
+        self.assertTrue(all(e["ready"] for e in st["engines"]))      # a model that is not here is not offered
         # Lyria stays hidden until a real Gemini/Lyria audio call is wired in.
         self.assertNotIn("lyria", engines)
         self.assertGreaterEqual(len(st["styles"]), 8)
@@ -98,6 +97,10 @@ class GenerativeMusicBackendTests(unittest.TestCase):
         self.assertIn("HX.getGenerativeMode", app_js)
         self.assertIn("HX.setGenerativeMode", app_js)
         self.assertIn("get('generativeMusicMode', false)", app_js)
+        for name in ("settings.js", "gen_sidebar.js"):
+            js = (DAW_DIR / "js" / name).read_text(encoding="utf-8")
+            for model in ("Stable Audio", "MusicGen", "MIDI-LLM", "TangoFlux", "local_ai_audio"):
+                self.assertNotIn(model, js, name)               # models this build does not have are not offered
         create_js = (DAW_DIR / "js" / "create.js").read_text(encoding="utf-8")
         self.assertIn("HX.mountCreate", create_js)
         self.assertIn("HX.openAiPartModal", create_js)

@@ -429,9 +429,8 @@ class DawRemixTests(unittest.TestCase):
         assert st["allowed"] is True
         assert st["disabled_for_daw"] is None
         eng_by_id = {e["id"]: e for e in st["engines"]}
-        assert "ACE-Step 1.5" in eng_by_id["ace-step"]["name"]
-        assert "tangoflux" in eng_by_id
-        assert "TangoFlux" in eng_by_id["tangoflux"]["name"]
+        assert "ace-step" not in eng_by_id and "tangoflux" not in eng_by_id      # no music model plays here: none is listed
+        assert all(e["ready"] for e in st["engines"])
 
         st_reaper = DG.get_status("reaper")
         assert st_reaper["allowed"] is False

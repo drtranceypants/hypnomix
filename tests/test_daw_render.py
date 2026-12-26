@@ -99,6 +99,7 @@ class DawRenderTests(unittest.TestCase):
 
         assert res["ok"] is True
         assert Path(res["stem_dir"]) == out_dir
+        assert not [f.name for f in out_dir.iterdir() if "dubstep" in f.name or "wobble" in f.name]   # the same files serve every style
         assert abs(res["host_lufs"] - (-18.0)) < 0.5
         assert res["unmasked"] is True
         assert len(res["stems"]) == 5

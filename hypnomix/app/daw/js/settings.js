@@ -3040,27 +3040,7 @@
     return [prefsCard];
   }
 
-  let genStatusCache = null;
-  let genStatusLoading = false;
-  function loadGenStatus(force) {
-    if (genStatusLoading || (genStatusCache && !force)) return;
-    if (typeof fetch !== 'function' && !(HX.api && HX.api.get)) return;
-    genStatusLoading = true;
-    const req = (HX.api && typeof HX.api.get === 'function')
-      ? HX.api.get('/api/daw/generate/status')
-      : fetch('/api/daw/generate/status', { headers: window.HX_TOKEN ? { 'X-Hypnomix': window.HX_TOKEN } : {} }).then((r) => (r.ok ? r.json() : null));
-    Promise.resolve(req).then((d) => {
-      genStatusCache = d || { engines: [] };
-      genStatusLoading = false;
-      if (state.open && state.activeTab === 'generative') renderBody();
-    }).catch(() => {
-      genStatusLoading = false;
-      if (!genStatusCache) genStatusCache = { engines: [] };
-    });
-  }
-
   function buildGenerativeTab() {
-    if (!genStatusCache) loadGenStatus(false);
     const enabled = typeof HX.getGenerativeMode === 'function' ? HX.getGenerativeMode() : false;
     const modeCard = makeCard(
       'Generative Music Mode',
@@ -3074,7 +3054,7 @@
         makeRow({
           tabLabel: 'Generative Music', sectionTitle: 'Generative Music Mode',
           title: 'Enable Generative Music Mode',
-          desc: 'Shows the ✦ Compose view tab (⌘7) and the ✦ AI Part button in Arrange so you can compose multi-stem songs from scratch or add key- and tempo-locked instruments. Off by default.',
+          desc: 'Shows the ✦ Compose tab (⌘7) and the ✦ AI Part button in Arrange, to start a song from scratch or add an instrument that fits your key and tempo. Off by default.',
           keywords: 'generative music mode create compose ai part stems midi enable toggle',
           control: makeSwitch(
             'stGenerativeMusic',
@@ -3091,31 +3071,30 @@
       'generative music mode create compose ai part stems midi'
     );
 
-    const engines = (genStatusCache && Array.isArray(genStatusCache.engines) && genStatusCache.engines.length)
-      ? genStatusCache.engines
-      : [
-          { id: 'midi', name: 'MIDI + Studio Synth', ready: true, tag: 'instant · editable', desc: 'Editable multi-stem or single-part MIDI locked to BPM, key, and scale.' },
-          { id: 'ace-step', name: 'ACE-Step (Local Audio)', ready: false, tag: 'optional local weights', desc: 'Open-weight local full-song & stem generator (~/.hypnomix/models/ace-step).' },
-          { id: 'musicgen', name: 'MusicGen-Melody (Local Audio)', ready: false, tag: 'optional local weights', desc: 'Rhythm- and melody-conditioned local audio loops (~/.hypnomix/models/musicgen).' },
-          { id: 'stable-audio', name: 'Stable Audio Open (Local)', ready: false, tag: 'optional local weights', desc: 'Local soundscapes & rhythmic loops (~/.hypnomix/models/stable-audio).' },
-        ];
-
-    const engineRows = engines.map((eng) => makeRow({
-      tabLabel: 'Generative Music', sectionTitle: 'Available Engines',
-      title: eng.name,
-      desc: eng.desc || '',
-      keywords: 'generative engine ' + eng.id + ' ' + eng.name + ' ' + (eng.tag || ''),
-      control: h('span.st-badge' + (eng.ready ? '.ok' : ''), null, eng.ready ? ('✓ ' + (eng.tag || 'Ready')) : (eng.tag || 'Not installed')),
-    }));
-
+    /* what makes music in this build, and nothing else: notes for the built-in instruments, and the AI Arranger's own model */
     const enginesCard = makeCard(
-      'Composition & Audio Engines',
-      h('button.st-btn.sm#stGenSetupKeys', {
-        type: 'button',
-        onclick: () => { close(); if (HX.openAppOverlay) HX.openAppOverlay('setup'); },
-      }, 'Configure API Keys…'),
-      engineRows,
-      'composition audio engines midi studio synth ace-step musicgen stable audio'
+      'What Makes the Music',
+      null,
+      [
+        makeRow({
+          tabLabel: 'Generative Music', sectionTitle: 'What Makes the Music',
+          title: 'Notes and built-in instruments',
+          desc: 'Compose and AI Part write notes in your key and tempo and play them on the built-in instruments and drum kits. You can edit every note. Nothing to install.',
+          keywords: 'generative engine midi studio synth notes',
+          control: h('span.st-badge.ok', null, '✓ Ready'),
+        }),
+        makeRow({
+          tabLabel: 'Generative Music', sectionTitle: 'What Makes the Music',
+          title: 'AI Arranger',
+          desc: 'Plays your own recording again in another style. It uses a free AI music model that runs on this computer; its window shows the download and what it needs.',
+          keywords: 'generative engine ai arranger music model audio ace-step',
+          control: h('button.st-btn.sm#stGenAiArranger', {
+            type: 'button',
+            onclick: () => { close(); if (HX.aiArranger && HX.aiArranger.open) HX.aiArranger.open(); },
+          }, 'Open AI Arranger…'),
+        }),
+      ],
+      'what makes the music composition engines midi studio synth ai arranger'
     );
 
     return [modeCard, enginesCard];

@@ -631,6 +631,8 @@ def get_status(daw_name: str | None = None) -> dict[str, Any]:
             "desc": "Open-weight local texture, soundscape, and rhythmic loop generator (~2.4 GB weights in ~/.hypnomix/models/stable-audio).",
         },
     ]
+    # Notes always work. A model of the person's own is only worth naming when it is there: this build does not install one here.
+    engines = [e for e in engines if e["ready"]]
     return {
         "allowed": allowed,
         "active_daw": active_daw,
@@ -746,9 +748,9 @@ def generate(body: dict[str, Any]) -> dict[str, Any]:
     if engine != "midi":
         st = get_status()
         eng_info = next((e for e in st["engines"] if e["id"] == engine), None)
-        if eng_info and not eng_info["ready"]:
-            note = f"{eng_info['name']} is not installed/configured yet — generated editable MIDI + Studio Synth takes in {root_name} {scale_name} at {bpm:.0f} BPM so you can audition and edit right away."
-        elif eng_info:
+        if not eng_info:
+            note = f"These are notes you can edit, played by the built-in instruments, in {root_name} {scale_name} at {bpm:.0f} BPM."
+        else:
             note = f"Prepared {root_name} {scale_name} ({bpm:.0f} BPM) editable MIDI blueprint ready for {eng_info['name']} or Studio Synth playback."
 
     return {

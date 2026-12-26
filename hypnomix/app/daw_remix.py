@@ -3161,7 +3161,7 @@ def _extract_ardour_tiled_sources(session_dir: str | Path) -> tuple[list[dict[st
     for pl in root.findall(".//Playlist"):
         pl_name = str(pl.attrib.get("name") or "")
         low = pl_name.lower()
-        if any(v in low for v in ("vocal", "vox", "harm", "lead", "choir", "sing", "breath", "click", "01_dubstep", "02_mono", "03_melodic", "04_atmospheric", "05_risers")):
+        if any(v in low for v in ("vocal", "vox", "harm", "lead", "choir", "sing", "breath", "click", "01_dubstep", "01_remix", "02_mono", "03_melodic", "04_atmospheric", "05_risers")):
             continue
         is_drum = any(d in low for d in ("drum", "kick", "snare", "hat", "perc", "kit", "beat", "tom"))
         is_primary_harm = any(h in low for h in ("bass", "piano", "key", "rhodes", "wurli", "organ", "guitar", "gtr", "acoustic"))

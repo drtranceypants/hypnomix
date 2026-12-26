@@ -442,7 +442,7 @@ async function runScenario() {
         self.assertEqual(res["lastView"], "create")
         self.assertTrue(res["aiPartOpened"])
         self.assertTrue(any("Surge XT" in r and "Installed" in r for r in res["engineRows"]))
-        self.assertTrue(any("ACE-Step 1.5" in r for r in res["engineRows"]))
+        self.assertFalse(any("ACE-Step" in r for r in res["engineRows"]))      # no music model plays in this panel
         self.assertEqual(
             res["endpointsCalled"],
             [
@@ -1246,8 +1246,8 @@ async function runScenario() {
 """
         res = _run_node_harness(scenario)
         self.assertEqual(res["defaultDeliveryMode"], "vst_stems")
-        self.assertEqual([b["mode"] for b in res["deliveryBtns"]], ["vst_stems", "blended_stems", "local_ai_audio", "live_midi", "transform_existing_fx"])
-        self.assertIn("Pro VST3 Stems", res["deliveryBtns"][0]["text"])
+        self.assertEqual([b["mode"] for b in res["deliveryBtns"]], ["vst_stems", "blended_stems", "live_midi", "transform_existing_fx"])
+        self.assertIn("Audio Tracks, Your Synths", res["deliveryBtns"][0]["text"])
         self.assertIn("synth plug-in you have installed", res["hintText"])
 
         # Sub-bar harmonic fields forwarded from blueprint into /api/daw/remix/build
@@ -1272,9 +1272,8 @@ async function runScenario() {
         self.assertEqual([c["tool"] for c in imports], ["session_import_audio"])
         self.assertEqual(imports[0]["args"]["mode"], "new_tracks")
         self.assertEqual(len(imports[0]["args"]["paths"]), 5)
-        self.assertIn("-18.0 LUFS", res["noticeText"])
-        self.assertIn("-24.5 LUFS", res["noticeText"])
-        self.assertIn("-32.5 LUFS", res["noticeText"])
+        self.assertIn("Added 5 new audio tracks, level with your song: ", res["noticeText"])
+        self.assertNotIn("LUFS", res["noticeText"])
 
     def test_v4_live_midi_mode_mutes_alternative_synths_with_value_true(self):
         scenario = """
@@ -1383,7 +1382,7 @@ async function runScenario() {
 """
         res = _run_node_harness(scenario)
         self.assertEqual(res["modeAfterClick"], "live_midi")
-        self.assertIn("editable MIDI tracks", res["hintAfterClick"])
+        self.assertIn("New MIDI tracks", res["hintAfterClick"])
         self.assertFalse(res["renderStemsCalled"])
         self.assertEqual(res["createdCount"], 3)
 
