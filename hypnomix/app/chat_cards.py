@@ -398,6 +398,31 @@ def _fixlist_press(card, action, value):
     raise ValueError("The part of the app that made this card is not running any more.")
 
 
+# ---------------------------------------------------------------- the memory: what the Assistant may only ask for
+def memory_card(what, note):
+    """what: "undo" (the note was just kept), "forget" or "proposal". The Assistant's tool only puts the card there: text in a song, a file
+    name or a web page can fool a model, so what it asks for happens when the person presses."""
+    said = " ".join(str(note["text"]).split())
+    said = f"“{said[:147]}…”" if len(said) > 148 else f"“{said}”"
+    title, actions = {
+        "undo": (f"Remembered: {said}", [dict(id="forget", label="Undo")]),
+        "forget": (f"Forget this note? {said}", [dict(id="forget", label="Forget it", style="danger"), dict(id="keep", label="Keep it")]),
+        "proposal": (f"Remember this from now on? {said}", [dict(id="approve", label="Remember", style="primary"), dict(id="dismiss", label="No")])}[what]
+    return add("memory", title, dict(id=str(note["id"]), project=str(note.get("project") or "")), actions)
+
+
+def _memory_press(card, action, value):
+    from hypnomix.app import ai_memory as AM
+    nid, project = card["data"]["id"], card["data"].get("project") or ""
+    if action == "keep":
+        return dict(state="done", result="Kept")
+    if action == "forget":
+        return dict(state="done", result="Forgotten" if AM.forget_detail(nid, project=project, by_id=True)["removed"] else "It was gone already")
+    done = AM.approve_learning(nid) if action == "approve" else AM.dismiss_learning(nid)
+    return dict(state="done", result="It was answered already" if not done else "Remembered" if action == "approve" else "Not kept")
+
+
+register("memory", _memory_press)
 register("choices", _answered, _choices)
 register("ab", _ab_press, _ab)
 register("fixlist", _fixlist_press, _fixlist)

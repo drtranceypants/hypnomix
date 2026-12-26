@@ -461,11 +461,13 @@ def forget(query_or_id: str, project: str = "", home: Path | None = None) -> int
     return forget_detail(query_or_id, project=project, home=home)["removed"]
 
 
-def forget_detail(query_or_id: str, project: str = "", home: Path | None = None, by_id: bool = False) -> dict:
+def forget_detail(query_or_id: str, project: str = "", home: Path | None = None, by_id: bool = False,
+                  only_look: bool = False) -> dict:
     """Remove a note by exact id, or by a phrase that matches exactly one note.
 
     A phrase that matches more than one note removes nothing: forget("the") used to delete every note containing
-    "the". The matches come back so the caller can ask which one. With by_id=True only an exact id counts.
+    "the". The matches come back so the caller can ask which one. With by_id=True only an exact id counts. only_look: remove
+    nothing, say in matches what it would be.
     Returns {"removed": n, "matches": [{"id", "text", "project"}]}.
     """
     needle = str(query_or_id or "").strip().lower()
@@ -493,7 +495,9 @@ def forget_detail(query_or_id: str, project: str = "", home: Path | None = None,
             if len(hits) > 1:
                 out["matches"] = [{"id": e["id"], "text": e["text"], "project": k} for k, e in hits]
                 return out
-        if not hits:
+        if only_look:
+            out["matches"] = [{"id": e["id"], "text": e["text"], "project": k} for k, e in hits]
+        if not hits or only_look:
             return out
         gone = {id(e) for _, e in hits}
         mem["global"] = [e for e in mem["global"] if id(e) not in gone]

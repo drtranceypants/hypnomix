@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -502,11 +503,41 @@ class TestAIMemoryBugs(unittest.TestCase):
         self.assertIn("Global taste 2", block)
 
     # ---- chat.py
+    def press(self, action, says):
+        """The person's click on the newest card of the chat."""
+        card = CH.CHAT["items"][-1]
+        self.assertEqual((card["kind"], card["card"], card["state"]), ("card", "memory", "open"))
+        self.assertEqual(CH.handle_post("/api/chat/card", {"id": card["id"], "action": action, "rev": card["rev"]})[0], 200)
+        end = time.time() + 5
+        while card["state"] in ("open", "busy") and time.time() < end:
+            time.sleep(0.02)
+        self.assertEqual((card["state"], card["result"]), ("done", says))
+
+    def test_a_note_the_assistant_kept_is_shown_with_an_undo(self):
+        old = AM.remember("Warm analog bass", source="user", home=self.home)
+        n = len(CH.CHAT["items"])
+        CH.tool("memory", {"action": "remember", "arg": "warm analog bass"})
+        self.assertEqual(len(CH.CHAT["items"]), n)                          # known already: an Undo would take the person's own note
+        CH.tool("memory", {"action": "remember", "arg": "Loud drums always"})
+        self.assertIn("Loud drums always", CH.CHAT["items"][-1]["title"])
+        self.press("forget", "Forgotten")
+        self.assertEqual([e["id"] for e in AM.load_memory(self.home)["global"]], [old["id"]])
+
+    def test_a_proposal_is_answered_by_the_persons_click_only(self):
+        for act, press, says, kept in (("approve_proposal", "approve", "Remembered", 1), ("dismiss_proposal", "dismiss", "Not kept", 1)):
+            prop = AM.propose_learning(f"Check mono {act}", home=self.home)
+            self.assertIn("the person decides", CH.tool("memory", {"action": act, "arg": prop["id"]}))
+            self.assertEqual([p["id"] for p in AM.list_proposals(self.home)], [prop["id"]])
+            self.press(press, says)
+            self.assertEqual((AM.list_proposals(self.home), len(AM.load_memory(self.home)["global"])), ([], kept))
+
     def test_memory_tool_forget_by_json_id_removes_that_note_only(self):
         keep = AM.remember("None of the reverb on the drums", home=self.home)
         gone = AM.remember("Warm analog bass", home=self.home)
         res = CH.tool("memory", {"action": "forget", "arg": json.dumps({"id": gone["id"]})})
-        self.assertIn("Forgot 1", res)
+        self.assertIn("the person decides", res)
+        self.assertEqual(len(AM.load_memory(self.home)["global"]), 2)       # the model alone takes nothing away
+        self.press("forget", "Forgotten")
         ids = [e["id"] for e in AM.load_memory(self.home)["global"]]
         self.assertEqual(ids, [keep["id"]])
 
@@ -529,7 +560,8 @@ class TestAIMemoryBugs(unittest.TestCase):
         a = AM.remember("Long reverb on the vocals", home=self.home)
         b = AM.remember("Short reverb on the snare", home=self.home)
         res = CH.tool("memory", {"action": "forget", "arg": json.dumps({"id": b["id"], "text": "reverb"})})
-        self.assertIn("Forgot 1", res)
+        self.assertIn("the person decides", res)
+        self.press("forget", "Forgotten")
         self.assertEqual([e["id"] for e in AM.load_memory(self.home)["global"]], [a["id"]])
 
     def test_memory_tool_forget_phrase_with_several_matches_asks_which(self):

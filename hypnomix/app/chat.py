@@ -1807,23 +1807,29 @@ def _tool(name, inp):
             proj_val = str(parsed.get("project") or inp.get("project") or "")
             if act in ("list", "proposals", "forget") and notes_closed():
                 return NOTES_CLOSED
+            from hypnomix.app import chat_cards as K
             if act == "remember":
+                before = AM.load_memory()
                 entry = AM.remember(text_val, category=cat_val, project=proj_val, source="assistant")
+                if entry["id"] not in json.dumps(before):       # an old note said again is the old note: Undo would take that away
+                    K.memory_card("undo", dict(entry, project=proj_val.strip()))
                 scope = f"project '{proj_val.strip()}'" if proj_val.strip() else "all sessions"
                 return f"Remembered ({entry['id']}, {scope}): {entry['text']}"
             if act == "forget":
                 # A given id wins over the phrase: {"id": "mem_x", "text": "reverb"} once removed every reverb note
                 id_val = str(parsed.get("id") or inp.get("id") or "").strip()
-                res = AM.forget_detail(id_val or text_val, project=proj_val, by_id=bool(id_val))
-                n = res["removed"]
-                if res["matches"]:
+                res = AM.forget_detail(id_val or text_val, project=proj_val, by_id=bool(id_val), only_look=True)
+                if len(res["matches"]) > 1:
                     listed = "\n".join(
                         f"- {m['text'][:80]}{'…' if len(m['text']) > 80 else ''} "
                         f"(id={m['id']}, {('project ' + repr(m['project'])) if m.get('project') else 'global'})"
                         for m in res["matches"][:10])
                     return (f"That {'id' if id_val else 'phrase'} matches {len(res['matches'])} notes, so nothing was forgotten. "
                             f"Ask the user which one they mean, then forget it by its id:\n{listed}")
-                return f"Forgot {n} memory item{'s' if n != 1 else ''}." if n else "No matching memory item found."
+                if not res["matches"]:
+                    return "No matching memory item found."
+                K.memory_card("forget", res["matches"][0])
+                return "Nothing is forgotten yet: the person decides with the card in the chat. Do not say it is done."
             if act == "list":
                 return data(json.dumps(AM.load_memory(), ensure_ascii=False))
             if act == "recall_chats":
@@ -1835,20 +1841,16 @@ def _tool(name, inp):
                 reason_val = str(parsed.get("reason") or inp.get("reason") or "")
                 prop = AM.propose_learning(text_val, category=cat_val, project=proj_val, reason=reason_val)
                 scope = f"project '{proj_val.strip()}'" if proj_val.strip() else "all sessions"
-                return f"Proposed learning ({prop['id']}, {scope}): {prop['text']} — ask the user to approve before saving."
+                return f"Proposed learning ({prop['id']}, {scope}): {prop['text']} — it is not saved. approve_proposal shows the person a card to decide."
             if act in ("approve_proposal", "dismiss_proposal"):
                 pid_val = str(parsed.get("id") or text_val or "")
-                if any(p["id"] == pid_val.strip().lower() and (p.get("lesson") or p.get("source") == "agent") for p in AM.list_proposals()):
-                    return "Only the person can answer this one, in Memory & Tastes."
-            if act == "approve_proposal":
-                entry = AM.approve_learning(pid_val)
-                if entry is None:
+                prop = next((p for p in AM.list_proposals() if p["id"] == pid_val.strip().lower()), None)
+                if prop is None:
                     return f"No pending proposal found with id {pid_val!r}."
-                return f"Approved and saved ({entry['id']}): {entry['text']}"
-            if act == "dismiss_proposal":
-                pid_val = str(parsed.get("id") or text_val or "")
-                ok = AM.dismiss_learning(pid_val)
-                return f"Dismissed proposal {pid_val}." if ok else f"No pending proposal found with id {pid_val!r}."
+                if prop.get("lesson") or prop.get("source") == "agent":
+                    return "Only the person can answer this one, in Memory & Tastes."
+                K.memory_card("proposal", prop)
+                return "Nothing is decided yet: the person decides with the card in the chat. Do not say it is done."
             if act == "proposals":
                 return data(json.dumps(AM.list_proposals(), ensure_ascii=False))
             # D1-c human-first hook: ask one guided taste question as clickable buttons
