@@ -244,7 +244,11 @@ class Wiring(unittest.TestCase):
         self.assertIn("btns.includes(document.activeElement)", dlg)              # Enter / Space only on a button of the dialog
         live = read("js/live.js")
         conf = live[live.index("HX.confirm = function"):live.index("HX.deleteTrack")]
-        self.assertIn("{ label: 'Cancel', value: false, focus: true }", conf)    # delete-track: Cancel has the focus
+        self.assertIn("const safe = !!(o && o.safe);", conf)                     # only a question that says it is harmless …
+        self.assertIn("{ label: 'Cancel', value: false, focus: !safe }", conf)   # … delete-track: Cancel has the focus
+        asked = [(f.name, line.strip()) for f in sorted((ROOT / "js").glob("*.js")) for line in f.read_text(encoding="utf-8").splitlines()
+                 if "HX.confirm(" in line and "safe: true" in line]
+        self.assertEqual([(n, "Group tracks" in line) for n, line in asked], [("groups.js", True)])   # Undo takes a group apart again
         self.assertNotIn("keydown", conf)
 
     def test_shortcuts_are_dead_behind_dialogs_and_text_and_tab_is_free(self):

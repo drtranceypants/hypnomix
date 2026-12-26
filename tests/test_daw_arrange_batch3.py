@@ -599,7 +599,7 @@ const streamAudioTrackDetected = HX.streamOut.isStreamBus(HX.S.session.tracks[1]
 const streamRetDetected = HX.streamOut.isStreamBus(HX.S.session.returns[1]);
 console.log(JSON.stringify({ sendCount: sendTexts.length, sendTexts: sendTexts.join('|'), streamAudioTrackDetected, streamRetDetected }));
 """, "util.js", "timemap.js", "store.js", "streamout.js", "mixer.js"))
-        self.assertEqual(out["sendCount"], 1)
+        self.assertEqual(out["sendCount"], 2)          # the song's own Reverb, and Delay still on offer
         self.assertIn("Rev", out["sendTexts"])
         self.assertNotIn("Stream", out["sendTexts"])
         self.assertNotIn("STRE", out["sendTexts"])

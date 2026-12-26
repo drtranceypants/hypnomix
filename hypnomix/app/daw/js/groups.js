@@ -305,6 +305,7 @@
 
   /* Making, changing or dissolving a group is no step of the engine's own undo list: what was done before can still be
      undone, so the page's list is kept when the session is read again. */
+  const canReread = () => !!(HX.mcp && HX.mcp.connected && (HX.reloadKeepingHistory || HX.loadFromEngine));
   const reread = async () => {
     if (typeof HX.reloadKeepingHistory === 'function') return HX.reloadKeepingHistory();
     if (typeof HX.loadFromEngine === 'function') return HX.loadFromEngine();
@@ -363,7 +364,7 @@
     const tr = HX.track(trackId);
     HX.toast('Added ' + (tr ? tr.name : trackId) + ' to ' + g.name);
     sig = '';
-    if (HX.mcp.connected) {
+    if (canReread()) {
       try { await reread(); await G.read(); } catch (e) { await G.read(); }
     } else {
       g.members = (g.members || []).concat({ trackId });
@@ -376,7 +377,7 @@
         async () => {
           await HX.mcp.call('group_remove', { group_id: g.groupId, track_ids: [trackId], confirm: true });
           sig = '';
-          if (HX.mcp.connected) await reread().catch(() => {});
+          if (canReread()) await reread().catch(() => {});
           await G.read();
         },
         () => G.addMember(g, trackId, true)
@@ -404,7 +405,7 @@
     }
     HX.toast('Removed ' + label + ' from ' + g.name);
     sig = '';
-    if (HX.mcp.connected) {
+    if (canReread()) {
       try { await reread(); await G.read(); } catch (e) { await G.read(); }
     } else {
       g.members = (g.members || []).filter((m) => m.trackId !== trackId);

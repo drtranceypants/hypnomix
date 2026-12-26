@@ -4,7 +4,7 @@
      1. Full Song from Scratch (4 editable MIDI stems: Drums, Bass, Keys/Chords, Lead/Pad)
      2. Add Matching Instrument locked to open song's BPM, Key/Scale, and bar window
      3. Quick MIDI Pattern / Chord Progression
-     4. Real WebAudio multi-stem audition (with per-stem Mute) + 1-click undoable Send to Arrange / Session */
+     4. Real WebAudio multi-stem audition (with per-stem Mute) + 1-click Send to Arrange: MIDI tracks that play, one Undo */
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
@@ -46,7 +46,7 @@
 
   const state = {
     mode: 'song',         // 'song' | 'part' | 'pattern'
-    engine: 'midi',       // 'midi' | 'ace-step' | 'musicgen' | 'stable-audio'
+    engine: 'midi',       // the only one that composes here (the local audio models have their own panel)
     style: 'indie',
     instrument: 'bass',
     prompt: '',
@@ -60,7 +60,6 @@
     busy: false,
     error: '',
     note: '',
-    status: null,
     takes: [],
     activeTakeIdx: 0,
     mutedStems: {},
@@ -258,22 +257,11 @@
     }, totalMs));
   }
 
-  /* ── Backend calls (/api/daw/generate/status and /api/daw/generate) ── */
+  /* ── Backend calls (/api/daw/generate) ── */
   function authHeaders(extra) {
     const hdrs = Object.assign({}, extra || {});
     if (window.HX_TOKEN && window.HX_TOKEN !== '__TOKEN__') hdrs['X-Hypnomix'] = window.HX_TOKEN;
     return hdrs;
-  }
-
-  async function loadStatus() {
-    if (state.status || typeof fetch !== 'function') return;
-    try {
-      const r = await fetch('/api/daw/generate/status', { headers: authHeaders() });
-      if (r.ok) {
-        state.status = await r.json().catch(() => null);
-        render();
-      }
-    } catch (_) {}
   }
 
   async function runGenerate(opts) {
@@ -351,6 +339,104 @@
     };
   }
 
+  /* ── The same in the running app: tracks of the engine that sound ── */
+  const live = () => !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function' && HX.songParts && HX.sliceMidi && HX.sliceMidi.soundingTrack);
+  const isDrums = (tr) => tr.instrument === 'drums' || tr.instrument === 'percussion';
+  /* which sound of the app's own synth a part gets (js/synth_sounds.js), and which of the song's parts it is set beside */
+  const SOUND_OF = { bass: 'bass', chords: 'comping', guitar: 'comping', pad: 'pad', strings: 'pad' };
+  const ROLE_OF = { bass: 'bass', chords: 'keys', guitar: 'keys', lead: 'keys', arp: 'keys', pad: 'pad', strings: 'pad' };
+  /* how loud the parts of a new song are (LU), when there is no recording to set them beside */
+  const ALONE_LU = { drums: -20, bass: -21, lead: -23, chords: -25, guitar: -25, arp: -27, pad: -28, strings: -28 };
+  let sending = false;
+
+  async function sendTakeLive(take, parts, startBeat) {
+    const why = HX.editBlocked && HX.editBlocked();
+    if (why) { if (HX.toast) HX.toast(why, 3600); return 0; }
+    if (sending) return 0;
+    sending = true;
+    render();
+    if (HX.toast) HX.toast('Adding ' + parts.length + (parts.length === 1 ? ' track…' : ' tracks…'), 2200);
+    const sess = S.session, all = Array.isArray(sess.tracks) ? sess.tracks : [];
+    const takeBars = Number(take.bars), takeBpm = Number(take.bpm);
+    const bars = Math.max(1, Math.round(Number.isFinite(takeBars) && takeBars > 0 ? takeBars : 4));
+    /* the tempo of a take of its own goes in only where nothing plays yet: a song keeps the one it was played in */
+    const empty = !all.some((t) => t && Array.isArray(t.clips) && t.clips.length);
+    const own = !state.syncProject && Number.isFinite(takeBpm) && takeBpm > 0 && Math.abs(takeBpm - (Number(sess.tempo) || 0)) > 0.01;
+    const tempo = empty && own ? Math.round(takeBpm * 100) / 100 : 0;
+    const at = tempo ? 0 : startBeat;
+    const sr = Number(sess.sampleRate) || 48000;
+    const secOf = (b) => (tempo ? (b * 60) / tempo : HX.beatsToSec(at + (HX.noteToView ? HX.noteToView(at, b) : b)));
+    const startSample = Math.round(secOf(0) * sr), endSample = Math.round(secOf(bars * 4) * sr);
+    const taken = new Set(all.map((t) => String((t && t.name) || '')));
+    const names = parts.map((tr) => {
+      const first = String(tr.name || 'AI Part');
+      let name = first;
+      for (let n = 2; taken.has(name); n++) name = first + ' ' + n;
+      taken.add(name);
+      return name;
+    });
+    const notesOf = (tr) => (Array.isArray(tr.notes) ? tr.notes : []).filter((n) => n && typeof n === 'object');
+
+    /* where the faders stand, measured once: beside the song's recordings, else by how loud such a part is in a mix */
+    const measure = async (E, made) => {
+      const end = all.reduce((m, t) => (!t || t.isMaster || t.isReturn ? m : (t.clips || []).reduce((x, c) => Math.max(x, (Number(c.start) || 0) + (Number(c.len) || 0)), m)), 0);
+      const grid = end > 0 && HX.grid && HX.grid.map ? HX.songParts.grid(end) : null;
+      const host_mix = empty ? [] : await HX.songParts.clips(all, { sr, bpm: Number(sess.tempo) || 120, grid });
+      const got = host_mix.length ? await HX.songParts.levels(E, made, { secOf, bars, origin: grid ? grid.origin : 0, host_mix }) : {};
+      const rest = made.filter((m) => !got[m.id]);
+      const alone = rest.length ? await HX.songParts.loudness(E, rest.map((m) => ({ id: m.id, clips: [{ start: at, len: tempo ? (bars * 4 * (Number(sess.tempo) || 120)) / tempo : HX.secToBeats(secOf(bars * 4)) - at }] }))) : null;
+      return made.map((m) => {
+        if (got[m.id]) return got[m.id].fader_db;
+        const lu = alone && alone.loudness[m.id];
+        return lu == null ? -8 : Math.round(Math.max(-24, Math.min(6, (ALONE_LU[m.instrument] || -24) - lu)) * 10) / 10;
+      });
+    };
+    let faders = null, first = null;
+    const put = async (E) => {
+      const made = [];
+      if (tempo) await E.call('tempo_set_points', { mode: 'replace-all', points: [{ bar: 1, beat: 1, bpm: tempo }] });
+      for (let i = 0; i < parts.length; i++) {
+        const tr = parts[i], drums = isDrums(tr), notes = notesOf(tr);
+        const t = await HX.sliceMidi.soundingTrack({ name: names[i], devices: [],
+          soundPlan: drums ? { kit: HX.sliceMidi.DRUM_KITS } : { synth: SOUND_OF[tr.instrument] || 'lead' } }, E);
+        if (!t) throw new Error('no instrument for ' + names[i]);
+        await E.call('midi_note_import_json_to_new_region_samples', {
+          trackId: String(t.id), name: names[i] + ' · ' + take.root + ' ' + take.scale, startSample, endSample,
+          midi: HX.songParts.noteImport(notes.map((n) => ({ t: n.start, len: n.dur, note: n.pitch, vel: n.vel })), { channel: drums ? 10 : 1, drums }),
+        });
+        made.push({ id: String(t.id), role: drums ? 'drums' : ROLE_OF[tr.instrument] || 'keys', instrument: drums ? 'drums' : tr.instrument, notes });
+      }
+      if (!faders) faders = await measure(E, made);
+      for (let i = 0; i < made.length; i++) await E.call('track_set_fader_db', { id: made[i].id, db: faders[i] }, { quiet: true });
+      first = made[0] && made[0].id;
+    };
+    const key = empty && !state.syncProject && HX.setSongKey ? { root: ROOTS.indexOf(take.root), scaleId: SCALE_NAME_TO_ID[take.scale] || 'minor' } : null;
+    const keyBefore = key && HX.getSongKey ? HX.getSongKey() : null;
+    const setKey = (k) => { if (k && k.root >= 0) HX.setSongKey(k.root, k.scaleId); };
+    const what = 'Compose: ' + (take.label || 'AI take') + ' (' + parts.length + ' track' + (parts.length === 1 ? '' : 's') + ')';
+    try {
+      await (HX.serial || ((fn) => fn()))(async () => {
+        const job = HX.engineJob ? await HX.engineJob.begin() : null;
+        if (!job) { await put(HX.mcp); if (HX.loadFromEngine) await HX.loadFromEngine(); return; }
+        try { await put(job); } catch (e) { await job.drop(); throw e; }
+        await job.finish(what, { redo: put, undone: () => setKey(keyBefore), redone: () => setKey(key) });
+      });
+      setKey(key);
+      if (HX.select && first) HX.select(first);
+      if (HX.setView) HX.setView('arrange');
+      if (HX.toast) HX.toast('Added ' + parts.length + ' MIDI track' + (parts.length === 1 ? '' : 's')
+        + (own && !empty ? ' at the song\u2019s own tempo' : '') + ' (⌘Z takes ' + (parts.length === 1 ? 'it' : 'them') + ' back)', 3200);
+      return parts.length;
+    } catch (e) {
+      if (HX.log) HX.log('err', 'compose · ' + (e && e.message ? e.message : e));
+      if (HX.toast) HX.toast('Could not add the tracks: ' + formatCreateError(e), 3600);
+      return 0;
+    } finally {
+      sending = false;
+      render();
+    }
+  }
+
   function sendTakeToArrange(take, startBeatOverride, alsoAddScene) {
     if (!take || !Array.isArray(take.tracks) || !take.tracks.length || !S.session) return 0;
     stopAudition();
@@ -370,6 +456,7 @@
 
     const activeTracks = take.tracks.filter((tr) => tr && typeof tr === 'object' && !state.mutedStems[tr.instrument]);
     if (!activeTracks.length) { HX.toast && HX.toast('Unmute at least one stem first', 1800); return 0; }
+    if (live()) return sendTakeLive(take, activeTracks, startBeat);
 
     const sceneIdx = (S.session.scenes && S.session.scenes.length) || 0;
     const stamp = Date.now() + '_' + (++sendSeq);   /* two sends in one millisecond still get their own ids */
@@ -524,12 +611,6 @@
       : null;
     rootEl.innerHTML = '';
 
-    const engines = (state.status && Array.isArray(state.status.engines) && state.status.engines.length && state.status.engines) || [
-      { id: 'midi', name: 'MIDI + Studio Synth', ready: true, tag: 'instant · editable', desc: 'Editable MIDI locked to BPM, key & scale.' },
-      { id: 'ace-step', name: 'ACE-Step (Local Audio)', ready: false, tag: 'optional local weights', desc: 'Open-weight local audio generator.' },
-      { id: 'musicgen', name: 'MusicGen-Melody (Local Audio)', ready: false, tag: 'optional local weights', desc: 'Rhythm & melody-conditioned local audio.' },
-    ];
-
     const header = h('div.cr-head', null,
       h('div.cr-title', null,
         h('b', null, '✦ Compose · Generative Music Studio'),
@@ -548,9 +629,9 @@
     const promptInput = h('textarea.cr-prompt#crPrompt', {
       rows: 2,
       value: state.prompt,
-      placeholder: state.mode === 'song'
-        ? 'Describe your song idea (e.g. "warm midnight indie groove with punchy drums, mellow Rhodes chords, and a melodic bassline")…'
-        : 'Describe the instrument part to add (e.g. "syncopated octave bassline that locks to the chorus kick")…',
+      /* the words are the seed of the takes (daw_generate.py): they change what comes out, they are not understood */
+      placeholder: 'Any words you like. Style, key, length, energy and swing below shape the music; other words here give you other takes.',
+      'aria-label': 'Words that vary the takes',
       oninput: (e) => { state.prompt = e.target.value; },
       onkeydown: (e) => {
         e.stopPropagation();
@@ -611,15 +692,6 @@
       oninput: (e) => { state.swing = Number(e.target.value) / 100; },
     });
 
-    const engineRow = h('div.cr-engines', { role: 'radiogroup', 'aria-label': 'Generation Engine' },
-      engines.map((eng) => h('button.cr-eng' + (state.engine === eng.id ? '.on' : ''), {
-        type: 'button',
-        title: eng.desc,
-        onclick: () => { state.engine = eng.id; render(); },
-      },
-        h('span.cr-eng-n', null, eng.name),
-        h('small.cr-eng-tag' + (eng.ready ? '.ready' : ''), null, eng.tag))));
-
     const genBtn = h('button.btn.primary.cr-gen-btn#crGenerateBtn', {
       type: 'button',
       disabled: state.busy,
@@ -636,8 +708,7 @@
         h('label.cr-mini', null, h('span', null, 'Key'), rootSel, scaleSel),
         h('label.cr-mini', null, h('span', null, 'Length'), barsSel),
         h('label.cr-mini', null, h('span', null, 'Energy'), energyIn),
-        h('label.cr-mini', null, h('span', null, 'Swing'), swingIn)),
-      h('div.cr-field-group', null, h('span.cr-lbl', null, 'Engine'), engineRow));
+        h('label.cr-mini', null, h('span', null, 'Swing'), swingIn)));
 
     const notice = state.error
       ? h('div.cr-notice.err', null, state.error)
@@ -648,7 +719,7 @@
     if (!state.takes.length) {
       resultsEl = h('div.cr-empty', null,
         h('b', null, 'Ready to compose in ' + effectiveRoot() + ' ' + effectiveScale() + ' · ' + Math.round(effectiveBpm()) + ' BPM'),
-        h('p', null, 'Pick a vibe or type a prompt above, then click Generate. You’ll get 3 variations you can audition live, solo/mute individual stems, and drop straight into Arrangement or Session View as editable MIDI clips.'));
+        h('p', null, 'Pick a style above, then click Generate. You get 3 takes to listen to, can switch single parts off, and put the one you like into Arrange as MIDI tracks you can edit.'));
     } else {
       const take = state.takes[state.activeTakeIdx] || state.takes[0];
       const isPlaying = state.playingTakeId === take.id;
@@ -671,7 +742,7 @@
             onclick: () => { state.mutedStems[tr.instrument] = !muted; render(); },
           },
             h('b', null, tr.name),
-            h('small', null, (tr.plugin || 'Synth') + ' · ' + (Array.isArray(tr.notes) ? tr.notes.length : 0) + ' notes' + (muted ? ' (muted)' : '')));
+            h('small', null, (Array.isArray(tr.notes) ? tr.notes.length : 0) + ' notes' + (muted ? ' (muted)' : '')));
         }));
 
       const rollCv = h('canvas.cr-roll');
@@ -687,9 +758,10 @@
             }, isPlaying ? '■ Stop Audition' : '▶ Audition Take'),
             h('button.btn.primary#crSendArrangeBtn', {
               type: 'button',
+              disabled: sending,
               onclick: () => sendTakeToArrange(take),
-            }, '+ Send to Arrange'),
-            h('button.btn#crSendSessionBtn', {
+            }, sending ? 'Adding…' : '+ Send to Arrange'),
+            live() ? null : h('button.btn#crSendSessionBtn', {
               type: 'button',
               onclick: () => sendTakeToSession(take),
             }, '+ Send to Session'))),
@@ -728,10 +800,11 @@
     const opener = (typeof document !== 'undefined' && document.activeElement) || null;
     closeAiPartModal();
     partModalPrevFocus = opener;
-    loadStatus();
     const k = projectKey();
     const bpm = Math.round(((S.session && S.session.tempo) || 92) * 100) / 100;
-    const startBar = Math.floor(((S.transport && S.transport.loop ? S.transport.loopStart : (S.transport && S.transport.pos)) || 0) / 4) + 1;
+    const from = Number(S.transport && S.transport.loop ? S.transport.loopStart : HX.pos ? HX.pos() : S.transport && S.transport.pos) || 0;
+    const startBar = Math.max(1, HX.barOf ? Math.floor(HX.barOf(from) + 1e-6) : Math.floor(from / 4) + 1);
+    const startsAt = HX.barStart ? HX.barStart(startBar) : (startBar - 1) * 4;
     let pickInst = state.instrument || 'bass';
     let pickStyle = state.style || 'indie';
     let pickBars = 4;
@@ -807,7 +880,7 @@
                 h('button.btn', { type: 'button', onclick: () => auditionTake(localTake) }, isPlay ? '■ Stop' : '▶ Audition'),
                 h('button.btn.primary', {
                   type: 'button',
-                  onclick: () => { sendTakeToArrange(localTake, (startBar - 1) * 4); closeAiPartModal(); },
+                  onclick: () => { sendTakeToArrange(localTake, startsAt); closeAiPartModal(); },
                 }, '+ Insert at Bar ' + startBar))),
             cv));
       }
@@ -850,6 +923,8 @@
     try { if (initialFocusEl && typeof initialFocusEl.focus === 'function') initialFocusEl.focus(); else if (typeof modal.focus === 'function') modal.focus(); } catch (_) {}
   };
 
+  HX.compose = { sendTake: sendTakeToArrange };
+
   let mounted = false;
   HX.mountCreate = function () {
     rootEl = HX.$('#viewCreate');
@@ -860,7 +935,7 @@
     if (HX.onEnd) HX.onEnd(() => stopAudition(false));
     if (typeof window !== 'undefined') window.addEventListener('pagehide', () => stopAudition(true));
     HX.on('view', (v) => {
-      if (v === 'create') { loadStatus(); render(); }
+      if (v === 'create') render();
       else stopAudition();
     });
     HX.on('song-key', () => { if (S.ui && S.ui.view === 'create') render(); });
