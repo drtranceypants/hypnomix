@@ -780,7 +780,7 @@
       const out = res && res.result;
       if (out && out.sets) applySettingsPatch(out.sets);
       state.guideQuestion = null;
-      state.guideSay = choice === 'stop' ? '' : String((out && out.say) || '');
+      state.guideSay = String((out && out.say) || '');      // after "Stop asking me" too: it says where to bring the questions back
     } catch (_) {
       state.guideQuestion = null;
     } finally {
@@ -3578,6 +3578,7 @@
     render,
     state,
     generateAndAddRemix,
+    answerGuideQuestion,
     scanSong,
     previewPlanOnly,
     applyLiveEngineStemsAndScenes,

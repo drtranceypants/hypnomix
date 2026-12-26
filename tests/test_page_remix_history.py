@@ -78,6 +78,23 @@ run(async () => {
         self.assertAlmostEqual(got["layer_overdub"], 2.0, delta=0.2)
         self.assertAlmostEqual(got["replace"], 0.0, delta=0.2)
 
+    def test_stop_asking_me_says_where_the_questions_come_back(self):
+        """The question went away without a word, so nobody knew where to switch it on again."""
+        r = _pagejs.run(self, """
+P.load(['util.js', 'store.js', 'timemap.js', 'tempogrid.js', 'song_parts.js', 'remix_mode.js']);
+run(async () => {
+  HX.S.session = { tempo: 120, sampleRate: 48000, meter: [4, 4], returns: [], master: { id: 'm' }, markers: [], tracks: [] };
+  const sent = [];
+  HX.api = HX.api || {};
+  HX.api.post = async (url, body) => { sent.push(body.choice); return { result: { say: "I won't ask any more." } }; };
+  const R = HX.remixMode;
+  R.state.guideQuestion = { id: 'remix_drums', choices: [] };
+  await R.answerGuideQuestion('stop');
+  out({ sent, say: R.state.guideSay, question: R.state.guideQuestion });
+});
+""")
+        self.assertEqual(r, {"sent": ["stop"], "say": "I won't ask any more.", "question": None})
+
     def test_no_zero_is_shown(self):
         js = (_pagejs.DAW_JS / "remix_mode.js").read_text(encoding="utf-8")
         self.assertNotIn("+ ' added'", js)
