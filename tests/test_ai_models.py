@@ -148,7 +148,7 @@ class ModelTests(Base):
         M = self.M
         M.REGISTRY["a"] = make_spec(M, "a")
         url = M.ensure_running("a")
-        with urllib.request.urlopen(url + "/health") as r:
+        with urllib.request.urlopen(url + "/health", timeout=10) as r:
             self.assertEqual(r.status, 200)
         e = M.status()["models"][0]
         self.assertEqual((e["state"], e["dit"]), ("running", "dit-1"))
@@ -181,7 +181,7 @@ class ModelTests(Base):
         u2 = M.ensure_running("a", dit="dit-2")
         self.assertIsNotNone(p1.poll())
         self.assertEqual(M.status()["models"][0]["dit"], "dit-2")
-        with urllib.request.urlopen(u2 + "/v1/models") as r:
+        with urllib.request.urlopen(u2 + "/v1/models", timeout=10) as r:
             self.assertIn("dit-2", r.read().decode())
         self.assertTrue(u1 and u2)
 
@@ -222,7 +222,8 @@ class ModelTests(Base):
         M.ensure_running("a")
         proc = M._RT["a"]["proc"]
         self.assertTrue(wait_for(lambda: proc.poll() is not None, timeout=15))
-        self.assertEqual(M.status()["models"][0]["state"], "stopped")
+        # The watchdog sets state="stopped" right after terminating proc; wait for the state update too.
+        self.assertTrue(wait_for(lambda: M.status()["models"][0]["state"] == "stopped", timeout=15))
 
     def test_idle_stop_waits_for_jobs(self):
         M = self.M

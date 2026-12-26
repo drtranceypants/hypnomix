@@ -134,9 +134,9 @@ jobs:
   unittest:
     needs: already-tested
     if: needs.already-tested.outputs.done != 'true'
-    # Mac shards stay on GitHub's macos-15: the self-hosted MAC_RUNNER takes only the light jobs below (a dead iMac runner
-    # held every Mac shard of the v2.1.0 tag in the queue for hours).
-    runs-on: ${{ matrix.os }}
+    # Mac shards stay on GitHub's macos-15 by default; set repo variable PR_MAC_RUNNER (e.g. "blacksmith-6vcpu-macos-27")
+    # after installing the Blacksmith GitHub App to move PR macOS jobs off GitHub's 5-runner concurrency cap.
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || (vars.PR_MAC_RUNNER || matrix.os) }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -288,7 +288,7 @@ jobs:
     # the same thing again on the release tag, and skip_checks cannot skip that one.
     needs: already-tested
     if: needs.already-tested.outputs.done != 'true' && needs.already-tested.outputs.run_smoke == 'true'
-    runs-on: ${{ (github.event_name != 'pull_request' && vars.MAC_RUNNER) || 'macos-15' }}
+    runs-on: ${{ (github.event_name != 'pull_request' && vars.MAC_RUNNER) || vars.PR_MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -325,7 +325,7 @@ jobs:
     # pinned engine is fetched once. GitHub's macos-15 is Apple silicon, the kit's platform. About 2 minutes.
     needs: already-tested
     if: needs.already-tested.outputs.done != 'true' && needs.already-tested.outputs.run_engine == 'true'
-    runs-on: macos-15
+    runs-on: ${{ vars.PR_MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 10
     env:
       CI: "true"
@@ -390,7 +390,7 @@ jobs:
     # Playwright's browsers are cached in ~/.cache/ms-playwright (PLAYWRIGHT_BROWSERS_PATH), keyed by Playwright's version.
     needs: already-tested
     if: needs.already-tested.outputs.done != 'true' && needs.already-tested.outputs.run_browser == 'true'
-    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || ((github.event_name != 'pull_request' && vars.MAC_RUNNER) || 'macos-15') }}
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || ((github.event_name != 'pull_request' && vars.MAC_RUNNER) || vars.PR_MAC_RUNNER || 'macos-15') }}
     timeout-minutes: 60
     name: ui-browser-geometry (${{ matrix.os }}, ${{ matrix.group }})
     strategy:
