@@ -3559,6 +3559,7 @@
         const was = state.songPath;
         forgetOtherSong();
         if (was !== state.songPath && state.mounted) render();
+        if (state.mounted && !state.snapshotVersions) loadRemixVersionsAndClipboard();     /* the server had no answer while the song was opening */
       });
     }
     forgetOtherSong();
