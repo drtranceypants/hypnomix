@@ -151,8 +151,8 @@ class TestServerBreakItFixes(unittest.TestCase):
                 self.send_response(204)
                 self.end_headers()
 
-        self.assertGreaterEqual(HR._Server.request_queue_size, 40)
-        self.assertGreaterEqual(CB.LanGuestServer.request_queue_size, 40)
+        for own in (HR._Server, CB.LanGuestServer, LocalServer):       # their own number, not the one tests/__init__.py gives
+            self.assertGreaterEqual(vars(own).get("request_queue_size", 0), 40, own.__name__)
         srv, clients = LocalServer(("127.0.0.1", 0), Quiet), []       # listening, but nobody takes a connection yet
         try:
             for i in range(40):

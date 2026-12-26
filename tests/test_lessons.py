@@ -297,7 +297,6 @@ class Naming(unittest.TestCase):
         self.assertEqual(az["title"], "The complete course: make a song from scratch in HypnoDAW")
         self.assertIn("What HypnoDAW is, and where to get it", tour["html"])
         self.assertIn("<b>In HypnoDAW</b>", tour["html"])
-        self.assertNotIn("<b>In HypnoDAW</b>", tour["html"])
         with self.assertRaises(ValueError) as cm:
             T.make_devices("ardour")
         self.assertEqual(str(cm.exception), "HypnoDAW has no HypnoMix devices yet")

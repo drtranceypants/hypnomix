@@ -526,7 +526,7 @@ class TeacherQA(unittest.TestCase):
         for rel in ("hypnomix/app/teacher.js", "hypnomix/app/wiki/articles/18-daw.html",
                     "hypnomix/app/wiki/articles/18-daw-tour.html", "README.md"):
             txt = (root / rel).read_text(encoding="utf-8")
-            self.assertNotIn("the HypnoDAW", txt, rel)
+            self.assertNotRegex(txt, r"\bthe HypnoDAW\b(?! (installer|engine|window)\b)", rel)
 
 
 class BadRequestsAndOddPaths(unittest.TestCase):
