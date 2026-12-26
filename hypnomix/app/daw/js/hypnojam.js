@@ -290,7 +290,7 @@
   // For the places that suggest a jam: only where an engine was found here (the panel asks each time it opens, this remembers the answer).
   var CAN_KEY = 'hx.hypnojam.can';
   function canPlay() {
-    try { return state.available || localStorage.getItem(CAN_KEY) === '1'; } catch (_) { return state.available; }
+    try { return localStorage.getItem(CAN_KEY) === '1'; } catch (_) { return false; }   // state.available is true before anybody asked
   }
 
   function statusLabelText() {

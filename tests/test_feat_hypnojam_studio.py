@@ -828,6 +828,9 @@ eval(src);
 
 (async () => {
   const api = window.HX.hypnoJam;
+  const kept = {};
+  global.localStorage = { getItem: (k) => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = String(v); }, removeItem: (k) => { delete kept[k]; } };
+  const canBeforeAsked = api.canPlay();
   const apiKeys = Object.keys(api).sort();
 
   // Trigger click opens drawer
@@ -878,6 +881,7 @@ eval(src);
     closedByEsc,
     reopened,
     closedByApi,
+    can: [canBeforeAsked, api.canPlay()],
     cfgOk: cfgOk.ok,
     cfgBadNanOk: cfgBadNan.ok,
     cfgBadRoleOk: cfgBadRole.ok,
@@ -920,6 +924,7 @@ eval(src);
             data["apiKeys"],
             ["addJamTrack", "canPlay", "close", "getState", "open", "refresh", "setConfig", "toggle"],
         )
+        self.assertEqual(data["can"], [False, True])        # a jam is suggested only after an engine was found, not before anybody asked
         self.assertTrue(data["opened"])
         self.assertTrue(data["drawerVisibleAfterOpen"])
         self.assertTrue(data["closedByEsc"])
