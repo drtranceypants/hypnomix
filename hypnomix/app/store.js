@@ -45,7 +45,7 @@ const ST_FMT_ORDER = ['LV2', 'VST3', 'AU', 'CLAP', 'VST', 'AAX', 'SFZ', 'SF2', '
   .store .it h3 small{color:var(--mute);font-weight:400;font-size:.85rem}
   .store .st-rating-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:1px 0 2px}
   .store .st-stars{display:inline-flex;align-items:center;gap:1px}
-  .store .st-star{appearance:none;border:0;background:transparent;padding:1px 2px;min-height:0;font-size:14px;line-height:1;cursor:pointer;color:rgba(150,140,127,.38);border-radius:4px;transition:transform .1s,color .12s}
+  .store .st-star{appearance:none;border:0;background:transparent;padding:1px 2px;min-height:0;font-size:17px;line-height:1;cursor:pointer;color:rgba(150,140,127,.38);border-radius:4px;transition:transform .1s,color .12s}
   .store .st-star.on{color:#f2b84b}
   .store .st-star:hover{transform:scale(1.18);color:#f2b84b;background:transparent}
   .store .st-star:focus-visible{outline:2px solid var(--acc,var(--accent));outline-offset:1px}
