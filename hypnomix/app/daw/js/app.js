@@ -6301,6 +6301,7 @@
       timeTravel: [HX.timeTravelDrawer, (d) => d.state.open],
       ampModeler: [HX.ampModeler, (d) => d.getState().open && !d.getState().inline],   // one built into the page stays
       automixGenres: [HX.automixGenres, (d) => d.getState().open],
+      aiArranger: [HX.aiArranger, (d) => d.state.open],
       collab: [HX.collab, () => true],                                                 // its close() does nothing when shut
     };
     Object.keys(drawers).forEach((name) => {

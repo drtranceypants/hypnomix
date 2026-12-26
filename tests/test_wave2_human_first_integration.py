@@ -707,7 +707,7 @@ class ThePage(AppCase):
 
 # ---------------------------------------------------------------- what a real browser showed (each was also checked in Chrome)
 DRAWERS = {"human_feel.js": "humanFeel", "mix_snapshots.js": "timeTravel", "amp_modeler.js": "ampModeler",
-           "automix_genres.js": "automixGenres", "collab_panel.js": "collab"}
+           "automix_genres.js": "automixGenres", "collab_panel.js": "collab", "ai_arranger.js": "aiArranger"}
 
 
 def contrast(ink, ground):
@@ -733,10 +733,10 @@ class WhatARealBrowserShowed(AppCase):
         src = text("js/app.js")
         body = re.search(r"(?ms)^  HX\.closeOtherStudioDrawers = .*?^  \};$", src)[0]
         out = run_node("""
-const open = { humanFeel: true, timeTravel: true, ampModeler: true, automixGenres: true, collab: true }, inline = { on: false };
+const open = { humanFeel: true, timeTravel: true, ampModeler: true, automixGenres: true, collab: true, aiArranger: true }, inline = { on: false };
 const drawer = (n) => ({ getState: () => ({ open: open[n], inline: n === 'ampModeler' && inline.on }), state: { get open() { return open[n]; } },
   close: () => { open[n] = false; } });
-for (const n of ['humanFeel', 'ampModeler', 'automixGenres', 'collab']) HX[n] = drawer(n);
+for (const n of ['humanFeel', 'ampModeler', 'automixGenres', 'collab', 'aiArranger']) HX[n] = drawer(n);
 HX.timeTravelDrawer = drawer('timeTravel');
 %s
 HX.closeOtherStudioDrawers('ampModeler');

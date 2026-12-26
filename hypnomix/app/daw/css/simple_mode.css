@@ -391,7 +391,8 @@
   }
   :root[data-layout-mode="simple"][data-emulator="default"] #app #topbarRight {
     order: 4;
-    flex: 0 0 auto;
+    flex: 0 1 auto;                      /* gives way: what no longer fits goes into its More menu, never out of the window */
+    min-width: 0;
     padding-left: 2px;
     gap: 3px;
   }
@@ -412,6 +413,20 @@
   :root[data-layout-mode="simple"][data-emulator="default"] #app .topbar-row1 > #viewTabs button {
     padding: 0 6px;
     font-size: 12px;
+  }
+}
+
+/* the music model's chip says less here: its whole text is in the info line, and Tour and Help keep their place */
+@media (min-width: 1120px) and (max-width: 1699px) {
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #aiChipLabel {
+    max-width: 8ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@media (min-width: 1120px) and (max-width: 1359px) {
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #aiChipLabel {
+    display: none;
   }
 }
 

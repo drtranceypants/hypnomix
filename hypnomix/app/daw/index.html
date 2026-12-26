@@ -540,7 +540,7 @@
           <svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 3.5h12v9H2zM2 9h12" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
         </button>
         <span class="ver" id="verLabel" data-info="The HypnoMix app's version, and the engine's once it is connected"></span>
-        <div class="top-undo-grp" role="group" aria-label="Undo and redo">
+        <div class="top-undo-grp" data-pin="1" role="group" aria-label="Undo and redo">
           <button class="tbtn" id="btnUndo" type="button" disabled aria-label="Undo" data-info="Nothing to undo · ⌘Z"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3L2.5 6l3 3M2.8 6h6.7a3.5 3.5 0 0 1 0 7H6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <button class="tbtn" id="btnRedo" type="button" disabled aria-label="Redo" data-info="Nothing to redo · ⇧⌘Z"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3l3 3-3 3M13.2 6H6.5a3.5 3.5 0 0 0 0 7H10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
@@ -552,7 +552,7 @@
             <button class="tbtn top-mono-btn" id="btnTopMono" type="button" role="menuitem" aria-pressed="false" data-info="Master Mono Check: sum stereo Master output to mono to inspect phase &amp; bass translation">Mono Check</button>
           </div>
         </div>
-        <button class="tbtn with-label" id="btnTheme" data-info="Theme &amp; color scheme · ⇧T" data-pin="1" aria-label="Themes" aria-haspopup="dialog" aria-expanded="false">
+        <button class="tbtn with-label" id="btnTheme" data-info="Theme &amp; color scheme · ⇧T" aria-label="Themes" aria-haspopup="dialog" aria-expanded="false">
           <svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 0 0 11z" fill="currentColor"/><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
         </button>
         <button class="tbtn" id="btnZoom" data-info="UI Zoom (70%–130%, default 100%)" aria-label="UI Zoom" aria-haspopup="dialog" aria-expanded="false">

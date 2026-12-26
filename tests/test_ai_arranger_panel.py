@@ -288,6 +288,67 @@ process.exit(0);
         self.assertFalse(out["shown"]["unload"])
         self.assertTrue(out["hiddenAfter"])
 
+    def test_chip_leaves_the_bar_when_the_model_is_not_in_memory(self):
+        out = self.run_node(r"""
+const mk = (id) => { const e = new Node_('span'); document._ids[id] = e; return e; };
+mk('aiChip').hidden = true; mk('aiChipLabel'); mk('aiChipUnload');
+let fits = 0; HX.reflowToolbars = () => { fits++; };
+const wait = () => new Promise((r) => setTimeout(r, 5));
+const model = (state) => ({ models: { models: [{ id: 'ace-step-1.5', name: 'ACE-Step 1.5', state, installed: true, rss_mb: 2048 }] }, jobs: [] });
+apiState = model('stopped'); await HX.aiArranger.init(); await wait();
+const idle = [document._ids.aiChip.hidden, fits];
+apiState = model('running'); await HX.aiArranger.refresh(); await wait();
+const running = [document._ids.aiChip.hidden, fits, document._ids.aiChip.attrs['data-info']];
+await HX.aiArranger.refresh(); await wait();
+const same = fits;
+apiState = model('stopped'); await HX.aiArranger.refresh(); await wait();
+console.log(JSON.stringify({ idle, running, same, after: [document._ids.aiChip.hidden, fits] }));
+process.exit(0);
+""")
+        self.assertEqual(out["idle"], [True, 0])
+        self.assertEqual(out["running"][:2], [False, 1], "the bar is measured again when the chip comes")
+        self.assertTrue(out["running"][2].startswith("ACE-Step · running · 2.0 GB. "), "a shortened chip has its whole text in the info line")
+        self.assertEqual(out["same"], 1)
+        self.assertEqual(out["after"], [True, 2])
+
+    def test_a_try_that_was_made_again_is_not_called_a_missing_variant(self):
+        out = self.run_node(r"""
+const j = doneJob('j7'); j.result.wanted = 2;
+apiState = { models: modelsReady, jobs: [j] };
+HX.aiArranger.open(); await HX.aiArranger.refresh();
+await new Promise((r) => setTimeout(r, 50));
+const full = document.body.children[0].textContent;
+j.result.wanted = 3; await HX.aiArranger.refresh();
+await new Promise((r) => setTimeout(r, 50));
+console.log(JSON.stringify({ full, less: document.body.children[0].textContent }));
+""")
+        self.assertIn("1 try was mostly noise and was made again.", out["full"])
+        self.assertNotIn("dropped", out["full"])
+        self.assertIn("Only 2 of 3 passed the check. 1 variant was dropped: it was mostly noise.", out["less"])
+
+    def test_the_kept_variant_says_so_and_escape_closes_the_panel(self):
+        out = self.run_node(r"""
+document.addEventListener = (t, f) => { document.on = f; }; document.removeEventListener = () => { document.on = null; };
+const closed = []; HX.closeOtherStudioDrawers = (k) => closed.push(k);
+apiState = { models: modelsReady, jobs: [doneJob('j8', 'remix')] };
+HX.aiArranger.open(); await HX.aiArranger.refresh();
+await new Promise((r) => setTimeout(r, 50));
+const panel = document.body.children[0];
+const before = [byAct(panel, 'keep').length, byAct(panel, 'discard').length];
+await click(byAct(panel, 'keep')[0]);
+await new Promise((r) => setTimeout(r, 50));
+const kept = all(panel).filter((e) => e.attrs && e.attrs['data-role'] === 'kept').map((e) => e.textContent);
+const after = [byAct(panel, 'keep').length, byAct(panel, 'discard').length, byAct(panel, 'delete').length];
+let stopped = 0;
+document.on({ key: 'a' }); const still = HX.aiArranger.state.open;
+document.on({ key: 'Escape', preventDefault() { stopped++; } });
+console.log(JSON.stringify({ before, kept, after, still, open: HX.aiArranger.state.open, stopped, closed, listens: !!document.on }));
+""")
+        self.assertEqual(out["before"], [2, 1])
+        self.assertEqual((out["kept"], out["after"]), (["Kept ✓"], [0, 0, 1]))
+        self.assertEqual((out["still"], out["open"], out["stopped"], out["listens"]), (True, False, 1, False))
+        self.assertEqual(out["closed"], ["aiArranger"])
+
     def test_reaper_403_hides_the_entry_and_the_chip(self):
         out = self.run_node(r"""
 const mk = (id) => { const e = new Node_('span'); document._ids[id] = e; return e; };
