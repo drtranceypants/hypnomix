@@ -3185,7 +3185,7 @@
             HX.insertEmptyMidiClip({
               trackId: t.id,
               start: HX.pos ? HX.pos() : 0,
-              len: Number(pc.len) || 4,
+              beats: Number(pc.len) || 4,
               name: pc.name || p.name,
               color: pc.color || t.color,
               notes: Array.isArray(pc.notes) ? pc.notes : [],

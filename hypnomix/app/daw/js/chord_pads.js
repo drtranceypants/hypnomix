@@ -291,7 +291,7 @@
       const ok = HX.insertEmptyMidiClip({
         trackId: targetTr.id,
         start: startPos,
-        len: totalLen,
+        beats: totalLen,
         name: clipName,
         color: targetTr.color || '#38bdf8',
         notes,

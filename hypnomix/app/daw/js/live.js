@@ -838,6 +838,7 @@
   }
 
   /* the loop range from the session's markers */
+  L.readLoop = readLoop;
   async function readLoop() {
     try {
       const ml = await quiet('markers_list');

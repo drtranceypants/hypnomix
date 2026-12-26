@@ -283,5 +283,27 @@ run(async () => {
         self.assertGreater(r["shrink"], 0)                   # slower music takes more view beats
 
 
+class EmptyMidiClipTests(unittest.TestCase):
+    def test_a_new_midi_clip_fills_its_bar_after_a_change_of_tempo_or_time_signature(self):
+        src = (_pagejs.DAW_JS / "arrange.js").read_text(encoding="utf-8")
+        i = src.index("  HX.insertEmptyMidiClip = function")
+        body = src[i:src.index("\n  };\n", i) + 6]
+        r = _pagejs.run(self, SETUP + """
+run(async () => {
+  const S = HX.S, snap = (v) => v; let dupSeq = 0, made = null; const A = {}, warnMasterFade = () => {};
+  S.ui = { trackId: 't' }; S.session.tracks = [{ id: 't', name: 'Keys', kind: 'midi', clips: [] }];
+  HX.track = () => S.session.tracks[0]; HX.toast = () => {}; HX.pos = () => 0; HX.select = () => {};
+  HX.commit = (_, ops) => { made = ops[0].after; };
+""" + body + """
+  const bars = (o) => { HX.insertEmptyMidiClip(o); return [round(HX.barOf(made.start), 1e3), round(HX.barOf(made.start + made.len), 1e3)]; };
+  const flat = [bars({ start: 8 }), bars({ start: 8, beats: 8 })];
+  HX.grid.set(MAP);
+  out({ flat, slow: bars({ start: HX.barStart(4) }), three: bars({ start: HX.barStart(7) }), chords: bars({ start: HX.barStart(1), beats: 16 }),
+        drawn: bars({ start: HX.barStart(1), len: HX.barStart(5) }) });
+});
+""")
+        self.assertEqual(r, {"flat": [[3, 4], [3, 5]], "slow": [4, 5], "three": [7, 8], "chords": [1, 5], "drawn": [1, 5]})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -167,6 +167,12 @@ function create(fixturePath) {
       step('remove marker', () => { E.markers[a.locationId] = m; }, () => { delete E.markers[a.locationId]; });
       return { deleted: true };
     },
+    transport_loop_location_samples: (a) => {
+      const was = E.loop || null, now = [a.startSample, a.endSample];
+      E.loop = now;
+      step('set auto loop range', () => { E.loop = was; }, () => { E.loop = now; });
+      return {};
+    },
     session_undo: (a) => moveSteps(E.undo, E.redo, 'undo', a && a.count),
     session_redo: (a) => moveSteps(E.redo, E.undo, 'redo', a && a.count),
   };
