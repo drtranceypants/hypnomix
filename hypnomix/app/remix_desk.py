@@ -1070,7 +1070,9 @@ class Desk:
         """Put a finished file into the song's list -> (letter, version). It is copied into the song's folder unless it lies there."""
         try:
             source = Path(file).expanduser().resolve()
-            if source.suffix.lower() not in SOUNDS or not source.is_file() or not source.stat().st_size:
+            if not source.is_file():
+                raise Refused(400, f"There is no file {file}.")
+            if source.suffix.lower() not in SOUNDS or not source.stat().st_size:
                 raise Refused(400, f"{file} is not a sound file ({', '.join(SOUNDS)}).")
             order = next((j for j in self._load("jobs", []) if j["id"] == job), None)
             self._report(job, lambda order: None)                   # says what is wrong before anything is copied
