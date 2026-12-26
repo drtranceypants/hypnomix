@@ -41,7 +41,23 @@ jobs:
           path: build/native-cpm-cache
           key: native-cpm-mac-${{ hashFiles('native/**/CMakeLists.txt') }}
           restore-keys: native-cpm-mac-
+      - name: Cache ccache for native plug-ins
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: build/native-ccache
+          key: native-ccache-mac-${{ hashFiles('native/**') }}
+          restore-keys: native-ccache-mac-
+      - name: Ensure ccache is available
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: command -v ccache >/dev/null 2>&1 || brew install ccache || true
       - name: Build the plug-ins (universal, macOS 11 or newer)
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/build/native-ccache
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_MAXSIZE: 1G
+          CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
         run: tools/build_native_plugins.sh universal
       - name: Check every plug-in has both Mac slices
         run: |
@@ -186,10 +202,11 @@ jobs:
         with:
           path: |
             ~/Library/Caches/Homebrew
-            packaging/mac/.cache
-          key: mac-installer-${{ matrix.arch }}-${{ hashFiles('packaging/mac/build_dmg.sh', 'pyproject.toml') }}
+            packaging/build/.pythons
+            packaging/build/.rubberband
+          key: mac-installer-v2-${{ matrix.arch }}-${{ hashFiles('packaging/mac/build_dmg.sh', 'pyproject.toml') }}
           restore-keys: |
-            mac-installer-${{ matrix.arch }}-
+            mac-installer-v2-${{ matrix.arch }}-
       - name: Import the signing certificate
         if: ${{ env.HAS_CERT == 'true' }}
         env:
@@ -260,6 +277,7 @@ jobs:
         with:
           name: mac-${{ matrix.arch }}-${{ matrix.edition }}
           path: packaging/dist/*.dmg
+          compression-level: 0
           if-no-files-found: error
       - name: Keep the disk image of a failed job      # Apple may still accept it: see notarize.sh, HYPNOMIX_NOTARY_SUBMISSION
         if: ${{ failure() && env.HAS_NOTARY == 'true' }}
@@ -305,10 +323,11 @@ jobs:
         with:
           path: |
             ~/AppData/Local/Temp/chocolatey
-            packaging/windows/.cache
-          key: win-installer-${{ hashFiles('packaging/windows/build.ps1', 'pyproject.toml') }}
+            packaging/build/.pythons
+            packaging/build/.rubberband
+          key: win-installer-v2-${{ hashFiles('packaging/windows/build.ps1', 'pyproject.toml') }}
           restore-keys: |
-            win-installer-
+            win-installer-v2-
       - name: Inno Setup (if the runner image lacks it)
         shell: pwsh
         run: |
@@ -464,6 +483,7 @@ jobs:
         with:
           name: windows-x64-${{ matrix.edition }}
           path: packaging/dist/*-setup.exe
+          compression-level: 0
           if-no-files-found: error
 
   release:

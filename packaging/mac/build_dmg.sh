@@ -339,17 +339,20 @@ plugin_bundles() {
 }
 if [ -n "${HYPNOMIX_SIGN_ID:-}" ]; then
   ent="$here/entitlements.plist"
-  machos | while IFS= read -r -d '' f; do
-    "$here/codesign_retry.sh" --options runtime --entitlements "$ent" "$f"
-  done
-  plugin_bundles | while IFS= read -r -d '' f; do
-    "$here/codesign_retry.sh" --options runtime "$f"
-  done
+  # Independent files are signed at the same time (Apple's timestamp server is slow to answer), then the plug-in bundles, then
+  # the app around them. codesign_retry.sh asks that server again when it refuses.
+  machos | xargs -0 -n 1 -P 8 "$here/codesign_retry.sh" --options runtime --entitlements "$ent"
+  plugin_bundles | xargs -0 -n 1 -P 4 "$here/codesign_retry.sh" --options runtime
   "$here/codesign_retry.sh" --options runtime --entitlements "$ent" "$app"
 else
-  n=0
-  while IFS= read -r -d '' f; do codesign --force --sign - "$f" 2>/dev/null || { echo "could not sign $f"; exit 1; }; n=$((n + 1)); done < <(machos)
-  while IFS= read -r -d '' f; do codesign --force --sign - "$f" 2>/dev/null || { echo "could not sign $f"; exit 1; }; done < <(plugin_bundles)
+  macho_list="$work/.machos.nul"
+  machos > "$macho_list"
+  n="$(tr -cd '\0' < "$macho_list" | wc -c | tr -d ' ')"
+  if [ "$n" -gt 0 ]; then
+    xargs -0 -n 1 -P 8 codesign --force --sign - < "$macho_list" 2>/dev/null || { echo "could not sign a Mach-O file"; exit 1; }
+  fi
+  rm -f "$macho_list"
+  plugin_bundles | xargs -0 -n 1 -P 4 codesign --force --sign - 2>/dev/null || { echo "could not sign a plug-in bundle"; exit 1; }
   codesign --force --sign - "$app"
   echo "   ad hoc: $n Mach-O files, then the app (set HYPNOMIX_SIGN_ID to sign with a Developer ID)"
 fi
