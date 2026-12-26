@@ -714,9 +714,9 @@ function live() {
 
 function extras() {
   const X = U.extras = tidyExtras(U.extras), rows = X.extras.filter(e => !e.included), inc = X.extras.filter(e => e.included), minOs = engineMinOs();
-  return `${pluginsPanel(false)}<h2>Optional extras</h2><p class="sub">HypnoDAW is its own download from the project's release page, and only when you click Add. The extras below it each add a few commands: install any of them now or later (the Setup button brings you back here). They download from PyPI${X.bundled ? ` into <code>${_esc(X.where)}</code>, outside the app, so updating the app keeps them` : ` into this Python (<code>${_esc(X.where)}</code>)`}.</p>
-  <div class="cost" style="padding:10px 12px"><b>HypnoDAW</b>${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px">beta</span>' : ''}${U.engine.supported === false ? '' : ` <span class="small">· ${_esc(U.engine.size_text)}${minOs ? ` · ${_esc(minOs)}` : ''} · GNU GPL</span>`}
-    ${U.engine.supported === false ? engineAct(false) : `<p style="margin:4px 0">${_esc(engineWhat())}</p>${engineAct(false)}
+  return `${pluginsPanel(false)}<h2>Optional extras</h2><p class="sub">${U.engine.bundled ? 'HypnoDAW is built into this app.' : "HypnoDAW is its own download from the project's release page, and only when you click Add."} The extras below it each add a few commands: install any of them now or later (the Setup button brings you back here). They download from PyPI, some from their author's own page${X.bundled ? ` into <code>${_esc(X.where)}</code>, outside the app, so updating the app keeps them` : ` into this Python (<code>${_esc(X.where)}</code>)`}.</p>
+  <div class="cost" style="padding:10px 12px"><b>HypnoDAW</b>${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px">beta</span>' : ''}${U.engine.supported === false || U.engine.bundled ? '' : ` <span class="small">· ${_esc(U.engine.size_text)}${minOs ? ` · ${_esc(minOs)}` : ''} · GNU GPL</span>`}
+    ${U.engine.supported === false ? engineAct(false) : `${U.engine.bundled ? '' : `<p style="margin:4px 0">${_esc(engineWhat())}</p>`}${engineAct(false)}
     <p class="small" style="margin:4px 0">${_esc(U.engine.licence)}</p>`}</div>
   ${rows.map(e => `<div class="cost" style="padding:10px 12px">
     <b>${_esc(e.title)}</b> <span class="small">· ${_esc(e.size)} · ${_esc(e.license)}</span>

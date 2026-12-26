@@ -77,5 +77,32 @@ run(async () => {
         self.assertEqual(r["after"], [1112, 1424, 765])
 
 
+class SetupSaysWhereTheEngineIs(unittest.TestCase):
+    """Setup called a built-in HypnoDAW "its own download", and showed "Ready" on an engine that is not added."""
+
+    def test_a_built_in_engine_is_not_called_a_download(self):
+        page = cut(APP / "setup.js", "function extras() {", "\n}\n") + "return extras;"
+        r = _pagejs.run(self, "const page = " + _pagejs.json.dumps(page) + r""";
+const html = (bundled) => new Function('U', 'tidyExtras', 'engineMinOs', 'pluginsPanel', '_esc', 'engineAct', 'engineWhat', 'msgHtml', page)(
+  { engine: { bundled, size_text: '48 MB', licence: 'L' }, extras: { bundled: true, pip: true, where: '/x', extras: [] } },
+  (x) => x, () => '', () => '', String, () => '', () => 'It is fetched once.', () => '')();
+run(async () => { out({ built_in: html(true), own: html(false) }); });
+""")
+        self.assertIn("HypnoDAW is built into this app.", r["built_in"])
+        for words in ("its own download", "fetched once", "48 MB"):
+            self.assertNotIn(words, r["built_in"])
+            self.assertIn(words, r["own"])
+        self.assertIn("some from their author's own page", r["own"])         # not every extra comes from PyPI
+
+    def test_the_badge_of_the_engine(self):
+        js = (APP / "daw" / "js" / "app.js").read_text(encoding="utf-8")
+        a = js.index("HX.h('span.hx-ov-badge', null, eng.installed") + len("HX.h('span.hx-ov-badge', null, ")
+        r = _pagejs.run(self, "const badge = new Function('eng', 'HX', " + _pagejs.json.dumps("return " + js[a:js.index(")),\n", a)] + ";") + r""");
+const off = { mcp: { connected: false } }, on = { mcp: { connected: true } };
+run(async () => { out([badge({ installed: '1.2' }, off), badge({ bundled: true }, off), badge({}, on), badge({}, off), badge({}, {})]); });
+""")
+        self.assertEqual(r, ["v1.2", "Ready", "Running", "Not added", "Not added"])
+
+
 if __name__ == "__main__":
     unittest.main()
