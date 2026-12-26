@@ -1152,6 +1152,25 @@
       const before = (S.session.meter || [4, 4]).slice();
       const chosen = S.session, wasChosen = !!chosen._userSetMeter;
       if (!fromEmptyDrop) chosen._userSetMeter = true;
+      /* The whole song's time signature: one Undo, and in a song whose tempo changes every beat stays on the music. */
+      const map = !fromEmptyDrop && bar === home && HX.grid && HX.grid.map;
+      if (map && Array.isArray(map.meters) && HX.grid.pointsIn && HX.applyTempoMapToSession) {
+        try {
+          const meters = map.meters.map((x) => ({ bar: (x.bbt && x.bbt.bar) || x.bar || 1, divisions_per_bar: x.divisionsPerBar, note_value: x.noteValue }));
+          const own = meters.find((x) => x.bar === bar);
+          if (own) Object.assign(own, { divisions_per_bar: num, note_value: den });
+          else meters.push({ bar, divisions_per_bar: num, note_value: den });
+          const pts = HX.grid.pointsIn(meters);
+          await HX.applyTempoMapToSession(pts, meters, S.session.tempo, { label: 'Time signature ' + num + '/' + den, chosen: { userSetTempo: !!chosen._userSetTempo, userSetMeter: true } });
+          if (map.tempos.length > 1) HX.toast('Time signature set to ' + num + ' / ' + den + '. The beats stay on the music. If the bars start in the wrong place now: in Tempo Map choose ' + num + '/' + den + ', click where a bar starts, press This is 1, then Apply to session.', 9000);
+          return true;
+        } catch (e) {
+          chosen._userSetMeter = wasChosen;
+          applyLocalMeter(before[0], before[1]);
+          HX.toast('Could not set time signature: ' + e.message, 4000);
+          return false;
+        }
+      }
       try {
         await HX.mcp.call('tempo_set_meter', { bar, divisions_per_bar: num, note_value: den });
         if (bar === home) applyLocalMeter(num, den);

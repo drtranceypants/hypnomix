@@ -166,6 +166,16 @@ SCENARIOS = {
       out.otherSession = HX.isProjectEmptyForTempoDrop();
       return out;
     """,
+    "meter_undo": r"""
+      const out = {}; const E = await fresh(); E.tempos = [{ bar: 1, beat: 1, bpm: 96 }, { bar: 3, beat: 1, bpm: 120 }];
+      await HX.loadFromEngine(); await settle(); HX.S.history = [];
+      const at = () => [E.tempos.map((p) => [p.bar, p.beat, p.bpm]), HX.S.session.meter.join('/'), HX.S.history.map((h) => h.label)];
+      out.before = at();
+      await HX.tempo.setMeter('3/4'); await settle(); out.done = at(); out.toast = toasts[toasts.length - 1].msg;
+      await HX.undo(); await settle(); out.undone = at();
+      await HX.redo(); await settle(); out.redone = at();
+      return out;
+    """,
     "h2_import_undo": r"""
       const E = await fresh(); fakeApi(FIRST); const out = {};
       await HX.importAudio(['/x/loop95.wav'], { beat: 0 });
@@ -277,6 +287,16 @@ class Checks:
         self.assertEqual(r["typed140"]["after"], [140, "4/4", [140]])
         self.assertIn("the song is 140", r["typed140"]["toast"])
         self.assertTrue(r["otherSession"])
+
+    def test_a_new_time_signature_is_one_undo_and_keeps_tempo_changes_on_the_music(self):
+        r = self.run_js("meter_undo")
+        was = [[1, 1, 96], [3, 1, 120]]
+        self.assertEqual(r["before"], [was, "4/4", []])
+        # eight beats in, as before: bar 3, beat 3 of bars of three (the engine alone would leave it at bar 3, two beats early)
+        self.assertEqual(r["done"], [[[1, 1, 96], [3, 3, 120]], "3/4", ["Time signature 3/4"]])
+        self.assertIn("The beats stay on the music", r["toast"])
+        self.assertEqual(r["undone"], [was, "4/4", []])
+        self.assertEqual(r["redone"], r["done"])
 
     def test_h2_one_undo_takes_back_the_import_and_its_tempo(self):
         r = self.run_js("h2_import_undo")
