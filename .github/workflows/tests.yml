@@ -550,6 +550,7 @@ jobs:
               tests/test_listening_browser.py
               tests/test_slice_sampler.py
               tests/test_hypnorack_rings_browser.py
+              tests/test_native_windows_browser.py
               tests/test_workspace_browser.py
               tests/test_workspace_listening_browser.py
           # Windows runs every file too, with Chromium (WebView2) only. (2.1.0 left five files and one test off Windows: three
@@ -622,6 +623,7 @@ jobs:
               tests/test_listening_browser.py
               tests/test_slice_sampler.py
               tests/test_hypnorack_rings_browser.py
+              tests/test_native_windows_browser.py
               tests/test_workspace_browser.py
               tests/test_workspace_listening_browser.py
     env:

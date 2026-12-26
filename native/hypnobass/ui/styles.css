@@ -35,12 +35,13 @@ html, body {
 .brand-name { font-weight: 800; letter-spacing: 0.14em; font-size: 14px; }
 .brand-tag { font-size: 9px; color: var(--cyan); letter-spacing: 0.12em; opacity: 0.8; }
 
-.preset-nav { display: flex; align-items: center; gap: 5px; flex: 1 1 auto; min-width: 0; max-width: 540px; }
+.preset-nav { display: flex; align-items: center; gap: 5px; flex: 1 1 auto; min-width: 0; max-width: 680px; }
+#scene-select { flex: 0 1 150px; width: 150px; min-width: 90px; } /* the name of the sound comes first */
 .preset-select, .pill-select, .mini-select {
   background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
   border-radius: 6px; padding: 5px 8px; font-size: 11px; outline: none;
 }
-.preset-select { flex: 1 1 150px; min-width: 120px; font-weight: 600; }
+.preset-select { flex: 1 1 230px; min-width: 120px; font-weight: 600; }
 .mini-select { padding: 3px 6px; font-size: 10px; }
 .icon-btn, .pill-btn {
   background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
@@ -96,6 +97,10 @@ html, body {
 .knob-svg { width: 48px; height: 48px; overflow: visible; }
 .knob-lbl { font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; text-align: center; }
 .knob-val { font-size: 9px; color: var(--text); font-variant-numeric: tabular-nums; opacity: 0.85; }
+.knob-type {
+  width: 58px; height: 15px; box-sizing: border-box; padding: 0 3px; text-align: center; font: inherit; font-size: 10px;
+  color: #ffffff; background: #05070c; border: 1px solid currentColor; border-radius: 3px; outline: none;
+}
 
 .sub-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px; border-top: 1px solid var(--border); }
 .inline-sels { display: flex; gap: 4px; }

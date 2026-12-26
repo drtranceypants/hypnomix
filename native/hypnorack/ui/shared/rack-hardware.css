@@ -208,13 +208,13 @@ html, body {
 .hw-select {
   background: #12151b; color: var(--silk);
   border: 1px solid rgba(255,224,178,0.2); border-radius: 4px;
-  padding: 4px 6px; font-size: 10px; font-weight: 600; outline: none; max-width: 146px;
+  padding: 4px 6px; font-size: 10px; font-weight: 600; outline: none; max-width: 160px;
   box-shadow: inset 0 1px 3px rgba(0,0,0,0.8);
 }
 
 /* ---- Hardware Preset Browser ---- */
 .preset-bar {
-  display: inline-flex; align-items: center; gap: 3px;
+  display: inline-flex; align-items: center; gap: 3px; min-width: 0;
   background: #0d1015; padding: 2px 4px; border-radius: 5px;
   border: 1px solid rgba(255, 224, 178, 0.22);
   box-shadow: inset 0 1px 4px rgba(0,0,0,0.85);
@@ -229,7 +229,7 @@ html, body {
 .preset-step:hover { border-color: var(--accent-2); color: #fff; }
 .preset-select {
   background: transparent; color: #f6e7cb; border: none; outline: none;
-  font-size: 10.5px; font-weight: 700; padding: 2px 4px; min-width: 112px; max-width: 148px;
+  font-size: 10.5px; font-weight: 700; padding: 2px 4px; min-width: 112px; max-width: 210px; flex: 0 1 auto;
   font-family: var(--font-ui); cursor: pointer;
 }
 .preset-select option, .preset-select optgroup {
@@ -549,6 +549,10 @@ html, body {
 .knob-val {
   font-family: var(--font-mono); font-size: 9.5px; color: var(--accent);
   text-align: center; min-height: 12px;
+}
+.knob-type {
+  width: 58px; height: 15px; box-sizing: border-box; padding: 0 3px; text-align: center; font: inherit; font-size: 10px;
+  color: #ffffff; background: #05070c; border: 1px solid currentColor; border-radius: 3px; outline: none;
 }
 
 /* ---- Mode Pills ---- */
