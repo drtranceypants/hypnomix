@@ -115,6 +115,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Three more free plug-ins in the Store:** Neural Amp Modeler (NAM), OpenHorn (wind and brass) and Vorago (drones).
 
 ### Changed
+- **Reading an open Ableton Live set is much faster.** `hypnomix live snapshot`, `restore`, `tracks` and `params` ask for
+  all the values together and not one at a time. With 30 tracks and two returns a snapshot takes about half a second where
+  it took about 16 (measured against a stand-in for Live). There is nothing to install.
 - **One name for the DAW: HypnoDAW.** The window title, menus, help and setup used to mix it with "HypnoMix Studio". It is
   the same program, and your songs and settings stay where they are. HypnoMix is still the name of the plug-ins and the
   companion for the DAW you already use.
