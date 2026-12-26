@@ -1222,8 +1222,12 @@
   }
 
   function dispatchLowLatencyToggle(explicitVal) {
-    if (typeof HX.toggleLowLatency === 'function' && explicitVal === undefined) {
-      return HX.toggleLowLatency();
+    const LL = HX.lowLatency;                 // the same switch as the button in the top bar (js/low_latency.js)
+    if (LL && LL.state && LL.setEnabled) {
+      const on = explicitVal !== undefined ? !!explicitVal : !LL.state.enabled;
+      Promise.resolve(explicitVal !== undefined ? LL.setEnabled(on) : LL.toggle())
+        .catch((e) => { if (HX.toast) HX.toast('Low-Latency Mode: ' + (e && e.message ? e.message : e), 3600); });
+      return on;
     }
     const st = getS();
     let next = explicitVal !== undefined ? !!explicitVal : true;
