@@ -226,6 +226,19 @@
     return true;
   }
 
+  /* a change of the zones that the undo list can take back */
+  async function changeZones(t, d, before, after, label) {
+    const nth = (t.devices || []).filter(isSampler).indexOf(d);
+    const put = async (zones) => {
+      const nt = (HX.track && HX.track(t.id)) || t, nd = (nt.devices || []).filter(isSampler)[nth] || d;
+      if (!await writeZones(nt, nd, zones)) throw new Error('the sampler did not take it');
+      if (HX.drumRack && HX.drumRack.zonesChanged) HX.drumRack.zonesChanged(nt);
+    };
+    try { await put(after); } catch (e) { return false; }          /* writeZones has said why */
+    if (HX.commitUndoable) HX.commitUndoable(t.name + ' · ' + d.name + ' ' + label, { alreadyApplied: true, undo: () => put(before), redo: () => put(after) });
+    return true;
+  }
+
   async function addZone(t, d, zone) {
     const cur = await zonesNow(t, d);
     if (!cur) return null;
@@ -234,23 +247,22 @@
       return null;
     }
     const z = createDefaultZone(Object.assign({ path: (d && d.samplePath) || '' }, zone || {}));
-    cur.push(z);
-    await writeZones(t, d, cur);
+    await changeZones(t, d, cur, cur.concat([z]), 'add zone');
     return z;
   }
 
   async function removeZone(t, d, idx) {
     const cur = await zonesNow(t, d);
     if (!cur || idx < 0 || idx >= cur.length) return false;
-    cur.splice(idx, 1);
-    return writeZones(t, d, cur);
+    return changeZones(t, d, cur, cur.filter((_, i) => i !== idx), 'remove zone ' + (idx + 1));
   }
 
   async function updateZone(t, d, idx, patch) {
     const cur = await zonesNow(t, d);
     if (!cur || idx < 0 || idx >= cur.length) return false;
-    cur[idx] = createDefaultZone(Object.assign({}, cur[idx], patch || {}));
-    return writeZones(t, d, cur);
+    const next = cur.slice();
+    next[idx] = createDefaultZone(Object.assign({}, cur[idx], patch || {}));
+    return changeZones(t, d, cur, next, 'zone ' + (idx + 1));
   }
 
   function drawZoneKeyboard(cv, zones, selectedIdx) {
