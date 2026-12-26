@@ -2901,7 +2901,7 @@
                   render();
                 },
               }),
-              h('span', null, 'Keep the loudest peaks of the new parts just below clipping. Your own tracks and the Main track are not changed.'))),
+              h('span', null, 'Keep the loudest peaks of the new parts just below clipping. Your own tracks and the Master track are not changed.'))),
 
           // Source & Generation Policy (Sample-Only vs Hybrid vs Full Generative + Allowed Instruments)
           h('section.rmx-card#rmxPolicyCard', null,

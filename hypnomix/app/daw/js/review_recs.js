@@ -88,8 +88,8 @@
   }
 
   function trackCard(data, card, ctx, isMaster) {
-    return h('section.rv-recs-card' + (isMaster ? '.master' : ''), { 'aria-label': card.track },
-      h('header', null, h('b', null, isMaster ? 'Main (the master)' : card.track), card.role && !isMaster ? h('small', null, card.role) : null),
+    return h('section.rv-recs-card' + (isMaster ? '.master' : ''), { 'aria-label': isMaster ? 'Master' : card.track },
+      h('header', null, h('b', null, isMaster ? 'Master' : card.track), card.role && !isMaster ? h('small', null, card.role) : null),
       h('ul', null, (card.plugins || []).map((p) => pluginRow(data, card, p, ctx))));
   }
 

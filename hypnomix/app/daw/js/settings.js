@@ -1577,7 +1577,7 @@
         makeRow({
           tabLabel: 'Monitoring', sectionTitle: 'Headphone / Cue Monitoring',
           title: 'Solo Mode',
-          desc: 'Choose Solo-in-Place (mutes other tracks on Main) or Headphone Cue (PFL preview)',
+          desc: 'Choose Solo-in-Place (mutes the other tracks) or Headphone Cue (PFL preview)',
           keywords: 'solo sip pfl headphone cue',
           control: makeSeg(
             [

@@ -161,7 +161,7 @@ console.log(JSON.stringify(r));
     def test_repeat_guard_and_main_caveat_are_in_the_source(self):
         js = (JS / "ab_switch.js").read_text(encoding="utf-8")
         self.assertIn("e.repeat", js)
-        self.assertIn("Main (such as a limiter) stay on for both sides", js)
+        self.assertIn("Master (such as a limiter) stay on for both sides", js)
 
     def test_wiring(self):
         arr = (JS / "arrange.js").read_text(encoding="utf-8")

@@ -190,7 +190,7 @@ CHAPTER = dict(id="hypnomix", levels=("tour", "101", "az"), title="HypnoMix in y
             "starts at 80 percent, so your loud and quiet moments stay yours. Treat it as a first draft for your ears."],
        how={"ardour": ["Select a guitar or bass clip and open **Amp & Tone Studio** from the Tools menu. No guitar? Choose **Built-in Test Riff**.",
                        "Press **Audition Tone**, turn Gain, Bass, Mid and Treble, and compare with **A/B Bypass**. Press **Print to New Track** to keep it.",
-                       "Open **Auto-Mix & Master Genres** from the Tools menu, choose a genre and look at what it would change. **Add to Main** puts it on the Main track; one Undo takes it off."]}),
+                       "Open **Auto-Mix & Master Genres** from the Tools menu, choose a genre and look at what it would change. **Add to Master** puts it on the Master track; one Undo takes it off."]}),
   dict(id="hm-time-ardour", title="Time Travel: try bold things safely", daws=("ardour",),
        say=["A **milestone** is a saved moment of the whole song. Save one before you try something bold. Later you can go back "
             "to it, or make a second version of the song from it and keep both. Going back always saves a backup of where "
