@@ -471,6 +471,7 @@ jobs:
               tests/test_remix_mode_browser.py
               tests/test_m4l_chat_cards_browser.py
               tests/test_assistant_memory_tab_browser.py
+              tests/test_page_assistant_cards.py
               tests/test_welcome_card_browser.py
               tests/test_studio_tools_e2e_v180.py
               tests/test_daw_customization_suite.py
@@ -538,6 +539,7 @@ jobs:
               tests/test_remix_mode_browser.py
               tests/test_m4l_chat_cards_browser.py
               tests/test_assistant_memory_tab_browser.py
+              tests/test_page_assistant_cards.py
               tests/test_welcome_card_browser.py
               tests/test_studio_tools_e2e_v180.py
               tests/test_daw_customization_suite.py
