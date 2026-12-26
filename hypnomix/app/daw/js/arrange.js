@@ -5039,6 +5039,7 @@
       HX.toast('Select an audio or MIDI track to duplicate');
       return false;
     }
+    if (t.real && HX.mcp && HX.mcp.connected && HX.stripCopy) return HX.stripCopy.duplicateTrack(t);   // the song itself: clips, effects, sends and all
     const copy = JSON.parse(JSON.stringify(t));
     copy.id = 't_' + Date.now().toString(36) + '_' + (++dupSeq);
     copy.name = t.name + ' (Copy)';

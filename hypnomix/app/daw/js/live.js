@@ -945,6 +945,9 @@
   HX.deleteTrack = async function (t) {
     if (!t || t.isMaster) return;
     const real = HX.mcp.connected && t.real;
+    /* a group's channel: removed on its own, its tracks would play nowhere. Ungroup sends them to the master (and can be undone) */
+    const group = real && HX.groups && HX.groups.ofBus ? HX.groups.ofBus(t) : null;
+    if (group) return HX.groups.ungroup(group);
     const yes = await HX.confirm('Delete “' + t.name + '”?', real
       ? 'The engine cannot undo this. The track, its plug-ins and sends go; its recordings stay in the session’s sound folder.'
       : 'This is the mock session: nothing leaves this page.', 'Delete track');
@@ -961,7 +964,14 @@
     } catch (e) { return HX.toast('Not deleted: ' + e.message, 3600); }
     const sess = S.session;
     sess.tracks = sess.tracks.filter((x) => x !== t); sess.returns = sess.returns.filter((x) => x !== t);
-    S.history = S.history.map((e) => (Array.isArray(e.ops) ? Object.assign(e, { ops: e.ops.filter((o) => o.trackId !== t.id) }) : e)).filter((e) => !Array.isArray(e.ops) || e.ops.length);
+    /* steps on this track are gone with it. A step without ops (a group, a tempo) is not of this track and stays; a job of
+       js/engine_job.js may have made it, so those go */
+    S.history = S.history.filter((e) => {
+      if (!Array.isArray(e.ops)) return true;
+      if (!e.ops.length) return !e.anew && typeof e.undo === 'function';
+      e.ops = e.ops.filter((o) => o.trackId !== t.id);
+      return e.ops.length > 0;
+    });
     S.future = [];
     if (S.ui.trackId === t.id) S.ui.trackId = (sess.tracks[0] || sess.master).id;
     if (HX.buildScenes) S.scenes = HX.buildScenes(sess);

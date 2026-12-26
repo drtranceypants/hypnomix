@@ -318,12 +318,44 @@
     }
   }
 
+  /* A group that is taken apart and made again (Undo, Redo) has new ids each time: idNow finds the one it has now, and its
+     channel gets back what it had: volume, pan, sends and effects (js/strip_copy.js). */
+  const renewed = new Map();
+  const idNow = (id) => { let x = String(id); while (renewed.has(x)) x = renewed.get(x); return x; };
+  const partsOf = (g) => ({ groupId: String(g.groupId), busId: g.busId ? String(g.busId) : '', name: g.name, ids: (g.members || []).map((m) => m && m.trackId).filter(Boolean),
+    shares: Object.assign({}, ...SHARE_FLAGS.filter(([k]) => g[k] !== undefined).map(([k]) => ({ [k]: !!g[k] }))), strip: null });
+  async function takeApart(p) {
+    const now = G.list.find((x) => x && String(x.groupId) === idNow(p.groupId));
+    if (now) Object.assign(p, partsOf(now), { groupId: p.groupId, busId: p.busId });
+    p.strip = HX.stripCopy && p.busId ? await HX.stripCopy.read(idNow(p.busId)).catch(() => null) : null;
+    await HX.mcp.call('group_delete', { group_id: idNow(p.groupId), confirm: true });
+  }
+  async function putBack(p) {
+    const r = await HX.mcp.call('group_create', { name: p.name, track_ids: p.ids.map(idNow).filter((id) => HX.track(id)) });   // without the tracks deleted since
+    const g = (r && r.group) || {};
+    let notes = null;
+    if (g.groupId && String(g.groupId) !== idNow(p.groupId)) renewed.set(idNow(p.groupId), String(g.groupId));
+    if (g.busId && p.busId) {
+      const was = idNow(p.busId);
+      if (String(g.busId) !== was) { renewed.set(was, String(g.busId)); if (HX.stripCopy) HX.stripCopy.follow(was, g.busId); }
+      if (p.strip) notes = await HX.stripCopy.put(HX.mcp, g.busId, p.strip);
+    }
+    if (Object.keys(p.shares).length) await HX.mcp.call('group_set', Object.assign({ group_id: idNow(p.groupId) }, p.shares)).catch(() => {});
+    const more = notes && HX.stripCopy.words(notes);
+    if (more) HX.toast(p.name + ' is back. ' + more, 7000);
+  }
+  /* one step of the undo list for a group that was made (made: true) or taken apart */
+  function recordGroup(label, p, made) {
+    const then = (fn) => async () => { await fn(p); sig = ''; await reread().catch(() => {}); await G.read(); };
+    recordGroupUndo(label, then(made ? takeApart : putBack), then(made ? putBack : takeApart));
+  }
+
   G.setFlag = async function (g, flag, val, _fromUndo) {
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
     const was = !!g[flag];
     const next = !!val;
     g[flag] = next;
-    const args = { group_id: g.groupId };
+    const args = { group_id: idNow(g.groupId) };
     args[flag] = next;
     try {
       const r = await HX.mcp.call('group_set', args);
@@ -356,7 +388,7 @@
       return false;
     }
     try {
-      await HX.mcp.call('group_add', { group_id: g.groupId, track_ids: [trackId] });
+      await HX.mcp.call('group_add', { group_id: idNow(g.groupId), track_ids: [idNow(trackId)] });
     } catch (e) {
       HX.toast('Could not add track: ' + errMsg(e), 4200);
       return false;
@@ -375,7 +407,7 @@
       recordGroupUndo(
         'Add ' + (tr ? tr.name : trackId) + ' to ' + g.name,
         async () => {
-          await HX.mcp.call('group_remove', { group_id: g.groupId, track_ids: [trackId], confirm: true });
+          await HX.mcp.call('group_remove', { group_id: idNow(g.groupId), track_ids: [idNow(trackId)], confirm: true });
           sig = '';
           if (canReread()) await reread().catch(() => {});
           await G.read();
@@ -392,13 +424,15 @@
     const tr = HX.track(trackId);
     const label = tr ? tr.name : trackId;
     const last = (g.members || []).length <= 1;
+    const parts = partsOf(g);
     if (!_fromUndo) {
       const yes = await HX.confirm('Remove “' + label + '” from “' + g.name + '”?',
-        label + ' leaves the group and routes back to the master' + (last ? '; it is the last track, so the group and its bus (with its plug-ins and sends) are removed too' : '') + '. Undo will re-add the track to the group.', 'Remove');
+        label + ' leaves the group and routes back to the master' + (last ? '; it is the last track, so the group and its bus (with its effects and sends) are removed too. Undo brings the group back.' : '. Undo puts it into the group again.'), 'Remove');
       if (!yes) return false;
     }
     try {
-      await HX.mcp.call('group_remove', { group_id: g.groupId, track_ids: [trackId], confirm: true });
+      if (last && !_fromUndo) await takeApart(parts);
+      else await HX.mcp.call('group_remove', { group_id: idNow(g.groupId), track_ids: [idNow(trackId)], confirm: true });
     } catch (e) {
       HX.toast('Could not remove track: ' + errMsg(e), 4200);
       return false;
@@ -412,6 +446,7 @@
       apply(G.list);
       HX.emit('session-light');
     }
+    if (!_fromUndo && last) recordGroup('Remove ' + label + ' from ' + g.name, parts, false);
     if (!_fromUndo && !last) {
       recordGroupUndo(
         'Remove ' + label + ' from ' + g.name,
@@ -651,61 +686,26 @@
     }
     catch (e) { HX.toast('Grouped as ' + made + ', but the view could not read the session again: ' + errMsg(e) + ' (it tries again in a few seconds)', 5200); }
     if (liveGroupId) {
-      recordGroupUndo(
-        'Group ' + made,
-        async () => {
-          if (!liveGroupId) return;
-          await HX.mcp.call('group_delete', { group_id: liveGroupId, confirm: true });
-          sig = '';
-          await reread().catch(() => {});
-          await G.read();
-        },
-        async () => {
-          const recreated = await HX.mcp.call('group_create', { name: made, track_ids: groupedIds });
-          liveGroupId = (recreated && recreated.group && recreated.group.groupId) || liveGroupId;
-          sig = '';
-          await reread().catch(() => {});
-          await G.read();
-        }
-      );
+      const g = G.list.find((x) => x && String(x.groupId) === String(liveGroupId)) || (r && r.group) || {};
+      recordGroup('Group ' + made, Object.assign(partsOf(g), { groupId: String(liveGroupId), name: made, ids: groupedIds }), true);
     }
   };
 
   G.ungroup = async function (g) {
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
     const bus = HX.track(g.busId);
-    const work = bus && bus.devices && bus.devices.length;
-    const prevName = g.name;
-    const prevMemberIds = (g.members || []).map((m) => m && m.trackId).filter(Boolean);
-    const yes = await HX.confirm('Ungroup “' + g.name + '”?', 'Its ' + prevMemberIds.length + ' track(s) go to the master again and the group bus is removed'
-      + (work ? ', with its ' + bus.devices.length + ' plug-in(s)' : '') + '. Undo will re-create the group.', 'Ungroup');
+    const work = (bus && bus.devices && bus.devices.length) || 0;
+    const parts = partsOf(g), n = parts.ids.length;
+    const yes = await HX.confirm('Ungroup “' + g.name + '”?', (n === 1 ? 'Its track goes' : 'Its ' + n + ' tracks go') + ' to the master again and the group’s channel is removed'
+      + (work ? ', with its ' + (work === 1 ? 'effect' : work + ' effects') : '') + '. Undo brings the group back, with its volume, pan, sends and effects.', 'Ungroup');
     if (!yes) return;
-    try { await HX.mcp.call('group_delete', { group_id: g.groupId, confirm: true }); }
+    try { await takeApart(parts); }
     catch (e) { return HX.toast('Not ungrouped: ' + errMsg(e), 4200); }
     HX.toast('Ungrouped ' + g.name);
     apply(G.list.filter((x) => x !== g)); sig = '';   // the tracks are free at once: Group… does not wait for the next read
     try { await reread(); }
     catch (e) { HX.toast('Ungrouped ' + g.name + ', but the view could not read the session again: ' + errMsg(e) + ' (it tries again in a few seconds)', 5200); }
-    if (prevMemberIds.length) {
-      let restoredGroupId = null;
-      recordGroupUndo(
-        'Ungroup ' + prevName,
-        async () => {
-          const recreated = await HX.mcp.call('group_create', { name: prevName, track_ids: prevMemberIds });
-          restoredGroupId = (recreated && recreated.group && recreated.group.groupId) || null;
-          sig = '';
-          await reread().catch(() => {});
-          await G.read();
-        },
-        async () => {
-          if (!restoredGroupId) return;
-          await HX.mcp.call('group_delete', { group_id: restoredGroupId, confirm: true });
-          sig = '';
-          await reread().catch(() => {});
-          await G.read();
-        }
-      );
-    }
+    if (n) recordGroup('Ungroup ' + g.name, parts, false);
   };
 
   document.addEventListener('keydown', (e) => {
