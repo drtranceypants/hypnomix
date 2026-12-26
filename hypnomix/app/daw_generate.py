@@ -494,7 +494,8 @@ def get_status(daw_name: str | None = None) -> dict[str, Any]:
             "kind": "local-audio",
             "ready": ace_flash,
             "tag": "ready" if ace_flash else "optional · install in Store / Setup → Extras",
-            "desc": "Ultra-fast open-weight local music generator by ACE-Music (Apache-2.0, ACE-Music/ACE-Music-V1-Flash) for full songs & accompaniment (~/.hypnomix/models/ace-music-v1-flash).",
+            "desc": "Ultra-fast open-weight local music generator by ACE-Music (local-only; code Apache-2.0, weights ACE Community License) with editable ABC-notation Score-First MIDI sketch export (~/.hypnomix/models/ace-music-v1-flash).",
+            "supports_abc_midi": True,
         },
         {
             "id": "ace-step",
@@ -664,3 +665,10 @@ def generate(body: dict[str, Any]) -> dict[str, Any]:
         "note": note,
         "takes": takes,
     }
+
+
+def abc_to_midi_sketch(abc_text: str) -> dict[str, Any]:
+    """Convert an ACE Music V1 Flash ABC-notation score into editable HypnoDAW MIDI clips."""
+    from hypnomix.create.abc_midi import score_to_midi_clips
+
+    return score_to_midi_clips(abc_text)

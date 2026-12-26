@@ -293,6 +293,48 @@
       else if (tr) HX.askAIForSelection({ kind: 'track', track: tr });
       else HX.askAIForSelection({ kind: 'song' });
     });
+    add('act:clipSplitStems6', 'Clip Actions', 'Split Stems (6-Stem: Drums/Bass/Vocals/Guitar/Piano/Other)', 'Separate the selected audio clip into 6 stems in one undo step', '', 'clip actions split stems 6-stem htdemucs demucs separate vocals drums bass guitar piano', () => {
+      const S = HX.S || {};
+      const fc = S.ui && S.ui.clipId && HX.findClip ? HX.findClip(S.ui.clipId) : null;
+      if (fc && fc.clip && fc.clip.kind === 'audio' && HX.stemSeparate && typeof HX.stemSeparate.separateClip === 'function') {
+        HX.stemSeparate.separateClip(fc.track, fc.clip, '6stem');
+        return;
+      }
+      if (!clickSel('#btnToolStemSeparate') && HX.toast) {
+        HX.toast('Select an audio clip first to split into 6 stems', 2400);
+      }
+    });
+    add('act:clipAudioToMidi', 'Clip Actions', 'Audio to MIDI (Selected Clip)', 'Convert the selected audio clip into editable MIDI notes on a new MIDI track', '', 'clip actions audio to midi basic pitch transcribe slice melody harmony drums', () => {
+      const S = HX.S || {};
+      const fc = S.ui && S.ui.clipId && HX.findClip ? HX.findClip(S.ui.clipId) : null;
+      if (fc && fc.clip && fc.clip.kind === 'audio' && typeof HX.sliceClipToMidi === 'function') {
+        HX.sliceClipToMidi(fc.track, fc.clip);
+        return;
+      }
+      if (!clickSel('#btnToolAudioToMidi') && HX.toast) {
+        HX.toast('Select an audio clip or right-click a clip → Slice to MIDI', 2400);
+      }
+    });
+    add('act:clipReplacePart', 'Clip Actions', 'Replace Part (AI Arranger / Lyria 4 BYOK)', 'Rewrite the selected clip or loop range with local AI or BYOK Google Lyria 4', '', 'clip actions replace part redo section ai arranger lyria 4 byok inpaint', () => {
+      if (HX.aiArranger && typeof HX.aiArranger.open === 'function') {
+        HX.aiArranger.open({ mode: 'redo' });
+        return;
+      }
+      if (!clickSel('#btnToolAiArranger') && HX.toast) {
+        HX.toast('AI Arranger is not loaded in this view', 2400);
+      }
+    });
+    add('act:clipJamFromHere', 'Clip Actions', 'Jam From Here (HypnoJam / MRT3)', 'Launch real-time AI accompaniment from the current playhead or selected clip', '', 'clip actions jam from here hypnojam magenta realtime 3 mrt3 accompanist', () => {
+      if (HX.hypnojam && typeof HX.hypnojam.open === 'function') {
+        HX.hypnojam.open();
+        return;
+      }
+      if (!clickSel('#btnToolHypnoJam') && HX.aiArranger && typeof HX.aiArranger.open === 'function') {
+        HX.aiArranger.open();
+      } else if (HX.toast) {
+        HX.toast('Open HypnoJam (MRT3) from Tools ▾ or the Assistant (⌘K)', 2400);
+      }
+    });
     add('act:openRecent', 'File', 'Open Recent & Autosaved Sessions', 'Browse recent sets, crash-recovery (.pending), autosaves (.bak), and snapshots', '', 'open recent autosave recovery crash backup snapshot file menu', () => {
       if (typeof HX.openFileMenuPopover === 'function') {
         HX.openFileMenuPopover();
