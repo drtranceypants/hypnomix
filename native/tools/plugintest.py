@@ -93,6 +93,10 @@ TESTS = [
       defines=[f"HR_PLUGIN_{p}"])
     for p in ("VOCAL", "CHANNEL", "MASTER", "BALANCE")
 ] + [
+    T("hypnorack", "tests/test_hypnorack_rings.c", name=f"hypnorack/test_hypnorack_rings[{p.lower()}]",
+      defines=[f"HR_PLUGIN_{p}"])
+    for p in ("VOCAL", "CHANNEL")
+] + [
     # The Hypnotizer (its core is also HypnoBass's DJ strip)
     T("the-hypnotizer-daw", "tests/test_hypnotizer_blocks.c"),
     T("the-hypnotizer-daw", "tests/test_hypnotizer_dsp.c"),

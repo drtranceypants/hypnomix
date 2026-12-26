@@ -22,20 +22,11 @@ typedef struct {
   atomic_int offline;                /* the host renders to a file */
   int active;                        /* main thread only */
   float last_tail_s;                 /* audio thread only */
+  int just_loaded;                   /* a state was taken: see forget_momentary() */
   /* state_load -> audio thread handoff (seqlock: odd = writing) */
   float pending[HR_MAX_PARAMS];
   atomic_uint pending_seq, applied_seq;
 } hr_plug;
-
-/* "Find Rings" and "Listen to Ring" are things that happen now, never part of a saved sound. */
-static void drop_momentary(float *p) {
-#ifdef HR_RING_BASE
-  p[HR_RING_BASE + HR_RP_FIND] = 0.0f;
-  p[HR_RING_BASE + HR_RP_SOLO] = 0.0f;
-#else
-  (void)p;
-#endif
-}
 
 /* Value the main thread should report: a loaded state not yet taken by the audio thread wins. */
 static float main_param(const hr_plug *h, uint32_t id) {
@@ -55,6 +46,7 @@ static void take_pending_state(hr_plug *h) {
   memcpy(h->dsp->p, tmp, sizeof(float) * HR_NUM_PARAMS);
   h->dsp->coeffs_dirty = 1;
   h->dsp->ai_dirty = 1;
+  h->just_loaded = 1;
   atomic_store_explicit(&h->applied_seq, s1, memory_order_release);
 }
 
@@ -82,7 +74,7 @@ static const clap_plugin_descriptor_t hr_desc = {
   "HypnoMix",
   "https://hypnomix.org",
   "", "",
-  "1.0.0",
+  "1.1.0",
   HR_PLUG_DESC,
   hr_features
 };
@@ -345,7 +337,6 @@ static bool state_save(const clap_plugin_t *p, const clap_ostream_t *s) {
   b.version = 1u;
   b.count = HR_NUM_PARAMS;
   for (int i = 0; i < HR_NUM_PARAMS; i++) b.values[i] = main_param(h, (uint32_t)i);
-  drop_momentary(b.values);
   const uint8_t *ptr = (const uint8_t *)&b;
   size_t left = sizeof b;
   while (left > 0) {
@@ -373,7 +364,6 @@ static bool state_load(const clap_plugin_t *p, const clap_istream_t *s) {
     float val = (i < n && isfinite(tmp[i])) ? tmp[i] : HR_PARAM_TABLE[i].def;
     tmp[i] = hr_clampf(val, HR_PARAM_TABLE[i].min, HR_PARAM_TABLE[i].max);
   }
-  drop_momentary(tmp);
   /* Publish through the seqlock: the audio thread copies it at the start of its next block,
    * so process() never sees a half-written parameter set. */
   unsigned seq = atomic_load_explicit(&h->pending_seq, memory_order_relaxed);
@@ -538,11 +528,27 @@ static void pl_reset(const clap_plugin_t *p) {
   if (h->dsp) HR_RESET_STATE(h->dsp);
 }
 
+/* "Find Rings" and "Listen to Ring" are things that happen now. A state holds them like every other value (hosts compare
+ * what they saved with what they load), but a project that opens neither starts a search nor plays one ring alone. */
+static void forget_momentary(hr_plug *h, const clap_output_events_t *out) {
+#ifdef HR_RING_BASE
+  const int ids[2] = {HR_RING_BASE + HR_RP_FIND, HR_RING_BASE + HR_RP_SOLO};
+  for (int i = 0; i < 2; i++) {
+    if (h->dsp->p[ids[i]] == 0.0f) continue;
+    h->dsp->p[ids[i]] = 0.0f;
+    emit_atomic_param(h, out, ids[i], 0.0f);
+  }
+#else
+  (void)h; (void)out;
+#endif
+}
+
 static clap_process_status pl_process(const clap_plugin_t *p, const clap_process_t *pr) {
   hr_plug *h = (hr_plug *)p->plugin_data;
   uint32_t n = pr->frames_count;
   hr_fpstate fp = hr_ftz_enter();
   take_pending_state(h);
+  if (h->just_loaded) { h->just_loaded = 0; forget_momentary(h, pr->out_events); }
   if (pr->in_events) {
     uint32_t nev = pr->in_events->size(pr->in_events);
     for (uint32_t i = 0; i < nev; i++) apply_event(h, pr->in_events->get(pr->in_events, i));

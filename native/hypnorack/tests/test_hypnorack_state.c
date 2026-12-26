@@ -138,7 +138,7 @@ int main(void) {
     B[i] = hr_clampf(v, d->min, d->max);
   }
 #ifdef HR_RING_BASE
-  /* "Find Rings" and "Listen to Ring" are never part of a saved sound */
+  /* "Find Rings" and "Listen to Ring" go off with the first block after a load (test_hypnorack_rings.c) */
   B[HR_RING_BASE + HR_RP_FIND] = 0.0f;
   B[HR_RING_BASE + HR_RP_SOLO] = 0.0f;
 #endif

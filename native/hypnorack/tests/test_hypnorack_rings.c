@@ -387,9 +387,17 @@ int main(void) {
     float f = par(p)[P_FREQ(0)], c = par(p)[P_CUT(0)];
     set(P_FIND, 1.0); set(P_SOLO, 1.0); run_all(p, x, y, 4096, 512);
     memset(&m, 0, sizeof m); st->save(p, &os);
-    st->load(q, &is); run_all(q, x, y, 4096, 512);
+    st->load(q, &is);
+    {
+      const clap_plugin_params_t *pq = (const clap_plugin_params_t *)q->get_extension(q, CLAP_EXT_PARAMS);
+      double find = 0.0, solo = 0.0;
+      CHECK(pq->get_value(q, P_FIND, &find) && pq->get_value(q, P_SOLO, &solo) && find == 1.0 && solo == 1.0, "a host reads back exactly what it saved");
+      told[P_FIND] = told[P_SOLO] = -1.0;
+    }
+    run_all(q, x, y, 4096, 512);
+    CHECK(told[P_FIND] == 0.0 && told[P_SOLO] == 0.0, "the host is told that both are off");
     CHECK(par(q)[P_FREQ(0)] == f && par(q)[P_CUT(0)] == c, "the rings come back");
-    CHECK(par(q)[P_FIND] == 0.0f && par(q)[P_SOLO] == 0.0f && !rings(q)->find.active, "find and listen do not");
+    CHECK(par(q)[P_FIND] == 0.0f && par(q)[P_SOLO] == 0.0f && !rings(q)->find.active, "a project that opens neither searches nor plays one ring alone");
     /* what a project from before this version holds: only the older parameters, then zeros */
     {
       uint32_t hdr[3] = {HR_STATE_MAGIC, 1u, HR_RING_BASE};
