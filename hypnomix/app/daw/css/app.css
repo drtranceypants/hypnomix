@@ -4341,7 +4341,7 @@ footer.status, .status { display: flex; align-items: center; gap: var(--s3); pad
 /* Toast layer 1060: above popovers (990-995), modal dialogs (1036-1040), clip/colour menus (1045) and the app tooltip (1050). settings.css repeats it with !important */
 body .toast { z-index: 1060 !important; }
 .toast[hidden] { display: none !important; }
-.toast.has-action { pointer-events: auto; display: inline-flex; align-items: center; gap: 10px; }
+.toast.has-action { pointer-events: auto; display: inline-flex; align-items: center; gap: 10px; max-width: min(680px, calc(100vw - 32px)); }
 .toast.subtle { bottom: 36px; background: var(--bg2); background: color-mix(in srgb, var(--bg2) 92%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: var(--tx1); border: 1px solid var(--line2); border: 1px solid color-mix(in srgb, var(--line2) 80%, transparent); border-radius: 999px; padding: 5px 12px; font-size: var(--fs-xs); font-weight: 500; box-shadow: 0 4px 16px rgba(0, 0, 0, .28); }
 body:has(#midiMapBanner:not([hidden]), #keyMapBanner:not([hidden])) .toast,
 body.midi-map-mode .toast,
@@ -4357,7 +4357,7 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
   body:has(#hxMappingPanel:not([hidden])) #midiMapBanner,
   body:has(#hxMappingPanel:not([hidden])) #keyMapBanner { left: 708px; right: 14px; transform: none; max-width: none; }
 }
-.toast .toast-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast .toast-msg { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .toast .toast-act { flex: none; appearance: none; border: 1px solid var(--acc); border: 1px solid color-mix(in srgb, var(--acc) 55%, var(--line2)); background: var(--acc-bg, rgba(245, 166, 35, 0.16)); background: color-mix(in srgb, var(--acc) 16%, transparent); color: var(--acc); font: 600 var(--fs-xs)/1.2 var(--ui); padding: 2px 8px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
 .toast .toast-act:hover, .toast .toast-act:focus-visible { background: var(--acc); border-color: var(--acc); color: var(--acc-ink, #121212); outline: none; }
 .connect-pop { position: fixed; z-index: 920; width: 320px; max-width: calc(100vw - 24px); max-height: min(520px, calc(100vh - 96px)); overflow-y: auto; background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); padding: var(--s5); display: flex; flex-direction: column; gap: var(--s4); }
@@ -5993,6 +5993,26 @@ footer.status #infoLine, footer.status .st-track, footer.status #selStatus, foot
 .hx-path-row input:not([type]) {
   flex: 1 1 auto;
   min-width: 0;
+}
+/* a text field on its own in a small dialog (New Set, Save As…): a box to type in, not bare text on the panel */
+.hx-confirm .confirm-body > input[type="text"],
+.hx-confirm .confirm-body > .hx-path-row > input[type="text"] {
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 4px 10px;
+  background: var(--bg0);
+  color: var(--tx0);
+  border: 1px solid var(--line2);
+  border-radius: var(--r2);
+  font: 400 var(--fs-s)/1.4 var(--ui);
+}
+.hx-confirm .confirm-body > input[type="text"] { width: 100%; }
+.hx-confirm .confirm-body > input[type="text"]:focus-visible,
+.hx-confirm .confirm-body > .hx-path-row > input[type="text"]:focus-visible {
+  outline: none;
+  border-color: var(--acc);
+  box-shadow: 0 0 0 2px rgba(245, 166, 35, 0.3);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc) 30%, transparent);
 }
 .hx-drop-active {
   outline: 2px dashed var(--acc) !important;

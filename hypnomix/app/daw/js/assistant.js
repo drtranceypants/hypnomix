@@ -1392,6 +1392,7 @@
       onclick: () => { toLatest = true; renderBody(); } }, '↓ Latest'));
     body.scrollTop = was;
   }
+  const cardCameAfter = Object.create(null);   /* id of a card of the app -> how many messages were there when it came */
   function renderBody() {
     if (!body) return;
     const was = +body.scrollTop || 0;
@@ -1537,7 +1538,13 @@
     } else {
       if (shouldShowQuickAiCard()) body.append(buildQuickAiCard());
       if (quickAi.connectedMsg) body.append(buildQuickAiSuccessBanner());
-      msgs.forEach((m) => body.append(m.card ? cardEl(m.card) : msgEl(m)));
+      /* the app puts its own cards here too, and they need no AI: without one they would be waiting unseen. A card stays
+         where it came, so an answer that comes later is below it */
+      const cards = HX.chatCards ? R.items.filter((it) => it && it.kind === 'card' && !it.gone) : [];
+      cards.forEach((it) => { if (!(it.id in cardCameAfter)) cardCameAfter[it.id] = msgs.length; });
+      const cardsAfter = (n) => cards.forEach((it) => { if (Math.min(cardCameAfter[it.id], msgs.length) === n) body.append(appCard(it)); });
+      cardsAfter(0);
+      msgs.forEach((m, i) => { body.append(m.card ? cardEl(m.card) : msgEl(m)); cardsAfter(i + 1); });
       const last = msgs[msgs.length - 1];
       if (last && !last.intro && !last.typing && !lastPending()) placeNextSteps(body);
     }
@@ -2956,6 +2963,19 @@
     }
     return (p.no_key || p.key_hint) && p.model ? p : null;
   }
+  /* a card of the app itself (slices, a file to bring in, a sound to try): drawn the same with and without an AI */
+  function appCard(it) {
+    return HX.chatCards.render(it, {
+      act: (action, value) => HX.api.post('/api/chat/card', { id: it.id, action, value, rev: it.rev }).then((res) => {
+        const imp = res && res.card && res.card.data && res.card.data.import_path;
+        if (action === 'import' && imp && typeof HX.importAudio === 'function') {
+          HX.importAudio([imp], { beat: HX.pos ? HX.pos() : 0 }).catch(() => {});
+        }
+        realPoll(false);
+        return res;                    /* the card goes on from its own answer (the slices card adds its track) */
+      }),
+    });
+  }
   async function realPoll(full) {
     if (!HX.api.inApp) return;
     let st;
@@ -3267,16 +3287,7 @@
       } else if (it.kind === 'tool') {
         body.append(realToolRow(it));
       } else if (it.kind === 'card' && HX.chatCards) {
-        body.append(HX.chatCards.render(it, {
-          act: (action, value) => HX.api.post('/api/chat/card', { id: it.id, action, value, rev: it.rev }).then((res) => {
-            const imp = res && res.card && res.card.data && res.card.data.import_path;
-            if (action === 'import' && imp && typeof HX.importAudio === 'function') {
-              HX.importAudio([imp], { beat: HX.pos ? HX.pos() : 0 }).catch(() => {});
-            }
-            realPoll(false);
-            return res;                    /* the card goes on from its own answer (the slices card adds its track) */
-          }),
-        }));
+        body.append(appCard(it));
       } else if (it.kind === 'ask') {
         body.append(realCard(it));
       } else if (it.kind === 'error') {
@@ -3754,16 +3765,35 @@
   HX.on('session-light', nextSoon);
   ['view', 'layoutMode', 'bottom'].forEach((ev) => HX.on(ev, () => setTimeout(fitHead, 0)));
   HX.on('log', () => { if (tab === 'log') { clearTimeout(renderBody._t); renderBody._t = setTimeout(renderBody, 60); } });
+  /* what the session is, in the chat's first line. It stays true while nobody has said anything yet: a file dropped into
+     an empty song adds a track and its tempo after the line was written. */
+  function sessionLine() {
+    const n = S.session.tracks.length, r = S.session.returns.length;
+    return {
+      line: 'Now I can see <b>' + HX.esc(S.session.name) + '</b>: ' + n + ' track' + (n === 1 ? '' : 's') + (r ? ', ' + r + ' bus' + (r === 1 ? '' : 'es') : '') + ', ' + S.session.tempo + ' BPM.' + (n ? ' Ask by track name, for example:' : ' Add a track, then ask about it by name.'),
+      chips: (S.session.tracks[0] ? ['Turn the ' + S.session.tracks[0].name.toLowerCase() + ' down 2 dB', 'Mute the ' + S.session.tracks[0].name.toLowerCase()] : []),
+    };
+  }
+  function freshenIntro() {
+    const last = msgs[msgs.length - 1];
+    if (!last || last.role !== 'ai' || !last.intro || !HX.mcp.connected || !S.session || announced !== S.session.name) return;
+    const say = sessionLine();
+    if (last.html === say.line) return;
+    last.html = say.line; last.chips = say.chips;
+    renderBody();
+  }
+  HX.on('tempo-change', freshenIntro);
   HX.on('session', () => { cards.forEach((c) => { if (c.audition) stopAudition(c, 'the session was read again', false).catch(() => {}); if (c.state === 'pending') c.state = 'cancelled'; }); if (root && HX.mcp.connected) {
     if (greeting) { const gi = msgs.indexOf(greeting); if (gi >= 0) msgs.splice(gi, 1); greeting = null; }   /* the mock session's greeting is not true any more */
     if (announced !== S.session.name) {                  /* said once per session, again only when its name changes (a re-read says nothing) */
       announced = S.session.name;
       sys('Connected to the engine. Cards from the mock session were closed.');
-      const n = S.session.tracks.length, r = S.session.returns.length;
-      ai('Now I can see <b>' + HX.esc(S.session.name) + '</b>: ' + n + ' track' + (n === 1 ? '' : 's') + (r ? ', ' + r + ' bus' + (r === 1 ? '' : 'es') : '') + ', ' + S.session.tempo + ' BPM.' + (n ? ' Ask by track name, for example:' : ' Add a track, then ask about it by name.'), (S.session.tracks[0] ? ['Turn the ' + S.session.tracks[0].name.toLowerCase() + ' down 2 dB', 'Mute the ' + S.session.tracks[0].name.toLowerCase()] : []), [{ tool: 'session_get_info', label: 'session_get_info' }, { tool: 'tracks_list', label: 'tracks_list' }, { tool: 'markers_list', label: 'markers_list' }]);
+      const say = sessionLine();
+      ai(say.line, say.chips);
       msgs[msgs.length - 1].intro = true;
       nextUsed.clear(); milestoneAt = 0;                                /* another session: its own next steps */
     }
+    freshenIntro();
     renderBody();
   } });
 })();

@@ -89,7 +89,7 @@ function measure(f, w) {
   var ver = d.getElementById('verLabel'); if (ver) { ver.textContent = 'v0.4.3 \u00b7 engine 0.2.0'; ver.hidden = false; }
   setTimeout(function () {
     var br = bar.getBoundingClientRect(), bad = [];
-    bar.querySelectorAll('.views button, .transport button, .top-right button').forEach(function (el) {
+    bar.querySelectorAll('.views button, .transport button, #topbarRight button').forEach(function (el) {
       if (!el.offsetParent) return;
       var r = el.getBoundingClientRect();
       if (r.right > w + 0.5 || r.right > br.right + 0.5 || r.bottom > br.bottom + 0.5) bad.push(el.id || el.textContent.trim());
@@ -108,7 +108,7 @@ W.forEach(function (w) {
 
 class TopBarInARealBrowser(unittest.TestCase):
     """QA follow-up: measured in headless Chrome, as an engine-connected session looks (loudness and both versions shown),
-    no top-bar button sits past the right edge or below the bar at 390 to 1440 px. Skipped where Chrome is not installed."""
+    no top-bar button (Tour and Help included) sits past the right edge or below the bar at 390 to 1920 px. Skipped where Chrome is not installed."""
 
     def test_every_topbar_button_is_inside_the_bar_and_the_window(self):
         import json

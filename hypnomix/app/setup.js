@@ -2,6 +2,7 @@
 // Runs in both the standalone app (/) and as a modal overlay inside HypnoDAW (/daw/).
 (() => {
 const IN_DAW = !!(window.HX && typeof location !== 'undefined' && location.pathname.startsWith('/daw'));
+const APP_NAME = IN_DAW ? 'HypnoDAW' : 'HypnoMix';   // the app this setup is opened in
 const _$ = s => (typeof $ === 'function' ? $(s) : document.querySelector(s));
 const _esc = s => (typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])));
 const _tok = () => (typeof TOKEN !== 'undefined' && TOKEN && !/^__/.test(TOKEN) ? TOKEN : (window.HX_TOKEN && !/^__/.test(window.HX_TOKEN) ? window.HX_TOKEN : ''));
@@ -265,8 +266,8 @@ function showDawBanner(startHidden) {
     b = document.createElement('section');
     b.id = 'su-banner';
     b.setAttribute('role', 'region');
-    b.setAttribute('aria-label', 'HypnoMix guided setup');
-    b.innerHTML = `<div class="su-b-head"><b>Welcome to HypnoMix</b><button type="button" class="su-b-x" data-su="skip" aria-label="Dismiss setup prompt">×</button></div>
+    b.setAttribute('aria-label', APP_NAME + ' guided setup');
+    b.innerHTML = `<div class="su-b-head"><b>Welcome to ${APP_NAME}</b><button type="button" class="su-b-x" data-su="skip" aria-label="Dismiss setup prompt">×</button></div>
       <p>Two-minute guided setup for your DAW, AI assistant &amp; extras — or start using HypnoDAW right away.</p>
       <div class="su-b-acts"><button type="button" class="su-b-go" data-su="open">Start setup</button><button type="button" class="su-b-skip" data-su="skip">Skip setup</button></div>`;
     document.body.appendChild(b);
@@ -413,8 +414,8 @@ function trap(e) {
 }
 
 function welcome() {
-  return `<h2>Welcome to HypnoMix</h2><p class="sub">Two minutes of setup. You can change any of it later with the <b>Setup</b> button.</p>
-  <p>HypnoMix finds the technical problems in a song (clicks, late hits, flat notes, hiss, clashing frequencies, loudness) and proposes a fix for each. You hear it, then approve or skip it. It never changes your original set.</p>
+  return `<h2>Welcome to ${APP_NAME}</h2><p class="sub">Two minutes of setup. You can change any of it later with the <b>Setup</b> button.</p>
+  <p>${APP_NAME} finds the technical problems in a song (clicks, late hits, flat notes, hiss, clashing frequencies, loudness) and proposes a fix for each. You hear it, then approve or skip it. It never changes your original set.</p>
   <p>First, how do you want to work: on your own in the app, or with an AI to explain things and do the clicking? Every way gives you the same tools. Then choose HypnoMix or HypnoDAW: <b>HypnoMix</b> (Plugin Suite and DAW companion) works beside the DAW you already use (Ableton Live, REAPER or another one); <b>HypnoDAW</b> is our full desktop DAW, an add-on you add only if you want it.</p>
   <p>On the next steps you can turn on <b>teacher mode</b>: a guided tour of HypnoMix in your DAW if you already engineer, or a 101 crash course from an empty song to a finished master if you're new to audio.</p>`;
 }
