@@ -83,7 +83,7 @@ static const clap_plugin_descriptor_t hh_desc = {
   "HypnoMix",
   "https://hypnomix.org",
   "", "",
-  "1.0.0",
+  "1.0.1",
   "Intelligent Live Vocal Harmonizer, Sidechain Chord Follower & MIDI Vocoder",
   hh_features
 };

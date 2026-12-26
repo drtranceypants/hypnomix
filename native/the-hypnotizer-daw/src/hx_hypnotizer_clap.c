@@ -31,7 +31,7 @@ typedef struct {
 static const char *features[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_DISTORTION, CLAP_PLUGIN_FEATURE_FILTER,
                                  CLAP_PLUGIN_FEATURE_DELAY, CLAP_PLUGIN_FEATURE_REVERB, CLAP_PLUGIN_FEATURE_STEREO, NULL};
 static const clap_plugin_descriptor_t desc = {
-  CLAP_VERSION_INIT, "org.hypnomix.hypnotizer", "The Hypnotizer", "HypnoMix", "https://hypnomix.org", "", "", "1.0.0",
+  CLAP_VERSION_INIT, "org.hypnomix.hypnotizer", "The Hypnotizer", "HypnoMix", "https://hypnomix.org", "", "", "1.0.1",
   "6-knob DJ FX: Key Shift, Drive, Filter, Stutter/Dubstep/Pump, Echo, Wash + Auto Mode", features};
 
 /* ---- state handoff helpers ---- */
