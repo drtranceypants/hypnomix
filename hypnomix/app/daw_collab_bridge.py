@@ -80,6 +80,7 @@ MAX_TAKES_PER_SESSION = 100
 MAX_SESSIONS = 50
 MAX_COMMENTS = 500
 MAX_MARKERS = 128
+MAX_TEMPO_POINTS = 2000
 MAX_PEERS = 64
 MAX_STEMS = 64
 MAX_SESSIONS_WITH_SOUND = 4                # older Studio Wi-Fi links lose their sound: each song can be 100s of MB
@@ -147,6 +148,8 @@ SITE_NEEDS_KEY = "This collab site needs its host key. Ask the person who runs t
 EMPTY_LINK = ("There is nothing to hear in this song yet, so bandmates can only leave notes. "
               "Make a new link when the song has sound.")
 SILENT_LINK = "This link has no sound: bandmates can see the song and leave notes, but not hear it."
+SITE_KEEPS_ONE_TEMPO = ("The collab site is older than this app. Its bar numbers and its click will not fit this song; "
+                        "recording works as usual.")
 
 
 class BadInput(ValueError):
@@ -198,6 +201,36 @@ def finite_number(value: Any, name: str, default: float, lo: float, hi: float) -
     if not math.isfinite(num):
         raise BadInput(f"{name} must be a normal number.")
     return max(lo, min(hi, num))
+
+
+def normalize_tempo_map(raw: Any) -> list[list[float]]:
+    """The beats of a song that does not keep one tempo: [second, beat, BPM, beats in a bar, note value of a beat] and so on.
+    The first point is [0, 0, ...]; seconds and beats only go up; a time signature changes on a bar line. The phone page
+    reads it (readTempoMap in daw/mobile/js/audio-engine.js) and the collab site checks it the same way.
+    [] for anything else: the song is then shared with its one tempo, as before."""
+    if not isinstance(raw, list) or not 0 < len(raw) <= MAX_TEMPO_POINTS:
+        return []
+    out: list[list[float]] = []
+    bar_beat = 0.0                                           # where the time signature of the last point starts
+    for p in raw:
+        if not isinstance(p, list) or len(p) != 5 or any(type(v) not in (int, float) or not abs(v) < 1e9 for v in p):
+            return []
+        sec, beat, bpm, per_bar, unit = p
+        if not 1 <= bpm <= 2000 or per_bar not in range(1, 65) or unit not in (1, 2, 4, 8, 16, 32, 64):
+            return []
+        if not out:
+            if sec != 0 or beat != 0:
+                return []
+        else:
+            last = out[-1]
+            if not last[0] < sec <= 86400 or not last[1] < beat or not 0.01 < (beat - last[1]) / (sec - last[0]) < 600:
+                return []
+            if (per_bar, unit) != (last[3], last[4]):
+                if (beat - bar_beat) % last[3]:
+                    return []
+                bar_beat = beat
+        out.append([sec, beat, bpm, int(per_bar), int(unit)])
+    return out
 
 
 def normalize_passcode(value: Any) -> str:
@@ -821,7 +854,7 @@ Reply = tuple[int, dict[str, Any]]
 
 # The only session fields that ever leave this class. Anything new stays private until it is added here.
 _PUBLIC_FIELDS = (
-    "id", "title", "bpm", "key", "timeSigNum", "timeSigDen", "mode", "hostNote", "lanIp", "lanPort", "lanUrl",
+    "id", "title", "bpm", "key", "timeSigNum", "timeSigDen", "tempoMap", "mode", "hostNote", "lanIp", "lanPort", "lanUrl",
     "remoteBaseUrl", "remoteUrl", "remoteMobileUrl", "remotePublished", "shareUrl", "mobileUrl",
     "snapshots", "markers", "comments", "createdAt", "updatedAt",
 )
@@ -1369,6 +1402,7 @@ class CollabBridgeManager:
         audio_id: str = "",
         without_sound: bool = False,
         song_folder: str = "",
+        tempo_map: Any = None,
     ) -> dict[str, Any]:
         """Make a share link (Remote, or Studio Wi-Fi) and its QR code. Raises BadInput, RemoteError or LanError.
         `song_folder` is the song it is made for: its takes go into no other song.
@@ -1383,6 +1417,7 @@ class CollabBridgeManager:
         mode = "lan" if str(mode).strip().lower() == "lan" else "remote"
         host_note = clean_text(host_note, 1000)
         song_key = normalize_key(key)
+        beats = normalize_tempo_map(tempo_map)
         code, remote_base = self.check_link(mode, passcode, remote_url, admin_key, publish_remote)
         lan_ip = validate_host(lan_host) if lan_host else detect_lan_ip() if mode == "lan" else ""
         if mode == "lan" and lan_ip.startswith("["):
@@ -1407,9 +1442,12 @@ class CollabBridgeManager:
             made = self._create_remote_session(
                 remote_base=remote_base, title=title, bpm=bpm, time_sig_num=num, time_sig_den=den, host_note=host_note,
                 passcode=code, admin_key=admin_key, markers=markers, snapshots=snapshots, song_key=song_key,
+                tempo_map=beats,
             )
             session_id, host_token, published = made["id"], made["hostToken"], True
             self._remember_site(remote_base)
+            if beats and not made["tempoMap"]:
+                warnings.append(SITE_KEEPS_ONE_TEMPO)
             if audio is not None and stems:
                 stems, problems = self._upload_parts(
                     remote_base, session_id, host_token, stems, lambda text, p: self.audio.progress(audio_id, text, p),
@@ -1447,6 +1485,7 @@ class CollabBridgeManager:
             "key": song_key,
             "timeSigNum": num,
             "timeSigDen": den,
+            **({"tempoMap": beats} if beats else {}),
             "mode": mode,
             "hostNote": host_note,
             "lanIp": lan_ip,
@@ -1587,11 +1626,14 @@ class CollabBridgeManager:
         markers: list[dict[str, Any]] | None = None,
         snapshots: list[dict[str, Any]] | None = None,
         song_key: str = "",
+        tempo_map: list[list[float]] | None = None,
     ) -> dict[str, Any]:
+        """A new session on the collab site: {"id", "hostToken", "tempoMap": whether the site took the song's beats}."""
         payload = json.dumps(
             {
                 "title": title, "bpm": bpm, "key": song_key, "timeSigNum": time_sig_num, "timeSigDen": time_sig_den,
                 "hostNote": host_note, "passcode": passcode, "markers": markers or [], "snapshots": snapshots or [],
+                **({"tempoMap": tempo_map} if tempo_map else {}),
             },
             allow_nan=False,
         ).encode("utf-8")
@@ -1609,6 +1651,11 @@ class CollabBridgeManager:
         try:
             made = _fetch_remote_json(req, timeout=30)
         except RemoteError as exc:
+            if tempo_map and exc.code in (400, 413, 422):    # a site that can't take the beats: the link matters more
+                return self._create_remote_session(
+                    remote_base=remote_base, title=title, bpm=bpm, time_sig_num=time_sig_num, time_sig_den=time_sig_den,
+                    host_note=host_note, passcode=passcode, admin_key=admin_key, markers=markers, snapshots=snapshots,
+                    song_key=song_key)
             if exc.code not in (401, 403):
                 raise
             raise RemoteError("The collab site refused this host key. Check it with the person who runs the site." if key else
@@ -1616,7 +1663,8 @@ class CollabBridgeManager:
         sid, token = str(made.get("id") or ""), str(made.get("hostToken") or "")
         if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", sid) or not re.fullmatch(r"[\x21-\x7e]{8,256}", token):
             raise RemoteError("The collab site sent an answer this app can't read.")
-        return {"id": sid, "hostToken": token}
+        kept = made.get("session")
+        return {"id": sid, "hostToken": token, "tempoMap": isinstance(kept, dict) and bool(kept.get("tempoMap"))}
 
     def set_song_key(self, session_id: str, key: Any) -> Reply:
         """Change the key bandmates see, here and on the collab site when the session is there. Host only (see _post)."""
@@ -2323,6 +2371,7 @@ def _post(mgr: CollabBridgeManager, path: str, data: dict[str, Any], raw: bytes 
             bpm=data.get("bpm"),
             time_sig_num=data.get("timeSigNum"),
             time_sig_den=data.get("timeSigDen"),
+            tempo_map=data.get("tempoMap"),
             mode=str(data.get("mode") or "remote"),
             passcode=data.get("passcode") or "",
             host_note=data.get("hostNote") or "",

@@ -10,6 +10,87 @@ import {
   encodeWav24,
 } from './wav-encoder.js';
 
+// --- A song that follows its playing ---
+const MAX_TEMPO_POINTS = 2000;
+const ON_LINE = 2e-4; // beats: a place this close before a beat is on it
+
+/** The last point that starts at or before `value`. `by` is one of sec, beat and bar. */
+function pointAt(points, by, value) {
+  let lo = 0;
+  let hi = points.length - 1;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (points[mid][by] <= value) lo = mid;
+    else hi = mid - 1;
+  }
+  return points[lo];
+}
+
+/**
+ * A session's tempoMap, ready to use. Null when there is none or it makes no sense: the song then has one steady tempo.
+ * It is a list of [second, beat, BPM, beats in a bar, note value of a beat]. The first point is [0, 0, …], beats count
+ * on through the whole song, and between two points they are evenly spaced. BPM counts quarter notes, as everywhere.
+ */
+export function readTempoMap(raw) {
+  if (!Array.isArray(raw) || !raw.length || raw.length > MAX_TEMPO_POINTS) return null;
+  const points = [];
+  for (const p of raw) {
+    if (!Array.isArray(p) || p.length !== 5 || !p.every(Number.isFinite)) return null;
+    const [sec, beat, bpm, perBar, unit] = p;
+    if (!(bpm >= 1 && bpm <= 2000) || !(Number.isInteger(perBar) && perBar >= 1 && perBar <= 64)) return null;
+    if (![1, 2, 4, 8, 16, 32, 64].includes(unit)) return null;
+    // rate: beats a second from here on. bar and barBeat: where this point's time signature starts
+    const point = { sec, beat, bpm, perBar, unit, rate: (bpm * unit) / 240, bar: 1, barBeat: 0 };
+    const last = points[points.length - 1];
+    if (!last) {
+      if (sec !== 0 || beat !== 0) return null;
+    } else {
+      last.rate = (beat - last.beat) / (sec - last.sec);
+      if (!(sec > last.sec && beat > last.beat && sec <= 86400) || !(last.rate > 0.01 && last.rate < 600)) return null;
+      point.bar = last.bar;
+      point.barBeat = last.barBeat;
+      if (perBar !== last.perBar || unit !== last.unit) {
+        const bars = (beat - last.barBeat) / last.perBar;
+        if (!Number.isInteger(bars)) return null; // a time signature changes on a bar line
+        point.bar += bars;
+        point.barBeat = beat;
+      }
+    }
+    points.push(point);
+  }
+  return points;
+}
+
+/** The song's first whole bar: a song that starts before it has a short bar 1, whose length and tempo say little. */
+function firstWholeBar(points) {
+  const next = points.find((p) => p.bar > 1);
+  const short = next && next.bar === 2 && points[0].perBar / points[0].unit < next.perBar / next.unit;
+  return short ? next : points[0];
+}
+
+/** The tempo of a song that has more than one, in short: "about 94 BPM", or "90–120 BPM". Empty for a steady song. */
+export function tempoInWords(points) {
+  if (!points) return '';
+  const from = points.indexOf(firstWholeBar(points));
+  const parts = [];
+  for (let i = from; i < points.length - 1; i++) {
+    parts.push({ bpm: points[i].bpm, sec: points[i + 1].sec - points[i].sec });
+  }
+  if (!parts.length) return '';
+  parts.sort((a, b) => a.bpm - b.bpm);
+  const total = parts.reduce((sum, p) => sum + p.sec, 0);
+  const average = parts.reduce((sum, p) => sum + p.sec * p.bpm, 0) / total;
+  // One slow last bar is not the song: the slowest and the fastest twentieth of it are left out
+  const without = (list) => {
+    let gone = 0;
+    return list.find((p) => (gone += p.sec) > total / 20).bpm;
+  };
+  const lo = without(parts);
+  const hi = without(parts.slice().reverse());
+  if (hi - lo < 0.05) return '';
+  return hi <= lo * 1.2 ? `about ${Math.round(average)} BPM` : `${Math.round(lo)}–${Math.round(hi)} BPM`;
+}
+
 export class CollabAudioEngine {
   constructor(callbacks = {}) {
     this.cb = callbacks;
@@ -21,6 +102,7 @@ export class CollabAudioEngine {
     this.bpm = 120;
     this.timeSigNum = 4;
     this.timeSigDen = 4;
+    this.tempoMap = null; // see readTempoMap; with one, bpm and the time signature above only name the song
     this.countInBars = 1;
     this.clickEnabled = true;
 
@@ -127,11 +209,57 @@ export class CollabAudioEngine {
     return this.getEstimatedLatencyMs() + this.userCalibrationMs;
   }
 
-  setTransportConfig({ bpm, timeSigNum, timeSigDen, countInBars }) {
+  setTransportConfig({ bpm, timeSigNum, timeSigDen, countInBars, tempoMap }) {
     if (bpm) this.bpm = bpm;
     if (timeSigNum) this.timeSigNum = timeSigNum;
     if (timeSigDen) this.timeSigDen = timeSigDen;
     if (countInBars !== undefined) this.countInBars = countInBars;
+    if (tempoMap !== undefined) this.tempoMap = readTempoMap(tempoMap);
+  }
+
+  /** The beat at a second, counted from 0 at the start of the song. */
+  _beatAt(sec) {
+    if (!this.tempoMap) return sec / (60 / this.bpm);
+    const p = pointAt(this.tempoMap, 'sec', sec);
+    return p.beat + (sec - p.sec) * p.rate;
+  }
+
+  /** The second of a beat. */
+  _beatToSec(beat) {
+    if (!this.tempoMap) return beat * (60 / this.bpm);
+    const p = pointAt(this.tempoMap, 'beat', beat);
+    return p.sec + (beat - p.beat) / p.rate;
+  }
+
+  _startsBar(beat) {
+    if (!this.tempoMap) return beat % this.timeSigNum === 0;
+    const p = pointAt(this.tempoMap, 'beat', beat);
+    return (beat - p.barBeat) % p.perBar === 0;
+  }
+
+  /** The bar and the beat in it at a second, both from 1. */
+  barBeatAt(sec) {
+    const beat = this._beatAt(sec);
+    if (!this.tempoMap) return { bar: Math.floor(beat / this.timeSigNum) + 1, beat: Math.floor(beat % this.timeSigNum) + 1 };
+    const p = pointAt(this.tempoMap, 'beat', beat + ON_LINE);
+    const inMeter = beat + ON_LINE - p.barBeat;
+    return { bar: p.bar + Math.floor(inMeter / p.perBar), beat: Math.floor(inMeter % p.perBar) + 1 };
+  }
+
+  /** The second a bar starts at. Bars count from 1. */
+  barToSec(bar) {
+    if (!this.tempoMap) return (bar - 1) * (60 / this.bpm) * this.timeSigNum;
+    const p = pointAt(this.tempoMap, 'bar', bar);
+    return this._beatToSec(p.barBeat + (bar - p.bar) * p.perBar);
+  }
+
+  /** How to count in before a second: the bar and the tempo there, and before a short bar 1 those of the first whole bar. */
+  _countInAt(sec) {
+    if (!this.tempoMap) return { beatSec: 60 / this.bpm, perBar: this.timeSigNum };
+    const whole = firstWholeBar(this.tempoMap);
+    const here = pointAt(this.tempoMap, 'beat', this._beatAt(sec) + ON_LINE);
+    const p = here.beat < whole.beat ? whole : here;
+    return { beatSec: 1 / p.rate, perBar: p.perBar };
   }
 
   async loadTrackFromArrayBuffer({ id, kind = 'stem', arrayBuffer, startSec = 0, offsetMs = 0 }) {
@@ -373,14 +501,14 @@ export class CollabAudioEngine {
     this.recordPunchInSec = punchInSec;
     this.recordedChunks = [];
 
-    const beatSec = 60 / this.bpm;
-    const countInBeats = this.countInBars * this.timeSigNum;
+    const { beatSec, perBar } = this._countInAt(punchInSec);
+    const countInBeats = this.countInBars * perBar;
 
     if (countInBeats > 0) {
       this.isCountingIn = true;
       const startWhen = this.ctx.currentTime + 0.08;
       for (let i = 0; i < countInBeats; i++) {
-        const accent = i % this.timeSigNum === 0;
+        const accent = i % perBar === 0;
         this._scheduleClick(startWhen + i * beatSec, accent);
       }
       this.cb.onCountIn?.({ beats: countInBeats, beatSec });
@@ -530,8 +658,7 @@ export class CollabAudioEngine {
 
   _startClickLoop() {
     this._stopClickLoop();
-    const beatSec = 60 / this.bpm;
-    this._nextClickBeat = Math.ceil(this.playStartOffsetSec / beatSec);
+    this._nextClickBeat = Math.ceil(this._beatAt(this.playStartOffsetSec) - (this.tempoMap ? ON_LINE : 0));
 
     const loopEnd = this._loopActive() ? this.loopEndSec : Infinity;
 
@@ -541,12 +668,12 @@ export class CollabAudioEngine {
       const songPos = this.playStartOffsetSec + elapsed;
       const lookahead = songPos + 0.25;
 
-      while (this._nextClickBeat * beatSec <= lookahead) {
-        const beatTime = this._nextClickBeat * beatSec;
+      while (this._beatToSec(this._nextClickBeat) <= lookahead) {
+        const beatTime = this._beatToSec(this._nextClickBeat);
         if (beatTime > loopEnd - 0.005) return; // the beat on the loop's end is the first beat of the next round
         const when = this.playStartCtxTime + (beatTime - this.playStartOffsetSec);
         if (when >= this.ctx.currentTime - 0.01) {
-          const accent = this._nextClickBeat % this.timeSigNum === 0;
+          const accent = this._startsBar(this._nextClickBeat);
           this._scheduleClick(Math.max(when, this.ctx.currentTime), accent);
         }
         this._nextClickBeat++;

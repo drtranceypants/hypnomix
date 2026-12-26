@@ -600,7 +600,7 @@ class PhonePage(OwnHome):
             assert css.count(f"safe-area-inset-{side}") >= 2
 
     def test_saved_copy_is_renewed_and_the_two_copies_match(self) -> None:
-        assert "'hypnodaw-mobile-shell-v6'" in (MOBILE / "sw.js").read_text(encoding="utf-8")
+        assert "'hypnodaw-mobile-shell-v7'" in (MOBILE / "sw.js").read_text(encoding="utf-8")
         run = subprocess.run([sys.executable, str(REPO / "scripts" / "sync_mobile_pwa.py"), "--check"], capture_output=True,
                              text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"}, check=False)
         assert run.returncode == 0, run.stdout + run.stderr

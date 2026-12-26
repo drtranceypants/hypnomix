@@ -83,14 +83,64 @@
     return key && NO_KEY.indexOf(key.toLowerCase()) < 0 ? key : undefined;
   }
 
+  /* The bars of a song that does not keep one tempo, for the bandmates' page (readTempoMap in daw/mobile/js/audio-engine.js):
+     { map, bpm }. map is [[second, beat, BPM, beats in a bar, note value of a beat], …] with the beats counted from 0, bpm the
+     tempo on average. Every beat's second is read from the grid (js/tempogrid.js), and only the ones where the spacing of the
+     beats changes are kept. Null when one tempo and the time signature say it all, or when the bars can't be written so. */
+  const MAX_TEMPO_POINTS = 2000;
+  function songTempoMap() {
+    const G = HX.grid, sess = HX.S && HX.S.session;
+    if (!sess || !G || typeof G.get !== 'function') return null;
+    const tm = G.get(), raw = G.map || {};
+    const placed = (raw.tempos || []).concat(raw.meters || []).map((p) => (p.bbt && p.bbt.bar) || p.bar || 1);
+    const songEnd = HX.timeOps && HX.timeOps.songEndBeats ? HX.timeOps.songEndBeats() : 0;
+    const lastBar = Math.max(1, ...placed, Math.ceil(HX.barOf(songEnd)) - 1);
+    const beats = [], turns = [0];                       /* turns: the beats a time signature starts at */
+    let was = null;
+    for (let bar = 1; bar <= lastBar; bar++) {
+      const m = tm.meterAtBar(bar), n = m.divisionsPerBar;
+      if (!Number.isInteger(n) || n > 64 || [1, 2, 4, 8, 16, 32, 64].indexOf(m.noteValue) < 0 || beats.length > 50000) return null;
+      if (was && (was.divisionsPerBar !== n || was.noteValue !== m.noteValue)) turns.push(beats.length);
+      for (let d = 0; d < n; d++) beats.push({ q: tm.barToBeat(bar) + d * m.divQ, m });
+      was = m;
+    }
+    beats.push({ q: tm.barToBeat(lastBar + 1), m: was });
+    beats.forEach((b) => { b.sec = tm.beatToSec(b.q); });
+    /* from one kept beat to the next, every beat between them lies within `off` seconds of the straight line */
+    const thin = (off) => {
+      const keep = [0], last = beats.length - 1;
+      let from = 0, lo = -Infinity, hi = Infinity, turn = 1;
+      for (let i = 1; i <= last; i++) {
+        const slope = (sec) => (sec - beats[from].sec) / (i - from), s = slope(beats[i].sec);
+        if (s < lo || s > hi) { from = i - 1; keep.push(from); lo = -Infinity; hi = Infinity; i--; continue; }
+        lo = Math.max(lo, slope(beats[i].sec - off)); hi = Math.min(hi, slope(beats[i].sec + off));
+        if (i === turns[turn] && i < last) { from = i; keep.push(i); lo = -Infinity; hi = Infinity; turn++; }
+      }
+      return keep.concat(last);
+    };
+    let kept = thin(1e-4);
+    for (let off = 5e-4; kept.length > MAX_TEMPO_POINTS && off < 5e-3; off *= 2) kept = thin(off);
+    if (kept.length > MAX_TEMPO_POINTS) return null;
+    if (kept.length === 2 && was.noteValue === 4) return null;
+    const round = (v, d) => Math.round(v * d) / d;
+    const bpmFrom = (a, b) => ((b.q - a.q) * 60) / (b.sec - a.sec);
+    const map = kept.map((at, i) => {
+      const b = beats[at], next = beats[kept[i + 1]];
+      return [round(b.sec, 1e6), at, round(next ? bpmFrom(b, next) : tm.bpmAt(b.q), 1e3), b.m.divisionsPerBar, b.m.noteValue];
+    });
+    const first = beats[G.pickup() ? beats[0].m.divisionsPerBar : 0];
+    return { map, bpm: round(bpmFrom(first, beats[beats.length - 1]), 100) };
+  }
+
   function currentSessionInfo() {
     const sess = (HX.S && HX.S.session) || {};
+    const meter = sess.meter || sess.sig || sess.timeSig || [];
     return {
       title: String(sess.name || sess.title || 'HypnoDAW Session'),
       bpm: Number(sess.tempo || sess.bpm) || 120,
       key: currentSongKey(HX.S && HX.S.session),
-      timeSigNum: Number(sess.timeSigNum) || 4,
-      timeSigDen: Number(sess.timeSigDen) || 4,
+      timeSigNum: Number(meter[0]) || 4,
+      timeSigDen: Number(meter[1]) || 4,
     };
   }
 
@@ -101,9 +151,8 @@
   }
 
   function jumpToTime(sec) {
-    const beat = (Math.max(0, Number(sec) || 0) * currentSessionInfo().bpm) / 60;
     if (typeof HX.locate === 'function') {
-      try { HX.locate(beat); } catch (_) { /* no session open */ }
+      try { HX.locate(HX.secToBeats(Math.max(0, Number(sec) || 0))); } catch (_) { /* no session open */ }
     }
     if (HX.emit) HX.emit('session');
   }
@@ -298,6 +347,8 @@
     const typed = (el) => el.value.trim();
     const mode = o.mode || state.mode;
     const info = currentSessionInfo();
+    const tempo = songTempoMap();
+    if (tempo) { info.bpm = tempo.bpm; info.tempoMap = tempo.map; }
     const song = songNow();
     const payload = Object.assign({}, info, {
       title: o.title || info.title,
