@@ -30,6 +30,10 @@ class FakeSession:
             gone = self.tracks.pop(args["track_id"])
             if args["track_id"] in self.held:
                 self.stuck = gone
+        elif name == "group_list":
+            ok = {"groups": [{"groupId": "8", "busId": "9", "members": [{"trackId": "5"}, {"trackId": "6"}]}]}
+        elif name == "group_delete" or (name == "group_remove" and len(args["track_ids"]) == 2):
+            self.stuck = self.tracks.pop("9")
         body = {"content": [{"type": "text", "text": json.dumps(ok)}], "structuredContent": ok}
         return 200, json.dumps({"jsonrpc": "2.0", "id": m.get("id"), "result": body}).encode()
 
@@ -74,6 +78,20 @@ class RemovedTrackNames(unittest.TestCase):
         self.eng._rpc_send(self.eng.url(), batch, 8.0, 0)
         self.assertEqual(self.fake.tracks, {})
         self.assertEqual(self.fake.stuck, "Keys (removed 6)")
+
+    def test_a_group_that_is_taken_apart_frees_the_name_of_its_channel(self):
+        for tool, more in (("group_delete", {}), ("group_remove", {"track_ids": ["5", "6"]})):
+            with self.subTest(tool):
+                self.fake.tracks["9"] = "Band"
+                self.call("stems_export", tracks=["5", "9"], folder="/x")
+                self.call(tool, group_id="8", confirm=True, **more)
+                self.assertEqual(self.fake.stuck, "Band (removed 9)")
+
+    def test_a_group_that_stays_keeps_the_name_of_its_channel(self):
+        self.fake.tracks["9"] = "Band"
+        self.call("stems_export", tracks=["9"], folder="/x")
+        self.call("group_remove", group_id="8", track_ids=["5"], confirm=True)
+        self.assertEqual(self.fake.tracks["9"], "Band")
 
 
 if __name__ == "__main__":
