@@ -570,6 +570,13 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                     self.assertEqual(page.evaluate("() => window._got"), result)
                     self.assertEqual(page.evaluate("() => window._sent.length"), sent)
                 self.assertEqual(page.evaluate("() => window._sent[1]"), {"path": "a", "known_computers": ["studio-pc"]})
+                # Cancel takes "Opening…" back from the engine button
+                page.evaluate("() => { HX.api.inApp = true; window._done = false; HX.menuSession({ op: 'open', path: '/x/Song.ardour' }).then(() => { window._done = true; }); }")
+                page.get_by_text("Open files on another computer?").wait_for(timeout=5000)
+                self.assertEqual(page.evaluate("() => document.querySelector('#connectLabel').textContent"), "Opening…")
+                page.get_by_role("button", name="Cancel", exact=True).click()
+                page.wait_for_function("() => window._done", timeout=5000)
+                self.assertNotEqual(page.evaluate("() => document.querySelector('#connectLabel').textContent"), "Opening…")
             finally:
                 browser.close()
 
