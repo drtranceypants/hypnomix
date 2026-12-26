@@ -54,9 +54,10 @@
       else if (RULE.test(l)) { out.push('<hr>'); i++; }
       else if (ROW.test(l) && /^\s*\|[\s:|-]+\|\s*$/.test(L[i + 1] || '')) {
         const cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => inline(c.trim())), rows = [];
+        const side = L[i + 1].trim().replace(/^\||\|$/g, '').split('|').map(c => (/^\s*:-+:\s*$/.test(c) ? ' class="mid"' : /-:\s*$/.test(c) ? ' class="num"' : ''));
         const head = cells(l); i += 2;
         while (i < L.length && ROW.test(L[i])) rows.push(cells(L[i++]));
-        out.push(`<div class="ws-tbl" tabindex="0"><table><thead><tr>${head.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+        out.push(`<div class="ws-tbl" tabindex="0"><table><thead><tr>${head.map((c, n) => `<th${side[n] || ''}>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, n) => `<td${side[n] || ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
       } else if (LI.test(l)) {
         const items = [];
         while (i < L.length) {
@@ -128,15 +129,17 @@
     d.querySelector('summary').addEventListener('click', () => { R.open.set(it.id, !d.open); });
     return d;
   }
+  const thought = ms => 'Thought for ' + (ms >= 1000 ? secs(ms) : 'a moment');
+  const peek = t => (t.slice(-400).split(/\n+|[.!?]\s+/).filter(x => x.trim()).pop() || '').replace(/[*`#]/g, '').trim();      // the thought it is at, for the folded row
   function drawThinking(row, it) {
     const text = String(it.text || '').trim(), long = !it.done || text;
-    if (!long) { row.innerHTML = `<div class="ws-think done"><span class="ws-line">Thought for ${esc(secs(it.ms))}</span></div>`; return; }
+    if (!long) { row.innerHTML = `<div class="ws-think done"><span class="ws-line">${esc(thought(it.ms))}</span></div>`; return; }
     let d = row.querySelector('details');
     if (!d) { row.innerHTML = ''; d = fold('ws-think', it); d.lastElementChild.innerHTML = '<div class="ws-ttext"></div>'; row.append(d); }
     if (!R.open.has(it.id) && d.open !== wantOpen(it)) d.open = wantOpen(it);
     d.classList.toggle('done', !!it.done);
-    d.firstElementChild.innerHTML = it.done ? `<span class="ws-line">Thought for ${esc(secs(it.ms))}</span>`
-      : `<i class="ws-pulse" aria-hidden="true"></i><span class="ws-line">Thinking… <span data-since="${esc(Number(it.t) || 0)}">${esc(secs(Date.now() - (Number(it.t) || 0) * 1000))}</span></span>`;
+    d.firstElementChild.innerHTML = it.done ? `<span class="ws-line">${esc(thought(it.ms))}</span>`
+      : `<i class="ws-pulse" aria-hidden="true"></i><span class="ws-line">Thinking… <span data-since="${esc(Number(it.t) || 0)}">${esc(secs(Date.now() - (Number(it.t) || 0) * 1000))}</span></span><span class="ws-peek" aria-hidden="true">${esc(peek(text))}</span>`;
     const b = d.querySelector('.ws-ttext'), low = b.scrollHeight - b.scrollTop - b.clientHeight < 30;
     b.textContent = text || 'No words yet.';
     if (low && !it.done) b.scrollTop = b.scrollHeight;
@@ -150,7 +153,7 @@
     d.className = 'ws-tool st-' + st;
     const label = String(it.label || it.text || it.name || 'Working'), prog = run && it.progress ? ` <span class="ws-dim">${esc(it.progress)}</span>` : '';
     const time = run ? `<span class="ws-ms" data-since="${esc(Number(it.t) || 0)}">${esc(secs(Date.now() - (Number(it.t) || 0) * 1000))}</span>`
-      : it.ms != null ? `<span class="ws-ms">${esc(HX.chat.fmtMs(it.ms))}</span>` : '';
+      : it.ms != null && (adv() || it.ms >= 1000) ? `<span class="ws-ms">${esc(HX.chat.fmtMs(it.ms))}</span>` : '';
     d.firstElementChild.innerHTML = `<span class="ws-ic" title="${WORD[st]}">${ICON[st]}</span><span class="ws-line">${esc(run ? label : past(label))}${prog}<span class="sr"> (${WORD[st]})</span></span>${st === 'fail' ? '<span class="ws-tag bad">did not work</span>' : ''}${time}`;
     const parts = [];
     if (it.detail) parts.push(`<p>${esc(it.detail)}</p>`);
@@ -194,11 +197,16 @@
     else if (it.kind === 'thinking') drawThinking(row, it);
     else if (it.kind === 'tool') drawTool(row, it);
     else if (it.kind === 'card' && HX.chatCards) {
-      const ctx = {act: (action, value) => HX.chat.cardAct(it.id, action, value, (store.items[store.byId[it.id]] || it).rev)};
+      const ctx = {songs: true, act: async (action, value) => {
+        const r = await HX.chat.cardAct(it.id, action, value, (store.items[store.byId[it.id]] || it).rev), L = WS.listening();
+        if ((action === 'songs' || value === 'songs') && L) L.refresh();
+        return r;
+      }};
       const c = row.firstElementChild;
       if (c && row._card) HX.chatCards.update(c, it, ctx); else { row.innerHTML = ''; row.append(HX.chatCards.render(it, ctx)); row._card = true; }
     }
-    else row.innerHTML = chatItem(it, '') + (it.kind === 'error' ? '<div class="ws-acts on"><button type="button" class="ws-b" data-ws-act="ai">Check your AI</button></div>' : '');
+    else if (it.kind === 'error') row.innerHTML = `<div class="msg err"><p>${esc(it.text)}</p><div class="ws-acts on"><button type="button" class="ws-b primary" data-ws-act="again">Try again</button><button type="button" class="ws-b" data-ws-act="ai">Check your AI</button><button type="button" class="ws-b quiet" data-report="chat">Report this</button></div></div>`;
+    else row.innerHTML = chatItem(it, '');
   }
 
   // ---------------------------------------------------------------- drawing what changed, at most once a frame
@@ -238,15 +246,17 @@
     placeGuide(); drawBusy(); drawTray(); drawTop(); drawReady(); syncBox(); drawPanel();
     pin(); ticking();
   }
+  const guiding = () => !!(WS.guide && WS.guide.active());
   function placeGuide() {
     const g = el.guide, after = WS.guide && WS.guide.after ? R.rows.get(WS.guide.after()) : null;
     if (after ? after.nextElementSibling !== g : el.rows.firstElementChild !== g) { if (after) after.after(g); else el.rows.prepend(g); }
-    const none = !store.items.some(x => !x.gone) && g.hidden;
+    const none = !store.items.some(x => !x.gone) && !guiding();
     el.empty.hidden = !none || !R.loaded;
     if (none) {
-      const a = ai();
-      el.empty.innerHTML = `<h2>What are we working on?</h2><p>${a.ready || !a.known ? 'Ask about your song, drop a file here, or pick one of these.' : 'Connect an AI first. The guide takes about two minutes, and there is a free way.'}</p>
-        <div class="ws-chips">${a.ready || !a.known ? starters().map(chip).join('') : ''}<button type="button" class="ws-chip${a.ready || !a.known ? '' : ' primary'}" data-ws-act="guide">Run guided setup</button>${a.known && !a.ready && window.openWhatItCanDo ? '<button type="button" class="ws-chip" data-ws-act="can">What HypnoMix can do</button>' : ''}</div>`;
+      const a = ai(), L = WS.listening(), act = (id, t, cls) => `<button type="button" class="ws-chip${cls || ''}" data-ws-act="${id}">${t}</button>`;
+      put(el.empty, `<h2>What are we working on?</h2><p>${a.ready || !a.known ? 'Ask about your song, drop a file here, or pick one of these.' : 'Answers in this chat need an AI, and there is a free way. Listening, scans, mixing and mastering work without one.'}</p>
+        <div class="ws-chips">${a.ready || !a.known ? starters().map(chip).join('') + act('guide', 'Run guided setup')
+          : act('ai', 'Connect an AI', ' primary') + (L && L.addSong ? act('song', 'Add a song') : '') + (window.openWhatItCanDo ? act('can', 'What HypnoMix can do') : '') + act('guide', 'Run guided setup')}</div>`);
     }
   }
   const chip = t => `<button type="button" class="ws-chip" data-ws-say="${esc(t)}">${esc(t)}</button>`;
@@ -265,6 +275,8 @@
     const a = [], lt = store.lastTurn && store.lastTurn.count > 0 && !store.lastTurn.undone ? store.lastTurn : null;
     store.jobs.forEach(j => a.push(`<div class="ws-tr"><span class="ws-spin${j.state === 'paused' ? ' off' : ''}" aria-hidden="true"></span><span class="ws-trt"><b>${esc(j.label)}</b>${j.pct != null ? ' ' + Math.round(j.pct) + '%' : ''}${j.state === 'paused' ? ' (paused)' : ''}</span>
       ${j.pausable ? `<button type="button" class="ws-b" data-cjob="${esc(j.id)}" data-cjact="${j.state === 'paused' ? 'resume' : 'pause'}">${j.state === 'paused' ? 'Go on' : 'Pause'}</button>` : ''}<button type="button" class="ws-b" data-cjob="${esc(j.id)}" data-cjact="cancel">Cancel</button></div>`));
+    if (R.wants && (ai().ready || !el.ta.value.trim())) R.wants = false;
+    if (R.wants) a.push('<div class="ws-tr ws-wants"><span class="ws-trt">Connect an AI first. Your message is kept in the box.</span></div>');
     const L = WS.listening();      // orders for an agent, the same as in the Listening Zone
     (L && L.orders ? L.orders() : []).slice(0, 3).forEach(o => a.push(`<div class="ws-tr" data-order="${esc(o.id)}">${o.status === 'claimed' ? '<span class="ws-spin" aria-hidden="true"></span>' : ''}<span class="ws-trt" title="${esc(o.how)}"><b>${esc(o.song)}</b>, ${esc(o.what)}: ${esc(o.how)}</span>
       ${o.made ? `<button type="button" class="ws-b primary" data-ws-order="play">Play new ${esc(o.made)}</button>` : ''}${o.open ? '' : '<button type="button" class="ws-b" data-ws-order="hide" aria-label="Hide this order">×</button>'}</div>`));
@@ -273,7 +285,7 @@
       ? `<div class="ws-tr"><input type="text" id="cqeditIn" aria-label="Your waiting message" value="${esc(q.text)}"><button type="button" class="ws-b primary" data-cqsave="${esc(q.id)}">Save</button><button type="button" class="ws-b" id="cqeditNo">Cancel</button></div>`
       : `<div class="ws-tr"><span class="ws-trt"><b>Next:</b> ${esc(words(q.text))}</span><button type="button" class="ws-b" data-cqnow="${esc(q.id)}">Send now</button><button type="button" class="ws-b" data-cqedit="${esc(q.id)}">Edit</button><button type="button" class="ws-b" data-cqun="${esc(q.id)}" aria-label="Take this message out">×</button></div>`));
     if (lt && !store.busy) a.push(`<div class="ws-tr"><span class="ws-trt">${lt.count} change${lt.count === 1 ? '' : 's'} in the last answer</span><button type="button" class="ws-b" id="cundoturn" ${lt.user_edited_since ? 'disabled title="You changed the session yourself since then: use its own Undo"' : ''}>Undo</button></div>`);
-    if (!adv() && !store.busy && !store.pending && !store.queue.items.length && ai().ready && el.guide.dataset.on !== '1' && store.items.length && !el.ta.value.trim()) {
+    if (!adv() && !store.busy && !store.pending && !store.queue.items.length && ai().ready && !guiding() && store.items.length && !el.ta.value.trim()) {
       const n = WS.now();
       a.push(`<div class="ws-chips">${(n ? ['What would you change in this version?'] : []).concat(starters()).slice(0, 3).map(chip).join('')}</div>`);
     }
@@ -337,6 +349,12 @@
     else if (top < R.lastTop - 2 && h >= R.lastH) R.follow = false;      // moved up by the reader, not because a row became shorter
     R.lastTop = top; R.lastH = h; drawJump();
   }
+  // Somebody reads this from its beginning: the end of the talk if all of it fits, else its first line at the top.
+  function reveal(x) {
+    if (x.offsetHeight + 24 <= el.log.clientHeight) { toLatest(); return; }
+    R.follow = false; el.log.scrollTop += x.getBoundingClientRect().top - el.log.getBoundingClientRect().top - 10;
+    R.lastTop = el.log.scrollTop; R.lastH = el.log.scrollHeight; drawJump();
+  }
   function toLatest() { R.follow = true; R.unseen = false; pin(); requestAnimationFrame(pin); }
 
   // ---------------------------------------------------------------- the clocks and the asking
@@ -395,7 +413,7 @@
     el.send.textContent = store.busy ? 'Queue' : 'Send'; el.send.disabled = !has || R.sending;
     el.send.title = store.busy ? 'It is sent as soon as this answer is finished' : 'Enter sends. Shift and Enter starts a new line.';
     el.stop.hidden = !store.busy; el.stop.disabled = R.stopping; el.stop.textContent = R.stopping ? 'Stopping…' : 'Stop';
-    const ph = C.listening ? 'Listening to you… speak now' : store.busy ? 'Write your next message…' : 'Ask about your song, or tell HypnoMix what to do';
+    const ph = C.listening ? 'Listening to you… speak now' : store.busy ? 'Write your next message…' : window.innerWidth <= 700 ? 'Ask, or say what to do' : 'Ask about your song, or tell HypnoMix what to do';
     if (el.ta.placeholder !== ph) el.ta.placeholder = ph;
     const V = window.HXVoice, on = !!(V && V.isSpeakEnabled && V.isSpeakEnabled());
     el.voice.classList.toggle('on', !!C.listening); el.voice.setAttribute('aria-pressed', String(!!C.listening));
@@ -405,15 +423,15 @@
     const n = WS.now(); if (!n) return null;
     const v = n.version != null && n.version !== '' ? 'v' + String(n.version).replace(/^v/i, '') : '', stars = Math.max(0, Math.min(5, Math.round(Number(n.rating) || 0)));
     const name = String(n.song || n.slug || 'your song').replace(/[\[\]\n]/g, ' ').trim(), mix = String(n.remix || n.letter || '').replace(/[\[\]\n]/g, ' ').trim();
-    return {t: n.t, stars, short: [name, mix && mix !== name ? mix : '', v].filter(Boolean).join(' · ') + ' @ ' + clock(n.t),
+    return {t: n.t, stars, name: [name, mix && mix !== name ? mix : ''].filter(Boolean).join(' · '), at: (v ? ' · ' + v : '') + ' @ ' + clock(n.t),
       text: `"${name}"${mix && mix !== name ? ', ' + mix : ''}${v ? ', ' + v : ''} at ${clock(n.t)}${stars ? `, rated ${stars} of 5` : ''}`};
   }
   function drawNow() {
     if (!el.ctx) return;
     const n = nowLine(), on = WS.prefs.ctx;
     el.ctx.hidden = !n; if (!n) return;
-    const t = `Listening: ${n.short}`;
-    if (el.ctxT.textContent !== t) el.ctxT.textContent = t;
+    const t = `Listening: ${n.name}${n.at}`;
+    if (el.ctxT.textContent !== t) { el.ctxT.firstChild.textContent = `Listening: ${n.name}`; el.ctxT.lastChild.textContent = n.at; }      // a long name gives way, the time stays
     el.ctxS.textContent = n.stars ? '★'.repeat(n.stars) + '☆'.repeat(5 - n.stars) : ''; el.ctxS.setAttribute('aria-label', n.stars ? `rated ${n.stars} of 5` : ''); el.ctxS.hidden = !n.stars;
     el.ctxB.setAttribute('aria-pressed', String(on)); el.ctxB.title = on ? 'Goes along with your message. Click to leave it out.' : 'Not sent. Click to send it along with your message.';
     el.ctxX.textContent = on ? '✓' : 'left out'; el.ctxB.setAttribute('aria-label', `${t}. ${on ? 'Goes along with your message' : 'Left out of your message'}`);
@@ -424,8 +442,9 @@
     const a = ai();
     if (a.known && !a.ready) {
       if (o && o.chip) setDraft(text);
+      R.wants = true; drawTray(); say('Connect an AI first. Your message is kept in the box.');
       if (WS.guide) WS.guide.start('ai');
-      showMsg('Connect an AI first. Your message is kept in the box.', 'hint'); return false;
+      return false;
     }
     const n = WS.prefs.ctx && !(o && o.plain) ? nowLine() : null, whole = n ? `${text}\n\n[Listening: ${n.text}]` : text, box = !(o && o.chip);
     R.sending = true; if (box) setDraft(''); closeSlash(); toLatest();
@@ -532,7 +551,7 @@
         <button type="button" id="ws-jump" hidden><span>Jump to latest</span> <span aria-hidden="true">↓</span></button>
         <div id="ws-tray"></div>
         <div id="ws-comp">
-          <div id="ws-ctx" hidden><button type="button" id="ws-ctxb" class="ws-ctxb"><span aria-hidden="true">♪ </span><span id="ws-ctxt"></span> <span id="ws-ctxs" role="img"></span> <small id="ws-ctxx"></small></button>
+          <div id="ws-ctx" hidden><button type="button" id="ws-ctxb" class="ws-ctxb"><span aria-hidden="true">♪ </span><span id="ws-ctxt"><span></span><span></span></span> <span id="ws-ctxs" role="img"></span> <small id="ws-ctxx"></small></button>
             <button type="button" class="ws-b" data-ws-act="moment">Ask about this moment</button><button type="button" class="ws-b" data-ws-act="fix">Send to fix</button></div>
           <div id="ws-slash" role="listbox" aria-label="Commands" hidden></div>
           <div class="ws-box"><label class="sr" for="ctext">Your message</label>
@@ -554,6 +573,7 @@
 
     el.log.addEventListener('scroll', onScroll, {passive: true});
     if (window.ResizeObserver) { const ro = new ResizeObserver(() => { if (R.follow) pin(); }); ro.observe(el.rows); ro.observe(el.log); }
+    window.addEventListener('resize', () => syncBox());
     el.jump.addEventListener('click', () => { toLatest(); el.ta.focus(); });
     el.ta.addEventListener('input', () => { el.noSlash = false; C.draft = el.ta.value; LS.set(DRAFT, C.draft); grow(el.ta); drawSlash(); syncBox(); drawTray(); });
     el.ta.addEventListener('keydown', onKey);
@@ -616,8 +636,10 @@
     else if (a === 'edit' && it) { R.editing = it.id; R.editText = ''; later([it.id]); }
     else if (a === 'noedit') endEdit();
     else if (a === 'resend') resend();
+    else if (a === 'again') { const u = store.items[store.byId[lastUser]]; if (u && !store.busy) HX.chat.queueOp('resend', undefined, u.text).then(toLatest, fail); }
     else if (a === 'closepanel') openPanel(false);
     else if (a === 'fullpanel') { R.full = true; drawPanel(true); const s = $('#cprov'); if (s) s.focus(); }
+    else if (a === 'song') WS.listening().addSong();
     else if (a === 'can') { if (window.openWhatItCanDo) window.openWhatItCanDo(); }
     else if (a === 'ai' || a === 'guide') { C.open = false; drawPanel(); if (WS.guide) WS.guide.start(a === 'ai' ? 'ai' : ''); }
     else if (a === 'moment') {
@@ -633,7 +655,7 @@
     guideHost: () => el.guide,
     ai, store,
     loaded: () => !!R.loaded,
-    toLatest,
+    toLatest, reveal,
     redraw() { later([]); },
     focus() { if (el.ta) el.ta.focus(); },
     setMode() { R.open.clear(); if (el.rows) el.rows.querySelectorAll('details').forEach(d => { d._h = null; }); later(); if (WS.guide) WS.guide.draw(); },

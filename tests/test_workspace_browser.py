@@ -409,7 +409,7 @@ class WorkspaceBrowserTests(unittest.TestCase):
         page = self.open()
         self.assertTrue(page.is_hidden("#ws-ctx"))
         page.evaluate("n => Listening.set(n)", NOW)
-        self.assertIn("Listening: Demo Song · Remix A · v2 @ 1:24", page.inner_text("#ws-ctx"))
+        self.assertIn("Listening: Demo Song · Remix A · v2 @ 1:24", page.text_content("#ws-ctxt"))
         page.click("[data-ws-act=moment]")
         self.assertIn("1:24", page.input_value("#ctext"))
         page.press("#ctext", "Enter")
@@ -425,6 +425,66 @@ class WorkspaceBrowserTests(unittest.TestCase):
                          [i["text"] for i in self.CH.CHAT["items"] if i["kind"] == "user"][-1], "Without it")
         page.click("[data-ws-act=fix]")
         self.assertEqual(page.evaluate("Listening.said.filter(x => x[0] === 'job')[0][1]"), {"kind": "fix", "note": "", "t": 84})
+
+    def test_a_long_song_name_never_hides_the_time_that_goes_along(self):
+        self.ready()
+        page = self.open()
+        for width in (1440, 1024, 390):
+            page.set_viewport_size({"width": width, "height": 844})
+            page.evaluate("n => Listening.set(n)", dict(NOW, song="A very long name of a song that goes on and on " * 3))
+            page.wait_for_selector("#ws-ctx", state="visible")
+            seen = page.evaluate("""() => { const t = document.querySelector('#ws-ctxt').lastElementChild, r = t.getBoundingClientRect(), b = document.querySelector('#ws-ctxb').getBoundingClientRect();
+              return [t.textContent, r.width >= t.scrollWidth - 1 && r.left >= b.left && r.right <= b.right && r.right <= innerWidth]; }""")
+            self.assertEqual(seen, [" · v2 @ 1:24", True], width)
+
+    def test_a_table_keeps_the_side_its_columns_ask_for_and_a_short_thought_is_no_zero_seconds(self):
+        self.ready()
+        self.ai([("think", "Quick look. "), "| Part | Now | Word |\n|---|---:|:-:|\n| Bass | -8.2 dB | ok |\n"])
+        page = self.open()
+        self.say(page, "Levels?")
+        page.wait_for_selector("#ws-rows td >> text=-8.2 dB")
+        self.idle(page)
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('#ws-rows td')].map(x => getComputedStyle(x).textAlign)")[1:], ["right", "center"])
+        self.assertIn("Thought for a moment", page.inner_text("#ws-rows"))
+
+    def test_on_a_phone_a_table_breaks_no_word_and_a_link_is_readable_in_the_gray_theme(self):
+        self.ready()
+        self.CH.add_item(dict(kind="assistant", text="| Part | Now | After | What you hear |\n|---|---:|---:|---|\n| Piano | -14.0 dB | -14.5 dB | Less mud under the voice |\n\nSee https://example.org/a"))
+        page = self.open((390, 844))
+        page.evaluate("document.documentElement.dataset.theme = 'session-classic'")
+        page.wait_for_selector(".ws-tbl td")
+        lines = page.evaluate("() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.ws-tbl td')); return r.getClientRects().length; }")
+        self.assertEqual(lines, 1)                                     # it said "Pia" and "no" below it
+        link, words = (page.evaluate(f"getComputedStyle(document.querySelector('{s}')).color") for s in (".ws-text a", ".ws-text"))
+        self.assertEqual(link, words)
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth <= innerWidth"), True)
+        self.assertEqual(self.errors, [])
+
+    def test_at_twice_the_size_there_is_room_to_read_and_to_write(self):
+        self.ready()
+        self.CH.add_item(dict(kind="assistant", text="The bass is a little loud.\n\n" * 12))
+        page = self.open((720, 450))                                   # a window of 1440 x 900, enlarged to 200 %
+        page.click("#ctext")
+        page.wait_for_function("() => document.activeElement.id === 'ctext'")
+        log, box, bar = (page.evaluate(f"(() => {{ const r = document.querySelector('{s}').getBoundingClientRect(); return [r.top, r.bottom, r.height]; }})()") for s in ("#ws-log", "#ws-comp", "#ws-bar"))
+        self.assertGreater(log[2], 100)
+        self.assertLessEqual(box[1], bar[0] + 1)
+        self.assertLessEqual(bar[1], 451)
+        self.assertEqual(self.errors, [])
+
+    def test_after_a_failure_one_click_asks_again(self):
+        self.ready()
+        script = self.ai([("fail", RuntimeError("it broke"))], "Now it works.")
+        page = self.open()
+        self.say(page, "Is the bass too loud?")
+        page.wait_for_selector(".k-error >> text=it broke")
+        self.idle(page)
+        self.clean(page, "a failure")
+        page.click(".k-error >> text=Try again")
+        page.wait_for_selector("text=Now it works.")
+        self.assertEqual(json.dumps(script.seen[1]["messages"]).count("Is the bass too loud?"), 1)
+        self.assertEqual(page.locator("[data-ws-act=again]").count() and page.locator(".ws-r:not(.replaced) [data-ws-act=again]").count(), 0)
+        self.assertEqual(self.errors, [])
 
     def test_the_keyboard_goes_through_in_order(self):
         self.ready()
@@ -642,6 +702,18 @@ class WorkspaceBrowserTests(unittest.TestCase):
         page.evaluate("WS.guide.start('')")
         page.click("[data-wg=never]")
         self.assertEqual(page.evaluate("[WS.guiding(), document.activeElement.id].join()"), "false,ctext")
+
+    def test_a_message_without_an_ai_stays_in_the_box_and_the_word_about_it_is_beside_the_box(self):
+        page = self.open()
+        self.say(page, "Is the bass too loud?")
+        page.wait_for_selector("#ws-tray .ws-wants")
+        self.assertIn("Connect an AI first", page.inner_text("#ws-tray"))
+        self.assertEqual(page.input_value("#ctext"), "Is the bass too loud?")
+        self.assertNotIn("Connect an AI first", page.inner_text("#msg"))
+        self.clean(page, "a message without an AI")
+        page.fill("#ctext", "")
+        self.assertEqual(page.locator("#ws-tray .ws-wants").count(), 0)
+        self.assertEqual(self.errors, [])
 
     def test_somebody_who_is_set_up_gets_no_guide(self):
         self.ready()

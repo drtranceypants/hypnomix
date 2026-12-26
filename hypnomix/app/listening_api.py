@@ -4,7 +4,8 @@ It works on the desk Studio Link has (remix_desk.py): one list of songs, one set
 orders, whether a phone or this page asks. Studio Link may be off.
 
     GET          overview                              songs, versions, stars, notes; the folder shown; whether an agent may start
-    GET, HEAD    audio/<slug>/<file>                   a sound, or the part of it that was asked for (?wav=1: an AIFF as WAV)
+    GET, HEAD    audio/<slug>/<file>                   a sound, or the part of it that was asked for (?wav=1: as WAV)
+    GET          loudness/<slug>/<letter>/<version>    {"lufs": -9.8, "peak": -0.3}, or nulls: to hear versions equally loud
     GET, POST    comments/<slug>/<letter>/<version>    notes; DELETE .../<id>
     POST         voice/<slug>/<letter>/<version>?t=    a recording for a note; GET voice/<id>
     POST         rating/<slug>/<letter>/<version>      {"stars": 1-5 or null}
@@ -26,6 +27,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -43,8 +46,11 @@ BASE = "/api/remix/"
 DESK_ROUTES = ("comments", "voice", "rating", "review", "remix", "jobs")
 MAX_UPLOAD = 2 * 1024 ** 3
 SPARE = 500 * 1024 ** 2              # what an upload leaves free on the disk
-KEPT_COPIES = 4                      # WAV copies of AIFF files: only those listened to last
-_COPYING = threading.Lock()
+KEPT_COPIES = 4                      # WAV copies of files a browser cannot play: only those listened to last
+KEPT_LEVELS = 5000                   # measured files that are remembered
+MAX_MEASURED = 30 * 60               # seconds: a longer file is not measured, it would need too much memory
+AFCONVERT = "/usr/bin/afconvert"      # every Mac has it
+_COPYING, _MEASURING = threading.Lock(), threading.Lock()
 _ENDS = set()
 
 
@@ -121,6 +127,8 @@ def _answer(h, studio, method, route, query):
         if first == "audio":
             sound = desk.answer(method, route, query, {}, phone=False)
             return 200, playable(desk, sound) if query.get("wav") == "1" else sound
+        if first == "loudness" and route.count("/") == 3:
+            return 200, loudness(desk, desk._find(*route.split("/")[1:])[2]["path"])
         if first in ("comments", "voice", "jobs"):
             out = desk.answer(method, "api/owner/" + route, query, {}, phone=False)
             return (200, out) if isinstance(out, RD.Sound) else out
@@ -259,15 +267,33 @@ def choose_agent(studio, body):
 
 # ---------------------------------------------------------------- a song dropped on the page
 def upload(h, desk, query):
-    name = os.path.basename(str(query.get("name") or "").replace("\\", "/"))
+    size = (h.headers.get("Content-Length") or "").strip()
+    if h.headers.get("Transfer-Encoding") or not re.fullmatch(r"[0-9]{1,18}", size) or not int(size):
+        size = 0
+    try:
+        changed = float(query.get("changed") or 0) / 1000
+    except ValueError:
+        changed = 0
+    h._disarm()
+    return 201, take_in(desk, query.get("name"), int(size), h.rfile.read, changed)
+
+
+def add_copy(path, name):
+    """A file the chat has a copy of becomes a song here -> what take_in says."""
+    st = os.stat(path)
+    with open(path, "rb") as f:
+        return take_in(RD.Desk(), name, st.st_size, f.read, st.st_mtime)
+
+
+def take_in(desk, name, size, read, changed=0):
+    """Write one song file into the folder that is shown -> which version it became."""
+    name = os.path.basename(str(name or "").replace("\\", "/"))
     stem, ending = os.path.splitext(name)
     stem = re.sub(r'[:*?"<>|\x00-\x1f]+', "_", stem).strip(" .").lstrip("._~$")[:120]
     if ending.lower() not in RD.SOUNDS or not stem:
         raise Refused(400, f"HypnoMix can play {', '.join(e[1:].upper() for e in RD.SOUNDS if e != '.aiff')} files here.")
-    size = (h.headers.get("Content-Length") or "").strip()
-    if h.headers.get("Transfer-Encoding") or not re.fullmatch(r"[0-9]{1,18}", size) or not int(size):
+    if not size:
         raise Refused(400, "That file is empty.")
-    size = int(size)
     if size > MAX_UPLOAD:
         raise Refused(413, "That file is larger than 2 GB.")
     shown = desk.shown()
@@ -282,12 +308,11 @@ def upload(h, desk, query):
                 if not (d / "remixes.json").exists() and (d.is_dir() or not d.exists()))    # a list of its own is not added to
     home.mkdir(exist_ok=True)
     part = home / f".{os.urandom(8).hex()}.part"
-    h._disarm()
     try:
         with open(part, "xb") as f:
             left = size
             while left:
-                block = h.rfile.read(min(left, 1 << 20))
+                block = read(min(left, 1 << 20))
                 if not block:
                     raise Refused(400, "The file did not arrive whole. Drop it once more.")
                 f.write(block)
@@ -301,43 +326,111 @@ def upload(h, desk, query):
         except OSError:
             pass
     before = time.time() - RD.SETTLED_SECONDS - 1                   # it is whole: no need to wait and see whether it still grows
-    try:
-        changed = float(query.get("changed") or 0) / 1000
-    except ValueError:
-        changed = 0
     changed = changed if 0 < changed < before else before
     os.utime(kept, (changed, changed))
     for s in desk.library():
         for r in s["remixes"]:
             for v in r["versions"]:
                 if v["path"] == kept.resolve():
-                    return 201, {"slug": s["slug"], "letter": r["letter"], "version": v["version"], "song": s["title"]}
+                    return {"slug": s["slug"], "letter": r["letter"], "version": v["version"], "song": s["title"]}
     raise Refused(409, "The song is saved. It shows here once the order for this song is done.")
 
 
-# ---------------------------------------------------------------- AIFF for browsers that cannot play it
+# ---------------------------------------------------------------- a WAV copy for browsers that cannot play the file
 def playable(desk, sound):
-    """The same sound as WAV: Chrome, Edge and Firefox play no AIFF. The copy lives in HypnoMix's own folder."""
-    if sound.kind != "audio/aiff":
+    """The same sound as WAV: Chrome, Edge and Firefox play no AIFF, and no Apple Lossless in an M4A. The copy lives in
+    HypnoMix's own folder."""
+    if sound.kind == "audio/wav":
         return sound
-    import soundfile as sf
-    st = sound.path.stat()
     where = paths.private_dir(desk.home / "playable")
-    name = hashlib.sha256(f"{sound.path}|{st.st_size}|{st.st_mtime_ns}".encode("utf-8", "replace")).hexdigest()[:32] + ".wav"
+    name = _name_of(sound.path) + ".wav"
     with _COPYING:
         if not (where / name).is_file():
-            for old in sorted(where.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)[KEPT_COPIES - 1:]:
-                AT.clear(old)
-            part = where / f".{name}.part"
-            try:
-                with sf.SoundFile(str(sound.path)) as src, \
-                        sf.SoundFile(str(part), "w", src.samplerate, src.channels, "PCM_16" if src.subtype == "PCM_16" else "PCM_24", format="WAV") as out:
-                    for block in src.blocks(1 << 16, dtype="float64"):
-                        out.write(block)
-                AT.replace(part, where / name)
-            except (RuntimeError, sf.LibsndfileError):
-                raise Refused(415, "That file cannot be read. It may be damaged.") from None
-            finally:
-                AT.clear(part)
+            old = sorted((p for p in where.iterdir() if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)
+            for p in old[KEPT_COPIES - 1:]:
+                AT.clear(p)
+            _copy_as_wav(sound.path, where / name)
         os.utime(where / name)
     return RD.Sound(where / name, "audio/wav")
+
+
+def _name_of(path):
+    """A name that changes when the file does."""
+    st = path.stat()
+    return hashlib.sha256(f"{path}|{st.st_size}|{st.st_mtime_ns}".encode("utf-8", "replace")).hexdigest()[:32]
+
+
+def _copy_as_wav(path, to):
+    import soundfile as sf
+    part = to.with_name(f".{to.name}.part")
+    try:
+        with sf.SoundFile(str(path)) as src, \
+                sf.SoundFile(str(part), "w", src.samplerate, src.channels, "PCM_16" if src.subtype == "PCM_16" else "PCM_24", format="WAV") as out:
+            for block in src.blocks(1 << 16, dtype="float64"):
+                out.write(block)
+        AT.replace(part, to)
+    except (RuntimeError, sf.LibsndfileError):
+        if path.suffix.lower() != ".m4a":
+            raise Refused(415, "That file cannot be read. It may be damaged.") from None
+        _m4a_as_wav(path, to)
+    finally:
+        AT.clear(part)
+
+
+def _m4a_as_wav(path, to):
+    from hypnomix.core import audio_convert, tools
+    with tempfile.TemporaryDirectory(prefix="hypnomix-m4a-", dir=str(to.parent)) as d:
+        if audio_convert.find_ffmpeg():
+            try:
+                return AT.replace(audio_convert.transcode_to_wav(path, Path(d)), to)
+            except RuntimeError:
+                raise Refused(415, "That file cannot be read. It may be damaged.") from None
+        if not os.path.exists(AFCONVERT):
+            raise Refused(415, "This M4A file needs FFmpeg, and FFmpeg is not on this computer. Install it, or save the song as WAV or MP3.")
+        made = Path(d) / "song.wav"
+        done = subprocess.run([AFCONVERT, "-f", "WAVE", "-d", "LEI24", str(path), str(made)], capture_output=True, timeout=300,
+                              stdin=subprocess.DEVNULL, **tools.no_window_kwargs())
+        if done.returncode or not made.is_file():
+            raise Refused(415, "That file cannot be read. It may be damaged.")
+        AT.replace(made, to)
+
+
+# ---------------------------------------------------------------- how loud a version is, so that versions can be heard equally loud
+def loudness(desk, path):
+    """Integrated loudness (LUFS) and the highest sample (dBFS) of a file, measured once. Nulls: silent, too short, too long or
+    not readable; the page then says that this version is not matched."""
+    name = _name_of(path)
+    with _MEASURING:                                                # one at a time: a song is a few hundred MB while it is measured
+        known = desk._load("loudness", {}).get(name)
+        if not (isinstance(known, list) and len(known) == 2):
+            known = _measure(desk, path)
+            if known[0] is not None:                                # FFmpeg may be there next time
+                with desk._lock():
+                    kept = desk._load("loudness", {})
+                    for old in list(kept)[:max(0, len(kept) - KEPT_LEVELS + 1)]:
+                        del kept[old]
+                    desk._save("loudness", dict(kept, **{name: known}))
+    return {"lufs": known[0], "peak": known[1]}
+
+
+def _measure(desk, path):
+    import numpy as np
+    import soundfile as sf
+    from hypnomix.ears import measure
+    try:
+        try:
+            sf.info(str(path))
+        except (RuntimeError, sf.LibsndfileError):
+            path = playable(desk, RD.Sound(path, "")).path           # an M4A
+        about = sf.info(str(path))
+        if about.duration > MAX_MEASURED or about.channels > 2:
+            return [None, None]
+        data, rate = sf.read(str(path), dtype="float32", always_2d=True)
+        import pyloudnorm
+        peak = measure._peak(data)
+        lufs = measure._k_weighted_loudness(data, rate, pyloudnorm.Meter(rate), len(data) + 1, rate)[0] if peak > 0 and len(data) >= 0.4 * rate else None
+    except (Refused, RuntimeError, ValueError, sf.LibsndfileError):
+        return [None, None]
+    if lufs is None or not np.isfinite(lufs):
+        return [None, None]
+    return [round(lufs, 2), round(20 * float(np.log10(peak)), 2)]

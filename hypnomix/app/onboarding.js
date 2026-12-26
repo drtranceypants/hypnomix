@@ -23,6 +23,7 @@
   };
   const DAW = {live: 'Ableton Live', reaper: 'REAPER', logic: 'Logic', none: 'No music program'};
   const WELCOME = 'Welcome to HypnoMix! I help you with your songs, beside the music program you already use. You play and decide. This is what we can do together:';
+  const SITE = {claude: 'https://claude.com/product/claude-code', codex: 'https://developers.openai.com/codex/cli', gemini: 'https://geminicli.com'};      // where each program is explained by its maker
   const cliName = id => ((T.found && T.found.clis || []).find(c => c.id === id) || {}).name || id;
 
   // ---------------------------------------------------------------- what is there
@@ -81,9 +82,9 @@
         <select id="wg-model">${xs.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}</select><button type="button" class="ws-b primary" data-wg="model">Use it</button></div>`, btn('to:ai', 'Back') + SKIP);
     },
     subs() {
-      const xs = T.found.clis.filter(c => ['claude', 'codex', 'gemini'].includes(c.id));
+      const xs = T.found.clis.filter(c => SITE[c.id]), one = (id, n) => `<a href="${esc(SITE[id])}" target="_blank" rel="noopener noreferrer">${esc(n)}</a>`;
       return card('ai', 'Use your subscription', `<p>Your subscription comes with a program you install once. HypnoMix then talks to it.</p>
-        <ol><li>Install the program of your subscription: ${esc(xs.map(c => c.name).join(', ') || 'Claude Code, Codex or Gemini')}. Its own website shows how.</li>
+        <ol><li>Install the program of your subscription: ${(xs.length ? xs.map(c => one(c.id, c.name)) : [one('claude', 'Claude Code'), one('codex', 'Codex'), one('gemini', 'Gemini CLI')]).join(', ')}. The link opens its maker's page, which shows how.</li>
         <li>Open Terminal (on Windows: PowerShell), start it once and sign in${xs.length ? ': ' + xs.map(c => `<code>${esc(c.login || c.id)}</code>`).join(', ') : ''}.</li><li>Come back and press Look again.</li></ol>`,
       btn('again', 'Look again', 'primary') + btn('to:ai', 'Back') + SKIP);
     },
@@ -120,7 +121,7 @@
   };
 
   // ---------------------------------------------------------------- drawing
-  const bubble = m => (m.can ? `<ul class="wg-can">${canDo().map(x => `<li><b>${esc(x.title)}</b> ${esc(x.what)}</li>`).join('')}</ul>` : m.me ? `<div class="ws-me wg-me">${esc(m.t)}</div>` : `<div class="wg-app">${String(m.t).split('\n').map(p => `<p>${esc(p)}</p>`).join('')}</div>`);
+  const bubble = m => (m.can ? `<ul class="wg-can">${canDo().map(x => `<li><b>${esc(x.title)}</b> <span>${esc(x.what)}</span></li>`).join('')}</ul>` : m.me ? `<div class="ws-me wg-me">${esc(m.t)}</div>` : `<div class="wg-app">${String(m.t).split('\n').map(p => `<p>${esc(p)}</p>`).join('')}</div>`);
   const stale = () => !!(G.conv && chat.store.id && G.conv !== chat.store.id);
   function draw() {
     const h = host(); if (!h) return;
@@ -139,10 +140,10 @@
   }
   // The step somebody chose: drawn, scrolled to, read out and ready for the keyboard.
   function show() {
-    save(); draw(); chat.toLatest();
-    const c = host().querySelector('.wg-card'); if (!c) return;
+    save(); draw();
+    const c = host().querySelector('.wg-card'); if (!c) { chat.toLatest(); return; }
     const f = c.querySelector('#wg-key:not(:disabled), select, .wg-opt, .ws-b.primary') || c;
-    f.focus({preventScroll: true}); c.scrollIntoView({block: 'nearest'});
+    f.focus({preventScroll: true}); chat.reveal(G.step === 'welcome' ? host() : c);
   }
   function to(step) {
     G.step = step; T.err = '';
@@ -246,7 +247,7 @@
     show();
   }
   async function begin() {
-    if (G.on) { draw(); await look(); draw(); chat.toLatest(); return; }
+    if (G.on) { draw(); await look(); draw(); chat.reveal(G.step === 'welcome' ? host() : host().querySelector('.wg-card') || host()); return; }
     draw();
     if (chat.ai().ready && chat.store.items.length) return;      // somebody who already works with it
     let s; try { s = await get('/api/setup/state', 20000); } catch (_) { return; }
@@ -255,7 +256,7 @@
     G.on = true; G.done = false; G.part = ''; G.log = []; G.step = 'welcome'; draw();
     await look();
     greet();
-    save(); draw(); chat.toLatest();
+    save(); draw(); chat.reveal(host());
   }
   async function boot() {      // once, when the conversation is there; then teacher.js may open its tab, if the guide is not needed
     try { await begin(); } finally { WS.guide.booted = true; document.dispatchEvent(new Event('ws:guide')); }

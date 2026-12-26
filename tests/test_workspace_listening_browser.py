@@ -98,6 +98,41 @@ class Together(Library, unittest.TestCase):
         self.assertEqual(p.locator("#ws-tray .ws-chip:has-text('First Light')").count(), 0)      # and the song hangs on no message
         self.assertEqual((song.exists(), self.errors), (True, []))
 
+    def test_a_file_dropped_in_the_chat_can_become_a_song_and_nothing_is_offered_that_needs_the_daw(self):
+        """"Import as track" and "Use in remix" were offered here, said that it was done, and did nothing."""
+        drops = self.root / "Downloads"
+        one, two, three = (tone(drops / (n + ".wav"), 4) for n in ("First Light", "Low Tide", "High Tide"))
+        self.ready()
+        p = self.open()
+        p.evaluate("f => { WS.dropPaths([f]); }", str(one))
+        p.wait_for_selector(".hx-card-file [data-card-action=songs]")
+        self.assertEqual(p.locator(".hx-card-file .hx-card-actions button").all_inner_texts(), ["Add to my songs", "Scan / review"])
+        p.click("[data-card-action=songs]")
+        p.wait_for_selector("#ws-lz .ls-song:has-text('First Light')")
+        self.assertIn("'First Light' is in your songs now.", p.inner_text(".hx-card-file"))
+        p.evaluate("f => { WS.dropPaths(f); }", [str(two), str(three)])
+        p.wait_for_selector(".hx-choice-list")
+        self.assertEqual(p.locator(".hx-choice-list .hx-choice-lbl").all_inner_texts(), ["Add all 2 to my songs", "Scan / review these 2"])
+        p.click("[data-choice-id=songs]")
+        for name in ("Low Tide", "High Tide"):
+            p.wait_for_selector(f"#ws-lz .ls-song:has-text('{name}')")
+        self.assertEqual(sorted(f.name for f in drops.iterdir()), ["First Light.wav", "High Tide.wav", "Low Tide.wav"])
+        self.assertEqual(self.errors, [])
+
+    def test_the_player_keeps_room_for_the_position_and_the_name(self):
+        """At 1024 the position bar was 74 pixels wide, and at 700 the name read "Night ..."."""
+        self.ready()
+        p = self.open()
+        self.play(p, "Night Drive", "2")
+        p.evaluate("Listening.pause()")
+        for size in ((1024, 720), (700, 900)):
+            p.set_viewport_size(dict(width=size[0], height=size[1]))
+            p.wait_for_timeout(400)
+            seek, name = p.evaluate("(() => { const b = document.querySelector('.ls-bar'), n = b.querySelector('.ls-what b'); return [b.querySelector('[data-seek]').clientWidth, n.scrollWidth <= n.clientWidth]; })()")
+            self.assertGreater(seek, size[0] / 2)
+            self.assertTrue(name, size)
+        self.assertEqual(self.errors, [])
+
     # ------------------------------------------------------------ one moment in the song
     def test_numbered_files_are_one_song_and_the_ai_knows_the_moment(self):
         script = self.ready("I looked at it.")
@@ -176,6 +211,7 @@ class Together(Library, unittest.TestCase):
             p.set_viewport_size({"width": size[0], "height": size[1]})
             p.evaluate("Listening.openSendJob({kind: 'fix', note: 'Again', t: 1})")
             p.click("#ls-box >> text=Send >> nth=-1")
+            self.until(p, "!document.querySelector('#ls-box button')")      # the order is in, not only an older message on the screen
             p.wait_for_selector("#ls-toast", state="visible")
             covered = p.evaluate("""() => { const a = document.querySelector('#ls-toast').getBoundingClientRect(), t = document.querySelector('#ctext');
               if (!t.getClientRects().length) return false; const b = t.getBoundingClientRect();

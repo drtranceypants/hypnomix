@@ -2,15 +2,21 @@
 that has the app's own colours and rules, at a big, a middle and a phone-sized window. The songs are short test tones."""
 import os
 import re
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
+import soundfile as sf
+
+from hypnomix.app import listening_api as LA
 from hypnomix.app import listening_places as LP
 from hypnomix.app import picker
 from hypnomix.app import remix_desk as RD
 from hypnomix.app import server as SV
 from hypnomix.app import ui
+from hypnomix.core import audio_convert as AUC
 from tests import _browserjob
 from tests._listening import Library, tone
 
@@ -54,6 +60,8 @@ WRONG = """() => {
 
 @_browserjob.needs_browser(HAVE, "Playwright is not installed")
 class Zone(Library, unittest.TestCase):
+    WEBKIT = False                      # there the songs play without Web Audio: no level meter, nothing is made louder
+
     @classmethod
     def setUpClass(cls):
         cls.pw, cls.browser = _browserjob.start_chrome(args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
@@ -136,7 +144,7 @@ class Zone(Library, unittest.TestCase):
                 self.fine(p, f"{size}-4-order")
                 p.keyboard.press("Escape")
                 p.click(".ls-seg >> text=Radio")
-                p.wait_for_selector(".ls-meter")
+                p.wait_for_selector(".ls-meter" if not self.WEBKIT else ".ls-side .ls-big")
                 p.wait_for_timeout(300)
                 self.fine(p, f"{size}-5-radio")
                 p.evaluate("Listening.mount(document.getElementById('one'), {mode: 'browser', compact: true})")
@@ -209,6 +217,73 @@ class Zone(Library, unittest.TestCase):
         p.click(".ls-side >> text=Back to")
         self.runs(p, "1")
 
+    def test_versions_play_equally_loud_and_never_over_full_scale_and_it_can_be_switched_off(self):
+        t = np.arange(20 * 44100) / 44100
+        for n, amp in ((1, 0.25), (2, 0.8)):                             # 10 dB apart
+            path = self.renders / "Pair" / f"Pair v{n}.wav"
+            path.parent.mkdir(exist_ok=True)
+            sf.write(str(path), amp * np.sin(2 * np.pi * 500 * t), 44100)
+            os.utime(path, (time.time() - 100 + n,) * 2)
+        before = {f.name: f.read_bytes() for f in (self.renders / "Pair").iterdir()}
+        p = self.page()
+        p.evaluate("""() => {                                            // what reaches the loudspeaker, before the volume slider
+          const was = AudioNode.prototype.connect;
+          AudioNode.prototype.connect = function (to, ...more) {
+            if (to === this.context.destination) { const a = window.tap = this.context.createAnalyser(); a.fftSize = 8192; was.call(this, a); }
+            return was.call(this, to, ...more); };
+          window.topNow = () => { const b = new Float32Array(8192); tap.getFloatTimeDomainData(b); return Math.max(...b.map(Math.abs)) / 0.81; }; }""")
+        self.open(p, "Pair")
+        if self.WEBKIT:
+            return self.turned_down(p)
+        c = self.ok("GET", "overview")["songs"][0]["slug"] + "/A"
+
+        def heard(v):
+            p.click(f"[data-c='{c}/{v}'][data-a=version]")
+            self.runs(p, v, 0.3)
+            p.wait_for_timeout(1700)
+            return p.evaluate("topNow()")
+        p.click(f"[data-c='{c}/1'][data-a=version]")
+        p.wait_for_selector(".ls-db:has-text('dB')")
+        p.evaluate("""() => { window.most = 0; setInterval(() => { most = Math.max(most, topNow()); }, 20); }""")
+        two, one = heard("2"), heard("1")
+        self.assertAlmostEqual(two, one, delta=0.02)
+        self.assertAlmostEqual(one, 0.8, delta=0.05)                    # the quiet one is lifted as far as there is room
+        self.assertLessEqual(p.evaluate("most"), 1.0)
+        self.assertRegex(p.inner_text(".ls-side [data-a=even]"), r"Same loudness\s+\+\d+\.\d dB")
+        p.click(".ls-side [data-a=even]")
+        self.assertEqual(p.get_attribute(".ls-side [data-a=even]", "aria-pressed"), "false")
+        self.assertAlmostEqual(heard("2"), 0.8, delta=0.03)
+        self.assertAlmostEqual(heard("1"), 0.25, delta=0.02)
+        self.show()
+        p.wait_for_selector(".ls-side [data-a=even][aria-pressed=false]")
+        self.assertEqual({f.name: f.read_bytes() for f in (self.renders / "Pair").iterdir()}, before)
+        self.assertEqual(p.wrong, [])
+
+    def turned_down(self, p):
+        p.evaluate("""() => { const was = HTMLMediaElement.prototype.play; window.sounds = []; HTMLMediaElement.prototype.play = function () { sounds.push(this); return was.call(this); }; }""")
+        c, seen = self.ok("GET", "overview")["songs"][0]["slug"] + "/A", {}
+        for v in ("1", "2"):
+            p.click(f"[data-c='{c}/{v}'][data-a=version]")
+            self.runs(p, v, 0.3)
+            p.wait_for_selector(".ls-db:has-text('dB')")
+            p.wait_for_timeout(1700)
+            seen[v] = p.evaluate("sounds.filter(a => !a.paused).map(a => a.volume)")
+        self.assertEqual([len(x) for x in seen.values()], [1, 1])
+        self.assertAlmostEqual(seen["1"][0], 0.81, delta=0.01)
+        self.assertAlmostEqual(seen["2"][0], 0.81 * 0.25 / 0.8, delta=0.01)
+        self.assertEqual(p.wrong, [])
+
+    def test_a_file_the_browser_cannot_play_says_why(self):
+        (self.renders / "Phone").mkdir()
+        song = self.renders / "Phone" / "Idea.m4a"
+        song.write_bytes(b"not music")
+        os.utime(song, (time.time() - 60,) * 2)
+        with mock.patch.object(AUC, "find_ffmpeg", return_value=None), mock.patch.object(LA, "AFCONVERT", str(self.root / "none")):
+            p = self.page()
+            p.click("[aria-label='Play Phone']")
+            p.wait_for_selector("#ls-toast:has-text('needs FFmpeg')")
+        self.assertFalse(p.evaluate("Listening.playing()"))
+
     def master(self, title="Night Drive"):
         """slug/letter of that song's master."""
         song = next(s for s in self.ok("GET", "overview")["songs"] if s["title"] == title)
@@ -260,6 +335,9 @@ class Zone(Library, unittest.TestCase):
             p.click(".ls-side [aria-label=Next]")
             p.wait_for_function("b => { const n = Listening.now(); return n.song !== b.song || n.remix !== b.remix; }", arg=before)
         self.assertEqual(len(seen), 4)
+        if self.WEBKIT:
+            self.assertEqual(p.locator(".ls-meter").count(), 0)
+            return
         lit = p.evaluate("""async () => { await new Promise(r => setTimeout(r, 400)); const c = document.querySelector('.ls-meter'), g = c.getContext('2d').getImageData(2, 0, 1, 27).data; return [5, 21].map(y => [...g.slice(y * 4, y * 4 + 3)]); }""")
         self.assertEqual(lit, [[245, 166, 35]] * 2)
 
@@ -498,12 +576,31 @@ class Zone(Library, unittest.TestCase):
         p.evaluate("document.body.tabIndex = -1; document.body.focus()")
         seen, want = set(), p.evaluate("[...document.querySelectorAll('.ls button,.ls input,.ls textarea,.ls-bar button,.ls-bar input')].filter(n => n.getClientRects().length && !n.disabled).length")
         for _ in range(want):
-            p.keyboard.press("Tab")
+            p.keyboard.press("Alt+Tab" if self.WEBKIT else "Tab")      # on a Mac, WebKit's Tab alone goes to text fields
             k = p.evaluate("""() => { const a = document.activeElement, s = getComputedStyle(a); return [a.closest('.ls-bar') ? 'bar' : 'zone', a.dataset.k, s.outlineStyle, parseFloat(s.outlineWidth)]; }""")
             self.assertEqual(k[2], "solid", k)
             self.assertGreaterEqual(k[3], 2, k)
             seen.add((k[0], k[1]))
         self.assertEqual(len(seen), want)
+
+
+@unittest.skipUnless(HAVE and "webkit" in os.environ.get("HX_UI_ENGINES", ""), "WebKit is not asked for (HX_UI_ENGINES)")
+class ZoneInWebKit(Zone):
+    """What the installed app's window on a Mac is made of, and what differs there: how a song plays, and how controls look."""
+    WEBKIT = True
+
+    @classmethod
+    def setUpClass(cls):
+        from playwright.sync_api import sync_playwright
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.webkit.launch(headless=True)
+
+
+for _name in [n for n in vars(Zone) if n.startswith("test_") and n not in (
+        "test_nothing_is_cut_off_or_covered_at_any_size", "test_another_version_of_the_same_song_goes_on_at_the_same_second",
+        "test_versions_play_equally_loud_and_never_over_full_scale_and_it_can_be_switched_off", "test_radio_goes_on_with_the_next_song_and_the_buttons_and_loop_work",
+        "test_stars_and_the_place_are_still_there_after_a_reload", "test_every_control_has_a_name_and_the_tab_key_reaches_it")]:
+    setattr(ZoneInWebKit, _name, None)      # the same there: once is enough
 
 
 if __name__ == "__main__":

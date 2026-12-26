@@ -125,7 +125,7 @@ ul.plain{margin:6px 0;padding-left:20px}ul.plain li{margin:3px 0}.fileline{displ
 main:focus,main:focus-visible,h1:focus,h2:focus,.lesson h1:focus,.wa h1:focus{outline:none}.item:focus{outline:none}.item:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 ::placeholder{color:var(--mute);opacity:1}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.skiplink{position:absolute;left:8px;top:-60px;background:var(--card);border:2px solid var(--focus);padding:6px 12px;border-radius:8px;z-index:20;color:var(--ink)}.skiplink:focus{top:8px}
+.skiplink{position:absolute;left:8px;top:-6em;background:var(--card);border:2px solid var(--focus);padding:6px 12px;border-radius:8px;z-index:20;color:var(--ink)}.skiplink:focus{top:8px}
 #conn{position:fixed;left:0;right:0;top:0;z-index:50;display:flex;gap:12px;justify-content:center;align-items:baseline;padding:10px 16px;background:var(--hi, #c0392b);color:#fff;font-size:14px;font-weight:600}#conn button{font:inherit}
 #msg{position:sticky;top:var(--hh,49px);z-index:6;margin:0 auto;max-width:min(calc(900px * var(--ui-scale, 1)), 96vw);padding:0 16px}#msg .banner{display:flex;gap:12px;align-items:baseline;margin:8px 0;background:var(--card);box-shadow:0 2px 8px rgba(0,0,0,.15)}#msg .banner span{flex:1;overflow-wrap:anywhere}
 kbd{font:12px var(--mono);border:1px solid var(--line2,var(--line));border-bottom-width:2px;border-radius:var(--r2,5px);padding:0 5px;background:var(--bg2,var(--card))}

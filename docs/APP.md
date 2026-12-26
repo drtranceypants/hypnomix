@@ -60,6 +60,13 @@ keep their addresses. With HypnoDAW, `/` goes to `/daw/` and none of this is loa
   named `Song v1`, `Song v2` are versions of one remix.
 - **Access:** as for the rest of the app: this computer only, the page's token, no foreign website. The answers hold file
   names but no paths. A sound is asked for by song, letter and version, never by a path.
+- **A file dropped in the chat** gets a card. On this page it offers `songs` ("Add to my songs", a copy through
+  `listening_api.add_copy`) and leaves out what needs HypnoDAW's tracks (`usable` in `chat_cards.js`, `ctx.songs`).
+- **Same loudness:** `GET loudness/<slug>/<letter>/<version>` measures a file once (integrated LUFS and highest sample,
+  kept in `remix-desk/loudness.json`). The page plays the versions of a song at one loudness: quiet ones are turned up as far as
+  -1 dBFS allows, loud ones down. In WebKit (the app's own window on a Mac, Safari) songs play without Web Audio, because it lags
+  after a jump there: louder ones are only turned down, and Radio has no level meter.
+- **Formats:** a file the browser cannot play is asked for again with `?wav=1`: a WAV copy in HypnoMix's own folder, four at most.
 - **What the AI is told:** a message ends with `[Listening: "Song", Take, v2 at 1:24, rated 3 of 5]`, unless you switch that
   off. The server looks up which file that is and tells the AI its path and which seconds to measure. You see only the line.
 - **Orders** are Remix Desk's orders (below), sent from this computer. They need the switch **Start an AI agent for orders**
