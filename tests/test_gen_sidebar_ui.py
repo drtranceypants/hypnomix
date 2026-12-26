@@ -1073,7 +1073,9 @@ async function runScenario() {
         self.assertEqual(set(args) & {"force", "guard"}, set())
         pts = [(p["time"], p["value"]) for p in args["points"]]
         beat = 60 / 106
-        for got, want in zip(pts, [(16 * beat - 1.2, 0), (16 * beat, -3), (36 * beat, -3), (36 * beat + 1.2, 0)], strict=True):
+        wanted = [(16 * beat - 1.2, 0), (16 * beat, -3), (36 * beat, -3), (36 * beat + 1.2, 0)]
+        self.assertEqual(len(pts), len(wanted))
+        for got, want in zip(pts, wanted):
             self.assertAlmostEqual(got[0], want[0], places=2)
             self.assertAlmostEqual(got[1], want[1], places=2)
         from hypnomix.engineer import automation_rules as AR

@@ -113,6 +113,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Ten dubstep styles in Remix Mode and the Assistant:** five that change only the bass and keep your drums (the default), and five
   with a whole new drop, played by HypnoBass and HypnoDAW's built-in drums.
 - **Three more free plug-ins in the Store:** Neural Amp Modeler (NAM), OpenHorn (wind and brass) and Vorago (drones).
+- **Clip commands in the Command Palette (`⇧⌘P`):** select an audio clip and type "separate", "melody", "slice" or "remix" to
+  split it into stems, turn it into notes, cut it into slices or remix it. **HypnoJam** opens from there too.
 
 ### Changed
 - **One name for the DAW: HypnoDAW.** The window title, menus, help and setup used to mix it with "HypnoMix Studio". It is

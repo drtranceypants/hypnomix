@@ -213,6 +213,42 @@
       if (typeof HX.reverseClip === 'function' && cid) HX.reverseClip(cid);
       else if (HX.toast) HX.toast('Select a clip first to reverse it', 2000);
     });
+    /* The selected audio clip: the same functions its right-click menu calls. */
+    const selectedAudio = (what) => {
+      const id = HX.S && HX.S.ui && HX.S.ui.clipId;
+      const found = id && typeof HX.findClip === 'function' ? HX.findClip(id) : null;
+      if (found && found.track && found.clip && found.clip.kind === 'audio') return found;
+      if (HX.toast) HX.toast('Select an audio clip first ' + what, 2400);
+      return null;
+    };
+    const onClip = (id, title, subtitle, keywords, what, run) => {
+      add(id, 'Clip', title, subtitle, '', 'clip selected audio ' + keywords, () => {
+        const f = selectedAudio(what);
+        if (!f) return;
+        Promise.resolve(run(f.track, f.clip)).catch((e) => { if (HX.toast) HX.toast(String((e && e.message) || e), 4000); });
+      });
+    };
+    if (HX.stemSeparate && typeof HX.stemSeparate.separateClip === 'function') {
+      onClip('act:clipStems4', 'Split Clip into 4 Stems', 'Vocals, drums, bass and other, each on its own track', 'separate stems vocals drums bass instrumental acapella', 'to split it into stems',
+        (t, c) => HX.stemSeparate.separateClip(t, c, '4stem'));
+      onClip('act:clipStems6', 'Split Clip into 6 Stems', 'Vocals, drums, bass, guitar, piano and other, each on its own track', 'separate stems vocals drums bass guitar piano', 'to split it into stems',
+        (t, c) => HX.stemSeparate.separateClip(t, c, '6stem'));
+    }
+    if (HX.sliceMidi && typeof HX.sliceMidi.convertClip === 'function') {
+      [['melody', 'Melody', 'one line of notes'], ['harmony', 'Harmony', 'chords and several notes at once'], ['drums', 'Drums', 'kick, snare and hats']].forEach(([mode, name, sub]) => {
+        onClip('act:clipTo' + name, 'Audio to MIDI: ' + name, 'Writes ' + sub + ' on a new MIDI track', 'convert transcribe notes audio to midi ' + mode, 'to turn it into MIDI',
+          (t, c) => HX.sliceMidi.convertClip(t, c, mode));
+      });
+      onClip('act:clipSlice', 'Slice Clip to MIDI Track', 'Cuts at the hits and puts the slices on pads', 'chop slices sampler pads simpler transients', 'to slice it',
+        (t, c) => HX.sliceMidi.sliceClip(t, c, 'transients'));
+    }
+    if (typeof HX.openAiArranger === 'function') {
+      onClip('act:clipRemix', 'Remix This Clip…', 'Plays the clip again in another style, with the music model on your computer', 'ai arranger remix style replay local', 'to remix it',
+        () => { HX.openAiArranger('remix'); });
+    }
+    if (typeof HX.openHypnoJam === 'function') {
+      add('act:hypnoJam', 'AI', 'AI Jam Track — HypnoJam…', 'An AI player that joins in while you play', '', 'jam from here live accompaniment bandmate hypnojam', () => { HX.openHypnoJam(); });
+    }
     add('act:insertMidi', 'Create', 'Insert Empty MIDI Clip', 'Create a blank MIDI clip at the playhead or selection', '⇧⌘M', 'new midi clip notes', () => {
       if (typeof HX.insertEmptyMidiClip === 'function') HX.insertEmptyMidiClip();
     });
