@@ -18,9 +18,11 @@
   const DUCK_DB = -12;
   const HOLD_THRESHOLD_MS = 220;
 
-  const SpeechCtor = (typeof window !== 'undefined')
-    ? (window.SpeechRecognition || window.webkitSpeechRecognition || null)
-    : null;
+  function getSpeechCtor() {
+    return (typeof window !== 'undefined')
+      ? (window.SpeechRecognition || window.webkitSpeechRecognition || null)
+      : null;
+  }
 
   let listening = false;
   let activeBackend = null;
@@ -79,7 +81,7 @@
   }
 
   function hasWebSpeech() {
-    return typeof SpeechCtor === 'function';
+    return typeof getSpeechCtor() === 'function';
   }
 
   function hasTts() {
@@ -475,6 +477,7 @@
 
     let r = null;
     try {
+      const SpeechCtor = getSpeechCtor();
       r = new SpeechCtor();
       r.continuous = false;
       r.interimResults = true;

@@ -207,9 +207,14 @@ globalThis.HX = {
 };
 (0, eval)(fs.readFileSync(process.argv[1], 'utf8'));
 HX.automixGenres.open();
-setTimeout(() => {
-  console.log(JSON.stringify({ gets, posts }));
-}, 40);
+const deadline = Date.now() + 2000;
+(function wait() {
+  if (posts.length > 0 || Date.now() >= deadline) {
+    console.log(JSON.stringify({ gets, posts }));
+    return;
+  }
+  setTimeout(wait, 15);
+})();
 """
             run = subprocess.run(
                 ["node", "-e", script, str(js_path), json.dumps(menu)],
@@ -600,7 +605,7 @@ class PhonePage(OwnHome):
             assert css.count(f"safe-area-inset-{side}") >= 2
 
     def test_saved_copy_is_renewed_and_the_two_copies_match(self) -> None:
-        assert "'hypnodaw-mobile-shell-v7'" in (MOBILE / "sw.js").read_text(encoding="utf-8")
+        assert "'hypnodaw-mobile-shell-v8'" in (MOBILE / "sw.js").read_text(encoding="utf-8")
         run = subprocess.run([sys.executable, str(REPO / "scripts" / "sync_mobile_pwa.py"), "--check"], capture_output=True,
                              text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"}, check=False)
         assert run.returncode == 0, run.stdout + run.stderr

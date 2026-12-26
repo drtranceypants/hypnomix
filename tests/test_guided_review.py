@@ -325,18 +325,28 @@ class CardsTasteMemoryAndLayoutTests(GuidedReviewBase):
         self.assertTrue(ab_res["ok"])
         self.assertEqual(ab_res["memory_event"]["kind"], "ab_choice")
 
+        def _settle(cid, res_obj):
+            c = res_obj["card"]
+            end = time.monotonic() + 5.0
+            while c and c.get("state") == "busy" and time.monotonic() < end:
+                time.sleep(0.01)
+                c = K.get(cid)
+            return c
+
         # 2. Approve on A/B card writes accept event and keeps Undo button open
         card = K.get(res["first_card_id"])
         act_res = K.act(card["id"], "approve", None, card["rev"])
         self.assertTrue(act_res["ok"])
-        self.assertEqual(act_res["card"]["state"], "open")
-        self.assertEqual([a["id"] for a in act_res["card"]["actions"]], ["undo"])
+        c_approved = _settle(card["id"], act_res)
+        self.assertEqual(c_approved["state"], "open")
+        self.assertEqual([a["id"] for a in c_approved["actions"]], ["undo"])
 
         # 3. Undo on A/B card writes undo event and restores Approve/Skip/Change buttons
         c_after = K.get(card["id"])
         undo_res = K.act(c_after["id"], "undo", None, c_after["rev"])
         self.assertTrue(undo_res["ok"])
-        self.assertIn("approve", [a["id"] for a in undo_res["card"]["actions"]])
+        c_undone = _settle(c_after["id"], undo_res)
+        self.assertIn("approve", [a["id"] for a in c_undone["actions"]])
 
         # 4. Skip writes reject event, Change writes user_edit event with user words
         r_skip = GR.record_decision(sd, "m1", "skip", words="keep the guitar warmth", source="assistant", home=self.home)

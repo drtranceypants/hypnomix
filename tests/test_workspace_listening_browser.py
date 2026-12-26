@@ -109,6 +109,7 @@ class Together(Library, unittest.TestCase):
         self.assertEqual(p.locator(".hx-card-file .hx-card-actions button").all_inner_texts(), ["Add to my songs", "Scan / review"])
         p.click("[data-card-action=songs]")
         p.wait_for_selector("#ws-lz .ls-song:has-text('First Light')")
+        p.wait_for_selector(".hx-card-file:has-text('is in your songs now.')")
         self.assertIn("'First Light' is in your songs now.", p.inner_text(".hx-card-file"))
         p.evaluate("f => { WS.dropPaths(f); }", [str(two), str(three)])
         p.wait_for_selector(".hx-choice-list")
