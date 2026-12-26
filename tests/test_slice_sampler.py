@@ -199,6 +199,41 @@ class SliceSamplerCoreTests(unittest.TestCase):
         self.assertEqual(_sha256(c1), h1_before)
         self.assertEqual(_sha256(c2), h2_before)
 
+    def test_where_the_audio_begins_in_the_song_is_kept_in_the_card_and_after_adjusting(self):
+        wav = _make_drum_wav(self.root / "at_loop.wav", hits=8, spacing_s=0.5)
+        make = lambda **more: SL.create_preview_session(path=wav, mode="beats", bpm=120.0, target_count=8, emit_card=True, **more)
+
+        res = make(at_sec=50.0)
+        self.assertEqual(res["card_data"]["at_sec"], 50.0)
+        self.assertEqual(K.get(res["card_id"])["data"]["at_sec"], 50.0)          # the card the page shows says it
+        adj = SL.adjust_preview_session(res["preview_id"], target_count=12)
+        self.assertEqual(adj["card_data"]["at_sec"], 50.0)                        # More / Fewer / another mode keep it
+        adj = SL.adjust_preview_session(res["preview_id"], mode="transients", layout="keys", base_note=48)
+        self.assertEqual(adj["card_data"]["at_sec"], 50.0)
+
+        self.assertIsNone(make()["card_data"]["at_sec"])                           # not given: none (the notes start at 0)
+        self.assertEqual(make(at_sec=0)["card_data"]["at_sec"], 0.0)
+        self.assertEqual(make(at_sec=12.3456789)["card_data"]["at_sec"], 12.345679)
+        for odd, want in ((float("nan"), None), (float("inf"), None), (float("-inf"), None), (-5.0, 0.0), (-0.0, 0.0)):
+            with self.subTest(at_sec=odd):
+                odd_res = make(at_sec=odd)
+                self.assertEqual(odd_res["card_data"]["at_sec"], want)
+                self.assertEqual(SL.adjust_preview_session(odd_res["preview_id"], target_count=6)["card_data"]["at_sec"], want)
+
+        code, prev = SL.handle_post("/api/daw/slice-sampler/preview", {
+            "path": str(wav), "mode": "beats", "bpm": 120.0, "target_count": 8, "at_sec": 50.0, "emit_card": True})
+        self.assertEqual(code, 200)
+        self.assertEqual(prev["card_data"]["at_sec"], 50.0)
+        code, prev = SL.handle_post("/api/daw/slice-sampler/preview", {"path": str(wav), "mode": "beats", "bpm": 120.0, "emit_card": False})
+        self.assertEqual((code, prev["card_data"]["at_sec"]), (200, None))
+        code, prev = SL.handle_post("/api/daw/slice-sampler/preview", {"path": str(wav), "mode": "beats", "at_sec": -3, "emit_card": False})
+        self.assertEqual((code, prev["card_data"]["at_sec"]), (200, 0.0))
+        code, prev = SL.handle_post("/api/daw/slice-sampler/preview", {"path": str(wav), "mode": "beats", "at_sec": "nan", "emit_card": False})
+        self.assertEqual((code, prev["card_data"]["at_sec"]), (200, None))
+        code, err = SL.handle_post("/api/daw/slice-sampler/preview", {"path": str(wav), "mode": "beats", "at_sec": "soon", "emit_card": False})
+        self.assertEqual(code, 400)
+        self.assertIn("error", err)
+
     def test_human_first_separated_stem_guard_blocks_demucs_unless_overridden(self):
         demucs_dir = self.root / "htdemucs" / "song_a"
         demucs_dir.mkdir(parents=True)
