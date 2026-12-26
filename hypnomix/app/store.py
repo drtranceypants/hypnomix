@@ -2,8 +2,8 @@
 
 The catalogue and the installer live in hypnomix/store/ (`hypnomix store` does the same from a terminal). This file
 runs one install or uninstall at a time in the background, reports its progress to the page, and after a plug-in
-is installed asks the HypnoDAW engine (if one is connected over MCP) to rescan its plug-ins, when the engine has a
-tool for that. The engine's MCP surface has none yet, so the page says to rescan in the DAW (or restart it).
+is installed asks the HypnoDAW engine (if one is connected) to rescan its plug-ins; without one the page says when the
+new plug-in shows up.
 
 Sounds install on macOS, Windows and Linux. The plug-in downloads in the catalogue are Mac files: on another system the page
 says so (state() carries platform_note, and each item says in "here" whether it can be installed on this computer) and
@@ -67,14 +67,15 @@ def rescan():
         return dict(connected=False, tool=None, ok=False,
                     message="No HypnoDAW engine is connected, so nothing was rescanned: your DAW finds new plug-ins "
                             "when it next starts or rescans.")
-    tool = next((t for t in tools if RESCAN_TOOL.search(t)), None)
+    tools.sort(key=lambda t: "rescan" not in t.lower())       # plugin_scan_status only tells, plugin_rescan does it
+    tool = next((t for t in tools if RESCAN_TOOL.search(t) and "status" not in t.lower()), None)
     if not tool:
         return dict(connected=True, tool=None, ok=False,
                     message="The HypnoDAW engine is connected but has no plug-in rescan tool over MCP yet: rescan "
                             "plug-ins in the DAW (its Plugin Manager), or restart it, to see the new ones.")
     try:
         _rpc(url, "tools/call", {"name": tool, "arguments": {}}, timeout=120)
-        return dict(connected=True, tool=tool, ok=True, message=f"The HypnoDAW engine rescanned its plug-ins ({tool}).")
+        return dict(connected=True, tool=tool, ok=True, message="HypnoDAW is looking through your plug-ins now; the new one is in the Browser in a moment.")
     except Exception as e:
         return dict(connected=True, tool=tool, ok=False, message=f"The engine's {tool} failed: {e}")
 

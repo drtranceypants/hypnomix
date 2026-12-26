@@ -3880,7 +3880,7 @@
     if (greeting) { const gi = msgs.indexOf(greeting); if (gi >= 0) msgs.splice(gi, 1); greeting = null; }   /* the mock session's greeting is not true any more */
     if (announced !== S.session.name) {                  /* said once per session, again only when its name changes (a re-read says nothing) */
       announced = S.session.name;
-      sys('Connected to the engine. Cards from the mock session were closed.');
+      sys('Your song is open now. The cards of the demo song were closed.');
       const say = sessionLine();
       ai(say.line, say.chips);
       msgs[msgs.length - 1].intro = true;

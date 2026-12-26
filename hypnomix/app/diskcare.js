@@ -84,7 +84,7 @@ function popup() {
   p = document.createElement('div'); p.id = 'dcpop';
   const L = D && D.last;
   p.innerHTML = `<b>Disk care</b>
-    <div class="small" style="margin-top:4px">${gb(D.free)} free of ${gb(D.total)}. ${L ? `Last clean ${esc(new Date(L.when * 1000).toLocaleString())}: freed ${gb(L.freed)}${L.held ? `, moved ${gb(L.held)} of WAVs to holding` : ''}.` : 'Not cleaned yet.'}</div>
+    <div class="small" style="margin-top:4px">${gb(D.free)} free of ${gb(D.total)}. ${L ? `Last clean ${esc(new Date(L.when * 1000).toLocaleString())}: freed ${gb(L.freed)}${L.held ? `, moved ${gb(L.held)} of WAVs to holding` : ''}.${L.dedup && num(L.dedup.cloned_files) ? ` ${num(L.dedup.cloned_files)} identical audio file${num(L.dedup.cloned_files) === 1 ? '' : 's'} in your projects now share${num(L.dedup.cloned_files) === 1 ? 's' : ''} disk space with another copy.` : ''}` : 'Not cleaned yet.'}</div>
     <label><input type="checkbox" id="dcauto" ${D.auto ? 'checked' : ''}> <span>Clean automatically: weekly, and straight away when the disk is nearly full</span></label>
     <label><input type="checkbox" id="dcwavs" ${D.wavs ? 'checked' : ''}> <span>Also old WAVs on the Desktop and in Downloads (30+ days, not used by a project, not named final or master). They're moved to a holding folder for 14 days first.</span></label>
     <div class="small" style="margin-top:10px">Also look for HypnoMix scans and hypnomix-out folders in (one folder per line):</div>
@@ -116,7 +116,7 @@ function popup() {
     hold(true);
     try {
       P = state(await post('/api/diskcare/preview', {})) || {};
-      planEl.innerHTML = planHtml(arr(P.plan)) + (arr(P.blocked).length
+      planEl.innerHTML = planHtml(arr(P.plan)) + '<div class="small" style="margin-top:6px">Where your disk can, identical audio files in your projects also get to share the same space. Every file stays where it is and sounds the same.</div>' + (arr(P.blocked).length
         ? `<div class="small" style="margin-top:6px">Couldn't read: ${arr(P.blocked).map(x => esc(String(x))).join(', ')}. Allow HypnoMix in System Settings (System Preferences on older macOS) → Privacy &amp; Security → Files and Folders.</div>` : '');
     } catch (e) {
       planEl.innerHTML = `<div class="small" style="margin-top:8px;color:var(--hi)">${esc((e && e.message) || 'Could not preview disk care.')}</div>`;

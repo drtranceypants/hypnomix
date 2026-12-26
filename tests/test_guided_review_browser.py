@@ -436,7 +436,7 @@ class GuidedReviewBrowserQA(unittest.TestCase):
             box.locator("button.primary").click()
             page.wait_for_function("() => document.querySelector('#grStart.gr-start-only')", timeout=5000)
             self.assertTrue(page.evaluate("() => document.querySelector('#grChatHost').hidden"))
-            self.assertGreater(box.locator("button.primary, button.btn").count(), 1)
+            page.wait_for_function("() => document.querySelectorAll('#grStart button.btn').length > 1", timeout=5000)       # drawn again when the song has been asked for its state
             page.evaluate("() => { window.__t.scanned = true; HX.emit('review', { what: 'scanned', dir: '/x/scan' }); }")     # the scan is done: straight on to the fixes
             page.wait_for_function("() => window.__t.started.length === 1", timeout=5000)
         finally:

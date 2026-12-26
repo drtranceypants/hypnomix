@@ -328,6 +328,13 @@ def _open(url, headers=None, timeout=30):
     return _opener.open(req, timeout=timeout)
 
 
+def _offline(e):
+    """A sentence for a connection that never came about, with the system's own words kept in brackets."""
+    why = getattr(e, "reason", None) or e
+    why = getattr(why, "strerror", None) or why
+    return f"Check your internet connection and try again ({why})"
+
+
 def _github(path):
     h = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     tok = os.environ.get("HYPNOMIX_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")
@@ -342,9 +349,9 @@ def _github(path):
                              "(or set GITHUB_TOKEN for a higher limit)")
         raise StoreError(f"GitHub said {e.code} for {path}")
     except urllib.error.URLError as e:
-        raise StoreError(f"could not reach GitHub: {e.reason}")
+        raise StoreError(f"could not reach GitHub. {_offline(e)}")
     except (OSError, http.client.HTTPException) as e:      # a timeout or a dropped connection while the answer is read
-        raise StoreError(f"could not reach GitHub: {e}")
+        raise StoreError(f"could not reach GitHub. {_offline(e)}")
     if len(raw) > MAX_API_BYTES:
         raise StoreError(f"GitHub's answer for {path} is far larger than a release listing; refused")
     try:
@@ -505,8 +512,12 @@ def download(url, dest, sha256=None, size=None, progress=None, max_bytes=None, d
                              "nothing was installed")
         os.replace(part, dest)
         return digest
-    except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
-        raise StoreError(f"download failed: {getattr(e, 'reason', e)}")
+    except urllib.error.HTTPError as e:
+        raise StoreError(f"download failed: the maker's server answered {e.code} ({e.reason}). Try again later, or get it from the maker's own page")
+    except urllib.error.URLError as e:                     # no connection at all
+        raise StoreError(f"download failed: the maker's server could not be reached. {_offline(e)}")
+    except (http.client.HTTPException, OSError) as e:      # it broke off on the way, or the disk refused
+        raise StoreError(f"download failed: {e}")
     finally:
         try:                                               # the unfinished file never outlives a failed download, and a
             part.unlink()                                  # file that cannot be removed (held open by a scanner on

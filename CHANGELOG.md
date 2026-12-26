@@ -50,6 +50,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   link instead: that one goes through a collab site that somebody runs, and you need its address and host key. Recorded
   takes land on their own new tracks. The effects on your Master are not in the parts.
 - **Disk care finds identical audio in your projects** and lets the copies share the same disk space, where your disk can.
+  Every file keeps its name, dates and tags, and sounds the same.
 - **Studio Link (off by default):** let the HypnoMix app on your phone or tablet play, stop and mix the session that is
   open on this computer. Turn it on in Preferences → Studio Link (or for one run with `hypnomix app --studio-link`), show a
   pairing code there and type it in the app. The app itself still listens on this computer only: Studio Link is a second,
@@ -137,7 +138,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   track to follow, and `--unsure-click` makes a click for only the spots worth checking by ear.
 - **Ten dubstep styles in Remix Mode and the Assistant:** five that change only the bass and keep your drums (the default), and five
   with a whole new drop, played by HypnoBass and HypnoDAW's built-in drums.
-- **Three more free plug-ins in the Store:** Neural Amp Modeler (NAM), OpenHorn (wind and brass) and Vorago (drones).
+- **Three more free plug-ins in the Store:** Neural Amp Modeler (NAM), OpenHorn (wind and brass) and Vorago (drones). The
+  Store in HypnoDAW now shows how far an install is, asks when it needs your answer, and says when something went wrong.
 - **Clip commands in the Command Palette (`⇧⌘P`):** select an audio clip and type "separate", "melody", "slice" or "remix" to
   split it into stems, turn it into notes, cut it into slices or remix it. **HypnoJam** opens from there too.
 

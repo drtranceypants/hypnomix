@@ -322,6 +322,7 @@ class SliceSamplerCoreTests(unittest.TestCase):
         final_card = K.get(cid)
         self.assertEqual(final_card["state"], "done")
         self.assertTrue(Path(final_card["data"]["state_path"]).is_file())
+        self.assertRegex(final_card["result"], r"12 slices on the notes .*The original '.+' still plays too: mute one of the two")
         self.assertEqual(len(self.e.writes()), 1)
         self.assertEqual(self.e.writes()[0][0], "tracks_add")
 
@@ -650,7 +651,7 @@ class SliceSamplerChromeBrowserTests(unittest.TestCase):
                 timeout=15000,
             )
             result_text = page.locator("#hxSliceTestHost .hx-card-slices .hx-card-result").text_content()
-            self.assertIn("64 zones", result_text)
+            self.assertIn("64 slices on the notes C1–D#6", result_text)
             self.assertEqual(console_errors, [], f"Uncaught page errors: {console_errors}")
         finally:
             ctx.close()

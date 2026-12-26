@@ -211,6 +211,72 @@ class FxChainsAndFirstPartyBrowser(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_a_store_install_is_followed_to_its_end(self):
+        """The Store window said "Queued" for ever: no failure, no question, no end was ever shown there."""
+        from playwright.sync_api import sync_playwright
+        item = dict(STORE["items"][0], method="bundles", verification="none", size="146 MB", homepage="https://example.org/",
+                    source={"type": "github", "repo": "maker/synth"}, note="The maker calls it a preview.")
+        kept = dict(item, id="drone", name="Drone", method="pkg", verification="pinned")
+        jobs, asked, state = {}, [], {"installed": {}}
+
+        def install(route):
+            body = json.loads(route.request.post_data or "{}")
+            asked.append(body)
+            iid = body["id"]
+            jobs[iid] = {"action": "install", "phase": "download", "got": 73_000_000, "total": 146_000_000, "ended": None}
+            route.fulfill(json=jobs[iid])
+
+        def end(iid, **how):
+            jobs[iid] = dict(jobs[iid], ended=1.0, **how)
+
+        with sync_playwright() as p:
+            browser, page, errs, _ = self._page(p, 1280, 800, "dark")
+            try:
+                page.route("**/api/store/state", lambda r: r.fulfill(json=dict(STORE, items=[item, kept])))
+                page.route("**/api/store/jobs", lambda r: r.fulfill(json={"jobs": jobs, "status": state["installed"]}))
+                page.route("**/api/store/install", install)
+                page.route("**/api/store/forget", lambda r: r.fulfill(json={"ok": True}))
+                page.evaluate("() => HX.openAppOverlay('store')")
+                card = page.locator("[data-store-id=surge]")
+                card.wait_for(timeout=5000)
+                # what to know first, and where it comes from
+                card.locator("summary").click()
+                for words in ("The maker calls it a preview.", "cannot be checked", "github.com/maker/synth/releases"):
+                    self.assertIn(words, card.inner_text())
+                button, job = card.locator(".hx-ov-card-acts button"), card.locator(".hx-store-job")
+                button.click()
+                page.wait_for_function("() => /Downloading 73 MB of 146 MB/.test(document.querySelector('[data-store-id=surge]').innerText)", timeout=5000)
+                self.assertTrue(button.is_disabled())
+                self.assertNotIn("Queued", card.inner_text())
+                # no network: said on the card, and it can be tried again
+                end("surge", error="could not reach GitHub. Check your internet connection and try again (Connection refused)")
+                card.locator(".hx-store-job.err").wait_for(timeout=5000)
+                self.assertIn("Check your internet connection", job.inner_text())
+                self.assertIn("Nothing was installed.", job.inner_text())
+                self.assertEqual(button.inner_text(), "Install Free")
+                card.locator("button:has-text('Try again')").click()
+                # nothing to check the download against: asked first, installed only after the yes
+                end("surge", error="not verified", unverified="not verified")
+                card.locator(".hx-store-job.ask").wait_for(timeout=5000)
+                self.assertEqual([a["unverified"] for a in asked], [False, False])
+                card.locator("button:has-text('Install anyway')").click()
+                page.wait_for_function("() => /Downloading/.test(document.querySelector('[data-store-id=surge]').innerText)", timeout=5000)
+                self.assertTrue(asked[-1]["unverified"])
+                state["installed"] = {"surge": {"installed": True, "method": "bundles"}}
+                end("surge", result={"entry": {"method": "bundles", "paths": ["/x"]}})
+                card.locator(".hx-store-job.ok").wait_for(timeout=5000)
+                self.assertIn("Installed", button.inner_text())
+                # an installer that was only kept is not called installed
+                drone = page.locator("[data-store-id=drone]")
+                drone.locator(".hx-ov-card-acts button").click()
+                state["installed"]["drone"] = {"installed": True, "method": "pkg"}
+                end("drone", result={"entry": {"method": "pkg", "note": "Read it, then run it yourself."}})
+                drone.locator(".hx-store-job.pkg").wait_for(timeout=5000)
+                self.assertEqual(drone.locator(".hx-ov-card-acts button").inner_text(), "Show installer")
+                self.assertEqual(errs, [])
+            finally:
+                browser.close()
+
     def test_waits_for_the_plugin_scan_and_can_be_cancelled(self):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
