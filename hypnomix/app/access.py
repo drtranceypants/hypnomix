@@ -52,7 +52,7 @@ Routes that do NOT require the token (and why they are safe):
     `access.ask_code` is off).
   - Static scripts and read-only bundled assets: /favicon.ico, /review.js, /chat.js,
     /wiki.js, /store.js, /report.js, /diskcare.js, /update.js, /setup.js, /voice.js,
-    /teacher.js, /create.js, /daw/* static files, /wiki/assets/* (contain no user data or
+    /teacher.js, /create.js, /listening.js, /daw/* static files, /wiki/assets/* (contain no user data or
     secrets).
   - POST /api/access/unlock: exchanges a one-time code for a session cookie.
   - Local DAW device / REAPER panel routes: /api/live/poll, /api/live/step,
@@ -99,7 +99,7 @@ GET_PUBLIC_ROUTES = frozenset({
     "/", "/daw", "/daw/", "/m4l-chat", "/m4l-chat/", "/m4l-arranger", "/m4l-arranger/", "/m4l-remixer", "/m4l-remixer/", "/favicon.ico",
     "/review.js", "/chat.js", "/wiki.js", "/store.js", "/report.js",
     "/diskcare.js", "/update.js", "/setup.js", "/voice.js", "/teacher.js", "/create.js", "/studio-link",
-    "/workspace.js", "/workspace.css", "/workchat.js", "/onboarding.js",
+    "/workspace.js", "/workspace.css", "/workchat.js", "/onboarding.js", "/listening.js",
 })
 GET_PUBLIC_PREFIXES = ("/daw/", "/wiki/assets/")
 GET_DEVICE_ROUTES = frozenset({

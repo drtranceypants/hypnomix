@@ -495,6 +495,7 @@ jobs:
               tests/test_daw_tempo_drop_browser.py
               tests/test_daw_tempo_history_and_drop.py
               tests/test_guided_review_browser.py
+              tests/test_listening_browser.py
               tests/test_slice_sampler.py
               tests/test_workspace_browser.py
           # Windows runs every file too, with Chromium (WebView2) only. (2.1.0 left five files and one test off Windows: three
@@ -564,6 +565,7 @@ jobs:
               tests/test_daw_tempo_drop_browser.py
               tests/test_daw_tempo_history_and_drop.py
               tests/test_guided_review_browser.py
+              tests/test_listening_browser.py
               tests/test_slice_sampler.py
               tests/test_workspace_browser.py
     env:

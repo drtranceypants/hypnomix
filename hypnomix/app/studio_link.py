@@ -615,6 +615,48 @@ class LinkServer(LocalServer):
                 pass
 
 
+def send_sound(h, sound):
+    """Answer a request with a sound, or the part of it that was asked for. `h` is the handler of this server or of the app's own."""
+    with open(sound.path, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        status, first, last = 200, 0, size - 1
+        asked = re.fullmatch(r"bytes=([0-9]{0,18})-([0-9]{0,18})", (h.headers.get("Range") or "").strip())
+        if asked and any(asked.groups()):                       # anything else is answered with the whole file, as the standard says
+            start, end = asked.groups()
+            if start:
+                first, last = int(start), min(int(end or last), last)
+            else:
+                first = max(0, size - int(end))
+            status = 206
+            if start and end and int(end) < first:
+                status, first, last = 200, 0, size - 1
+            elif first >= size:
+                raise Refused(416, "The file is shorter than that.", {"Content-Range": f"bytes */{size}"})
+        left = last - first + 1
+        h.send_response(status)
+        for k, v in {"Content-Type": sound.kind, "Content-Length": str(left), "Accept-Ranges": "bytes", "Cache-Control": "no-store"}.items():
+            h.send_header(k, v)
+        if isinstance(h, Handler):                              # the app's own server puts it on every answer
+            h.send_header("X-Content-Type-Options", "nosniff")
+        if status == 206:
+            h.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+        if not getattr(h, "_read_all", True):
+            h.close_connection = True
+            h.send_header("Connection", "close")
+        h.end_headers()
+        f.seek(first)
+        while h.command != "HEAD" and left:
+            try:
+                block = f.read(min(left, 1 << 18))
+            except OSError:                                     # the disk went away
+                block = b""
+            if not block:                                       # it became shorter meanwhile: the length promised cannot be kept
+                h.close_connection = True
+                break
+            h.wfile.write(block)
+            left -= len(block)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version, sys_version = "HypnoMix", ""
@@ -666,41 +708,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def _send_file(self, sound):
-        """A sound, or the part of it that was asked for."""
-        with open(sound.path, "rb") as f:
-            size = os.fstat(f.fileno()).st_size
-            status, first, last = 200, 0, size - 1
-            asked = re.fullmatch(r"bytes=([0-9]{0,18})-([0-9]{0,18})", (self.headers.get("Range") or "").strip())
-            if asked and any(asked.groups()):                       # anything else is answered with the whole file, as the standard says
-                start, end = asked.groups()
-                if start:
-                    first, last = int(start), min(int(end or last), last)
-                else:
-                    first = max(0, size - int(end))
-                status = 206
-                if start and end and int(end) < first:
-                    status, first, last = 200, 0, size - 1
-                elif first >= size:
-                    raise Refused(416, "The file is shorter than that.", {"Content-Range": f"bytes */{size}"})
-            left = last - first + 1
-            self.send_response(status)
-            for k, v in {"Content-Type": sound.kind, "Content-Length": str(left), "Accept-Ranges": "bytes", "Cache-Control": "no-store",
-                         "X-Content-Type-Options": "nosniff"}.items():
-                self.send_header(k, v)
-            if status == 206:
-                self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
-            if not self._read_all:
-                self.close_connection = True
-                self.send_header("Connection", "close")
-            self.end_headers()
-            f.seek(first)
-            while self.command != "HEAD" and left:
-                block = f.read(min(left, 1 << 18))
-                if not block:                                       # it became shorter meanwhile: the length promised cannot be kept
-                    self.close_connection = True
-                    break
-                self.wfile.write(block)
-                left -= len(block)
+        send_sound(self, sound)
 
     def _from_an_app(self):
         """Not a browser, and asking for this computer by an address or a local name."""
