@@ -176,10 +176,10 @@ run(async () => {
     def test_a_duplicated_track_keeps_its_pads_its_group_and_the_colours_of_its_clips(self):
         r = _pagejs.run(self, SETUP + """
 run(async () => {
-  R.a.plugins = [plug('urn:hypnomix:sampler', [1]), plug('serum', [2])];
+  R.a.plugins = [plug('urn:hypnomix:sampler', [1]), plug('big-synth', [2])];
   chain = { sides: 2, chain: [['plugin', 0], ['plugin', 1], ['fader', 0]] };
   Object.assign(T, {
-    plugin_list_available: () => ({ plugins: [{ uniqueId: 'urn:hypnomix:sampler', type: 'lv2' }, { uniqueId: 'serum', type: 'vst3' }] }), plugin_set_property: () => null, group_add: () => null,
+    plugin_list_available: () => ({ plugins: [{ uniqueId: 'urn:hypnomix:sampler', type: 'lv2' }, { uniqueId: 'big-synth', type: 'vst3' }] }), plugin_set_property: () => null, group_add: () => null,
     tracks_add: (a) => { R.n = { id: 'n', type: 'midi_track', in: 1, fader: 0, pan: 0.5, plugins: [], sends: [], lines: {} }; return { created: { routes: [{ id: 'n' }] } }; },
     track_get_regions: () => ({ regions: [{ regionId: 'c1', name: 'Verse', startSample: 0 }, { regionId: 'c0', name: 'Take 1', startSample: 0, hidden: true }] }),
     region_copy_to_sample: (a) => ({ regionId: a.regionId + '-copy', name: 'Verse' }), track_set_mute: () => null, track_set_color: () => null });
@@ -195,7 +195,7 @@ run(async () => {
   out({ left: got.left, zones: one('plugin_set_property'), group: one('group_add'), copies: one('region_copy_to_sample').length, col: col.slice(), unread: (await HX.trackCopy.duplicate(track)).left });
 });
 """)
-        self.assertEqual(r["left"], ["what was loaded inside serum (presets, sounds)"])
+        self.assertEqual(r["left"], ["what was loaded inside big-synth (presets, sounds)"])
         self.assertEqual(r["zones"], [{"id": "n", "pluginIndex": 0, "propertyUri": "urn:hypnomix:sampler:zones", "value": "36|37", "valueType": "string"}])
         self.assertEqual(r["group"], [{"group_id": "g", "track_ids": ["n"]}])
         self.assertEqual(r["copies"], 1)                                      # a hidden take below stays where it is
