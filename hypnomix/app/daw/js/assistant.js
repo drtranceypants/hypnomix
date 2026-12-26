@@ -2560,6 +2560,10 @@
     if (/\b(open|show|new\s+from)\s+templates?\b|^templates$/i.test(q)) {
       return runUi('open_dialog', { dialog: 'templates' }, 'Opened Session Templates');
     }
+    if (/^connect\s+(an?\s+|the\s+)?(free\s+)?(google\s+)?ai$/i.test(q.trim())) {
+      openQuickAiCard();
+      return { say: 'Here is how to connect an AI. Google’s has a free plan. Every program and plan is in <b>Setup</b>.' };
+    }
     if (/\b(open|start|show)\s+(the\s+)?(guided\s+)?tour\b|^tour$/i.test(q)) {
       return runUi('open_dialog', { dialog: 'tour' }, 'Opened Guided Interactive Tour');
     }
@@ -2677,8 +2681,24 @@
     return null;
   }
 
+  /* A real song and no AI connected: only plain requests about a track are understood here, and it says so */
+  const WANTS_AI = 'No AI is connected yet, so I only understand plain requests about a track: louder, quieter, mute or solo. With an AI connected you can ask in your own words.';
+  function noAiYet() {
+    const t = S.session && (S.session.tracks || [])[0], name = t && t.name.toLowerCase();
+    return { say: WANTS_AI, chips: ['Connect an AI', ...(name ? ['Turn the ' + name + ' down 2 dB'] : []), 'Scan the mix'] };
+  }
+  /* "the drums are too loud", "less bass", "make the vocal quieter": which way, or 0 */
+  function louderOrQuieter(q) {
+    if (/\b(down|quieter|softer|lower|reduce|cut|too loud)\b/.test(q)) return -1;
+    if (/\b(up|louder|raise|boost|too quiet|too soft)\b/.test(q)) return 1;
+    const m = q.match(/^(?:(?:a )?(?:little|bit|lot|much) |i (?:want|need) |give me )?(more|less|too much|not enough|too little)(?: of)?(?: the)? ([a-z0-9 ]+?)(?: please)?$/);
+    if (!m || /\b(on|in|for|to|from|with|at|the)\b/.test(m[2])) return 0;      /* "less reverb on the vocal" is not about how loud the vocal is */
+    return m[1] === 'more' || m[1] === 'not enough' || m[1] === 'too little' ? 1 : -1;
+  }
+
   function brain(text) {
     const q = text.toLowerCase().trim();
+    const real = HX.mcp.connected;                           // the made-up answers below are for the demo song only
     const lead = T('Lead Vocal'), h1 = T('Harmony 1'), h2 = T('Harmony 2');
     const num = q.match(/(-?\d+(?:\.\d+)?)\s*(db|decibel)?/);
 
@@ -2819,7 +2839,7 @@
       if (!o) return { say: 'I looked for a quiet clip on the lead and found none to lift in this session, so there is nothing to change. The scan in Review checks the vocal level line to line.' };
       return { say: 'Line to line, the lead is even except <b>Verse 2 B</b>, which sits about 2.8 dB under the song median. I would lift only that clip, on your comp, and leave the rest alone.', card: { title: 'Even out the lead in verse 2', ops: [o], note: 'Clip gain only; no compression, no re-render.' }, reads: [lead && { tool: 'track_get_regions', args: { id: lead.id }, label: 'track_get_regions ' + lead.name }].filter(Boolean) };
     }
-    if (/(lead|vocal|vox).*(forward|louder|up|buried|sit|front|quiet|lost)|(louder|forward|up).*(lead|vocal|vox)/.test(q)) {
+    if (/(lead|vocal|vox).*(forward|louder|\bup\b|buried|\bsit|front|quiet(?!er)|lost)|(louder|forward|up).*(lead|vocal|vox)/.test(q)) {
       if (HX.mcp.connected) {
         if (!lead) return { say: 'I have not measured the vocal balance on this session yet. Run a scan in <b>Review</b> (⌘4) to check it.' };
         return { say: 'I have not measured the vocal balance on this session yet — run a scan in <b>Review</b> (⌘4) for measured levels, or I can lift <b>' + HX.esc(lead.name) + '</b> by 1.5 dB now.', card: { title: 'Bring ' + lead.name + ' forward', ops: [fader(lead, lead.faderDb + 1.5)] }, reads: [readTrack(lead)].filter(Boolean) };
@@ -2828,17 +2848,17 @@
       const hc = clipOp(h1, 'Chorus 1 hi', -2.4); if (hc) ops.push(hc);
       return { say: 'The lead is about 1.5 dB shy of the band in the choruses. I would lift its fader 1.5 dB. Harmony 1 already overshadows the lead in Chorus 1, so I would pull just that clip down to sit 1.5 dB under the melody; the other harmonies are fine and stay put.', card: { title: 'Bring the lead forward', ops }, reads: [readTrack(lead), readTrack(h1), readTrack(h2)].filter(Boolean) };
     }
-    if (/reverb|space|wet|depth|ambien|room/.test(q)) {
+    if (!real && /reverb|space|wet|depth|ambien|room/.test(q)) {
       const rv = HX.allTracks().find((t) => t.isReturn);
       const ops = [sendOp(h1, h1.sends[0].db + 3), sendOp(h2, h2.sends[0].db + 3), sendOp(lead, lead.sends[0].db + 1.5)];
       const d = rv && devOp(rv, 'ACE Reverb', 'Decay', 2.8); if (d) ops.push(d);
       return { say: 'More space without washing out the words: more send on both harmonies, a touch on the lead, and a slightly longer tail on the Reverb return.', card: { title: 'More space on the harmonies', ops }, reads: [readTrack(h1), readTrack(h2), readTrack(rv)].filter(Boolean) };
     }
-    if (/wid|stereo|pan/.test(q) && !findTrack(q.replace(/harmon(y|ies)/, ''))) {
+    if (!real && /wid|stereo|pan/.test(q) && !findTrack(q.replace(/harmon(y|ies)/, ''))) {
       const g = T('Guitar');
       return { say: 'Spreading the harmonies further apart and nudging the guitar out of the lead’s way:', card: { title: 'Widen the harmonies', ops: [{ trackId: h1.id, param: 'pan', after: -0.5 }, { trackId: h2.id, param: 'pan', after: 0.5 }, { trackId: g.id, param: 'pan', after: 0.56 }] }, reads: [readTrack(h1), readTrack(h2), readTrack(g)].filter(Boolean) };
     }
-    if (/drum|kick|snare|punch|tight/.test(q) && !/mute|solo/.test(q) && !/\b(down|up|louder|quieter|lower|raise|boost|cut)\b|\d\s*db/.test(q)) {
+    if (!real && /drum|kick|snare|punch|tight/.test(q) && !/mute|solo/.test(q) && !/\b(down|up|louder|quieter|lower|raise|boost|cut)\b|\d\s*db/.test(q)) {
       const d = T('Drums');
       return { say: 'For punch: a slower attack lets the transients through, a little more threshold holds the body, and a bit more saturation adds weight.', card: { title: 'Tighten the drums', ops: [devOp(d, 'ACE Compressor', 'Attack', 30), devOp(d, 'ACE Compressor', 'Threshold', -17), devOp(d, 'Saturator', 'Mix', 45)].filter(Boolean) }, reads: [readTrack(d)].filter(Boolean) };
     }
@@ -2853,14 +2873,17 @@
     if (t && /unmute/.test(q)) return { say: 'Unmute <b>' + HX.esc(t.name) + '</b>?', card: { title: 'Unmute ' + t.name, ops: [{ trackId: t.id, param: 'mute', after: false }] } };
     if (t && /mute/.test(q)) return { say: 'Mute <b>' + HX.esc(t.name) + '</b>?', card: { title: 'Mute ' + t.name, ops: [{ trackId: t.id, param: 'mute', after: true }] } };
     if (t && /solo/.test(q)) return { say: 'Solo <b>' + HX.esc(t.name) + '</b>?', card: { title: 'Solo ' + t.name, ops: [{ trackId: t.id, param: 'solo', after: !t.solo }] } };
-    if (t && /(down|quieter|lower|reduce|cut|up|louder|raise|boost|set|to\s+-?\d)/.test(q)) {
+    const way = t ? louderOrQuieter(q) : 0;
+    if (t && (way || /\bto\s+-?\d/.test(q))) {
       let db;
       if (/\bto\s+(-?\d+(\.\d+)?)/.test(q)) db = parseFloat(q.match(/\bto\s+(-?\d+(?:\.\d+)?)/)[1]);
-      else { const amt = num ? Math.abs(parseFloat(num[1])) : 1.5; db = t.faderDb + (/(down|quieter|lower|reduce|cut)/.test(q) ? -amt : amt); }
+      else { const amt = num ? Math.abs(parseFloat(num[1])) : 1.5; db = t.faderDb + (way < 0 ? -amt : amt); }
       db = HX.clamp(db, -60, 6);
       return { say: 'Setting <b>' + HX.esc(t.name) + '</b> from ' + HX.fmtDb(t.faderDb) + ' to ' + HX.fmtDb(db) + ' dB.', card: { title: t.name + ' volume', ops: [fader(t, db)] }, reads: [readTrack(t)].filter(Boolean) };
     }
+    if (t && real) return { say: 'I am not sure what to do with <b>' + HX.esc(t.name) + '</b>. ' + WANTS_AI, chips: ['Connect an AI', 'Turn the ' + t.name.toLowerCase() + ' down 2 dB', 'Mute the ' + t.name.toLowerCase(), 'Solo the ' + t.name.toLowerCase()] };
     if (t) return { say: 'What would you like to do with <b>' + HX.esc(t.name) + '</b>?', chips: ['Turn the ' + t.name.toLowerCase() + ' down 2 dB', 'Mute the ' + t.name.toLowerCase(), 'Solo the ' + t.name.toLowerCase()] };
+    if (real) return noAiYet();
     return { say: 'This is the scripted demo, so I only understand a few requests. In the real app this goes to the Assistant’s model, which sees the session through MCP. Try:', chips: ['Make the lead vocal sit forward', 'More space on the harmonies', 'Clean up the low end', 'Scan the mix'] };
   }
 
@@ -3571,13 +3594,14 @@
     awaitingReplyPopup = true;
     if (workingPill && HX.$('#app') && HX.$('#app').classList.contains('as-solo-compact')) workingPill.hidden = false;
     me(text);
+    if (HX.mcp.connected && HX.api && HX.api.inApp) HX.api.post('/api/chat/memory', { action: 'said', text }).catch(() => {});      /* Taste Memory hears it here too, AI or not */
     const typing = { role: 'ai', html: '', typing: true };
     toLatest = true;
     msgs.push(typing); renderBody();
     setTimeout(() => {
       const ti = msgs.indexOf(typing); if (ti >= 0) msgs.splice(ti, 1);   /* gone already (the session was read again): never the newest message instead */
       let r;
-      try { r = brain(text); } catch (e) { r = { say: 'That scripted reply was written for the mock session’s tracks (Lead Vocal, Harmony 1/2, …), which this session does not have. Track-named requests work anywhere: try “turn the ' + HX.esc((S.session.tracks[0] || S.session.master).name.toLowerCase()) + ' down 2 dB”.' }; }
+      try { r = brain(text); } catch (e) { r = HX.mcp.connected ? noAiYet() : { say: 'That scripted reply was written for the mock session’s tracks (Lead Vocal, Harmony 1/2, …), which this session does not have. Track-named requests work anywhere: try “turn the ' + HX.esc((S.session.tracks[0] || S.session.master).name.toLowerCase()) + ' down 2 dB”.' }; }
       readFirst(r.reads).catch(() => {}).then(() => {       /* a read that failed still gets its answer (the working mark never stays up) */
         ai(r.say, r.chips, r.reads);
         const shown = r.card ? propose(r.card) : false;

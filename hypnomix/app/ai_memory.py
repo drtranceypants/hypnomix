@@ -719,6 +719,10 @@ def tab_post(act: str, body: dict, home: Path | None = None) -> dict | None:
         from hypnomix.app import guidance as GD
         GD.told(home)
         return {"ok": True}
+    if act == "said":                                    # typed to HypnoDAW's Assistant with no AI connected: their own words, like in the chat
+        from hypnomix.app import chat as CH, taste_signals as SIG
+        SIG.said(str(body.get("text") or "")[:MAX_MEMORY_CHARS], CH.CHAT.get("id"), CH._current_project_name())
+        return {"ok": True}
     if act == "fader_moved":
         from hypnomix.app import taste_signals as SIG
         SIG.fader_moved(body.get("role") or "", body.get("delta_db"), body.get("track_name") or "",

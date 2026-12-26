@@ -320,6 +320,12 @@ class TestPartLevelsRenderedAudio(Home):
         clearance_db = 10.0 * math.log10(float(np.mean(p_vox)) / max(1e-12, float(np.mean(p_out))))
         self.assertGreaterEqual(clearance_db, PL.LEAD_CLEAR_DB - 0.3)
 
+    def test_what_is_typed_with_no_ai_connected_is_heard_too(self):
+        """HypnoDAW's Assistant answers plain requests by itself until an AI is connected: "less reverb" there was lost."""
+        AM.tab_post("said", {"text": "less reverb"}, self.home)
+        AM.tab_post("said", {"text": "what is a send?"}, self.home)
+        self.assertEqual([(e["subject"], e["value"], e["words"]) for e in TM.events(self.home)], [("reverb", "less", "less reverb")])
+
     def test_user_moved_fader_is_locked_and_recorded_as_signal(self):
         sr = 24000
         with tempfile.TemporaryDirectory() as td:
