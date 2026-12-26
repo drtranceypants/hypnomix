@@ -1,4 +1,4 @@
-"""HypnoMix Studio's transport on the engine: the loop button, the end of the song, and plug-in undo after a reorder.
+"""HypnoDAW's transport on the engine: the loop button, the end of the song, and plug-in undo after a reorder.
 
 Found with the real engine on its silent backend: turning the loop on while stopped started the engine playing (the
 page still said stopped), a new session's loop sat past the end of a short song, playing to the end left the engine

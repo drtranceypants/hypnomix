@@ -435,7 +435,7 @@ STEPS = [
                     "That Live path has not been opened in Live yet: keep your original, open the new set, and look. Dragging the `.mid` in yourself always works."],
            "reaper": ["`hypnomix land takes --sheet sheet.json --song \"Song.rpp\" --out landed` writes a NEW project beside yours, one muted track per part. Put an instrument on a MIDI track.",
                       "HypnoMix checks the new project by reading it back; REAPER itself has opened this kind of project only on a test song. Look before you rely on it."],
-           "ardour": ["HypnoMix Studio gets the files and `import-notes.txt`: Session, Import, Add files as new tracks, Insert at Session start for MIDI."]},
+           "ardour": ["HypnoDAW gets the files and `import-notes.txt`: Session, Import, Add files as new tracks, Insert at Session start for MIDI."]},
       listen="Switch between the song alone and the song with the part while the count-in click keeps time. Then turn the part off and ask whether you miss it. That is the test.",
       mistakes=["Keeping a part because it exists. Turn it off and see if you miss it.",
                 "Changing everything at once because a take is not right. One kind of change per pass, then listen.",

@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Full-Screen Master Control Surface Companion & Hardware Popover Menu
+/* HypnoDAW · Full-Screen Master Control Surface Companion & Hardware Popover Menu
  * Exposes: window.HX.controllerCompanion
  *
  * Features:
@@ -3488,7 +3488,7 @@
       className: 'cc-btn' + (st.autoSwitch ? ' is-active' : ''),
       'aria-pressed': String(!!st.autoSwitch),
       text: 'Auto-Mode',
-      title: 'Automatically switch controller mode when changing HypnoMix Studio views',
+      title: 'Automatically switch controller mode when changing HypnoDAW views',
       onclick: () => {
         st.autoSwitch = !st.autoSwitch;
         if (ui.autoBtn) {

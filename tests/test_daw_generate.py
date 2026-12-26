@@ -1,4 +1,4 @@
-"""Tests for HypnoMix Studio's discrete opt-in Generative Music Mode (/api/daw/generate)."""
+"""Tests for HypnoDAW's discrete opt-in Generative Music Mode (/api/daw/generate)."""
 import unittest
 from pathlib import Path
 

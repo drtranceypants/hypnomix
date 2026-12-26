@@ -10,7 +10,7 @@ only partway and as an option.
 A fix (only approved items, into the new .rpp) puts stretch markers on the item's active take: one on the hit,
 moved part of the way to its reference, and one on the hit either side holding it, so only that short stretch of
 audio is stretched (REAPER keeps the pitch when the take keeps pitch). Everything stays editable in REAPER: drag a
-marker, or delete it to undo one fix. In a HypnoMix Studio or Live project the same hits are found, but the nudge is
+marker, or delete it to undo one fix. In a HypnoDAW or Live project the same hits are found, but the nudge is
 never written: the finding is `applies: manual` with the how-to for that DAW, so it shows on the hand-off checklist
 once approved. Not moved (listed instead): items that already have stretch markers, items
 that loop past the end of their file, MIDI items, and moves the neighbouring hits leave too little room for.
@@ -22,11 +22,11 @@ import numpy as np
 
 from hypnomix.session import timing as TM
 
-DAW_NAMES = {"reaper": "REAPER", "ardour": "HypnoMix Studio", "live": "Live", "session_info": "your DAW"}
+DAW_NAMES = {"reaper": "REAPER", "ardour": "HypnoDAW", "live": "Live", "session_info": "your DAW"}
 
 
 def daw_name(p):
-    """The DAW a project is for, in the words the fix text uses ("REAPER", "HypnoMix Studio", "Live")."""
+    """The DAW a project is for, in the words the fix text uses ("REAPER", "HypnoDAW", "Live")."""
     return DAW_NAMES.get(str(getattr(p, "daw", "") or "reaper").lower(), str(getattr(p, "daw", "") or "your DAW"))
 
 
@@ -215,7 +215,7 @@ def findings(p, tracks, issues, notes, strength=1.0):
         room = min(h["src"] - prev_s, next_s - h["src"]) / c.take.rate
         if why is None and room < 2.5 * abs(move):
             why = f"the hits either side are too close for a gentle stretch: nudge it by hand in {daw_name(p)}"
-        how_word = "with stretch markers" if daw_kind == "reaper" else "in HypnoMix Studio"
+        how_word = "with stretch markers" if daw_kind == "reaper" else "in HypnoDAW"
         f = dict(id=i["id"], tool="timing", kind=i["kind"], severity=sev, track=i["track"], where=TM.where(i["beat"]),
                  problem=(("OPTIONAL (melodic part: its looseness is part of the feel). " if i.get("optional") else "")
                           + ("LOW END: " if i.get("low") else "")

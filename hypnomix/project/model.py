@@ -49,7 +49,7 @@ class Take:
     preserve_pitch: bool = True
     section: tuple = None          # (start, length) in the source when the take plays a section of a file
     stretch: list = None           # REAPER stretch markers [(take time, source seconds)], sorted
-    warp_map: list = None          # HypnoMix Studio WarpMap anchors [(natural frame, source frame)]
+    warp_map: list = None          # HypnoDAW WarpMap anchors [(natural frame, source frame)]
     kind: str = "audio"
     extra_paths: list = field(default_factory=list)   # more channels of one clip, one file each (Ardour)
     native: object = None
@@ -75,7 +75,7 @@ class Clip:
     envelope: list = None          # clip gain envelope [(seconds from the clip start, gain)]
     opaque: bool = False           # covers the clips under it (Ardour layers) instead of mixing with them
     layer: int = 0                 # stacking order when clips overlap: higher plays on top
-    warp: dict = None              # a HypnoMix Studio region's warp: engine live | render, mode, follow, bpm, anchors
+    warp: dict = None              # a HypnoDAW region's warp: engine live | render, mode, follow, bpm, anchors
     native: object = None
 
     @property
@@ -102,7 +102,7 @@ class Clip:
 
 @dataclass
 class TakeLane:
-    """One take a track was recorded or comped from, kept beside what it plays (Live's take lanes; a HypnoMix Studio
+    """One take a track was recorded or comped from, kept beside what it plays (Live's take lanes; a HypnoDAW
     take playlist "<track>.take N"). Its clips are not heard: the track plays its comp (`Track.clips`),
     whose clips were copied from the takes. Tools read takes (the edges check compares a take with the comp) and
     never change them; fixes stay clip edits on the comp."""
@@ -128,13 +128,13 @@ class Track:
     parent: "Track" = None         # the folder / group this track sits in
     take_lanes: list = field(default_factory=list)   # [TakeLane] the comp was made from (not heard)
     native: object = None
-    group: str = ""                # HypnoMix Studio: the route group it belongs to (its bus is `parent` when routed there)
-    route_id: str = ""             # HypnoMix Studio: the route id (what the engine's MCP tools take)
-    active: bool = True            # HypnoMix Studio: the route is active (a switched-off route plays nothing)
+    group: str = ""                # HypnoDAW: the route group it belongs to (its bus is `parent` when routed there)
+    route_id: str = ""             # HypnoDAW: the route id (what the engine's MCP tools take)
+    active: bool = True            # HypnoDAW: the route is active (a switched-off route plays nothing)
 
     @property
     def comped(self):
-        """The track plays a comp made from take lanes (Live take lanes, HypnoMix Studio take playlists)."""
+        """The track plays a comp made from take lanes (Live take lanes, HypnoDAW take playlists)."""
         return any(lane.clips for lane in self.take_lanes)
 
     @property
@@ -154,7 +154,7 @@ class Track:
 
     @property
     def fader_db(self):
-        """The fader alone in dB (volume is fader x trim where the DAW has a trim, as HypnoMix Studio does)."""
+        """The fader alone in dB (volume is fader x trim where the DAW has a trim, as HypnoDAW does)."""
         g = self.volume / (getattr(self, "trim", None) or 1.0)
         return 20 * math.log10(g) if g > 0 else -math.inf
 
@@ -418,7 +418,7 @@ def render_clip(c, sr, warn, name=""):
 
 
 def render_clips(track, N, sr, warn):
-    """Clips summed onto the timeline. An opaque clip (HypnoMix Studio) covers what is under it, crossfading through
+    """Clips summed onto the timeline. An opaque clip (HypnoDAW) covers what is under it, crossfading through
     its own fades, so clips are laid down from the lowest layer up."""
     y = np.zeros(N)
     for c in sorted(track.clips, key=lambda c: (c.layer, c.start)):

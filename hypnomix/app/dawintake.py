@@ -484,7 +484,7 @@ def _kind_of_name(name):
 
 
 def taste_song_from_project(path):
-    """A taste summary (the shape workflow.taste.song returns) from a REAPER project or HypnoMix Studio session, read
+    """A taste summary (the shape workflow.taste.song returns) from a REAPER project or HypnoDAW session, read
     through the shared project model: fader, pan and plug-in names per kind of track. Sends are not in that model, so
     reverb and delay come only from reverb / delay plug-ins on the tracks. Tracks are sorted into kinds by their names."""
     import collections

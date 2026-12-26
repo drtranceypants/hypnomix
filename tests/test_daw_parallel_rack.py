@@ -1,4 +1,4 @@
-"""HypnoMix Studio Parallel Audio Effect Rack Chains UI tests."""
+"""HypnoDAW Parallel Audio Effect Rack Chains UI tests."""
 import json
 import subprocess
 import tempfile

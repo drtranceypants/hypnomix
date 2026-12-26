@@ -1,4 +1,4 @@
-"""HypnoMix Studio · Groove Drummer Backend, Audio-to-Kit Slicer, Preset SFZ Builder & Engine Applier.
+"""HypnoDAW · Groove Drummer Backend, Audio-to-Kit Slicer, Preset SFZ Builder & Engine Applier.
 
 Routes (wired into server.py / daw.py):
   GET  /api/daw/groove_drummer/presets          -> styles, arrangement templates, kit_presets, defaults, GM map
@@ -9,7 +9,7 @@ Routes (wired into server.py / daw.py):
                                                    seed_mode (none | selected_clip | midi_clip | audio_clip),
                                                    kit_mode (sliced_from_audio | new_kit | current_kit), and
                                                    kit_preset (studio_acoustic | tight_indie_dry | dusty_boombap |
-                                                   warm_club | vintage_70s), and optionally apply to HypnoMix Studio.
+                                                   warm_club | vintage_70s), and optionally apply to HypnoDAW.
 """
 from __future__ import annotations
 
@@ -235,7 +235,7 @@ def write_song_midi_files(song: dict[str, Any], out_dir: Path) -> dict[str, Any]
 
 
 # ---------------------------------------------------------------------------
-# Direct Application to Running HypnoMix Studio Engine via MCP
+# Direct Application to Running HypnoDAW Engine via MCP
 # ---------------------------------------------------------------------------
 def _notes_to_engine_midi_json(notes: list[dict[str, Any]]) -> dict[str, Any]:
     events = []
@@ -289,7 +289,7 @@ def apply_song_to_engine(
     target_track_id: str | None = None,
     sync_tempo: bool = False,
 ) -> dict[str, Any]:
-    """Create (or reuse for `current_kit`) a MIDI drum track on the live HypnoMix Studio engine,
+    """Create (or reuse for `current_kit`) a MIDI drum track on the live HypnoDAW engine,
     load `sfizz` with the `.sfz` kit when `kit_mode` is `sliced_from_audio` or `new_kit` (falling back
     to `a-fluidsynth` + `.sf2`), import all section MIDI clips, and place section locators."""
     from hypnomix.app import daw as DW

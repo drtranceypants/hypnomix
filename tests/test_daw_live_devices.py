@@ -1,4 +1,4 @@
-"""Live device displays in HypnoMix Studio (hypnomix/app/daw/js/devices.js):
+"""Live device displays in HypnoDAW (hypnomix/app/daw/js/devices.js):
 frame parsing (spectrum pre/post + peak hold, dynamics 3-second trace), watch/unwatch on open/close/switch,
 the 4-watch cap, no drawing while hidden, and no change when the engine's tap tools are missing."""
 import json

@@ -1,4 +1,4 @@
-"""HypnoMix: a mixing and mastering engineer for Ableton Live, REAPER and HypnoMix Studio, driven by you or by Claude Code.
+"""HypnoMix: a mixing and mastering engineer for Ableton Live, REAPER and HypnoDAW, driven by you or by Claude Code.
 
 Run `hypnomix` for the command list, `hypnomix <command> -h` for each command's help.
 """
@@ -13,10 +13,10 @@ GROUPS = [
         ("balance", "hypnomix.engineer.balance", "stems folder → a first fader balance as proposals, with the measurement behind each move (faders only; --plan sends them to the review)"),
         ("master", "hypnomix.engineer.master", "stereo mix → release master at a loudness target (or a reference); options: tonal stabilizer, dynamic EQ, band width, limiter character, harshness, dither, amount"),
         ("rebalance", "hypnomix.engineer.rebalance", "turn vocals / drums / bass / other up or down in a finished stereo mix (separation + residual, true-peak safe)  [extra: ml, or --stems]"),
-        ("chain", "hypnomix.engineer.chain", "build the mastering chain (or channel strips) in Live from stock devices, or in REAPER or HypnoMix Studio: no paid plug-ins"),
+        ("chain", "hypnomix.engineer.chain", "build the mastering chain (or channel strips) in Live from stock devices, or in REAPER or HypnoDAW: no paid plug-ins"),
         ("devices", "hypnomix.engineer.devices", "check every Live device by what it does (compressors, gates, limiters, EQ low cut) and suggest settings (writes a new set)"),
-        ("duck", "hypnomix.engineer.duck", "duck the vocal reverb and delay: tune the ducking you have, or add a sidechained Compressor fed by the vocals (a Live set: writes a new set; a HypnoMix Studio session: compressors are written into the open engine only with --engine --ids)"),
-        ("sidechain", "hypnomix.engineer.sidechain", "sidechain compressors: measure the ducking (depth, recovery, timing) and suggest settings (Live sets, REAPER projects and HypnoMix Studio sessions; --apply writes Live sets only)"),
+        ("duck", "hypnomix.engineer.duck", "duck the vocal reverb and delay: tune the ducking you have, or add a sidechained Compressor fed by the vocals (a Live set: writes a new set; a HypnoDAW session: compressors are written into the open engine only with --engine --ids)"),
+        ("sidechain", "hypnomix.engineer.sidechain", "sidechain compressors: measure the ducking (depth, recovery, timing) and suggest settings (Live sets, REAPER projects and HypnoDAW sessions; --apply writes Live sets only)"),
         ("masking", "hypnomix.engineer.masking", "which stems fight over which frequencies, and the cut that fixes it (written as a band on the part's own EQ once approved)"),
         ("align", "hypnomix.engineer.align", "phase/polarity/time offset between mics on one source"),
         ("translate", "hypnomix.engineer.translate", "mono, phone, earbuds, car, streaming normalisation, codec clipping; --preview to hear MP3 / AAC / as streaming plays it"),
@@ -35,7 +35,7 @@ GROUPS = [
         ("harmony", "hypnomix.studio.harmony", "the chord and key under the vocal, half bar by half bar, each with how sure it is (what tune pulls notes toward)"),
         ("naturalness", "hypnomix.ears.naturalness", "before/after check of a pitch correction: vibrato, jitter, slides, voice colour and joins kept?"),
         ("humanity", "hypnomix.ears.humanity", "did the fixes keep the feel? vibrato, wobble, timing spread, crest factor kept within the humanity budget"),
-        ("clipmatch", "hypnomix.studio.clipmatch", "even out clips recorded at different gain / mic positions (files, Live, REAPER or HypnoMix Studio)"),
+        ("clipmatch", "hypnomix.studio.clipmatch", "even out clips recorded at different gain / mic positions (files, Live, REAPER or HypnoDAW)"),
         ("dehiss", "hypnomix.studio.dehiss", "spectral de-hiss + smart gate for one track (free stand-in for a spectral de-noiser)"),
         ("deess", "hypnomix.studio.deess", "split-band de-esser for one vocal: turns down only the 's' moments, lists each one"),
         ("breaths", "hypnomix.studio.breaths", "turn breaths between phrases down (not off) on one vocal; report first"),
@@ -65,19 +65,19 @@ GROUPS = [
         ("live", "hypnomix.live.osc", "mixer, devices, VST parameters, transport, snapshots, arm/record"),
         ("loop", "hypnomix.live.loop", "play bars → record → measure → compare; one-change A/Bs"),
         ("probe", "hypnomix.app.probe", "measure every track while Live plays, after all its plug-ins (Max for Live probe): no renders, a review from what was heard"),
-        ("abset", "hypnomix.workflow.abset", "one new set with every proposed fix as a switched-off B next to yours: A / B / Blind inside Live, REAPER (`reaper review`) or HypnoMix Studio (Review), loudness-matched"),
+        ("abset", "hypnomix.workflow.abset", "one new set with every proposed fix as a switched-off B next to yours: A / B / Blind inside Live, REAPER (`reaper review`) or HypnoDAW (Review), loudness-matched"),
         ("diagnose", "hypnomix.session.doctor", "solo every group in the loudest section: who owns the sub, bass, vocal band"),
     ]),
-    ("Projects: REAPER (.rpp), HypnoMix Studio (.ardour), Live (.als) and session-info exports (.txt, read-only)", [
+    ("Projects: REAPER (.rpp), HypnoDAW (.ardour), Live (.als) and session-info exports (.txt, read-only)", [
         ("reaper", "hypnomix.reaper.cli", "talk to the REAPER that is open: start the bridge, tracks, installed plug-ins, parameters, mixer snapshots, loop takes and one-change A/Bs, diagnose, probes, the A/B review panel, the Align panel"),
         ("logic", "hypnomix.logic.cli", "beta: read the open .logicx project live (tracks, fader, pan, mute, inserts, tempo, markers) beside the saved file, disagreements flagged; make small approved fader, pan and mute moves, each read back (State A / B / C); needs the separately built logic-pro-mcp server and macOS permissions"),
         ("preflight", "hypnomix.session.preflight", "sanity of the files before any work: mixed sample rates or bit depths, stems of different length, duplicates, fake stereo, silent or clipped files, lossy sources, missing files, names that will not travel; report first"),
-        ("project", "hypnomix.project.show", "look inside a REAPER, HypnoMix Studio or Live project (tracks, folders, items, takes, plug-ins, automation) and render its tracks"),
-        ("import", "hypnomix.project.import_project", "import a project from another DAW into a NEW HypnoMix Studio session: .als, .logicx, .band, .dawproject, .rpp, .mid (MPE kept), or .ptx and .aaf (with the HypnoMix Studio add-on, Apple-silicon Macs only so far); audio copied in, the project only read, what was left out listed; --stems DIR adds Live audio exports for MPE tracks (every MPE track also gets a muted plain copy)"),
+        ("project", "hypnomix.project.show", "look inside a REAPER, HypnoDAW or Live project (tracks, folders, items, takes, plug-ins, automation) and render its tracks"),
+        ("import", "hypnomix.project.import_project", "import a project from another DAW into a NEW HypnoDAW session: .als, .logicx, .band, .dawproject, .rpp, .mid (MPE kept), or .ptx and .aaf (with the HypnoDAW add-on, Apple-silicon Macs only so far); audio copied in, the project only read, what was left out listed; --stems DIR adds Live audio exports for MPE tracks (every MPE track also gets a muted plain copy)"),
         ("importcheck", "hypnomix.project.importcheck", "how close an imported Live set sounds to the original: imports it, renders it offline with a private silent Studio engine and compares it with Live's own export (loudness, third-octave bands, timing, loudness over time, per-track table); one score, lower is better  [needs the Studio add-on]"),
-        ("export-project", "hypnomix.project.export_project", "export a HypnoMix Studio session (.ardour) to a NEW .dawproject file or .rpp project: tracks, buses/folders, faders, pans, mutes, solos, colours, audio and MIDI regions, sends, markers, tempo map and automation; plug-ins named only, EXPORT-REPORT.md lists what was not carried"),
-        ("als2ardour", "hypnomix.project.als2ardour", "import a Live set into a NEW HypnoMix Studio session folder: tracks, colours, clips as regions (gain, fades, envelopes), faders, sends, groups, tempo; audio copied in; EQ Eight, Glue Compressor, Saturator, Utility and Limiter as ACE EQ, ACE Compressor, Hypnomix Saturator, Hypnomix Utility and Hypnomix Limiter, other devices listed, never guessed (the set is only read)"),
-        ("studiodefaults", "hypnomix.project.studio_defaults", "write a NEW HypnoMix Studio session copy with the default HypnoMix plug-ins on every track and Main (the original is only read)"),
+        ("export-project", "hypnomix.project.export_project", "export a HypnoDAW session (.ardour) to a NEW .dawproject file or .rpp project: tracks, buses/folders, faders, pans, mutes, solos, colours, audio and MIDI regions, sends, markers, tempo map and automation; plug-ins named only, EXPORT-REPORT.md lists what was not carried"),
+        ("als2ardour", "hypnomix.project.als2ardour", "import a Live set into a NEW HypnoDAW session folder: tracks, colours, clips as regions (gain, fades, envelopes), faders, sends, groups, tempo; audio copied in; EQ Eight, Glue Compressor, Saturator, Utility and Limiter as ACE EQ, ACE Compressor, Hypnomix Saturator, Hypnomix Utility and Hypnomix Limiter, other devices listed, never guessed (the set is only read)"),
+        ("studiodefaults", "hypnomix.project.studio_defaults", "write a NEW HypnoDAW session copy with the default HypnoMix plug-ins on every track and Main (the original is only read)"),
         ("inventory", "hypnomix.project.als_inventory", "read-only inventory of every device, rack macro and plug-in parameter in a Live set (.als), as JSON and Markdown"),
     ]),
     ("Session files (.als, Live closed or open)", [
@@ -86,29 +86,29 @@ GROUPS = [
         ("name", "hypnomix.session.names", "name every track and group by how it sounds (vocal, harmony, guitar, strings, drums…)"),
         ("turnaround", "hypnomix.session.turnaround_fx", "Fills engine preview: periodic turnarounds, glitches and fills on a loop, offline (the device does it live)"),
         ("mine", "hypnomix.session.miner", "tempo, key, tracks, plug-in chains, routing, levels from a set"),
-        ("audit", "hypnomix.session.audit", "flags EQ, stacked limiters, bypassed devices (Live set, REAPER project or HypnoMix Studio session); bounce vs your profile"),
+        ("audit", "hypnomix.session.audit", "flags EQ, stacked limiters, bypassed devices (Live set, REAPER project or HypnoDAW session); bounce vs your profile"),
         ("automation", "hypnomix.session.automation", "list/show/offset/dip automation envelopes (writes a new set)"),
         ("smooth", "hypnomix.session.smooth", "find clicks, level jumps at cuts and spikes on clips; ease them (writes a new set)"),
-        ("cliplevel", "hypnomix.session.cliplevel", "lower harmony clips sitting well under the rest of their track: propose clip-gain raises (Live, REAPER or HypnoMix Studio)"),
+        ("cliplevel", "hypnomix.session.cliplevel", "lower harmony clips sitting well under the rest of their track: propose clip-gain raises (Live, REAPER or HypnoDAW)"),
         ("borrow", "hypnomix.session.borrow", "offer unused loops from the song's original project as switched-off layers (MIDI nudged to the song's downbeat; writes a new set)"),
         ("motion", "hypnomix.session.motion", "keep repetitive sections alive: filter sweeps, reverb/delay throws, stutters, gate chops, drop-outs, as options learned from your own automation (writes a new set)"),
         ("unroll", "hypnomix.session.unroll", "turn looped Arrangement clips into one copy per pass, so each pass can be edited on its own (writes a new set)"),
         ("vocallevel", "hypnomix.session.vocallevel", "vocal level line to line, and upper harmonies under the melody: as heard (solo exports) or from renders; --apply writes per-line volume fixes (writes a new set or .rpp). Run before every final export"),
         ("edges", "hypnomix.session.edges", "clip edges and fades that cut into a word (a long fade-in ducking the first consonant, a comp edit that loses a sound)"),
-        ("tidy", "hypnomix.session.tidy", "retire switched-off tracks (after an archive copy) and put one instrument's clips on one track (a Live set: writes a new set; a HypnoMix Studio session: groups are written into the open engine only with --engine --ids)"),
-        ("order", "hypnomix.session.order", "put tracks in working order (drums, bass, keys/guitar/synth, vocals, other; low to high) and vocal-stack clips on the track for their pitch (a Live set: writes a new set; a HypnoMix Studio session: groups are written into the open engine only with --engine --ids)"),
+        ("tidy", "hypnomix.session.tidy", "retire switched-off tracks (after an archive copy) and put one instrument's clips on one track (a Live set: writes a new set; a HypnoDAW session: groups are written into the open engine only with --engine --ids)"),
+        ("order", "hypnomix.session.order", "put tracks in working order (drums, bass, keys/guitar/synth, vocals, other; low to high) and vocal-stack clips on the track for their pitch (a Live set: writes a new set; a HypnoDAW session: groups are written into the open engine only with --engine --ids)"),
         ("timing", "hypnomix.session.timing", "find hits out of time with the band; nudge only those with warp markers (--clips: also whole clips out of time or drifting, moved part of the way back; writes a new set)"),
-        ("groove", "hypnomix.session.groove", "extract a 1- or 2-bar groove (timing offsets and velocity accents) from MIDI or audio and apply it gently to Live, REAPER or HypnoMix Studio"),
+        ("groove", "hypnomix.session.groove", "extract a 1- or 2-bar groove (timing offsets and velocity accents) from MIDI or audio and apply it gently to Live, REAPER or HypnoDAW"),
         ("levels", "hypnomix.session.part_levels", "measure how far to turn an added part so it sits level with the song's own part or up to 3 dB under it (clear of the lead voice)"),
-        ("tempomap", "hypnomix.session.tempomap", "map the tempo, bar lines, meters and free time of a human-played song or take (Live, HypnoMix Studio or REAPER)"),
+        ("tempomap", "hypnomix.session.tempomap", "map the tempo, bar lines, meters and free time of a human-played song or take (Live, HypnoDAW or REAPER)"),
         ("tempofollower", "hypnomix.session.tempofollower", "causal real-time tempo follower: track human tempo drift and phase frame by frame and export a tempo map"),
-        ("loops", "hypnomix.session.loops", "find the best loops in a free-played take; line them up in Session slots (Live) or cue slots (HypnoMix Studio, --cues) to try"),
+        ("loops", "hypnomix.session.loops", "find the best loops in a free-played take; line them up in Session slots (Live) or cue slots (HypnoDAW, --cues) to try"),
         ("loopset", "hypnomix.session.loopset", "Loops mode: pick the best sections across stems to loop, align their edges, make variations, put them in Session slots of a new set"),
         ("loopedges", "hypnomix.session.loopedges", "trim a loop so its first downbeat sits on the clip start and no early hit of the next bar is stuck on the end (audio and MIDI)"),
         ("tighten", "hypnomix.session.tighten", "pull a take's hits part of the way toward the click, in place (a gentle quantise)"),
         ("breathe", "hypnomix.session.breathe", "let a click-recorded song breathe: small tempo changes by section, with a preview"),
-        ("variations", "hypnomix.session.variations", "vary repetitive loops with unused takes, on new switched-off tracks next to each part (Live), or as A/B clips in cue slots (HypnoMix Studio, --cues)"),
-        ("colour", "hypnomix.session.colour", "propose new timbres where a part sounds the same throughout: width, grit, space, movement or octave, as device chains on switched-off copies, each with a before / after clip (Live sets and HypnoMix Studio sessions; writes a new file or snapshot only for the ones you pick)"),
+        ("variations", "hypnomix.session.variations", "vary repetitive loops with unused takes, on new switched-off tracks next to each part (Live), or as A/B clips in cue slots (HypnoDAW, --cues)"),
+        ("colour", "hypnomix.session.colour", "propose new timbres where a part sounds the same throughout: width, grit, space, movement or octave, as device chains on switched-off copies, each with a before / after clip (Live sets and HypnoDAW sessions; writes a new file or snapshot only for the ones you pick)"),
         ("distortion", "hypnomix.session.distortion", "find audible distortion (clipped takes, overs, hot drive, fast bass compression); propose fixes"),
         ("refs", "hypnomix.session.refs", "find missing audio files in sets"),
         ("diff", "hypnomix.session.diff", "what changed between two sets, in plain words (faders, devices, clips, automation)"),
@@ -162,7 +162,7 @@ GROUPS = [
         ("turnarounddevice", "hypnomix.app.turnarounddevice", "make the HypnoMix Turnaround device: turnarounds, glitches and fills at the end of every phrase, live in Live"),
         ("entrancerdevice", "hypnomix.app.entrancerdevice", "make the HypnoMix Entrancer device: bipolar filter, reverb wash, tempo delay, phaser, width, pump and warmth, live in Live"),
         ("store", "hypnomix.store.cli", "the HypnoMix store: search, install, update and uninstall free and open-source plug-ins, synths, drum kits and sample packs"),
-        ("engine", "hypnomix.app.engine_addon", "HypnoMix Studio, the add-on (Apple-silicon Macs on macOS 13 or later; beta for Intel Macs and Windows 10/11 64-bit): what is added, and (only with --yes) fetch it once, checked against a SHA-256 before it is used, or remove it; report first"),
+        ("engine", "hypnomix.app.engine_addon", "HypnoDAW, the add-on (Apple-silicon Macs on macOS 13 or later; beta for Intel Macs and Windows 10/11 64-bit): what is added, and (only with --yes) fetch it once, checked against a SHA-256 before it is used, or remove it; report first"),
     ]),
     ("Setup", [
         ("install", "hypnomix.install", "install the Live remote script into Live's User Library (--dry-run shows it first)"),
@@ -347,7 +347,7 @@ def _audio_read_message(e):
         return f"can't read {path} as audio: {gone}"
     if name == "BadGzipFile":                   # a Live-set command was given a file that is not a gzipped Live set
         return ("can't read that file as a Live set (.als): it is not a gzip file. This command reads Live sets only; "
-                "for a REAPER project or a HypnoMix Studio session use `hypnomix scan` on it.")
+                "for a REAPER project or a HypnoDAW session use `hypnomix scan` on it.")
     if (isinstance(e, EOFError) or (name == "error" and type(e).__module__ == "zlib")) and _raised_in_gzip(e):
         # a Live set that stops before its end or has damaged bytes in it (a copy that was interrupted, a cloud folder
         # still syncing): the person's file, not a bug in HypnoMix
@@ -363,7 +363,7 @@ def _audio_read_message(e):
         if folder:
             return f"{fn} is a folder, not a Live set (.als file); give the .als file itself."
         return f"no such file: {fn}; check the name and the folder, then try again."
-    if (folder or isinstance(e, FileNotFoundError)) and _project_suffix(e.filename):   # a REAPER / HypnoMix Studio project: a typo or a folder
+    if (folder or isinstance(e, FileNotFoundError)) and _project_suffix(e.filename):   # a REAPER / HypnoDAW project: a typo or a folder
         fn = str(e.filename)
         if folder:
             return f"{fn} is a folder, not a project file; give the {_project_suffix(fn)} file itself."

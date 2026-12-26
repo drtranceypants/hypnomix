@@ -1,4 +1,4 @@
-"""HypnoMix Studio (.ardour) FX writes: devices (ACE Compressor with amount blend), sidechain (ACE Compressor),
+"""HypnoDAW (.ardour) FX writes: devices (ACE Compressor with amount blend), sidechain (ACE Compressor),
 automated-control refusal, and masking cuts (ACE EQ free bell band, refusal when none is free). Synthetic sessions."""
 import json
 import subprocess

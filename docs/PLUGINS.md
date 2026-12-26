@@ -106,7 +106,7 @@ plug-ins that are installed and, with `--check`, load; names you added by hand a
 `tools.plugins_found` (everything found, with its format and folder). `hypnomix prefs` shows them, and `hypnomix colour`
 reads them so its alternatives only name what is installed.
 
-**The app's first pass saves the list by itself.** For a Live set, a REAPER project or a HypnoMix Studio session, the
+**The app's first pass saves the list by itself.** For a Live set, a REAPER project or a HypnoDAW session, the
 first pass runs `hypnomix plugins --save` as its first step, without asking: it rewrites `tools.plugins` and
 `tools.plugins_found` in the preferences file. That is the one thing the first pass writes outside the scan folder.
 
@@ -128,9 +128,9 @@ nothing for the job. `--with-defaults` counts HypnoMix Main as covering what it 
 when Main carries HypnoMix Main. The app's first pass runs it as its last step and Review shows the result under
 **Plug-ins to consider**; a re-scan removes the earlier advice first, so what Review shows is always from that scan.
 
-## Plug-ins inside HypnoMix Studio (v1.3.2)
+## Plug-ins inside HypnoDAW (v1.3.2)
 
-When working in HypnoMix Studio (`hypnomix app --daw`):
+When working in HypnoDAW (`hypnomix app --daw`):
 
 - **Automatic incremental Plug-in Auto-Scan:** on engine start and whenever you switch back to Studio (window focus), HypnoMix compares your macOS or Windows plug-in folders against the last recorded scan timestamp (`POST /api/daw/plugins/check-new`) and kicks off a quiet incremental background scan whenever newly installed or updated plug-in bundles appear (or when the macOS Audio Units cache is empty).
 - **VST3/AU deduplication & multi-word 300-item search:** plug-ins installed in more than one format (such as both VST3 and AU) appear once cleanly (preferring working LV2 → VST3 → AU), and the Device Chain's `+` picker matches multi-word searches across plug-in name, plain-English role, maker, and format up to 300 results.

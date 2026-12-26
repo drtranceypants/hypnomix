@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Session Templates & Collect All and Save (Ableton Live 12 workflow).
+/* HypnoDAW · Session Templates & Collect All and Save (Ableton Live 12 workflow).
    Provides HX.templates:
      - New from Template… modal with 5 built-in starter templates:
        Empty, Band, Vocal + Beat, Electronic, Podcast
@@ -53,7 +53,7 @@
 
   async function saveEngineTemplate(name, description, overwrite) {
     const cleanName = String(name || '').trim() || ENGINE_DEFAULT_NAME;
-    const desc = String(description || 'HypnoMix Studio session template').trim();
+    const desc = String(description || 'HypnoDAW session template').trim();
     if (!hasEngineTool('session_save_template')) {
       return { ok: false, localOnly: true, name: cleanName };
     }

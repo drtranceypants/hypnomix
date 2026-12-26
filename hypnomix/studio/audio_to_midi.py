@@ -1,4 +1,4 @@
-"""Audio-to-MIDI conversion and slicing for HypnoMix Studio.
+"""Audio-to-MIDI conversion and slicing for HypnoDAW.
 
 Provides:
 - ``slice_audio_to_midi``: Slice audio by transients, beats, or bars into

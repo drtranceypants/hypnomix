@@ -191,7 +191,7 @@ def _notes_lines(c, mpe_like):
              f"{c['pressure']} channel pressure, {c['poly']} poly pressure event(s)"]
     if mpe_like:
         lines.append("This track looks like MPE (per-note bend, pressure and slide). Its values are kept as they were "
-                     "and set to hold between points. Switch the track's MPE mode on in HypnoMix Studio (ask the "
+                     "and set to hold between points. Switch the track's MPE mode on in HypnoDAW (ask the "
                      "Assistant: set MPE on this track) so the instrument is told.")
     return lines
 

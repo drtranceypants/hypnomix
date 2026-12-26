@@ -21,18 +21,18 @@ before building anything else on top of it.
 
 ## New in 0.4.5
 
-- **HypnoMix Studio & App UI / GUI Overhaul:**
+- **HypnoDAW & App UI / GUI Overhaul:**
   - **Clean single-row top bar (zero horizontal scroll, zero button spill):** Removed `overflow-x: auto` from `.topbar` and organized secondary controls into tidy **File ▾** (Save, Save As, Templates, Collect All, Export) and **Studio ▾** (Follow, Draw, Automation, Clear Solo, Punch In/Out, Count-In, Click settings, MIDI Keyboard, Capture MIDI, Ableton Link & Sync) popovers so every desktop width (`1024px`, `1280px`, `1440px+`) stays crisp and single-row.
   - **Bigger default typography & buttons + `⌘+` / `⌘-` / `⌘0` (`Ctrl+` / `Ctrl-` / `Ctrl+0`) UI scaling:** Bumped base font sizes (`--fs-xs: 12px`, `--fs-s: 13px`, `--fs-m: 14px`) and control heights without touching track height (`--tr-h`) or timeline zoom; wired 5-step in-app UI scaling (`90%`, `100%`, `115%`, `130%`, `145%`) persisted in `hx_ui_scale` with toast feedback.
   - **Original Studio Dark + Amber default & WCAG AA light/grey contrast fixes:** Restored the original `v0.4.2` Studio Dark + Amber palette as the default across both Studio and the main HypnoMix app, and darkened muted/secondary text and active button ink on `light` and `paper` themes to exceed WCAG AA 4.5:1 contrast everywhere.
 
 ## New in 0.4.4
 
-Standalone installers ship for Apple-silicon Mac, Intel Mac and Windows; Linux is source only. HypnoMix Studio's engine
+Standalone installers ship for Apple-silicon Mac, Intel Mac and Windows; Linux is source only. HypnoDAW's engine
 manifest is now per-platform (engine 0.3.0 on Apple-silicon Macs; Intel Mac and Windows remain "Studio coming later"
 until their engine builds ship).
 
-1. **HypnoMix Studio: Ableton Live 12 editing, arrangement, MIDI, mixer and Session parity.** Upgraded clip editing
+1. **HypnoDAW: Ableton Live 12 editing, arrangement, MIDI, mixer and Session parity.** Upgraded clip editing
    (trim, split, duplicate, consolidate, fades, gain and warp workflows), arrangement navigation and track controls,
    piano-roll MIDI editing, mixer routing and colour controls, and Session view clip launching and cue workflows.
 2. **7-DAW keymap presets.** Built-in shortcut presets for 7 DAWs, defaulting to Ableton Live, switchable in
@@ -49,26 +49,26 @@ until their engine builds ship).
 
 ## New in 0.4.3
 
-Standalone installers ship for Apple-silicon Mac, Intel Mac and Windows; Linux is source only. HypnoMix Studio (the
+Standalone installers ship for Apple-silicon Mac, Intel Mac and Windows; Linux is source only. HypnoDAW (the
 engine add-on, 0.3.0) is for Apple-silicon Macs only in 0.4.3 (Intel Mac and Windows say "Studio coming later").
 
-1. **HypnoMix Studio: files, clips and notes.** The browser's Places lists the session's audio and folders you add,
+1. **HypnoDAW: files, clips and notes.** The browser's Places lists the session's audio and folders you add,
    plays a file before you use it, and a file dragged onto a track is imported there. The Clip view draws a clip's
    gain envelope and its warp markers over one waveform: add and drag points, under the same gentle rules as
    automation, and drag a warp handle to move one moment of the audio. Normalize sets a clip's gain to a peak you
    choose. MIDI clips show their real notes, and the piano roll moves, draws, resizes, transposes and deletes them
    without quantising.
-2. **HypnoMix Studio: around the song.** Save As, a list of snapshots and an undo history you can click through. Grid
+2. **HypnoDAW: around the song.** Save As, a list of snapshots and an undo history you can click through. Grid
    and snap choices, a loop brace you can drag, labelled zoom, and track heights you can change for one track or all.
    In the Session view each clip has launch settings. In the Mixer, sends switch between pre and post fader, a solo can
    be exclusive, and a group's menu links gain, mute and solo and adds or removes tracks. ⌘R renames a track, ⌘L loops
    the selected clip, and ? lists every shortcut in one table.
-3. **HypnoMix Studio: plug-ins you can read.** Every plug-in says in a few plain words what it is, and a device shows
+3. **HypnoDAW: plug-ins you can read.** Every plug-in says in a few plain words what it is, and a device shows
    every control it has, with its unit, its default (double-click a knob) and the presets it ships. The round on/off
    button turns an effect on as well as off. A fader held by its automation says so and offers to switch that
    automation off.
 4. **MPE comes across.** `import` takes a plain `.mid` file with every channel and its bend, pressure and slide kept,
-   and a Live set's per-note expression is carried into HypnoMix Studio as MPE. The scan has four more MPE checks, and
+   and a Live set's per-note expression is carried into HypnoDAW as MPE. The scan has four more MPE checks, and
    the Store marks MPE items three ways (documented, hinted, a tool). Measured on engine 0.2.0 with a made-up file
    looped back into the engine: no controller was attached and nothing was judged by ear.
 5. **REAPER catches up.** `colour` proposes and writes its chains for REAPER projects with REAPER's own effects, `ab`
@@ -85,7 +85,7 @@ engine add-on, 0.3.0) is for Apple-silicon Macs only in 0.4.3 (Intel Mac and Win
    loopback, with no extra driver.
 9. **Signed updates.** The app checks a publisher signature on the list of checksums before it updates itself, and a
    release cannot be published without one.
-10. **Engine 0.3.0 for HypnoMix Studio** (Apple-silicon Macs):
+10. **Engine 0.3.0 for HypnoDAW** (Apple-silicon Macs):
     - your own plug-ins found by a scan and loaded, with generic controls;
     - instrument tracks, made from the page;
     - a drag-and-drop sampler and an SFZ player (sfizz LV2);
@@ -93,10 +93,10 @@ engine add-on, 0.3.0) is for Apple-silicon Macs only in 0.4.3 (Intel Mac and Win
     - a control that cannot be set says so, instead of jumping back;
     - plug-in presets from the engine;
     - live warp (Smooth, Mixed, Crisp), loop-record takes, Dragonfly reverbs, and MIDI clock / Ableton Link sync.
-11. **Known limits.** HypnoMix Studio runs on Apple-silicon Macs only (Intel Mac and Windows show "Studio coming
+11. **Known limits.** HypnoDAW runs on Apple-silicon Macs only (Intel Mac and Windows show "Studio coming
     later"). A clip's gain envelope cannot be read back from the engine, so the page keeps its own copy for each
     session in this browser. Moving a note does not move its bend, pressure or slide, and the piano roll has no
-    expression lanes. `colour` does not write HypnoMix Studio sessions yet. A re-uploaded older signed release is
+    expression lanes. `colour` does not write HypnoDAW sessions yet. A re-uploaded older signed release is
     refused on a Mac only.
 12. **Not yet tried:** the new Studio pages on a real song through a real interface; the REAPER colour chains and the
     comp set opened in REAPER and Live; `ab` for REAPER, the new device models, `plugrecs` and the space checks on real
@@ -105,10 +105,10 @@ engine add-on, 0.3.0) is for Apple-silicon Macs only in 0.4.3 (Intel Mac and Win
 
 ## New in 0.4.2
 
-1. **The app's bar stays on top in HypnoMix Studio.** Songs, Preferences, Assistant, Wiki, Teacher, Live, Tools and
+1. **The app's bar stays on top in HypnoDAW.** Songs, Preferences, Assistant, Wiki, Teacher, Live, Tools and
    Setup are one click away from the DAW view. The first time, the DAW view offers New session and Open session
    instead of an error.
-2. **Automation and the tempo map in HypnoMix Studio.** The DAW view and the Assistant can read and write fader, send
+2. **Automation and the tempo map in HypnoDAW.** The DAW view and the Assistant can read and write fader, send
    and plug-in automation and tempo changes, under the same gentle rules as everywhere else: S-curves only, under
    7 dB a second, and a line never more than 3 dB (a trim 4 dB) from where it was before HypnoMix touched it, however
    many edits are made. A bus that carries anything but vocals is never automated. This needs engine 0.2.0
@@ -130,9 +130,9 @@ engine add-on, 0.3.0) is for Apple-silicon Macs only in 0.4.3 (Intel Mac and Win
 
 ## New in 0.4.1
 
-1. **HypnoMix Studio (beta).** HypnoMix's own DAW has a name of its own, and it is a beta: new, and not everything in it has been tried yet. Setup now asks one question, Standalone or Studio:
+1. **HypnoDAW (beta).** HypnoMix's own DAW has a name of its own, and it is a beta: new, and not everything in it has been tried yet. Setup now asks one question, Standalone or Studio:
    **HypnoMix Standalone** works beside the DAW you already use (Ableton Live, REAPER or another one), and
-   **HypnoMix Studio** has the DAW built in. It is still one app and one installer.
+   **HypnoDAW** has the DAW built in. It is still one app and one installer.
 2. **The Studio (beta) engine can be added.** On an Apple-silicon Mac, Setup adds engine 0.1.0 with one click: about 30 MB
    to download, about 105 MB on disk, checked against its fingerprint before it is unpacked. There is no engine for
    Intel Macs or Windows yet; there the app says so and downloads nothing. Its source is public at
@@ -145,9 +145,9 @@ engine add-on, 0.3.0) is for Apple-silicon Macs only in 0.4.3 (Intel Mac and Win
 
 The six changes you will notice most, in plain words:
 
-1. **Projects from other DAWs.** `import` brings a .als, .logicx, .dawproject or .rpp project across as a new HypnoMix Studio
+1. **Projects from other DAWs.** `import` brings a .als, .logicx, .dawproject or .rpp project across as a new HypnoDAW
    session, with the audio copied and a report of what was left out; your project is only read. A .ptx session or an
-   .aaf export needs the HypnoMix Studio add-on, which is not available yet, and no imported session has been opened in a
+   .aaf export needs the HypnoDAW add-on, which is not available yet, and no imported session has been opened in a
    released DAW.
 2. **REAPER at Live's level.** The HypnoMix Probe, HypnoMix Main, Review and Align windows in REAPER now have built-in
    guides, and `reaper snapshot`, `reaper loop` and `reaper diagnose` do what their Live versions do. `vocallevel`
@@ -157,8 +157,8 @@ The six changes you will notice most, in plain words:
 3. **The DAW view, round 2.** Take lanes and comping, groups and sidechains, live meters, cue slots in the Session view
    and an A/B session. `tidy`, `order` and `duck` can write groups and compressors into the open session
    (`--engine --ids`), and `loops` and `variations` can fill cue slots (`--cues`). Tested against stand-in engines and a
-   silent development engine only; HypnoMix Studio is not released, and its add-on is not available yet.
-4. **MPE clips.** The scan of a HypnoMix Studio session lists what may spoil per-note bend, pressure and slide, with one
+   silent development engine only; HypnoDAW is not released, and its add-on is not available yet.
+4. **MPE clips.** The scan of a HypnoDAW session lists what may spoil per-note bend, pressure and slide, with one
    fix: values stored so that they glide are held instead, in a new snapshot. Read from the files only; nothing has
    been played on a controller yet.
 5. **Tests on macOS and Windows.** The test suite runs on macOS and Windows (Python 3.9 and 3.12) on every push. Tests
@@ -171,7 +171,7 @@ The six changes you will notice most, in plain words:
 
 The six changes you will notice most, in plain words:
 
-1. **One app, one installer, and HypnoMix Studio as an add-on.** There is one download for everyone. HypnoMix Studio (its engine is a
+1. **One app, one installer, and HypnoDAW as an add-on.** There is one download for everyone. HypnoDAW (its engine is a
    separate GPL program) is built but not available yet: when its archive is published it is added from Setup, on a
    click, and checked against a fingerprint before it is used. `hypnomix engine` shows or removes it.
 2. **Reporting a problem.** `report` and the app's Report button write a bug report, or the record of a crash, on your
@@ -184,7 +184,7 @@ The six changes you will notice most, in plain words:
 5. **The wiki on GitHub too.** The same pages as the site's and the app's Wiki, built from the same sources and pushed to
    the repository's GitHub wiki by a workflow. That workflow has not run yet, and it needs a one-time setup first (its
    header says what to click).
-6. **One name.** The product is HypnoMix and its own DAW is HypnoMix Studio; the old name of what that DAW is built on appears
+6. **One name.** The product is HypnoMix and its own DAW is HypnoDAW; the old name of what that DAW is built on appears
    only where the licence needs it.
 
 ## New in 0.3.0
@@ -193,9 +193,9 @@ The ten changes you will notice most, in plain words:
 
 1. **The Store (Mac only).** `store` finds and installs free plug-ins and sounds from their publishers' own pages, checks
    each download against a fingerprint before it installs, and keeps a list so it can remove them again.
-2. **Live sets into HypnoMix Studio, and mastering in it.** `als2ardour` turns a Live set into a new session folder (the
+2. **Live sets into HypnoDAW, and mastering in it.** `als2ardour` turns a Live set into a new session folder (the
    set is only read; EQ Eight, Glue Compressor, Saturator, Utility and Limiter carried with their settings, checked by unit
-   tests and on real Live sets parsed read-only, not yet opened in a released DAW); `chain master --ardour` builds the mastering chain in the open HypnoMix Studio session.
+   tests and on real Live sets parsed read-only, not yet opened in a released DAW); `chain master --ardour` builds the mastering chain in the open HypnoDAW session.
 3. **One download today.** The Assistant installer is the only download. The full app, with its own DAW, is built but not
    out: the download page does not offer it, and nothing in the Assistant adds it.
 4. **Broken audio is refused in one sentence.** A file that is empty, has NaN in it, has more than five channels, or
@@ -243,36 +243,36 @@ Items marked *(to verify)* below rest on research that has not been tested here 
 
 One line per area. Each command's own help (`hypnomix <command> -h`) and its wiki article say how it works.
 
-- **The first pass:** `scan` (a Live set, a REAPER project, a HypnoMix Studio session, or a folder of recordings), `ab`,
+- **The first pass:** `scan` (a Live set, a REAPER project, a HypnoDAW session, or a folder of recordings), `ab`,
   `review`, `fix`, `history` (every version, undo into a new file), `watch`, `prefs`, `taste`, `profile`. `fix --list`
   pages through a long scan and `fix --show ID` prints one finding in full.
 - **Around the scan:** `preflight` (the files before any work), `demo` (a 40-second song with labelled problems, to
   learn the loop on nothing of your own), `handoff` (the by-hand list in your DAW's words, with markers).
 - **Grooves:** `groove` extracts a 1- or 2-bar groove (timing per 16th, velocity accents) from a MIDI clip or audio and
-  applies it gently (halfway by default) to a Live set or REAPER project (new file) or a HypnoMix Studio region (one undo
+  applies it gently (halfway by default) to a Live set or REAPER project (new file) or a HypnoDAW region (one undo
   step). Checked with synthetic fixtures and a mock engine only; not opened in Live, REAPER or a running engine.
 - **Clean-up in a set:** `smooth`, `edges`, `clicks`, `name`, `order`, `tidy`, `unroll`, `devices` (including delay-time
-  and reverb low-cut checks for Live, REAPER and HypnoMix Studio; in REAPER only a ReaEQ high pass counts and ReaDelay is
+  and reverb low-cut checks for Live, REAPER and HypnoDAW; in REAPER only a ReaEQ high pass counts and ReaDelay is
   not read; checked on synthetic fixtures, not yet on real songs),
-  `distortion`, `sidechain`, `duck`, `automation`, `check`, `diff` (Live sets, REAPER projects, and HypnoMix Studio
+  `distortion`, `sidechain`, `duck`, `automation`, `check`, `diff` (Live sets, REAPER projects, and HypnoDAW
   sessions; unit-tested on synthetic projects).
 - **Vocals and recordings:** `tune` (with the chord check), `key`, `vocalign`, `alignset` (and the Hypnomix Align
   device and panel), `voices`, `cliplevel`, `vocallevel`, `deess`, `breaths`, `dehiss`, `cleanup`, `clipmatch`,
   `takes` (including `--comp-into SET.als` to write a comp track into a NEW Live set as clip edits on your own take
   clips with 10 ms crossfades moved off word-initial consonants; unit-tested on synthetic `.als` sets, not yet opened
   in Live or judged by ear), `soundcheck`.
-  `cliplevel` and `clipmatch --project` also work on REAPER projects and HypnoMix Studio sessions (same limits, a new
+  `cliplevel` and `clipmatch --project` also work on REAPER projects and HypnoDAW sessions (same limits, a new
   project file or snapshot, structure-checked; checked on synthetic projects only, not opened in the DAWs).
 - **Workshop (new parts, textures and spaces from your own song):** `leadsheet` (the song on one page, read from a recording, a Live set, a REAPER
-  project or a HypnoMix Studio session, or typed; questions you answer; approval; a click to check the bar lines), `chords`, `feel` and `humanise` (the shared feel layer:
+  project or a HypnoDAW session, or typed; questions you answer; approval; a click to check the bar lines), `chords`, `feel` and `humanise` (the shared feel layer:
   measured, never quantised, white jitter only); `drums`, `part` (bass, pad, comp, arp, counter-melody, hook) and `pulse` (MIDI takes and sketches);
   `granulate`, `chop`, `sampler`, `stack`, `reverb`, `echo`, `degrade`, `loopbox` and `recipe` (audio, level-matched, true-peak safe); `hear` (a part in your
   song at a matched level, with a click) and `land` (new files, or a new REAPER project or Live set beside yours, never in place); the Workshop tab in the app;
   `askpart` (the Assistant asks for a part in plain words, the rules write every note); three real-time REAPER effects (`hypnomix_grain`, `hypnomix_echo`,
   `hypnomix_reverb`). The Workshop group of the command list holds 18 of them. Everything is made by rule: no AI model, no downloaded sound.
 - **Feel and variety:** `timing`, `tighten`, `tempomap`, `loops`, `breathe`, `variations`, `borrow`, `motion`, and
-  `colour` (Live sets, REAPER projects and HypnoMix Studio sessions; `double`, a new switched-off MIDI track with Live's Drift doubling a melodic line from `midi`, is Live sets only and was tested on synthetic data and `hypnomix check`, not yet opened in Live or judged by ear; REAPER chains use stock JSFX, checked by unit tests and structure checks only, loading them in a running REAPER is still to do; Studio snapshots verified by unit tests and read-back, not yet opened in a released DAW). `tighten` also reads REAPER projects and writes stretch markers into a new project (unit-tested on synthetic data only: a run in REAPER is still to do, and it is not judged by ear).
-- **Engineer and master:** `automix`, `balance`, `master`, `chain` (Live, REAPER, and with `--ardour` the HypnoMix Studio session), `rebalance`, `tonal`, `harsh`,
+  `colour` (Live sets, REAPER projects and HypnoDAW sessions; `double`, a new switched-off MIDI track with Live's Drift doubling a melodic line from `midi`, is Live sets only and was tested on synthetic data and `hypnomix check`, not yet opened in Live or judged by ear; REAPER chains use stock JSFX, checked by unit tests and structure checks only, loading them in a running REAPER is still to do; Studio snapshots verified by unit tests and read-back, not yet opened in a released DAW). `tighten` also reads REAPER projects and writes stretch markers into a new project (unit-tested on synthetic data only: a run in REAPER is still to do, and it is not judged by ear).
+- **Engineer and master:** `automix`, `balance`, `master`, `chain` (Live, REAPER, and with `--ardour` the HypnoDAW session), `rebalance`, `tonal`, `harsh`,
   `masking` (an approved cut is written as an EQ Eight band in Live or a ReaEQ band in REAPER, in a new file),
   `match`, `reference`, and `--plan` for `prep`, `automix` and `master`.
 - **Release:** `translate`, `qc`, `release`, `versions`, `compare`, `album`.
@@ -281,9 +281,9 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   likely cause and writes it into `stems.json`. Checked on synthetic stems only (a missing stem, a limiter with and
   without makeup gain, offsets, sample rate, channels, 16-bit dither); not yet on a real export from Live or REAPER.
 - **Free plug-ins and sounds (Mac only):** `store` (`search`, `info`, `install`, `uninstall`, `updates`, `check`).
-- **Live set into HypnoMix Studio, and chains there:** `als2ardour` (a new session folder and an import report),
+- **Live set into HypnoDAW, and chains there:** `als2ardour` (a new session folder and an import report),
   `inventory` (read-only device and plug-in parameter inventory for `.als` as JSON and Markdown, checked by unit tests on synthetic sets),
-  `chain master --ardour` (the mastering chain built in the open HypnoMix Studio session), and
+  `chain master --ardour` (the mastering chain built in the open HypnoDAW session), and
   `chain strips --ardour` / `--session` (channel strips with ACE EQ, ACE Compressor, gentle ACE Expander on noisy vocals and drums, and HypnoMix Utility, plus tempo-synced ACE Delay and ACE Reverb with an ACE EQ low cut on return buses, into a new snapshot or over MCP; checked by unit tests on generated sessions and a stand-in MCP server, not yet opened in a released DAW or judged by ear).
 - **DAW mode, for Apple-silicon Macs first:** `app --daw` runs the HypnoMix engine (the DAW's audio engine, a separate program) and
   drives its open session from the DAW view and the Assistant. It is an add-on added from Setup; the engine (0.5.0) is
@@ -299,7 +299,7 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   the review device, Hypnomix Align).
 - **REAPER:** `project`, `scan` and `fix` on an `.rpp` (a new project), `reaper` (the bridge, HypnoMix Probe and
   HypnoMix Main, the A/B review panel, the Align panel, `snapshot`, `loop`, `diagnose`), `chain --reaper`.
-- **HypnoMix Studio:** `project` and `scan` on a session (`.ardour`), and `fix` writes approved fades, gain, dips and
+- **HypnoDAW:** `project` and `scan` on a session (`.ardour`), and `fix` writes approved fades, gain, dips and
   fader, pan and mute moves into a new `.ardour` snapshot.
 - **Session-info text exports:** `project` and `scan FOLDER` read a commercial DAW's plain-text session-info export
   (tracks, clips with source file names and times in min:sec, timecode, samples or bars|beats, markers, tempo if
@@ -343,7 +343,7 @@ The loop (scan, hear, approve, apply, measure again) is the same for every DAW: 
 decisions, the same "new files only". What HypnoMix cannot change in a DAW becomes a to-do in that DAW's own words
 (`handoff`). That is why a folder of exported tracks from any DAW already gets most of the value.
 
-- **`export-project`** (HypnoMix Studio session to a new .dawproject or .rpp). Built. Checked: round trips through HypnoMix's own .dawproject and .rpp readers on synthetic sessions (tracks, region times to 1 sample, gains, sends, markers, tempo points, MIDI notes). Not checked: opening the output in another DAW. Region gain is carried in .rpp only; plug-ins are named, not translated.
+- **`export-project`** (HypnoDAW session to a new .dawproject or .rpp). Built. Checked: round trips through HypnoMix's own .dawproject and .rpp readers on synthetic sessions (tracks, region times to 1 sample, gains, sends, markers, tempo points, MIDI notes). Not checked: opening the output in another DAW. Region gain is carried in .rpp only; plug-ins are named, not translated.
 
 ## (b) Next, in order
 
@@ -358,10 +358,10 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    Live and judged by ear; a session made by `import` from each file type, opened in a released DAW; the REAPER windows clicked through by
    hand, and on Windows; an MPE clip played on a controller after the glide fix; and take lanes, cue slots, the A/B
    session and the meters on real audio hardware, judged by ear.
-2. **`colour --family double` beyond Live:** the instrument doubling a line (from `midi`) is written into Live sets only; REAPER and HypnoMix Studio sessions come later.
-3. **HypnoMix Studio, hands-on:** Done in 1.1.0 (beta): Studio engines for Intel Macs and Windows x64. DAW mode needs the engine add-on. Its engine (0.5.0) is for Apple-silicon Macs,
-   with the beta for Intel Macs and Windows. With it, the app drives the open HypnoMix Studio session (regions, mixer, plug-ins, the review loop) and
-   `chain --ardour` builds both mastering and mix chains there (ACE EQ, compressor, expander, delay, reverb, effects buses and sends); next is opening it on more real songs. Intel Macs get the normal installer (macOS 11 or later), and HypnoMix Studio on Intel is beta.
+2. **`colour --family double` beyond Live:** the instrument doubling a line (from `midi`) is written into Live sets only; REAPER and HypnoDAW sessions come later.
+3. **HypnoDAW, hands-on:** Done in 1.1.0 (beta): Studio engines for Intel Macs and Windows x64. DAW mode needs the engine add-on. Its engine (0.5.0) is for Apple-silicon Macs,
+   with the beta for Intel Macs and Windows. With it, the app drives the open HypnoDAW session (regions, mixer, plug-ins, the review loop) and
+   `chain --ardour` builds both mastering and mix chains there (ACE EQ, compressor, expander, delay, reverb, effects buses and sends); next is opening it on more real songs. Intel Macs get the normal installer (macOS 11 or later), and HypnoDAW on Intel is beta.
 4. **Windows parity, checked on Windows:** releases ship for Mac and Windows. The Windows file and folder choosers and
    loopback capture (WASAPI) are built; trying them on a real Windows desktop with real audio hardware
    is next.
@@ -373,7 +373,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    report, `hear` and `land` steps.
 7. **Real-time devices for Live.** The grain, echo and reverb exist as REAPER effects. Next: Max for Live versions of them, and a Live path for `land` that has been
    opened in Live (the set `land` writes has been checked by re-reading it, never opened in Live).
-8. **More DAWs for `land`.** Today it writes files and import notes for any DAW, a new REAPER project and a new Live set. Next: a HypnoMix Studio session.
+8. **More DAWs for `land`.** Today it writes files and import notes for any DAW, a new REAPER project and a new Live set. Next: a HypnoDAW session.
 
 
 ## (c) Later
@@ -414,7 +414,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
 |---|---|---|---|
 | Ableton Live | yes (`.als`) | yes: a new `.als` | yes (AbletonOSC, the Max for Live devices) |
 | REAPER | yes (`.rpp`) | yes: a new `.rpp` | yes: through the bridge |
-| HypnoMix Studio | yes (`.ardour`) | yes: a new `.ardour` snapshot (not yet opened in a released DAW) | yes, in DAW mode: the open HypnoMix Studio session (an add-on; Apple-silicon Macs, and beta on Intel Macs and Windows) |
+| HypnoDAW | yes (`.ardour`) | yes: a new `.ardour` snapshot (not yet opened in a released DAW) | yes, in DAW mode: the open HypnoDAW session (an add-on; Apple-silicon Macs, and beta on Intel Macs and Windows) |
 | A commercial DAW with a session-info text export | yes: session-info `.txt` (read-only; tested on hand-made exports only) | audio folders only today | later |
 | A commercial DAW with a closed binary project | yes, read-only (`import`), and live from the open app (beta: `logic read`) | audio folders; fader, pan and mute in the open app (beta: `logic set`, approved, read back, never saved) | in progress (beta): `hypnomix logic` through the logic-pro-mcp server |
 | A pattern-based commercial DAW with a controller scripting API | audio folders only today | audio folders only today | later (the flstudio-mcp controller script) |

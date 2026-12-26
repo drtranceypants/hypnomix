@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Studio-Grade Expandable 32-Track Hardware Loop Station Audio Engine (window.HX.looperAudio)
+/* HypnoDAW · Studio-Grade Expandable 32-Track Hardware Loop Station Audio Engine (window.HX.looperAudio)
  * Boss RC-505 × TC Ditto ergonomics with:
  *   - Dedicated Per-Slot Zero-Bleed Audio/MIDI Routing Matrix:
  *     'drums' | 'synth' | 'input_1' | 'input_2' | 'stereo_1_2' | 'all'

@@ -1,4 +1,4 @@
-"""HypnoMix Studio V5 · Headless Real VST3/AU Synth Renderer.
+"""HypnoDAW V5 · Headless Real VST3/AU Synth Renderer.
 
 Renders MIDI tracks offline through REAL installed VST3/AU synths via `pedalboard`
 (auto-bridging to a local `.venv` Python with `pedalboard` if the active bundled Python

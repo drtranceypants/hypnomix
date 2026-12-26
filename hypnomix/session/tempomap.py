@@ -158,7 +158,7 @@ def _load_audio_for_click(audio_or_tracks):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="hypnomix tempomap", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("source", help="an audio file, or a Live set (.als), HypnoMix Studio session (.ardour) or REAPER project (.rpp)")
+    ap.add_argument("source", help="an audio file, or a Live set (.als), HypnoDAW session (.ardour) or REAPER project (.rpp)")
     ap.add_argument("--track", help="one track to map (omit to map the whole project from its rhythmic tracks)")
     ap.add_argument("--guide", help="in a multitrack project, name the track that leads the tempo")
     ap.add_argument("--clip", type=int)
@@ -181,13 +181,13 @@ def main(argv=None):
     ap.add_argument("--per", choices=("auto", "bar", "beat"), default="auto", help="tempo point spacing: auto (default), bar, or beat")
     ap.add_argument("--set-tempo", action="store_true", help="with --conform: also set the set's tempo to the take's median")
     ap.add_argument("--warp-mode", choices=("crisp", "mixed", "smooth"), default="crisp",
-                    help="HypnoMix Studio --conform: crisp (drums), mixed (guitars/keys/bass), or smooth (vocals/pads)")
+                    help="HypnoDAW --conform: crisp (drums), mixed (guitars/keys/bass), or smooth (vocals/pads)")
     ap.add_argument("--replace-tempo", action="store_true", help="with --follow: replace tempo automation that is already there")
     ap.add_argument("--preview", metavar="OUT.wav", help="with --conform: render the conformed take with a click, without Live")
     ap.add_argument("--anyway", action="store_true", help="use a tempo map that looks unreliable")
     ap.add_argument("--apply", metavar="NEW_PROJECT")
     ap.add_argument("--engine", nargs="?", const="", metavar="URL",
-                    help="HypnoMix Studio: write the tempo map into the open HypnoMix engine (one undo step)")
+                    help="HypnoDAW: write the tempo map into the open HypnoMix engine (one undo step)")
     from hypnomix.session import liveversion as LV
     LV.add_force_flag(ap)
     a = ap.parse_args(argv)

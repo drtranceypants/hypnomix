@@ -1,4 +1,4 @@
-/* HypnoMix Studio · the guided tours: DATA only. The engine that runs them is js/tour.js.
+/* HypnoDAW · the guided tours: DATA only. The engine that runs them is js/tour.js.
 
    Adding a tour is adding an object to `tours` below; nothing else needs to change.
 

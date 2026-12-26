@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Generative Music Mode (Compose view + in-place + AI Part modal)
+/* HypnoDAW · Generative Music Mode (Compose view + in-place + AI Part modal)
    Discrete opt-in feature (off by default, enabled in Settings → Generative Music → Generative Music Mode).
    Supports:
      1. Full Song from Scratch (4 editable MIDI stems: Drums, Bass, Keys/Chords, Lead/Pad)
@@ -304,7 +304,7 @@
         body: JSON.stringify({
           mode, engine, prompt, style, bpm, root, scale, bars, instrument, energy, swing,
           seed: prompt + '|' + Date.now(),
-          /* This panel runs only inside HypnoMix Studio: say so, or the server falls back to the DAW picked in
+          /* This panel runs only inside HypnoDAW: say so, or the server falls back to the DAW picked in
              Setup and refuses a person who picked REAPER there. */
           daw: 'ardour',
         }),

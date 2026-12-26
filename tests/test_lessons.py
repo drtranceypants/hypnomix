@@ -264,7 +264,7 @@ class NoNumpy(unittest.TestCase):
         self.assertGreater(int(r.stdout.strip() or 0), 100)
 
 
-HONESTY = "HypnoMix Studio is new: its engine is for Apple-silicon Macs. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoMix Studio yet."
+HONESTY = "HypnoDAW is new: its engine is for Apple-silicon Macs. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoDAW yet."
 
 
 def texts(x, skip=("id", "more", "daws", "levels", "fx", "action", "app", "kind")):
@@ -282,13 +282,13 @@ def texts(x, skip=("id", "more", "daws", "levels", "fx", "action", "app", "kind"
 
 class Naming(unittest.TestCase):
     """The owner's naming decisions: HypnoMix in prose, `hypnomix ...` only as a command, HypnoDAW for the third DAW (its wiki
-    group and its honesty line still say HypnoMix Studio: hypnomix/app/wiki.py and tests/test_repo_rules.py pin those),
+    group and its honesty line still say HypnoDAW: hypnomix/app/wiki.py and tests/test_repo_rules.py pin those),
     and Ardour named only in the honesty line of each HypnoDAW course's first step."""
 
     def test_the_third_daw_is_called_hypnomix_daw(self):
         from hypnomix.app import wiki
         self.assertEqual(T.DAWS, {"live": "Ableton Live", "reaper": "REAPER", "ardour": "HypnoDAW"})
-        self.assertEqual(T.WIKI_GROUP["ardour"], "DAW: HypnoMix Studio")
+        self.assertEqual(T.WIKI_GROUP["ardour"], "DAW: HypnoDAW")
         self.assertEqual(T.WIKI_GROUP["ardour"], wiki.DAW_ARDOUR)        # the wiki finds the group by this exact name: they move together
 
     def test_what_this_file_calls_the_third_daw_is_hypnodaw(self):
@@ -297,7 +297,7 @@ class Naming(unittest.TestCase):
         self.assertEqual(az["title"], "The complete course: make a song from scratch in HypnoDAW")
         self.assertIn("What HypnoDAW is, and where to get it", tour["html"])
         self.assertIn("<b>In HypnoDAW</b>", tour["html"])
-        self.assertNotIn("<b>In HypnoMix Studio</b>", tour["html"])
+        self.assertNotIn("<b>In HypnoDAW</b>", tour["html"])
         with self.assertRaises(ValueError) as cm:
             T.make_devices("ardour")
         self.assertEqual(str(cm.exception), "HypnoDAW has no HypnoMix devices yet")
@@ -325,13 +325,13 @@ class Naming(unittest.TestCase):
             self.assertNotIn("Ardour", T.wiki_article("ardour", lv)["text"].replace(HONESTY, ""))
 
     def test_the_generated_wiki_never_names_ardour_or_says_the_honesty_line(self):
-        """The wiki says it once, in its HypnoMix Studio article (id "ardour", not generated here); the generated articles link to it."""
+        """The wiki says it once, in its HypnoDAW article (id "ardour", not generated here); the generated articles link to it."""
         arts = T.wiki_all()
         self.assertFalse([a["id"] for a in arts if a["id"] == "ardour"])
         for a in arts:
             for field in ("title", "sub", "html", "text"):
                 self.assertNotIn("Ardour", a[field], a["id"])
-                self.assertNotIn("HypnoMix Studio is new:", a[field], a["id"])
+                self.assertNotIn("HypnoDAW is new:", a[field], a["id"])
         self.assertIn('data-wiki="ardour"', T.wiki_article("ardour", "tour")["html"])
         self.assertIn('data-wiki="ardour"', T.wiki_article("ardour", "az")["html"])
         self.assertEqual(T.wiki_article("ardour", "tour")["title"], "Guided tour: HypnoDAW")
@@ -351,11 +351,11 @@ class Naming(unittest.TestCase):
             self.assertEqual(steps[0]["how"][0], HONESTY, lv)
             self.assertEqual(T.HONESTY, HONESTY)
             for s in steps[1:]:
-                self.assertNotIn("HypnoMix Studio is new:", " ".join(s["how"] + s["say"]), (lv, s["id"]))
+                self.assertNotIn("HypnoDAW is new:", " ".join(s["how"] + s["say"]), (lv, s["id"]))
         for d in ("live", "reaper"):
             for ch, s in all_steps():
                 for t in texts(s):
-                    self.assertNotIn("HypnoMix Studio is new:", t)
+                    self.assertNotIn("HypnoDAW is new:", t)
 
     def test_the_product_is_spelled_hypnomix_capital_m_in_prose(self):
         """A bare lower-case "hypnomix" may stay only in a command, a path, a file or a name another program looks up."""

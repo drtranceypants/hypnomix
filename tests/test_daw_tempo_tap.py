@@ -1,4 +1,4 @@
-"""Transport bar tempo editing, meter editing, and tap tempo in HypnoMix Studio.
+"""Transport bar tempo editing, meter editing, and tap tempo in HypnoDAW.
 
 Page tests against the mock tempo engine (hypnomix/app/daw/js/mock.js) plus static checks of index.html,
 transport.js, app.js, mcp.js, and daw.py."""

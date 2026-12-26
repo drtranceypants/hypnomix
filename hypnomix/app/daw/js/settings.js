@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Ableton Live-style Settings / Preferences Modal (⌘,).
+/* HypnoDAW · Ableton Live-style Settings / Preferences Modal (⌘,).
  *
  * Mounts a two-column Preferences modal into #settingsOverlay with 8 fully wired tabs:
  *   1. Audio                     (GET/POST /api/daw/audio, live latency, WebAudio test tone)
@@ -2237,7 +2237,7 @@
           title: 'File Type',
           desc: recFormatApplied()
             ? 'The file new takes are recorded in. FLAC has no 32-bit float: FLAC takes at 32-bit are 24-bit'
-            : 'Saved only: this engine does not apply it (HypnoMix Studio engine 0.5.0 does). Takes use the session\u2019s own format (32-bit float WAV in a new session)',
+            : 'Saved only: this engine does not apply it (HypnoDAW engine 0.5.0 does). Takes use the session\u2019s own format (32-bit float WAV in a new session)',
           keywords: 'record file type wav aiff flac',
           control: makeSeg(
             [{ value: 'wav', label: 'WAV' }, { value: 'aiff', label: 'AIFF' }, { value: 'flac', label: 'FLAC' }],
@@ -2253,7 +2253,7 @@
             ? (r.file_type === 'flac' && Number(r.bit_depth) === 32
                 ? 'FLAC has no 32-bit float: new takes are recorded as 24-bit FLAC while File Type is FLAC'
                 : 'The bit depth new takes are recorded at (32-bit float keeps the most headroom)')
-            : 'Saved only: this engine does not apply it (HypnoMix Studio engine 0.5.0 does), so takes are 32-bit float in a new session',
+            : 'Saved only: this engine does not apply it (HypnoDAW engine 0.5.0 does), so takes are 32-bit float in a new session',
           keywords: 'bit depth 16 24 32 float',
           control: makeSeg(
             [{ value: 16, label: '16-bit' }, { value: 24, label: '24-bit' }, { value: 32, label: '32-bit float' }],
@@ -2354,7 +2354,7 @@
           title: 'Create Fades on Clip Edges',
           desc: recFormatApplied()
             ? 'Recorded clips get short de-click fades at their edges (off: the take keeps its edges as recorded)'
-            : 'Saved only: this engine does not apply it (HypnoMix Studio engine 0.5.0 does) and always puts short de-click fades on recorded clips',
+            : 'Saved only: this engine does not apply it (HypnoDAW engine 0.5.0 does) and always puts short de-click fades on recorded clips',
           keywords: 'create fades clip edges declick',
           control: makeSwitch('stCreateFades', r.create_fades, 'Create Fades on Clip Edges', (v) => {
             recordFormatPatch('create_fades', v);

@@ -1,6 +1,6 @@
 # Builds two separate installers per platform:
 #   - HypnoMix (DAW, edition=daw): Hypnomix-<v>-mac-<arch>.dmg / Hypnomix-<v>-windows-x64-setup.exe
-#     Bundles the verified HypnoMix Studio engine so Studio opens straight away with zero engine download step.
+#     Bundles the verified HypnoDAW engine so Studio opens straight away with zero engine download step.
 #   - HypnoMix Standalone (edition=standalone): Hypnomix-Standalone-<v>-mac-<arch>.dmg / -windows-x64-setup.exe
 #     Pure MIT install (no engine inside) for Ableton Live, REAPER, or other DAW users.
 # Run it by hand (Actions → installers → Run workflow) to get them as downloadable build artifacts, or push a

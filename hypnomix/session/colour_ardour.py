@@ -1,8 +1,8 @@
-"""`hypnomix colour` for a HypnoMix Studio session (.ardour or session folder).
+"""`hypnomix colour` for a HypnoDAW session (.ardour or session folder).
 
 Read through the session reader (`project/ardour.py`), measured the same way as a Live set (`session/colour.py`),
 and `--apply` writes a NEW `.ardour` snapshot in the same session folder (never over the original) with each chosen
-proposal on a new switched-off track holding only the regions for those bars, using HypnoMix Studio's own plug-ins:
+proposal on a new switched-off track holding only the regions for those bars, using HypnoDAW's own plug-ins:
 
   grit      Hypnomix Saturator (Analog Clip drive and parallel mix)
   width     Hypnomix Utility (stereo width with bass kept mono under 150 Hz) + ACE EQ (gentle presence lift)
@@ -27,8 +27,8 @@ from hypnomix.project import als_devices as AD
 from hypnomix.project import ardour as AR
 from hypnomix.project import ardour_edit as AE
 
-# Additional HypnoMix Studio LV2 plug-in port tables (beyond als_devices.PLUGINS), as the .ttl files in the
-# HypnoMix Studio source describe them (libs/plugins/hx-utility.lv2, a-reverb.lv2): index, symbol, name, default, range
+# Additional HypnoDAW LV2 plug-in port tables (beyond als_devices.PLUGINS), as the .ttl files in the
+# HypnoDAW source describe them (libs/plugins/hx-utility.lv2, a-reverb.lv2): index, symbol, name, default, range
 UTILITY_PORTS = [
     (0, "gain", "Gain", 0.0, -70.0, 35.0, False),
     (1, "width", "Width", 100.0, 0.0, 200.0, False),
@@ -54,7 +54,7 @@ EXTRA_PLUGINS = {
 
 
 def studio_recipe(family, tr, role, amount, octave="auto"):
-    """[dict(plugin, label, values, say)] in chain order, using HypnoMix Studio's own plug-ins."""
+    """[dict(plugin, label, values, say)] in chain order, using HypnoDAW's own plug-ins."""
     a = float(np.clip(amount, 0.0, 1.0))
     if family == "grit":
         drive = round(4.0 + 10.0 * a, 1)
@@ -90,7 +90,7 @@ def studio_recipe(family, tr, role, amount, octave="auto"):
                      values={"Threshold": -18.0, "Ratio": round(3.0 + 3.0 * a, 1), "Attack": 15.0,
                              "Release": 120.0, "Knee": 1.0, "Mix": mix, "Enable": 1},
                      say=f"parallel movement, {int(round(mix))}% wet")]
-    # octave: harmonic lift with Saturator + EQ (HypnoMix Studio has no built-in pitch shifter)
+    # octave: harmonic lift with Saturator + EQ (HypnoDAW has no built-in pitch shifter)
     drive = round(6.0 + 10.0 * a, 1)
     mix = round((0.2 + 0.3 * a) * 100.0, 1)
     lift = round(2.0 + 3.0 * a, 1)
@@ -104,7 +104,7 @@ def studio_recipe(family, tr, role, amount, octave="auto"):
 
 
 def _write_plugin(rt, step, ids, channels=2):
-    """Build an LV2 Processor element for a HypnoMix Studio plug-in and insert it before the fader (Amp)."""
+    """Build an LV2 Processor element for a HypnoDAW plug-in and insert it before the fader (Amp)."""
     name = step["plugin"]
     if name in AD.PLUGINS:
         uri, ports, width = AD.PLUGINS[name]
@@ -242,7 +242,7 @@ def _trimmed_regions(src_pl, ctx, t0, t1, ids):
 
 
 def render_parts(p, sr):
-    """Render each heard audio track in a HypnoMix Studio session to mono float32 at `sr`."""
+    """Render each heard audio track in a HypnoDAW session to mono float32 at `sr`."""
     tempo = _tempo_of(p)
     spb = 60.0 / tempo
     end = p.end()
@@ -267,7 +267,7 @@ def _tempo_of(p):
 
 
 def studio_preview_model(y, family, steps, tr, sr=22050):
-    """An approximation of the HypnoMix Studio plug-in chain, mono in, stereo out."""
+    """An approximation of the HypnoDAW plug-in chain, mono in, stereo out."""
     from scipy.signal import butter, fftconvolve, sosfilt
     from hypnomix.session import colour as C
 
@@ -378,7 +378,7 @@ def write_pairs(od, props, fs, parts, spb, a, manifest):
         b_ = studio_preview_model(a_, p["family"], f["colour"]["chain"], p["traits"], sr=C.SR)
         manifest[p["id"]] = AB.write_pair(
             od, p["id"], C._stereo(a_), b_, C.SR,
-            "the part alone through a model of the HypnoMix Studio chain (an approximation: only HypnoMix Studio plays the real plug-ins)",
+            "the part alone through a model of the HypnoDAW chain (an approximation: only HypnoDAW plays the real plug-ins)",
         )
 
 
@@ -488,7 +488,7 @@ def apply_to_session(p, props, ids_want, tweaks=None):
 
 
 def run(src, a):
-    """Run `hypnomix colour` on a HypnoMix Studio session (.ardour or session folder)."""
+    """Run `hypnomix colour` on a HypnoDAW session (.ardour or session folder)."""
     from hypnomix.core.paths import out_at
     from hypnomix.session import colour as C
     from hypnomix.workflow import prefs as PF

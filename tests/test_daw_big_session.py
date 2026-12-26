@@ -1,4 +1,4 @@
-"""Headless timing test for a big HypnoMix Studio session:
+"""Headless timing test for a big HypnoDAW session:
 100 tracks, 2000 regions, 40 plug-ins, 20 automation lanes, 64 cues.
 
 Builds the session via HX.makeMockSession({ big: true }) in mock.js and

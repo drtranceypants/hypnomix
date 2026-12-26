@@ -1,4 +1,4 @@
-"""Clip Copy/Cut/Paste (⌘C / ⌘X / ⌘V) and Clip Looping in HypnoMix Studio."""
+"""Clip Copy/Cut/Paste (⌘C / ⌘X / ⌘V) and Clip Looping in HypnoDAW."""
 import json
 import subprocess
 import tempfile

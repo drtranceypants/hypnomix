@@ -50,7 +50,7 @@ quantised, and any note crossing the loop end is trimmed cleanly). Per track, th
 consistency against the track's own pocket, labeled by song part, and placed into 8 Session scene rows by
 default (--rows N to add more), ordered by song part then rank (e.g. `Verse 1 · 4b`, `Chorus 1 · 4b`,
 `Bridge 1 · 4b`). Extra scenes are written into the NEW set automatically. Pass --json to print a machine-
-readable summary for the HypnoMix Studio Arranger panel or assistant.
+readable summary for the HypnoDAW Arranger panel or assistant.
 """
 import argparse, concurrent.futures, contextlib, copy, io, json, math, re, sys, tempfile
 from pathlib import Path

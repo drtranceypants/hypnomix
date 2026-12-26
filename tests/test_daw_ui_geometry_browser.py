@@ -1,4 +1,4 @@
-"""Real-browser UI geometry, stacking-context hit-test, and SVG visibility checks for HypnoMix Studio.
+"""Real-browser UI geometry, stacking-context hit-test, and SVG visibility checks for HypnoDAW.
 
 Catches visual regressions that Node DOM mocks and CSS regexes cannot detect:
   1. Button/pill text overflow (scrollWidth > clientWidth + 2), e.g. #asTalkCta squeezed to 22px.
@@ -484,7 +484,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 browser.close()
 
     def test_native_daw_modern_ui_and_light_theme_invariants(self):
-        """Real-browser CI regression gate for Native HypnoMix Studio (Dark & Light, 1440x900 & 1280x800)."""
+        """Real-browser CI regression gate for Native HypnoDAW (Dark & Light, 1440x900 & 1280x800)."""
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
             try:

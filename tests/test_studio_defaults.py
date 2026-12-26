@@ -1,4 +1,4 @@
-"""studio_defaults: insert default HypnoMix plug-ins into a new numbered HypnoMix Studio session copy."""
+"""studio_defaults: insert default HypnoMix plug-ins into a new numbered HypnoDAW session copy."""
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET

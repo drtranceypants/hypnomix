@@ -1,4 +1,4 @@
-"""Unit tests for HypnoMix Studio Mixer power features:
+"""Unit tests for HypnoDAW Mixer power features:
 - A/B Crossfader (equal-power gain law, A/B strip assign, master slider)
 - Return tracks shortcut (Option+Cmd+T -> buses_add / mock bus) and Pre/Post send toggle
 - Track Freeze / Unfreeze (track_freeze / track_unfreeze on live engine, mock frozen state in Demo mode)

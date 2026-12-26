@@ -223,7 +223,7 @@ function crStart() {
       <div class="f"><button class="primary" data-cr="newsong:">Make the lead sheet</button></div></div>
     <div class="card"><h2 style="margin-top:0">A song you have</h2>
       <p class="note" style="margin-top:0">The chords, bar lines and the way your players sit against the grid are read from the recording or the session. You check them before anything is made.</p>
-      <div class="f"><label>Song</label><span class="path">${esc(r.source) || 'a recording, a Live set, a REAPER project, a HypnoMix Studio session, or a folder of stems'}</span>
+      <div class="f"><label>Song</label><span class="path">${esc(r.source) || 'a recording, a Live set, a REAPER project, a HypnoDAW session, or a folder of stems'}</span>
         <button data-cr="pick:song:source">Choose…</button><button data-cr="pick:folder:source">Folder…</button></div>
       <div class="f"><label for="cr-r-src">Path</label><input id="cr-r-src" data-cr-in="read.source" placeholder="or paste the path here" value="${esc(r.source)}"></div>
       <div class="f"><label>Mix <span class="note">(optional)</span></label><span class="path">${esc(r.mix) || 'a bounce of the whole song, to hear new parts against'}</span>
@@ -529,7 +529,7 @@ function crLand(song) {
           ? "Files, and a new REAPER project built from this song's lead sheet (also inside this app's folder)"
           : 'Files, and a new copy of my session beside the original (your session is not changed)'}</label></div>
         ${where === 'session' && CR.landTo === 'auto' ? `<p class="note">That copy is the one thing written outside this app's folder: it goes into <code>${esc(dirOf(src))}</code>, beside your original, named "… (hypnomix land)" (a name already taken gets a number, so nothing is written over). The first button shows its exact path. Your original is not touched, and hypnomix has not opened the copy in your program: only your program can say it opens.</p>` : ''}
-        ${where === 'new' && CR.landTo === 'auto' ? '<p class="note">The project is made from the lead sheet alone (its tempo, its bars, a marker at each section, one track per kept part). HypnoMix has not opened it in REAPER: only REAPER can say it opens.</p>' : ''}` : where === 'ardour' ? '<p class="note">An HypnoMix Studio session gets the files and a page saying where each belongs; HypnoMix does not write a HypnoMix Studio session.</p>' : ''}
+        ${where === 'new' && CR.landTo === 'auto' ? '<p class="note">The project is made from the lead sheet alone (its tempo, its bars, a marker at each section, one track per kept part). HypnoMix has not opened it in REAPER: only REAPER can say it opens.</p>' : ''}` : where === 'ardour' ? '<p class="note">An HypnoDAW session gets the files and a page saying where each belongs; HypnoMix does not write a HypnoDAW session.</p>' : ''}
       <div class="f"><button data-cr="land:report" ${crBusy() ? 'disabled' : ''}>Show what will be written</button>
       ${cur ? `<button class="primary" data-cr="land:write" ${crBusy() ? 'disabled' : ''}>Write these files</button>` : ''}</div>
       ${cur ? `<pre class="rep">${esc(L.report)}</pre>` : L.report ? '<p class="note">The parts or the choice changed since the last report: show it again.</p>' : ''}

@@ -1,5 +1,5 @@
 """Quick Mix & Master: the HypnoMix plug-ins worth adding to each track and to Main, each one a tick the person can
-clear before Apply puts the rest into the open HypnoMix Studio session (hypnomix/app/dawreview.py serves these routes).
+clear before Apply puts the rest into the open HypnoDAW session (hypnomix/app/dawreview.py serves these routes).
 
   recommendations(srv, d, source)   -> {tracks: [{track, engine_track, role, plugins: [{id, name, why, settings,
                                        checked}]}], master: {...same...} | None, count, applied}
@@ -17,7 +17,7 @@ the Plug-Ins folders). Where the Hypno strip is offered the stock EQ/compressor/
 (no stacking). HypnoMaster starts unticked. A track carrying the A/B twin marker (hypnomix-ab="A") never gets
 anything: only the fixed (B) tracks do.
 
-Only HypnoMix's own plug-ins and the ones HypnoMix Studio ships with are offered: the advice comes from
+Only HypnoMix's own plug-ins and the ones HypnoDAW ships with are offered: the advice comes from
 hypnomix/session/plugrecs.py (what each track's role and the scan call for, minus what a switched-on device on the
 track already does), and each open job is answered with the in-house plug-in that does it. Nothing here touches the
 person's own plug-ins, and a plug-in already on the track is never added a second time.
@@ -917,7 +917,7 @@ def write_ticked(d, source):
     atomic.write_json(out / HANDOFF_JSON, dict(source=Path(source).name, saved=time.time(), ticked=rows))
     lines = ["# Plug-ins to add", "",
              "Your ticked list from the review. HypnoMix did not change your song: these are for you to add by hand "
-             "(or to apply in HypnoMix Studio).", ""]
+             "(or to apply in HypnoDAW).", ""]
     last = None
     for r in rows:
         if r["track"] != last:

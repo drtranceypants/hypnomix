@@ -1,4 +1,4 @@
-"""Cross-DAW Smart Plugin & Synth Palette Advisor for HypnoMix Studio & Ableton Live.
+"""Cross-DAW Smart Plugin & Synth Palette Advisor for HypnoDAW & Ableton Live.
 
 Scans installed macOS audio plugins (VST3, AU/Components, CLAP), Ableton Live
 editions, and local AI audio models (`~/.hypnomix/models/`), then recommends
@@ -58,6 +58,7 @@ _DAW_TARGET_MAP: dict[str, str] = {
     "studio": "studio",
     "hypnomix": "ardour",
     "hypnomix studio": "ardour",
+    "hypnodaw": "ardour",
     "hypnomix daw": "ardour",
     "ableton": "ableton",
     "live": "ableton",
@@ -474,7 +475,7 @@ _PLUGIN_DISPLAY_NAMES.update({
     "ableton_hybrid_reverb": "Ableton Hybrid Reverb",
     "ableton_roar": "Ableton Roar",
     "ableton_compressor_sc": "Ableton Compressor (Sidechain)",
-    # HypnoMix Studio / Ardour universal stock fallbacks
+    # HypnoDAW / Ardour universal stock fallbacks
     "stock_sub_synth": "HypnoMix Stock Sub Synth",
     "stock_bass_synth": "HypnoMix Stock Wavetable Synth",
     "stock_pad_synth": "HypnoMix Stock Pad Synth",
@@ -2427,7 +2428,7 @@ def recommend_for_genre(
     stock_count = sum(1 for v in selected_chain.values() if v["tier"] == "stock")
     missing_count = len(missing_free_recommendations)
 
-    daw_label = "Ableton Live" if _is_ableton_target(target) else "HypnoMix Studio"
+    daw_label = "Ableton Live" if _is_ableton_target(target) else "HypnoDAW"
     if missing_count:
         upgrade_tail = f" ({missing_count} free/OSS upgrade{'s' if missing_count != 1 else ''} available)."
     else:

@@ -1,4 +1,4 @@
-"""Headless click-everything check for the HypnoMix Studio page.
+"""Headless click-everything check for the HypnoDAW page.
 
 Loads the DAW view's scripts in Node.js or JavaScriptCore against a minimal DOM stand-in
 (the same pattern as tests/test_daw_keys.py), renders the Mixer and Session views, fires

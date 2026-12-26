@@ -1,4 +1,4 @@
-"""HypnoMix Studio view switching: quiet on the network when no Push controller is connected, and fast for DJ.
+"""HypnoDAW view switching: quiet on the network when no Push controller is connected, and fast for DJ.
 
 Real Chromium on the demo song (same set-up as tests/test_browser_chaos_and_perf_v170.py).
 

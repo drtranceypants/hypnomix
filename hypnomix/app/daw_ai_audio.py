@@ -1,4 +1,4 @@
-"""HypnoMix Studio V5 · Experimental Local Audio-Conditioned AI Model Engine.
+"""HypnoDAW V5 · Experimental Local Audio-Conditioned AI Model Engine.
 
 Optional local Apple Silicon / GPU audio-conditioned accompaniment generator supporting:
   - ACE-Step 1.5 (`acestep`) — full-stem audio-conditioned remixing

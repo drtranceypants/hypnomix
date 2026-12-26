@@ -11,8 +11,8 @@
 Each `fix` run that wrote something is logged in SCAN_DIR/history/history.json (a run that wrote nothing is not a
 version): the scan folder, the set it started from and the new set it wrote, the approved ids with their amounts,
 the plain-words list of changes (`hypnomix diff`, Live sets), and the time. A copy of both sets is kept next to
-the log (history/vN-input.als, history/vN-output.als; .rpp for a REAPER project, .ardour for a HypnoMix Studio session), so
-`--diff` and `--undo` still work after the files were saved again in the DAW. For a REAPER or HypnoMix Studio version
+the log (history/vN-input.als, history/vN-output.als; .rpp for a REAPER project, .ardour for a HypnoDAW session), so
+`--diff` and `--undo` still work after the files were saved again in the DAW. For a REAPER or HypnoDAW version
 `--diff` shows the changed lines of the project file. A folder of recordings has no set to go back to: `fix` wrote
 repaired copies into SCAN_DIR/fixed (a taken name gets a number), so there `--undo` and `--undo-item` say so.
 Undo and undo-item are logged as versions too. New sets go next to the original set (its samples are found
@@ -141,7 +141,7 @@ def listing(sd, h):
 
 
 def xml_lines(path):
-    """An XML project (HypnoMix Studio) as one line per element, attributes sorted and indentation, quotes and the XML declaration
+    """An XML project (HypnoDAW) as one line per element, attributes sorted and indentation, quotes and the XML declaration
     left out, so that writing the file out again is not a change. None if it does not parse."""
     import xml.etree.ElementTree as ET
     try:
@@ -161,7 +161,7 @@ def xml_lines(path):
 
 
 def text_diff(x, y, limit=200):
-    """The changed lines between two project files (REAPER .rpp, HypnoMix Studio .ardour), as plain text. A HypnoMix Studio session is
+    """The changed lines between two project files (REAPER .rpp, HypnoDAW .ardour), as plain text. A HypnoDAW session is
     compared element by element, so only real edits show."""
     a = b = None
     if str(x).lower().endswith(".ardour") and str(y).lower().endswith(".ardour"):
@@ -193,7 +193,7 @@ def undo(sd, h, n):
     target_dir, redirected = safe_output_dir(sd, orig.parent, "fixed")
     if redirected:
         if snap.suffix.lower() == ".ardour":
-            sys.exit(f"Cannot undo a HypnoMix Studio session ({redirected}): a .ardour snapshot must live in the session's own folder to find its audio files.")
+            sys.exit(f"Cannot undo a HypnoDAW session ({redirected}): a .ardour snapshot must live in the session's own folder to find its audio files.")
         target_dir.mkdir(parents=True, exist_ok=True)
         print(f"note: writing output into {target_dir} ({redirected})")
     dest = free_name(target_dir / f"{orig.stem} (back to v{n} input){snap.suffix}")
@@ -235,7 +235,7 @@ def undo_item(sd, h, fid, extra_args=()):
     from hypnomix.workflow.scan import safe_output_dir
     target_dir, redirected = safe_output_dir(sd, orig.parent, "fixed")
     if redirected and orig.suffix.lower() == ".ardour":
-        sys.exit(f"Cannot undo an item in a HypnoMix Studio session ({redirected}): a .ardour snapshot must live in the session's own folder to find its audio files.")
+        sys.exit(f"Cannot undo an item in a HypnoDAW session ({redirected}): a .ardour snapshot must live in the session's own folder to find its audio files.")
     dest = free_name(target_dir / f"{orig.stem} (v{v['n']} without {fid}){orig.suffix.lower()}")
     args = [sys.executable, "-m", "hypnomix.workflow.fix", str(sd), "--approve", ",".join(keep), "--out", str(dest)]
     inp = Path(v["input"]) if v.get("input") else None
@@ -294,7 +294,7 @@ def main():
         return
     if a.undo is not None:
         dest, m = undo(sd, h, a.undo)
-        daw = {".als": "Live", ".rpp": "REAPER", ".ardour": "HypnoMix Studio"}.get(dest.suffix.lower(), "your DAW")
+        daw = {".als": "Live", ".rpp": "REAPER", ".ardour": "HypnoDAW"}.get(dest.suffix.lower(), "your DAW")
         print(f"wrote {dest}\n  equal to what v{a.undo} started from; logged as v{m}. Nothing was deleted or "
               f"overwritten. Close the other one in {daw} before opening this one.")
         return

@@ -1,4 +1,4 @@
-"""DSP regression tests for HypnoMix Studio's bundled Lua DSP plug-ins:
+"""DSP regression tests for HypnoDAW's bundled Lua DSP plug-ins:
   - hypnomix/ardour/lua/hypnomix_dubstep.lua
   - hypnomix/ardour/lua/hypnomix_genre.lua
   - hypnomix/ardour/lua/hypnomix_entrancer.lua

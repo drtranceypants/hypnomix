@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Embedded HypnoJam (Magenta RealTime 3) Live AI Bandmate.
+/* HypnoDAW · Embedded HypnoJam (Magenta RealTime 3) Live AI Bandmate.
    Self-contained Studio UI & client:
      - Exposes window.HX.hypnoJam = { open, close, toggle, addJamTrack, getState, setConfig, refresh }
      - Self-wires click listeners onto #btnCreateHypnoJam and #btnTopHypnoJam

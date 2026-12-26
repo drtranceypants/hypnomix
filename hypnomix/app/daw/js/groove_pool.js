@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Live Non-Destructive Groove Pool (v1.4.0).
+/* HypnoDAW · Live Non-Destructive Groove Pool (v1.4.0).
    Global Groove Amount (0–130%), per-clip Groove selector, per-groove Base/Quantize/Timing/Random/Velocity sliders,
    Extract Groove from Clip (MIDI or Audio), and Commit Groove (undoable write to MIDI notes or Audio warp markers). */
 (function () {

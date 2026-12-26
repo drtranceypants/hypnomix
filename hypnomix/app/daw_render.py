@@ -1,4 +1,4 @@
-"""HypnoMix Studio V4 · Headless Studio-Grade Synth Renderer, LUFS Auto-Blender & STFT Unmasker.
+"""HypnoDAW V4 · Headless Studio-Grade Synth Renderer, LUFS Auto-Blender & STFT Unmasker.
 
 Uses ONLY `numpy`, `scipy`, `soundfile`, and `pyloudnorm` (zero extra installs required
 inside `/Applications/HypnoMix.app`'s bundled Python; optionally integrates `vita` if present).

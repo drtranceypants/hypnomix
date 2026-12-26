@@ -330,7 +330,7 @@ class DawPaletteTests(unittest.TestCase):
                 assert missing_ids.isdisjoint(set(installed["by_key"].keys()))
 
     # ---------------------------------------------------------------------------
-    # 5. Ableton vs HypnoMix Studio Target Handling
+    # 5. Ableton vs HypnoDAW Target Handling
     # ---------------------------------------------------------------------------
 
     def test_ableton_target_uses_live_suite_devices_while_studio_never_does(self):

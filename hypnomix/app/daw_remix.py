@@ -1,7 +1,7 @@
-"""HypnoMix Studio · Genre-Extensible Dubstep/EDM Remix Engine & Ableton .als Exporter.
+"""HypnoDAW · Genre-Extensible Dubstep/EDM Remix Engine & Ableton .als Exporter.
 
 Provides:
-  1. Strict DAW gating (`is_generative_allowed`): allowed in HypnoMix Studio ("ardour")
+  1. Strict DAW gating (`is_generative_allowed`): allowed in HypnoDAW ("ardour")
      and Ableton Live ("live"), strictly disabled in REAPER ("reaper").
   2. Declarative `GENRE_PROFILES` registry with Dubstep / EDM (4 sub-styles, default
      `melodic_chill`) enabled in V1, plus coming-soon placeholders for future genres.
@@ -74,6 +74,7 @@ _DAW_ALIASES: dict[str, str] = {
     "studio": "ardour",
     "hypnomix": "ardour",
     "hypnomix studio": "ardour",
+    "hypnodaw": "ardour",
     "hypnomix daw": "ardour",
     "live": "live",
     "ableton": "live",
@@ -94,7 +95,7 @@ def is_generative_allowed(daw_name: str | None = None) -> tuple[bool, str]:
     """Return `(allowed, active_daw)`.
 
     Strictly disabled for REAPER (`(False, "reaper")`).
-    Allowed for HypnoMix Studio (`"ardour"`), Ableton Live (`"live"`), or unset
+    Allowed for HypnoDAW (`"ardour"`), Ableton Live (`"live"`), or unset
     (defaults to `"ardour"`).
     """
     active = _normalize_daw(daw_name)
@@ -2357,7 +2358,7 @@ def _fallback_palette_report(genre_id: str, daw_target: str) -> dict[str, Any]:
                 "tier": "stock",
                 "installed": True,
                 "beats_free": False,
-                "why": "Built-in HypnoMix Studio SoundFont drum kit for punchy half-time grooves.",
+                "why": "Built-in HypnoDAW SoundFont drum kit for punchy half-time grooves.",
                 "preset_hint": "Half-Time Dubstep Kit (Kick beat 1, Layered Snare beat 3)",
             },
             "sub_bass": {
@@ -3093,7 +3094,7 @@ _ARDOUR_SUPERCLOCK_HZ = 282240000.0
 
 
 def _parse_ardour_time_sec(raw: str | None) -> float | None:
-    """Parse a HypnoMix Studio superclock timestamp like 'a5112271920' or 'a5112271920@a0'."""
+    """Parse a HypnoDAW superclock timestamp like 'a5112271920' or 'a5112271920@a0'."""
     if not raw:
         return None
     s = str(raw).strip()
@@ -3106,7 +3107,7 @@ def _parse_ardour_time_sec(raw: str | None) -> float | None:
 
 
 def _extract_ardour_tiled_sources(session_dir: str | Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Read a HypnoMix Studio session's `.ardour` playlist so looped regions (e.g. 8-bar
+    """Read a HypnoDAW session's `.ardour` playlist so looped regions (e.g. 8-bar
     guitar loops tiled 18x across a 4-minute song) are placed at every real timeline offset.
     Returns `(harmonic_sources, drum_sources)`.
     """

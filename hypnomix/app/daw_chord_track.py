@@ -1,4 +1,4 @@
-"""HypnoMix Studio: the global Chord Track (backend).
+"""HypnoDAW: the global Chord Track (backend).
 
 A song's chord progression as plain data, one dict per chord:
 

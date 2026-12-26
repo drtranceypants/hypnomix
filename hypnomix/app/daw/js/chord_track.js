@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Chord Track (a lane at the top of the Arrangement, as in other full-featured DAWs).
+/* HypnoDAW · Chord Track (a lane at the top of the Arrangement, as in other full-featured DAWs).
    The song's chords as blocks on the timeline: click to select, double-click to pick the chord, drag to move,
    drag an edge to resize, Delete removes, ⌘/Ctrl+D duplicates. The lane's ⋯ menu starts from a genre, reads
    chords from a selected audio clip, sends the chords to a new MIDI track (Send to MIDI… picks voicing, pattern, octave, velocity and a gentle humanise) or clears them.

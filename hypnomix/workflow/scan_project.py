@@ -1,4 +1,4 @@
-"""First-pass scan of a REAPER project (.rpp) or a HypnoMix Studio session (.ardour): the same review list as a Live set,
+"""First-pass scan of a REAPER project (.rpp) or a HypnoDAW session (.ardour): the same review list as a Live set,
 from the shared project model.
 
     hypnomix scan SONG.rpp [--mix MIX.wav] [--ref MIX.wav] [--deep] [--only GROUP ...]
@@ -21,7 +21,7 @@ FX, no faders) into raw/renders/, and the groups work from those renders and the
               release bending the bass, drum transients clamped) with suggested settings `fix` writes into it; a low
               cut suggested where a ReaEQ has none and the part rumbles under 80 Hz; ReaGate and ReaLimit listed,
               not judged (their saved settings are not read); a ReaComp with Wet at 0 or a parallel dry/wet mix is
-              not judged; the master track's plug-ins are not read. HypnoMix Studio: each ACE Compressor judged the
+              not judged; the master track's plug-ins are not read. HypnoDAW: each ACE Compressor judged the
               same way (Range, Auto Release, Mix simulated; the settings listed by hand), ACE EQ's High Pass band
               as the low cut, a hard-driven Hypnomix Saturator. See `devices_project.py`
   recordings  every source file the project plays: clipping, levels, noise floor, DC, sibilance, breaths, clicks
@@ -32,10 +32,10 @@ FX, no faders) into raw/renders/, and the groups work from those renders and the
   stems       with --deep: frequency fights and mic phase between tracks
   structure   from the project file alone: does it read back byte for byte (else do not apply fixes), folders that
               do not close, sends from tracks that are not there, faders at the top or almost silent (REAPER; a
-              HypnoMix Studio session gets only the nearly-silent fader check)
+              HypnoDAW session gets only the nearly-silent fader check)
 
 Without --ref, the key and tuning are measured from a rough mix of the project's renders (faders and pans, no FX).
-Findings that `hypnomix fix` can write into a new project say `set` (a new .rpp; for a HypnoMix Studio session only item
+Findings that `hypnomix fix` can write into a new project say `set` (a new .rpp; for a HypnoDAW session only item
 fades, cuts and dips, into a new .ardour snapshot that HypnoMix has written and read back but not opened in
 a released DAW); the rest are *manual* (what to do in the DAW). Findings that make new audio (tune, dehiss, deess) work the
 same as for a Live set.
@@ -70,7 +70,7 @@ from hypnomix.workflow import scan as SC
 WORDS = {
     "reaper": dict(daw="REAPER", item="item", relink="REAPER offers to search for missing media when the project "
                    "opens, or re-link it in the item's properties (Choose new file)"),
-    "ardour": dict(daw="HypnoMix Studio", item="region", relink="HypnoMix Studio asks for missing files when the session opens "
+    "ardour": dict(daw="HypnoDAW", item="region", relink="HypnoDAW asks for missing files when the session opens "
                    "(Session > Properties > Misc lists the search paths), or import it again"),
     "session_info": dict(daw="your DAW", item="clip", relink="re-link the missing audio file in your DAW, or export it into "
                          "the same folder as the session-info text file"),
@@ -575,7 +575,7 @@ SPIKE_DB = 12.0         # a burst this far over its surroundings is a spike (Liv
 
 def _edit(p, finding, **edit):
     """Attach the exact project edit to a finding. Only REAPER projects are written for now; elsewhere the
-    finding stays manual (what to do by hand). A HypnoMix Studio session is written for item fades, cuts and spikes."""
+    finding stays manual (what to do by hand). A HypnoDAW session is written for item fades, cuts and spikes."""
     if p.daw == "reaper" or (p.daw == "ardour" and edit.get("op") in ("fade", "cut", "dip")):
         finding.update(applies="set", edit=edit)
     return finding
@@ -624,7 +624,7 @@ def g_clips(p, R, od, a, vocals=()):
                                          SPIKE_MAX_DIP, SPIKES_PER_MIN, VOCAL_SPIKE_MAX_DIP)
     vocal_set = set(vocals)
     out, n, notes, regular, onsets = [], 0, [], [], 0
-    short_fade = 0.002        # shorter than this counts as no fade; HypnoMix Studio's own default fade (64 samples) is enough of one
+    short_fade = 0.002        # shorter than this counts as no fade; HypnoDAW's own default fade (64 samples) is enough of one
     if p.daw == "ardour":
         short_fade = min(short_fade, 64.0 / (p.sample_rate or 44100) - 1e-9)
     for t in p.audio_tracks():
@@ -741,7 +741,7 @@ def g_clips(p, R, od, a, vocals=()):
         notes.append("clips: approved fixes are written into a NEW .rpp by `hypnomix fix` (the original is never touched)")
     elif p.daw == "ardour":
         notes.append("clips: approved fades, cuts and spikes are written into a NEW .ardour snapshot beside the "
-                     "original by `hypnomix fix` (written and re-read by HypnoMix; not yet opened in HypnoMix Studio)")
+                     "original by `hypnomix fix` (written and re-read by HypnoMix; not yet opened in HypnoDAW)")
     return out, notes
 
 
@@ -1288,7 +1288,7 @@ def g_mix(p, R, od, a):
 
 
 def g_mpe(p, R, od, a):
-    """MPE health checks on a HypnoMix Studio session's MIDI tracks (hypnomix.project.mpe): read only."""
+    """MPE health checks on a HypnoDAW session's MIDI tracks (hypnomix.project.mpe): read only."""
     from hypnomix.project import mpe as MP
     return MP.checks(p, W)
 
@@ -1300,7 +1300,7 @@ def g_stems(p, R, od, a):
     stems, sr = M.load_stems(R.dir, lazy=True)
     if len(stems) < 2:
         return [], ["stems: fewer than two heard audio tracks"]
-    real = {t.safe_name: t.name for t in p.tracks} if p.daw in ("reaper", "ardour") else None   # REAPER projects and HypnoMix Studio sessions can be written
+    real = {t.safe_name: t.name for t in p.tracks} if p.daw in ("reaper", "ardour") else None   # REAPER projects and HypnoDAW sessions can be written
     f, notes = SC.stem_findings(stems, sr, writable=real)
     for x in f:
         if x.get("eq"):
@@ -1367,7 +1367,7 @@ def g_structure(p, R, od, a):
             add("set-warning", "info", "", f"the project's structure: {depth} folder(s) never close (the last "
                 "track is still inside a folder)", "", applies="info")
     else:
-        notes.append("structure: HypnoMix Studio session: only the nearly-silent fader check (the file's own structure is checked "
+        notes.append("structure: HypnoDAW session: only the nearly-silent fader check (the file's own structure is checked "
                      "when `fix` writes a new snapshot)")
     for t in p.tracks:
         if not t.on:
@@ -1406,7 +1406,7 @@ def _digest(obj):
 
 
 def group_signatures(p):
-    """Per-group model signatures for incremental `--since` scans of REAPER projects and HypnoMix Studio sessions."""
+    """Per-group model signatures for incremental `--since` scans of REAPER projects and HypnoDAW sessions."""
     files_data = [
         (t.name, [(c.name, str(c.path or ""), c.start, c.muted, bool(c.path and Path(c.path).exists())) for c in t.clips],
          [(ln.name, [(c.name, str(c.path or ""), c.start, bool(c.path and Path(c.path).exists())) for c in ln.clips])

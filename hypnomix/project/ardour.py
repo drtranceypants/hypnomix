@@ -19,13 +19,13 @@ An Ardour session is a folder; the .ardour file in it is XML. What is read, and 
             each Region's position, length and source offset, scale-amplitude, gain Envelope (when active),
             FadeIn / FadeOut curves (when active), muted, opaque and layering-index (upper opaque regions
             cover the ones below, as Ardour plays them), every channel's source
-  takes     the track's other playlists named "<track>.take N" (orig-track-id = the route; HypnoMix Studio records
+  takes     the track's other playlists named "<track>.take N" (orig-track-id = the route; HypnoDAW records
             each pass into one and comps from them with comp_range): `Track.take_lanes`, in take order, with
             their regions read like the playlist's. They are not heard; the active playlist is the comp
 
 Times: Ardour 7+ writes "a<superclock>" (audio time) or "b<ticks>" (music time, 1920 per beat) and
 "<length>@<position>" for lengths; older sessions write samples. Both become seconds here; music time
-goes through the tempo map (constant tempos and ramps exactly, as HypnoMix Studio plays them: `Clock`).
+goes through the tempo map (constant tempos and ramps exactly, as HypnoDAW plays them: `Clock`).
 """
 import math
 import re
@@ -159,7 +159,7 @@ def session_version(root):
 
 
 class Clock:
-    """Ardour time strings -> seconds, through the session's tempo map: constant tempos, and ramps exactly as HypnoMix Studio
+    """Ardour time strings -> seconds, through the session's tempo map: constant tempos, and ramps exactly as HypnoDAW
     plays them (the tempo changes linearly per quarter note from a point's tempo to its end tempo at the next point,
     so the time into a ramp is a logarithm: t(b) = 60 / (T0 k) * ln(1 + k b), k = (T1 - T0) / (Q T0) per quarter,
     which is the engine's own omega times the superclocks per quarter note at the ramp's start)."""
@@ -694,7 +694,7 @@ def read(path):
         from hypnomix.project import ProjectReadError
         raise ProjectReadError(path.name, "ardour") from e
     if root.tag != "Session":
-        raise SystemExit(f"{path.name}: not a HypnoMix Studio session")
+        raise SystemExit(f"{path.name}: not a HypnoDAW session")
     version = session_version(root)
     if version < 3000:
         raise SystemExit(f"{path.name}: a session in an old format (version 2) that is not read; save it in a newer session format first")

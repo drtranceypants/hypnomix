@@ -1,4 +1,4 @@
-"""End-to-end runtime tests for the HypnoMix Studio Customization Suite & FL/REAPER Emulators."""
+"""End-to-end runtime tests for the HypnoDAW Customization Suite & FL/REAPER Emulators."""
 
 from __future__ import annotations
 

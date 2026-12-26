@@ -107,7 +107,7 @@ function baseState() {
     teach_level: '',
     prices_checked: '2026-11',
     daws: [
-      { id: 'hypnomix', title: 'HypnoMix Studio', note: 'built in' },
+      { id: 'hypnomix', title: 'HypnoDAW', note: 'built in' },
       { id: 'live', title: 'Ableton Live', note: 'live' },
     ],
     modes: [{ id: 'app', title: 'Just the app', tag: 'free', what: 'scan', cost: '$0', pros: ['a'], cons: ['b'] }],
@@ -136,7 +136,7 @@ function baseState() {
       where: '/tmp/engine/0.5.0',
       program: '',
       running: false,
-      message: 'HypnoMix Studio is not added yet.',
+      message: 'HypnoDAW is not added yet.',
       what: 'Download',
       licence: 'GNU GPL',
       busy: false,
@@ -179,7 +179,7 @@ async function fakeFetch(url, opts) {
       e.current = true;
       e.installed = '0.5.0';
       e.versions = ['0.5.0'];
-      e.message = 'HypnoMix Studio 0.5.0 is added.';
+      e.message = 'HypnoDAW 0.5.0 is added.';
       e.job = { status: 'done', got: 10000000, size: 10000000, error: '' };
       return makeResponse(true, 200, e);
     }
@@ -246,7 +246,7 @@ async function flushNextPollTimer() {
   await clickTarget({ su: 'next' });
   await clickTarget({ mode: 'app' });       // auto-advances to DAW step
   await clickTarget({ daw: 'hypnomix' });   // auto-advances to Guided course step
-  await clickTarget({ teach: '' });         // auto-advances past Connect (mode=app) to HypnoMix Studio step
+  await clickTarget({ teach: '' });         // auto-advances past Connect (mode=app) to HypnoDAW step
 
   await clickTarget({ engine: 'install' });
   const duringHtml = document.getElementById('su').innerHTML;
@@ -288,7 +288,7 @@ class SetupJsOfflineAndCancel(unittest.TestCase):
         self.assertEqual(out["scheduledDelays"], [1000, 2000])
         self.assertEqual(out["pollCount"], 3)
         self.assertEqual(out["remainingPollTimers"], 0)
-        self.assertIn("HypnoMix Studio 0.5.0 is added.", out["finalHtml"])
+        self.assertIn("HypnoDAW 0.5.0 is added.", out["finalHtml"])
         self.assertNotIn("Lost connection", out["finalHtml"])
 
     def test_persistent_poll_errors_stop_and_surface_error_with_reenabled_button(self):
@@ -299,7 +299,7 @@ class SetupJsOfflineAndCancel(unittest.TestCase):
         self.assertNotIn("Downloading", out["finalHtml"])
         self.assertIn("Lost connection", out["finalHtml"])
         self.assertIn('class="msg bad"', out["finalHtml"])
-        self.assertIn('<button class="act" data-engine="install">Add HypnoMix Studio</button>', out["finalHtml"])
+        self.assertIn('<button class="act" data-engine="install">Add HypnoDAW</button>', out["finalHtml"])
 
     def test_cancel_button_posts_empty_body_with_token_and_restores_add_button(self):
         out = _run_setup_js_scenario("cancel")
@@ -311,7 +311,7 @@ class SetupJsOfflineAndCancel(unittest.TestCase):
         self.assertEqual((cancel_req[0]["opts"].get("headers") or {}).get("X-Hypnomix"), "test-tok")
         self.assertNotIn('data-engine="cancel"', out["finalHtml"])
         self.assertNotIn("Downloading", out["finalHtml"])
-        self.assertIn('<button class="act" data-engine="install">Add HypnoMix Studio</button>', out["finalHtml"])
+        self.assertIn('<button class="act" data-engine="install">Add HypnoDAW</button>', out["finalHtml"])
 
     def test_one_choice_at_a_time_auto_advances_and_skips_unused_steps(self):
         node = shutil.which("node")
@@ -323,7 +323,7 @@ class SetupJsOfflineAndCancel(unittest.TestCase):
             "let suEl = null;\n"
             "const makeNode = (tag) => ({ tagName: String(tag).toUpperCase(), id: '', className: '', innerHTML: '', textContent: '', hidden: false, inert: false, style: {}, classList: { add(){}, remove(){}, contains(){return false;} }, attributes: [], focus(){}, querySelector(){return null;}, querySelectorAll(){return [];}, remove(){ if (this === suEl) suEl = null; }, contains(){return false;}, setAttribute(){} });\n"
             "const document = { head: { appendChild(){} }, body: { children: [], appendChild(el){ if (el.id === 'su') suEl = el; } }, createElement: makeNode, getElementById(id){ return id === 'su' && suEl ? suEl : null; }, querySelector(){return null;}, activeElement: null, addEventListener(t, fn){ (listeners[t] = listeners[t] || []).push(fn); } };\n"
-            "const state = { done: false, mode: '', daw: '', teach_level: '', prices_checked: '2026-12', platform: 'mac', bundled: true, modes: [{ id: 'app', title: 'Just the app', tag: 'free', what: 'w', cost: '$0', pros: ['p'], cons: ['c'] }, { id: 'key', title: 'API key', tag: 'key', what: 'w', cost: '$0', pros: ['p'], cons: ['c'] }], daws: [{ id: 'hypnomix', title: 'HypnoMix Studio', note: 'n' }, { id: 'other', title: 'Something else', note: 'n' }], providers: { gemini: { label: 'Gemini', model: 'g', url: 'https://x', steps: ['s'], listen: true } }, local: { ollama: { label: 'Ollama', model: 'm', url: 'https://x', steps: ['s'] }, lmstudio: { label: 'LM', model: '', url: 'https://x', base_url: 'http://localhost:1234/v1', steps: ['s'] } }, settings: { provider: 'gemini', providers: [] }, clis: [], live: { installed: false }, reaper: { found: false, running: false }, cli: { agent_dir: '/tmp', agent_ready: false }, extras: { extras: [], bundled: true, pip: true, where: '/tmp' }, engine: { available: true, supported: true, current: false, busy: false, versions: [], size_text: '48 MB', min_os: 'macOS 11', what: 'w', licence: 'GPL', message: 'm', job: { status: 'idle', got: 0, size: 0, error: '' } } };\n"
+            "const state = { done: false, mode: '', daw: '', teach_level: '', prices_checked: '2026-12', platform: 'mac', bundled: true, modes: [{ id: 'app', title: 'Just the app', tag: 'free', what: 'w', cost: '$0', pros: ['p'], cons: ['c'] }, { id: 'key', title: 'API key', tag: 'key', what: 'w', cost: '$0', pros: ['p'], cons: ['c'] }], daws: [{ id: 'hypnomix', title: 'HypnoDAW', note: 'n' }, { id: 'other', title: 'Something else', note: 'n' }], providers: { gemini: { label: 'Gemini', model: 'g', url: 'https://x', steps: ['s'], listen: true } }, local: { ollama: { label: 'Ollama', model: 'm', url: 'https://x', steps: ['s'] }, lmstudio: { label: 'LM', model: '', url: 'https://x', base_url: 'http://localhost:1234/v1', steps: ['s'] } }, settings: { provider: 'gemini', providers: [] }, clis: [], live: { installed: false }, reaper: { found: false, running: false }, cli: { agent_dir: '/tmp', agent_ready: false }, extras: { extras: [], bundled: true, pip: true, where: '/tmp' }, engine: { available: true, supported: true, current: false, busy: false, versions: [], size_text: '48 MB', min_os: 'macOS 11', what: 'w', licence: 'GPL', message: 'm', job: { status: 'idle', got: 0, size: 0, error: '' } } };\n"
             "const ctx = { window: {}, document, location: { pathname: '/' }, setTimeout: () => 1, clearTimeout(){}, fetch: async () => ({ ok: true, json: async () => ({}) }), get: async () => JSON.parse(JSON.stringify(state)), post: async () => ({}), esc: (s) => String(s == null ? '' : s), TOKEN: 'tok', console };\n"
             "ctx.window = ctx;\n"
             "vm.runInNewContext(code, ctx);\n"
@@ -351,7 +351,7 @@ class SetupJsOfflineAndCancel(unittest.TestCase):
             "How do you want to work?",
             "Which DAW do you use?",
             "Want a guided course?",
-            "HypnoMix Studio",
+            "HypnoDAW",
             "Want a guided course?",
             "Which DAW do you use?",
             "Your DAW",

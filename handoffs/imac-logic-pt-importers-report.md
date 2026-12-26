@@ -105,7 +105,7 @@ All test data is synthetic (made by the tests or by stand-in readers). No audio 
    - GUI scripting it from here failed: the `osascript` UI-scripting probe hung all three times (killed after 8, 20
      and 15 s), so no pairs were made.
    - No offset was guessed. The A/B tool is ready, and the checklist below says what pairs to make.
-2. **2B stock plug-ins -> HypnoMix Studio built-ins: half done (2026-12-04).**
+2. **2B stock plug-ins -> HypnoDAW built-ins: half done (2026-12-04).**
    - DONE, the identification: an insert record holds the plug-in name (0x78, a 12-byte field, so 11 characters),
      the maker (0x84) and the AU type (0x88), the two codes little-endian. "EMAG" (Emagic) marks one of Logic's own.
      Checked on 85 records across Logic 10.6.2 and 13.0 with none unreadable, and cross-checked for the 8

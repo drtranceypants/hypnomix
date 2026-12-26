@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Curated Free & Open-Source (FOSS) Browser Catalog
+/* HypnoDAW · Curated Free & Open-Source (FOSS) Browser Catalog
    Extends window.HX.BROWSER cleanly right after mock.js loads, populating every Browser
    category (Sounds, Drums, Instruments, Audio Effects, MIDI Effects, Plug-ins,
    HypnoMix Tools, Grooves, Clips, Samples) with authentic FOSS instruments, SFZ libraries,

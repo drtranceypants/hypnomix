@@ -1,4 +1,4 @@
-"""List and edit track and plug-in automation in a REAPER project (.rpp) or HypnoMix Studio session (.ardour).
+"""List and edit track and plug-in automation in a REAPER project (.rpp) or HypnoDAW session (.ardour).
 
 Always writes to a NEW file in the same folder as the original; never overwrites the source or an existing file.
 Respects HypnoMix's smooth-automation rules (engineer/automation_rules.py): level moves stay within 3 dB (trim 4 dB)

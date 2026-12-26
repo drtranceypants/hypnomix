@@ -1,4 +1,4 @@
-"""Tests for HypnoMix Studio keyboard shortcuts (⌘R rename, ⌘L loop to clip, '?' help overlay, and drift check)."""
+"""Tests for HypnoDAW keyboard shortcuts (⌘R rename, ⌘L loop to clip, '?' help overlay, and drift check)."""
 import json
 import re
 import shutil

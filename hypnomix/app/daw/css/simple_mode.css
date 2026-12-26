@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Simple Mode & Unified Layout / Tools Menu Styles
+/* HypnoDAW · Simple Mode & Unified Layout / Tools Menu Styles
    Scoped under :root[data-layout-mode="simple"] so Advanced Mode stays 100% full-featured.
    Safari 15.6.1 / macOS 12.7.6 compatible: plain fallbacks before every color-mix(),
    -webkit-user-select / -webkit-backdrop-filter prefixes, no :has() or CSS nesting. */

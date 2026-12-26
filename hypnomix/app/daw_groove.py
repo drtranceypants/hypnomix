@@ -1,4 +1,4 @@
-"""HypnoMix Studio · Live Non-Destructive Groove Pool backend (v1.4.0).
+"""HypnoDAW · Live Non-Destructive Groove Pool backend (v1.4.0).
 
 Provides:
 - Built-in classic groove library: MPC 16 Swing 50–75%, SP-1200, Logic Swing,

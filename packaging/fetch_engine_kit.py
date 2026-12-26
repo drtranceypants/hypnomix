@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch, verify, and unpack a HypnoMix Studio engine kit for the DAW installer.
+"""Fetch, verify, and unpack a HypnoDAW engine kit for the DAW installer.
 
 Usage:
   python3 packaging/fetch_engine_kit.py --platform darwin-arm64 --dest /path/to/engine
@@ -139,7 +139,7 @@ def _check_kit_or_fail(kit_dir: Path) -> None:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Fetch, verify, and unpack a HypnoMix Studio engine kit.")
+    ap = argparse.ArgumentParser(description="Fetch, verify, and unpack a HypnoDAW engine kit.")
     ap.add_argument("--platform", required=True, choices=["darwin-arm64", "darwin-x86_64", "windows-x64"])
     ap.add_argument("--dest", required=True, help="Destination directory for unpacked engine kit")
     ap.add_argument("--kit", default="", help="Use an existing unpacked engine kit directory instead of downloading")

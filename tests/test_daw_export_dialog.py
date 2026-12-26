@@ -1,4 +1,4 @@
-"""Tests for HypnoMix Studio Export Audio dialog (⇧⌘R / Export… button)."""
+"""Tests for HypnoDAW Export Audio dialog (⇧⌘R / Export… button)."""
 import json
 import shutil
 import subprocess

@@ -1,4 +1,4 @@
-"""Tests ensuring Simple mode is retired and HypnoMix Studio always runs in Full layout."""
+"""Tests ensuring Simple mode is retired and HypnoDAW always runs in Full layout."""
 import json, re, shutil, subprocess, unittest
 from pathlib import Path
 

@@ -1,4 +1,4 @@
-"""HypnoMix Studio · Generative Music Backend (/api/daw/generate).
+"""HypnoDAW · Generative Music Backend (/api/daw/generate).
 
 Discrete, opt-in composition engine for:
   1. Making a song from scratch (4-stem editable MIDI + studio instrument presets)

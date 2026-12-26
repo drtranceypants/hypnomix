@@ -671,7 +671,7 @@ def read_song(body):
     SV = _sv()
     src = Path(str(body.get("source") or "").strip()).expanduser()
     if not str(body.get("source") or "").strip() or not src.exists():
-        _fail("choose a song first: a recording, a Live set, a REAPER project or a HypnoMix Studio session")
+        _fail("choose a song first: a recording, a Live set, a REAPER project or a HypnoDAW session")
     mix = str(body.get("mix") or "").strip()
     mixp = audio_path_ok(mix, "the mix") if mix else None
     if src.is_dir():

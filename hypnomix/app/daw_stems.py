@@ -1,4 +1,4 @@
-"""HypnoMix Studio · 1-Click In-Timeline AI Stem Separation backend.
+"""HypnoDAW · 1-Click In-Timeline AI Stem Separation backend.
 
 Provides HTTP handlers for ``POST /api/daw/separate-stems`` and
 ``GET /api/daw/separate-stems/status?job_id=...`` so an audio clip on the

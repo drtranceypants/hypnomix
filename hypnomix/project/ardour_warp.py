@@ -1,4 +1,4 @@
-"""Live warp in a HypnoMix Studio session, through the open engine.
+"""Live warp in a HypnoDAW session, through the open engine.
 
 An engine with live warp stretches a warped region while it plays, from the original files (nothing is rendered
 first, the region keeps its id), and can make a region follow the tempo map (region_set_follow_tempo): a tempo

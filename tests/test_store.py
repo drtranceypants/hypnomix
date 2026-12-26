@@ -164,7 +164,7 @@ class Catalogue(unittest.TestCase):
         self.assertIn("dragonfly-reverb", [i["id"] for i in C.search(its, tag="reverb")])
         ableton_ids = [i["id"] for i in C.search(its, daw="Ableton Live")]
         reaper_ids = [i["id"] for i in C.search(its, daw="REAPER")]
-        hypnomix_ids = [i["id"] for i in C.search(its, daw="HypnoMix Studio")]
+        hypnomix_ids = [i["id"] for i in C.search(its, daw="HypnoDAW")]
         self.assertIn("tal-noisemaker", ableton_ids)
         self.assertNotIn("zam-plugins", ableton_ids)
         self.assertIn("zam-plugins", reaper_ids)

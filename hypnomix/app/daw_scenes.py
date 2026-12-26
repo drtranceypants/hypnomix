@@ -1,4 +1,4 @@
-"""Automatic unique Scene detection + sample-accurate scene slicing for HypnoMix Studio Session View.
+"""Automatic unique Scene detection + sample-accurate scene slicing for HypnoDAW Session View.
 
 Two jobs:
 

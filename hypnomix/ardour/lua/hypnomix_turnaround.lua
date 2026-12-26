@@ -4,7 +4,7 @@ ardour {
 	["category"] = "Effect",
 	["license"] = "MIT",
 	["author"]  = "HypnoMix",
-	["description"] = [[Real-time phrase-end turnaround, drum-fill, and delay-throw engine for HypnoMix Studio
+	["description"] = [[Real-time phrase-end turnaround, drum-fill, and delay-throw engine for HypnoDAW
 matching hypnomix_turnaround.jsfx and hypnomix/session/turnaround_fx.py. Captures the track's own audio
 into a preallocated C ring buffer (DspShm) and plays deterministic predictable drum fills, seeded random
 glitches, or short-lived delay/echo throw randomizations across all 18 turnaround effects: repeat, roll,

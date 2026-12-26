@@ -1,4 +1,4 @@
-"""Export a HypnoMix Studio session (.ardour) to a DAWproject file (.dawproject) or a NEW REAPER project (.rpp).
+"""Export a HypnoDAW session (.ardour) to a DAWproject file (.dawproject) or a NEW REAPER project (.rpp).
 
     hypnomix export-project SESSION.ardour OUT.dawproject
     hypnomix export-project SESSION.ardour OUT.rpp
@@ -228,7 +228,7 @@ def _extract_markers(root, clock):
 
 
 def _extract_session(session_path):
-    """Read a HypnoMix Studio session with hypnomix.project.ardour and gather all exportable data."""
+    """Read a HypnoDAW session with hypnomix.project.ardour and gather all exportable data."""
     proj = ardour.read(session_path)
     root = proj.native
     version = ardour.session_version(root)
@@ -1115,7 +1115,7 @@ def export_session(session, out):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="hypnomix export-project", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("session", help="the HypnoMix Studio session (.ardour file or session folder; only read)")
+    ap.add_argument("session", help="the HypnoDAW session (.ardour file or session folder; only read)")
     ap.add_argument("out", help="the new output file (.als, .dawproject, or .rpp; must not exist yet)")
     a = ap.parse_args(argv)
     if Path(a.out).suffix.lower() == ".als":

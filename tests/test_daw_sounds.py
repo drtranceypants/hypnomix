@@ -1,4 +1,4 @@
-"""HypnoMix Studio's browser sounds (hypnomix/app/daw_sounds.py): the built-in sounds, the folder lists and their caps,
+"""HypnoDAW's browser sounds (hypnomix/app/daw_sounds.py): the built-in sounds, the folder lists and their caps,
 previews, placing at the session's tempo, the other-apps switch and the plug-in names. No engine, no network."""
 import io
 import os

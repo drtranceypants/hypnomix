@@ -1,6 +1,6 @@
 """The engine add-on's small reader programs (hypnomix-ptdump, hypnomix-aafdump): where they are, and running one.
 
-They are built with the HypnoMix Studio engine (GPL, like it) and live next to hypnomix-engine in the engine kit's bin/.
+They are built with the HypnoDAW engine (GPL, like it) and live next to hypnomix-engine in the engine kit's bin/.
 HypnoMix (MIT) only runs them as separate programs and reads the JSON they print. Looked for, in order:
 
   1. HYPNOMIX_PTDUMP / HYPNOMIX_AAFDUMP: the path of the program
@@ -48,7 +48,7 @@ def find(name):
     for c in cands:
         if c.is_file() and os.access(c, os.X_OK):
             return c
-    raise ToolMissing(f"this kind of project is read by {name}, which comes with the HypnoMix Studio add-on; the add-on "
+    raise ToolMissing(f"this kind of project is read by {name}, which comes with the HypnoDAW add-on; the add-on "
                       f"is for Apple-silicon Macs, with a beta for Intel Macs and Windows; without it this cannot be imported here (a developer can set "
                       f"{ENV.get(name, 'its path')} to a reader they built)")
 
@@ -163,7 +163,7 @@ def run(name, *args, watch=None):
 
 # ---------------------------------------------------------------- MIDI region helpers (groove / timing)
 def midi_region_notes(engine, region_id):
-    """Read MIDI notes from a HypnoMix Studio region over MCP (`midi_note_list`, arg `regionId`).
+    """Read MIDI notes from a HypnoDAW region over MCP (`midi_note_list`, arg `regionId`).
 
     Beats are region beats (`startRegionBeats`), the same unit `midi_note_edit` takes as `startBeats`."""
     res = engine.call("midi_note_list", {"regionId": str(region_id)})
@@ -183,7 +183,7 @@ def midi_region_notes(engine, region_id):
 
 
 def apply_midi_notes(engine, region_id, original, updated):
-    """Write moved MIDI notes back to a HypnoMix Studio region with ONE `midi_note_edit` call (one undo step).
+    """Write moved MIDI notes back to a HypnoDAW region with ONE `midi_note_edit` call (one undo step).
 
     Returns the number of notes changed."""
     edits = []

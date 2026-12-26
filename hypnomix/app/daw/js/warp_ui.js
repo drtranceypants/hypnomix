@@ -724,7 +724,7 @@
     const cproBox = h('div.warp-complex-pro', { hidden: !(c.warped && liveName(c) === 'Complex Pro'),
       'data-engine-backed': 'false',
       title: UNBACKED_CPRO_TITLE,
-      'data-info': 'Complex Pro · Formants and Envelope are not supported by current engine warp mode (HypnoMix Studio plays Complex Pro with its Smooth engine mode)' },
+      'data-info': 'Complex Pro · Formants and Envelope are not supported by current engine warp mode (HypnoDAW plays Complex Pro with its Smooth engine mode)' },
       h('label', { title: UNBACKED_CPRO_TITLE }, 'Formants ', formantsIn, ' ', formantsVal),
       h('label', { title: UNBACKED_CPRO_TITLE }, 'Envelope ', envelopeIn, ' ', envelopeVal),
       cproBadge);

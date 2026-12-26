@@ -17,7 +17,7 @@ DAW hosts, the best first, three at most), what your DAW has built in, and, only
 for it, a free plug-in from the HypnoMix store.
 
   --with-defaults   count the HypnoMix default devices as covering what they provide (on Live: EQ, compressor,
-                    limiter and meter on Main; on REAPER: the meter on Main; on HypnoMix Studio: only the limiter
+                    limiter and meter on Main; on REAPER: the meter on Main; on HypnoDAW: only the limiter
                     on Main, since the inserted ACE EQ and ACE Compressor start at neutral settings and still get
                     advice). It is on by itself when Main already carries HypnoMix Main; give the flag to force it
   --rescan-plugins  look for plug-ins again now, instead of using the list saved in your preferences
@@ -229,7 +229,7 @@ STORE_JOBS = [
 FORMAT_ORDER = ("vst3", "au", "clap", "lv2")
 FORMAT_SHOW = {"vst3": "VST3", "au": "AU", "clap": "CLAP", "lv2": "LV2"}
 HOSTS = {"live": ("vst3", "au"), "reaper": ("vst3", "au", "clap", "lv2"), "ardour": ("vst3", "au", "lv2")}
-DAW_NAME = {"live": "Live", "reaper": "REAPER", "ardour": "HypnoMix Studio"}
+DAW_NAME = {"live": "Live", "reaper": "REAPER", "ardour": "HypnoDAW"}
 STOCK = {
     "live": {"eq": "EQ Eight", "compressor": "Compressor", "deess": "Multiband Dynamics (high band only, as a de-esser)",
              "limiter": "Limiter", "meter": None, "denoise": None},
@@ -617,7 +617,7 @@ def found_rows(rescan=False):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="hypnomix plugrecs", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("song", help="the Live set (.als), REAPER project (.rpp) or HypnoMix Studio session (.ardour)")
+    ap.add_argument("song", help="the Live set (.als), REAPER project (.rpp) or HypnoDAW session (.ardour)")
     ap.add_argument("--scan", metavar="DIR", help="a scan folder: track roles and findings")
     ap.add_argument("--out", metavar="DIR", help="where plugrecs.json and PLUGRECS.md go")
     ap.add_argument("--json", action="store_true", help="print the result as data")
@@ -626,7 +626,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     song = Path(a.song).expanduser()
     if not song.exists():
-        print(f"{a.song} does not exist: give a Live set, a REAPER project or a HypnoMix Studio session.", file=sys.stderr)
+        print(f"{a.song} does not exist: give a Live set, a REAPER project or a HypnoDAW session.", file=sys.stderr)
         sys.exit(2)
     scan_dir = Path(a.scan).expanduser() if a.scan else None
     if scan_dir is not None and not scan_dir.is_dir():

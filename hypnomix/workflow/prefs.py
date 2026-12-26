@@ -30,7 +30,7 @@ What the workflow does with them:
                    nothing goes past it
   taste.*          tuning / timing strictness and free-text taste notes (shown to the reviewer; tools stay gentle
                    by default and only go further when you say so)
-  tools.*          your DAW (live = Ableton Live, reaper = REAPER, ardour = HypnoMix Studio, or other; `hypnomix daw` is
+  tools.*          your DAW (live = Ableton Live, reaper = REAPER, ardour = HypnoDAW, or other; `hypnomix daw` is
                    accepted for ardour, which is only the stored word: the same choice as the app's Setup page, which is used
                    until you answer here) and the free plug-ins you have installed (proposals only name what you have)
   harmony.*        harmony.reference=average|lead|ask: what a vocal stack is lined up to by `vocalign`, `alignset`,
@@ -51,7 +51,7 @@ from hypnomix.core.paths import HOME
 PREFS = HOME / "preferences.json"
 
 QUESTIONS = [
-    dict(key="tools.daw", ask="Which DAW do you work in? (live = Ableton Live, reaper = REAPER, ardour = HypnoMix Studio, other)", options=["live", "reaper", "ardour", "other"],
+    dict(key="tools.daw", ask="Which DAW do you work in? (live = Ableton Live, reaper = REAPER, ardour = HypnoDAW, other)", options=["live", "reaper", "ardour", "other"],
          default="live", why="the same choice as the app's Setup page (until you answer here, Setup's answer is used); "
          "decides whether fixes can be written into a project or are handed over as audio and a to-do list"),
     dict(key="targets.delivery", ask="Where will the music be released first?",
@@ -170,7 +170,7 @@ def delete(prefs, key):
 # ---------------------------------------------------------------- the DAW: one choice, shared with Setup
 DAW_IDS = ("live", "reaper", "ardour", "other")
 _DAW_WORDS = {"live": "live", "ableton": "live", "ableton live": "live", "reaper": "reaper", "ardour": "ardour",
-              "hypnomix": "ardour", "hypnomix daw": "ardour",       # HypnoMix Studio is built on Ardour: its sessions are Ardour sessions
+              "hypnomix": "ardour", "hypnomix daw": "ardour",       # HypnoDAW is built on Ardour: its sessions are Ardour sessions
               "other": "other", "logic": "other", "pro tools": "other", "protools": "other", "studio one": "other"}
 
 
@@ -276,7 +276,7 @@ def parse(key, raw):
         else:
             got = next((o for o in opts if o.lower() == low), "")
         if not got:
-            more = " (ardour is the stored word for HypnoMix Studio; \"hypnomix daw\" works too)" if key == "tools.daw" else ""
+            more = " (ardour is the stored word for HypnoDAW; \"hypnomix daw\" works too)" if key == "tools.daw" else ""
             raise PrefError(f"{key} must be one of: {', '.join(opts)}{more}; got {raw!r}")
         return got
     if low in ("yes", "true", "no", "false"):

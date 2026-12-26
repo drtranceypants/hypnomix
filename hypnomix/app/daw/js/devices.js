@@ -4185,7 +4185,7 @@
         h('div.clip-field.clip-field-stack', null, h('span.clip-lbl', null, 'Fade Out'), fadeOutCtl),
         h('div.clip-field.clip-field-stack', null, h('span.clip-lbl', null, 'Start'), h('span.clip-ro', null, HX.bbtStr(c.start))),
         h('div.clip-field.clip-field-stack', null, h('span.clip-lbl', null, 'Length'), h('span.clip-ro', null, (c.len / 4).toFixed(2) + ' bars')),
-        h('div.clip-field.clip-field-wide', null, h('span.clip-lbl', null, 'Source'), h('span.clip-ro', { title: c.source || 'HypnoMix Studio region' }, c.source || 'HypnoMix Studio region'))),
+        h('div.clip-field.clip-field-wide', null, h('span.clip-lbl', null, 'Source'), h('span.clip-ro', { title: c.source || 'HypnoDAW region' }, c.source || 'HypnoDAW region'))),
       h('div.props.clip-extra-props', null,
         HX.warpctl ? HX.warpctl.rows(t, c) : [],
         HX.warp && HX.warp.inspectorRows ? HX.warp.inspectorRows(t, c) : [],

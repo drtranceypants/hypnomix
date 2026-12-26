@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Record mode: one input per track, big clock, meter bridge, soundcheck,
+/* HypnoDAW · Record mode: one input per track, big clock, meter bridge, soundcheck,
    virtual soundcheck, and a scan offer on stop after recording. */
 (function () {
   'use strict';
@@ -69,7 +69,7 @@
       : (Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('session_set_record_format'))));
     if (!applied) {
       return 'Takes are recorded in the session\u2019s own file format (32-bit float WAV in a new session) with short edge fades. ' +
-        'File Type, Bit Depth and Create Fades in Settings need HypnoMix Studio engine 0.5.0.';
+        'File Type, Bit Depth and Create Fades in Settings need HypnoDAW engine 0.5.0.';
     }
     const ft = ['wav', 'aiff', 'flac'].includes(get('file_type')) ? get('file_type') : 'wav';
     let bd = [16, 24, 32].includes(Number(get('bit_depth'))) ? Number(get('bit_depth')) : 24;

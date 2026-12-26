@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Low-Latency Monitoring Mode.
+/* HypnoDAW · Low-Latency Monitoring Mode.
    Measures real engine & per-track PDC latency (engine_get_latency + track_get_latency) with a
    smart known-heavy plugin heuristic fallback, and temporarily bypasses high-latency plug-ins on
    armed / input-monitored tracks (plus Master) without polluting Undo history.

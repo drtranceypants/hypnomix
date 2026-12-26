@@ -53,7 +53,7 @@ def _parser():
     ap.add_argument("--kind", default="", choices=[""] + list(C.KINDS))
     ap.add_argument("--category", default="", help="filter by category/type (e.g. synth, mixing, mastering, loops, clips, soundpacks)")
     ap.add_argument("--tag", default="", help="filter by tag (e.g. reverb, eq, cc0, drums)")
-    ap.add_argument("--daw", default="", help="filter by DAW compatibility (e.g. 'Ableton Live', REAPER, 'HypnoMix Studio')")
+    ap.add_argument("--daw", default="", help="filter by DAW compatibility (e.g. 'Ableton Live', REAPER, 'HypnoDAW')")
     ap.add_argument("--format", default="", choices=[""] + list(C.FORMATS))
     ap.add_argument("--open", action="store_true", help="open-source only")
     ap.add_argument("--mpe", action="store_true", help="only items marked MPE, MPE (partial) or MPE tool (per-note pitch bend, pressure and slide)")

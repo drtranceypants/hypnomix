@@ -65,8 +65,8 @@ EXTRA = ("terms", "settings", "listen", "app", "mistakes", "try", "quiz", "hear"
 
 # Said once, at the first step of each HypnoDAW course (tour, 101, A to Z), because that DAW is new. Its wording is pinned
 # word for word by tests/test_repo_rules.py (HONESTY_LINE) and repeated in wiki/articles/28-ardour.html: change all three together.
-HONESTY = ("HypnoMix Studio is new: its engine is for Apple-silicon Macs. Steps written here for it were written "
-           "against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoMix Studio yet.")
+HONESTY = ("HypnoDAW is new: its engine is for Apple-silicon Macs. Steps written here for it were written "
+           "against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoDAW yet.")
 
 
 def _hm_in(daw, how="in"):
@@ -727,7 +727,7 @@ def _md_text(t):
     return re.sub(r"`([^`]+)`", r"<code>\1</code>", re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", _esc(t)))
 
 
-WIKI_GROUP = {"live": "DAW: Ableton Live", "reaper": "DAW: REAPER", "ardour": "DAW: HypnoMix Studio"}
+WIKI_GROUP = {"live": "DAW: Ableton Live", "reaper": "DAW: REAPER", "ardour": "DAW: HypnoDAW"}
 URL = "https://hypnomix.bradfieldenterprises.org/wiki/#"
 
 

@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Piano Roll Groove Pool / Swing & MIDI Ops (r35-live-groove-swing-midi-ops).
+/* HypnoDAW · Piano Roll Groove Pool / Swing & MIDI Ops (r35-live-groove-swing-midi-ops).
    Pure note-math helpers for Groove/Swing, Legato, Invert, Reverse, ×2/÷2 Speed,
    and per-note Probability / Chance. Used by pianoroll.js and tested directly in Node. */
 (function () {

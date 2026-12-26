@@ -634,7 +634,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let onDaw = self.web.url?.host == "127.0.0.1" && self.web.url?.path.hasPrefix("/daw") == true
             if !self.engineThere {
                 let name = URL(fileURLWithPath: first).lastPathComponent
-                self.alert("Opening \(name) needs the DAW. Add HypnoMix Studio from Setup (Help → Guided Setup Wizard…), then open it again.")
+                self.alert("Opening \(name) needs the DAW. Add HypnoDAW from Setup (Help → Guided Setup Wizard…), then open it again.")
                 return
             }
             if !onDaw && self.openRedirects < 2 {             // the DAW view takes the files once it has loaded (didFinish)
@@ -795,7 +795,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // DAW mode, for a TEST build only: a kit placed in Contents/Resources/engine (macapp/build.sh --daw KIT) makes the app
     // open on the DAW view, and the server's supervisor (hypnomix/app/daw.py) finds Contents/Resources/engine/bin/hypnomix-engine
-    // by itself. The installer no longer carries the engine: people add HypnoMix Studio from Setup (hypnomix/app/engine_addon.py),
+    // by itself. The installer no longer carries the engine: people add HypnoDAW from Setup (hypnomix/app/engine_addon.py),
     // and the Studio tab then appears like any other. This switch is found for one more version, and nothing depends on it.
     // HYPNOMIX_DAW=1 only opens the DAW view first (a developer's switch).
     var dawMode: Bool {
@@ -909,7 +909,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let p = server, p.isRunning else { return .terminateNow }        // a server this app did not start is left running
         quitting = true
         terminateReplyPending = true
-        // HypnoMix Studio is an add-on, so the engine can be running in any window of this app: ask the server every time.
+        // HypnoDAW is an add-on, so the engine can be running in any window of this app: ask the server every time.
         // A test build that carries the engine (dawMode) also asks when the server does not answer; an ordinary window does not nag.
         // Every step re-checks forceQuit: a SIGTERM that lands while a question is on screen takes the quit over (forceTerminate).
         serverIsDirty { dirty in
@@ -1151,7 +1151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var recentSessionsMenu: NSMenu?
     var recoverySessionsMenu: NSMenu?
 
-    /// HypnoMix Studio is there: added from Setup (<HypnoMix home>/engine/<version>/bin/hypnomix-engine), or inside a test build.
+    /// HypnoDAW is there: added from Setup (<HypnoMix home>/engine/<version>/bin/hypnomix-engine), or inside a test build.
     /// Looked up each time the File menu opens, so the items come alive as soon as the add-on is in, with no restart.
     var engineThere: Bool {
         let fm = FileManager.default
@@ -1395,7 +1395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func importProject() {
         let panel = NSOpenPanel()
         panel.title = "Import Project"
-        panel.message = "Choose a project from another DAW: a .als set, a .band project package, a .logicx project, a .dawproject file, a .rpp project, or a .mid file (.ptx/.aaf with the HypnoMix Studio add-on). It is only read."
+        panel.message = "Choose a project from another DAW: a .als set, a .band project package, a .logicx project, a .dawproject file, a .rpp project, or a .mid file (.ptx/.aaf with the HypnoDAW add-on). It is only read."
         panel.prompt = "Import"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true

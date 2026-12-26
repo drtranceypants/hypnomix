@@ -1,4 +1,4 @@
--- A stand-in for the parts of HypnoMix Studio's Lua DSP host the bundled effects use, so they can be rendered with any
+-- A stand-in for the parts of HypnoDAW's Lua DSP host the bundled effects use, so they can be rendered with any
 -- block size without the engine (tests/test_studio_lua_quality.py).
 --
 --   lua dsp_host.lua <effect.lua> <in.f32> <out.f32> <rate> <bpm> <rolling 0|1> <blocks "512" or "1,7,64"> [Name=value ...]

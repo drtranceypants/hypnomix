@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How close does an imported song sound to the original? (`hypnomix importcheck`)
 
-Imports a Live set into a scratch HypnoMix Studio session (hypnomix als2ardour), renders it offline with a
+Imports a Live set into a scratch HypnoDAW session (hypnomix als2ardour), renders it offline with a
 private, silent copy of the Studio engine (its own port and its own home folder; a Studio you have open is never
 touched), and compares what comes out with what Live itself made:
 
@@ -265,7 +265,7 @@ def find_engine():
     env = os.environ.get("HYPNOMIX_ENGINE")
     e = Path(env).expanduser() if env else daw.find_engine()
     if e is None:
-        raise SystemExit("importcheck needs the HypnoMix Studio engine (the Studio add-on); none was found")
+        raise SystemExit("importcheck needs the HypnoDAW engine (the Studio add-on); none was found")
     return e
 
 

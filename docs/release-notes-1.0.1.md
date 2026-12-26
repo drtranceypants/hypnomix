@@ -1,6 +1,6 @@
 # HypnoMix 1.0.1
 
-HypnoMix 1.0.1 is a reliability release on top of 1.0.0. It makes saving safer, so a crash or a full disk cannot leave a half-written set. It brings a sturdier HypnoMix Studio engine (0.4.0), which keeps your unsaved work when it stops by itself. It also fixes problems found by a full review of 1.0.0: scans that crashed, pitch that drifted in rendered clips, and rough edges in the REAPER plug-ins, the Live remote script and the Windows updater. No song data or settings need to change when you update.
+HypnoMix 1.0.1 is a reliability release on top of 1.0.0. It makes saving safer, so a crash or a full disk cannot leave a half-written set. It brings a sturdier HypnoDAW engine (0.4.0), which keeps your unsaved work when it stops by itself. It also fixes problems found by a full review of 1.0.0: scans that crashed, pitch that drifted in rendered clips, and rough edges in the REAPER plug-ins, the Live remote script and the Windows updater. No song data or settings need to change when you update.
 
 ## Fixed
 
@@ -11,7 +11,7 @@ HypnoMix 1.0.1 is a reliability release on top of 1.0.0. It makes saving safer, 
 - The Studio CPU meter shows the right percent, with a count of dropouts beside it.
 - Studio says why the engine stopped, keeps recovered work marked as unsaved, and never offers the same work twice.
 - Studio text prompts work in the Mac app, and Tab switches views only when no field is focused.
-- The Entrancer in HypnoMix Studio no longer clicks when its filters, delay or reverb change.
+- The Entrancer in HypnoDAW no longer clicks when its filters, delay or reverb change.
 - The app's pages load faster, with clear "stopped" and "restarted" banners.
 - REAPER: the Entrancer reverb never adds gain and its output has a soft ceiling at 0 dBFS. Turnaround presets apply only when you move the slider. HypnoMix Main shows integrated loudness and true peak.
 - Live: the remote script limits its work per tick, keeps running after an error, and answers the program that asked. Its backups are kept in the HypnoMix folder, not in Live's.

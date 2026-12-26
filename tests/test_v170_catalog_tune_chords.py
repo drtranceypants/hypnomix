@@ -121,7 +121,7 @@ class FirstPartyStore(unittest.TestCase):
             self.assertGreater(C.size_bytes(it), 0)
             self.assertEqual(C.verification(it), "none")
             self.assertIn("installed with", it["note"])
-            self.assertEqual(it["daws"], ["Ableton Live", "REAPER", "HypnoMix Studio"])
+            self.assertEqual(it["daws"], ["Ableton Live", "REAPER", "HypnoDAW"])
             self.assertIsNotNone(P.native_info(it["name"]), it["name"])      # and Studio has its card
             self.assertNotIn("mpe", it)                                      # the store's MPE list is the documented third-party one
 

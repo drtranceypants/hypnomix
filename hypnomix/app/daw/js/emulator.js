@@ -1,7 +1,7 @@
-/* HypnoMix Studio · DAW Emulator Core
+/* HypnoDAW · DAW Emulator Core
    Switches complete UI theme, layout, keymap preset, authentic single-row DAW Control Bars,
    and behavioral mode:
-     default — HypnoMix Studio (Default)
+     default — HypnoDAW (Default)
      gb      — GB-style (Home Studio)
      logic   — Logic-style (Logic Studio)
      pt      — PT-style (PT Studio)
@@ -35,11 +35,11 @@
   const EMULATORS = [
     {
       id: 'default',
-      name: 'HypnoMix Studio (Default)',
+      name: 'HypnoDAW (Default)',
       shortName: 'Default',
       badge: 'Default',
       keymap: null,
-      description: 'Native HypnoMix Studio interface, theme and shortcuts',
+      description: 'Native HypnoDAW interface, theme and shortcuts',
       accent: '#f5a623',
     },
     {
@@ -3569,7 +3569,7 @@
     if (o.silent !== true && typeof HX.toast === 'function') {
       HX.toast(
         next === 'default'
-          ? 'DAW Emulator: HypnoMix Studio (Default)'
+          ? 'DAW Emulator: HypnoDAW (Default)'
           : 'DAW Emulator: ' + def.name
       );
     }

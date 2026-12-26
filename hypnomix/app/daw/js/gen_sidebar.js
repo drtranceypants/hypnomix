@@ -1,9 +1,9 @@
-/* HypnoMix Studio · Right-Side Generative AI Studio Sidebar (js/gen_sidebar.js)
+/* HypnoDAW · Right-Side Generative AI Studio Sidebar (js/gen_sidebar.js)
    Provides:
      - Strict REAPER gate via GET /api/daw/remix/status (stays completely hidden for REAPER)
      - 3-tab right sidebar: Transform (Song-to-Dubstep Remixer), Compose (Compose view bridge), Engines (Local Synth & AI palette)
      - WebAudio preview audition for generated Dubstep drums, mono sub, wobble bass, atmospheric pad & risers
-     - 1-click Apply to HypnoMix Studio (editable MIDI tracks + clips + automation, undoable) and Export Ableton .als */
+     - 1-click Apply to HypnoDAW (editable MIDI tracks + clips + automation, undoable) and Export Ableton .als */
 (function () {
   'use strict';
 
@@ -1366,7 +1366,7 @@
     if (!state.allowed) return 0;
     const S = HX.S;
     if (!S || !S.session) {
-      state.error = 'No active HypnoMix Studio session to receive tracks.';
+      state.error = 'No active HypnoDAW session to receive tracks.';
       render();
       return 0;
     }
@@ -1474,7 +1474,7 @@
     }
 
     if (!state.remix || !Array.isArray(state.remix.tracks) || !state.remix.tracks.length) {
-      state.error = 'Build a remix first before applying to HypnoMix Studio.';
+      state.error = 'Build a remix first before applying to HypnoDAW.';
       render();
       return 0;
     }
@@ -2160,7 +2160,7 @@
 
     state.error = '';
     state.notice = 'Applied ' + addedTracks.length + ' editable MIDI track'
-      + (addedTracks.length === 1 ? '' : 's') + ' to HypnoMix Studio (⌘Z to undo).';
+      + (addedTracks.length === 1 ? '' : 's') + ' to HypnoDAW (⌘Z to undo).';
     if (HX.toast) HX.toast(state.notice, 2600);
     render();
     return addedTracks.length;
@@ -3023,7 +3023,7 @@
           h('span', null, 'Compose & Add Instrument'),
           h('span.gs-val', null, ctx.root + ' ' + ctx.scale + ' · ' + ctx.bpm + ' BPM')),
         h('div.gs-hint', null,
-          'Launch HypnoMix Studio’s built-in Generative Music composer or insert a key- and tempo-locked MIDI instrument part at the playhead.'),
+          'Launch HypnoDAW’s built-in Generative Music composer or insert a key- and tempo-locked MIDI instrument part at the playhead.'),
         h('div.gs-actions-full', null,
           h('button.gs-btn.primary', {
             id: 'gsBtnOpenCreate',
@@ -3224,7 +3224,7 @@
             h('span.gs-engine-name', null, item.name),
             h('span.gs-badge' + (item.available ? '.ready' : '.missing'), null, item.available ? 'Ready' : 'Fallback'))))),
       h('div.gs-hint', null,
-        'Active DAW target: ' + (state.activeDaw === 'live' ? 'Ableton Live' : 'HypnoMix Studio') + '.'));
+        'Active DAW target: ' + (state.activeDaw === 'live' ? 'Ableton Live' : 'HypnoDAW') + '.'));
 
     return h('div.gs-tab-body', null, nodes);
   }

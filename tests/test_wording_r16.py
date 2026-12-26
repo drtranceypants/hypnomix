@@ -1,5 +1,5 @@
 """Wording sweep (r16 fix-wording): singular device, group subtitle, tooltips on T and A, HX.info titles, tool notes, Deep scan, qc fields,
-readable preference names, no engine version in the honesty line, no (beta) after HypnoMix Studio. The pages cannot run here: held to the source."""
+readable preference names, no engine version in the honesty line, no (beta) after HypnoDAW. The pages cannot run here: held to the source."""
 import re
 import unittest
 from pathlib import Path
@@ -79,35 +79,26 @@ class Terms(unittest.TestCase):
         for p in list((APP / "wiki" / "articles").glob("*.html")) + [ROOT / "README.md"] + list((APP / "lessons").glob("*.py")):
             t = read(p)
             self.assertNotIn("first engine (0.1.0)", t, p.name)
-            self.assertNotIn("HypnoMix Studio (beta)", t, p.name)
-            self.assertNotIn("HypnoMix Studio</b> (beta)", t, p.name)
             self.assertNotIn("HypnoDAW (beta)", t, p.name)
             self.assertNotIn("HypnoDAW</b> (beta)", t, p.name)
         for p in (APP / "wiki" / "articles").glob("*.html"):
             title = re.search(r"^title:.*$", read(p), re.M)
             self.assertFalse(title and "(beta)" in title.group(0), p.name)
 
-    def test_not_the_hypnomix_studio_before_a_stop(self):
+    def test_not_the_hypnodaw_before_a_stop(self):
         for p in (APP / "teacher.js", APP / "ui.py", JS / "tours.js", APP / "wiki" / "articles" / "18-daw-tour.html"):
-            self.assertNotRegex(read(p), r"the HypnoMix Studio(?=[<'\"`,.:;)\n])", p.name)
             self.assertNotRegex(read(p), r"the HypnoDAW(?=[<'\"`,.:;)\n])", p.name)
 
-    def test_setup_says_hypnodaw_except_where_other_tests_hold_the_old_name(self):
-        """Setup's own sentences say HypnoDAW. The old name is left only in the labels other test files hold word for word
-        (the step's heading, the Add / Update button and the sentence that points at it, the pointer to the wiki article of
-        that title): this count may only go down."""
+    def test_setup_says_hypnodaw(self):
+        """Setup says HypnoDAW everywhere: the old name is gone (tests/test_repo_rules.py holds that for every file)."""
         js = read(APP / "setup.js")
         for said in ("hypnomix: 'HypnoDAW'}", "Remove HypnoDAW</button>", "HypnoDAW is included and ready to open.",
                      "HypnoDAW is built into this app", "<b>HypnoDAW</b>${U.engine.beta", "HypnoDAW is its own download",
                      "Lost connection while checking HypnoDAW status.", "Courses exist for Live, REAPER and HypnoDAW."):
             self.assertIn(said, js)
-        self.assertLessEqual(js.count("HypnoMix Studio"), 7)
-        self.assertNotIn("Remove HypnoMix Studio", js)
-        py = read(APP / "setup.py")
         from hypnomix.app import agent_files
         said = " ".join(agent_files.wanted()["CLAUDE.md"].decode("utf-8").replace("*", "").split())
         self.assertIn("REAPER and HypnoDAW. Read AGENTS.md first", said)        # the agent folder's CLAUDE.md
-        self.assertLessEqual(py.count("HypnoMix Studio"), 2)                     # the DAW card's title, and the button's name in the docstring
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Tests for `hypnomix tighten` on REAPER (.rpp) projects (and the HypnoMix Studio one-sentence notice)."""
+"""Tests for `hypnomix tighten` on REAPER (.rpp) projects (and the HypnoDAW one-sentence notice)."""
 import io
 import sys
 import tempfile

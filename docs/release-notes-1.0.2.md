@@ -1,6 +1,6 @@
 # HypnoMix 1.0.2
 
-HypnoMix 1.0.2 adds Dubstep Mode to DJ Mode, a one-click start for the Generative AI sidebar and a clearer AI Listener report in HypnoMix Studio. It also tidies the Studio mixer. Installers are for Apple-silicon Macs and Windows: Intel Macs are no longer built, and v1.0.0 stays the last Intel Mac installer.
+HypnoMix 1.0.2 adds Dubstep Mode to DJ Mode, a one-click start for the Generative AI sidebar and a clearer AI Listener report in HypnoDAW. It also tidies the Studio mixer. Installers are for Apple-silicon Macs and Windows: Intel Macs are no longer built, and v1.0.0 stays the last Intel Mac installer.
 
 ## Added
 
@@ -30,5 +30,5 @@ HypnoMix 1.0.2 adds Dubstep Mode to DJ Mode, a one-click start for the Generativ
 ## Known limits
 
 - The installers are not code-signed, so the first open needs the same steps as before (see the README's Install section).
-- HypnoMix Studio's engine is still 0.4.0 and still Apple-silicon only.
+- HypnoDAW's engine is still 0.4.0 and still Apple-silicon only.
 - The new features were checked by tests, and Dubstep Mode was tuned by listening in development. None of them was tried by hand in the finished 1.0.2 build before release.

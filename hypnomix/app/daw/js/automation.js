@@ -3100,7 +3100,7 @@
     const why = busRefusal(master.id, control);
     if (why) {
       A.showMasterFadeout(control, master.id);
-      if (HX.toast) HX.toast((fade.trackName || 'Master') + ' fader automation cannot be edited in Studio (' + why + ') — adjust or bypass the fade-out in HypnoMix Studio.', 6500);
+      if (HX.toast) HX.toast((fade.trackName || 'Master') + ' fader automation cannot be edited in Studio (' + why + ') — adjust or bypass the fade-out in HypnoDAW.', 6500);
       return { ok: false, blocked: true, reason: why, shown: true, fade };
     }
     const pts = lane.points.map(normPoint).filter(Boolean).sort((a, b) => a.t - b.t);

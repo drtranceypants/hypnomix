@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Expressive MPE Synth & Isomorphic Scale Engine (window.HX.mpeSynth)
+/* HypnoDAW · Expressive MPE Synth & Isomorphic Scale Engine (window.HX.mpeSynth)
  *
  * Studio-grade 12-voice polyphonic 3D MPE WebAudio synthesizer + Ableton Push 3 isomorphic
  * 4ths pad grid engine built for HypnoMix DAW, Loop Station capture routing, and Push 3 MPE:

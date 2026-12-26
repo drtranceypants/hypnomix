@@ -267,7 +267,7 @@ def build_strips(r, recipe, dry=False):
 
 # ---------------------------------------------------------------- cross-DAW MCP inspection (v1.4.0)
 def inspect_tracks_mcp(r):
-    """Return a unified cross-DAW track & FX snapshot (aligned with HypnoMix Studio / daw-mcp schema).
+    """Return a unified cross-DAW track & FX snapshot (aligned with HypnoDAW / daw-mcp schema).
 
     Works with any REAPER bridge object exposing `tracks()` and optional `track_fx(track_index)`.
     Never mutates the project.

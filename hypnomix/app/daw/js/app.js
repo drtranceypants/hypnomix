@@ -2057,7 +2057,7 @@
           if (activeStep.how) {
             const howText = typeof activeStep.how === 'string' ? activeStep.how : (Array.isArray(activeStep.how) ? activeStep.how.join('\n') : JSON.stringify(activeStep.how));
             parts.push(HX.h('div.hx-ov-card', null,
-              HX.h('span.hx-ov-tag', null, 'In HypnoMix Studio'),
+              HX.h('span.hx-ov-tag', null, 'In HypnoDAW'),
               HX.h('p', null, howText)));
           }
           if (Array.isArray(activeStep.mistakes) && activeStep.mistakes.length) {
@@ -2540,7 +2540,7 @@
         const sysGrid = HX.h('div.hx-ov-grid', null,
           HX.h('div.hx-ov-card', null,
             HX.h('div.hx-ov-card-h', null,
-              HX.h('b', null, 'HypnoMix Studio Engine'),
+              HX.h('b', null, 'HypnoDAW Engine'),
               HX.h('span.hx-ov-badge', null, eng.installed ? ('v' + eng.installed) : 'Ready')),
             HX.h('p', null, (eng.message || 'Built-in multi-track audio engine.') + ' App v' + (window.HX_VERSION || '1.0.0') + ' · ' + (st.platform || 'macOS') + '.'),
             HX.h('div.hx-ov-card-acts', null,
@@ -2654,7 +2654,7 @@
           HX.h('div.hx-app-body', null, sidebar, appPane));
 
         appOv = HX.h('div.hx-app-ov#appOverlay', {
-          role: 'dialog', 'aria-modal': 'true', 'aria-label': 'HypnoMix Studio overlay',
+          role: 'dialog', 'aria-modal': 'true', 'aria-label': 'HypnoDAW overlay',
           hidden: true,
           onclick: (e) => { if (e.target === appOv) HX.closeAppOverlay(); },
         }, modal);
@@ -3506,7 +3506,7 @@
       btnSaveAs.dataset.info = !on ? 'Save As needs a session open in the engine' : 'Save the session under a new snapshot name · ⇧⌘S';
     }
     HX.$('#sessionName').classList.toggle('dirty', dirty);
-    document.title = (dirty ? '● ' : '') + 'HypnoMix Studio';
+    document.title = (dirty ? '● ' : '') + 'HypnoDAW';
   }
   /* a change reached the engine (mcp.js calls this): show "unsaved" now, and ask the app for its count soon */
   HX.markDirty = function () {
@@ -4118,15 +4118,15 @@
         const standalone = mkBtn('Open HypnoMix', 'primary', () => { location.href = '/'; });
         btns.replaceChildren(standalone, again, demo);
       } else {
-        title.textContent = 'Add HypnoMix Studio';
+        title.textContent = 'Add HypnoDAW';
         const j = ad.job || {};
         const mb = (n) => Math.round((n || 0) / 1e6) + ' MB';
         const busyText = ad.busy
           ? ({ downloading: 'Downloading ' + mb(j.got) + ' of ' + mb(j.size) + '…', verifying: 'Checking fingerprint…', unpacking: 'Unpacking…', checking: 'Checking kit…' }[j.status] || 'Installing…')
           : '';
         body.textContent = busyText
-          ? ('Installing HypnoMix Studio: ' + busyText)
-          : ('Download the HypnoMix Studio audio engine once (' + (ad.size_text || 'about 27 MB') + ', separate GPLv2 program)' + (ad.beta ? ' — beta on this platform.' : '.'));
+          ? ('Installing HypnoDAW: ' + busyText)
+          : ('Download the HypnoDAW audio engine once (' + (ad.size_text || 'about 27 MB') + ', separate GPLv2 program)' + (ad.beta ? ' — beta on this platform.' : '.'));
         if (ad.busy) {
           const pct = j.size ? Math.min(100, Math.round(100 * (j.got || 0) / j.size)) : 0;
           const prog = h('div', { style: { width: '100%', maxWidth: '320px', height: '6px', background: 'var(--line)', borderRadius: '4px', overflow: 'hidden' } },
@@ -4134,10 +4134,10 @@
           btns.replaceChildren(prog, demo);
           noEngPollTimer = setTimeout(() => { noEngPollTimer = null; noEngSig = ''; watchEngine(); }, 1200);
         } else {
-          const add = mkBtn('Add HypnoMix Studio', 'primary', async () => {
+          const add = mkBtn('Add HypnoDAW', 'primary', async () => {
             try {
               await HX.api.post('/api/setup/engine/install', {});
-              HX.toast('Downloading HypnoMix Studio engine…', 6000);
+              HX.toast('Downloading HypnoDAW engine…', 6000);
               noEngSig = '';
               await watchEngine();
             } catch (e) { HX.toast(e.message, 6000); }
@@ -4238,7 +4238,7 @@
     setTimeout(() => watchEngine(), 300);          // the app's own count of unsaved changes
   }
   HX.connectEngine = connectNow;
-  const engLine = (st) => !st ? '' : ({ running: 'Engine running', attached: 'Attached to a HypnoMix Studio window', starting: 'Engine starting…',
+  const engLine = (st) => !st ? '' : ({ running: 'Engine running', attached: 'Attached to a HypnoDAW window', starting: 'Engine starting…',
     crashed: 'Engine stopped: starting it again', exited: 'Engine stopped unexpectedly', failed: 'Engine failed', stopped: 'Engine stopped' }[st.state] || st.state)
     + (st.session ? ' · ' + st.session.split('/').pop() : '') + (st.pid ? ' · pid ' + st.pid : '') + (st.url ? '\n' + st.url : '')
     + (st.backend ? '\nbackend: ' + st.backend : '') + (st.error ? '\n' + st.error : '') + (st.notice ? '\n' + st.notice : '');
@@ -5008,7 +5008,7 @@
       document.addEventListener('keydown', onKey, true);
       scanBtn.focus();
 
-      /* Pre-load recent HypnoMix Studio sessions immediately so returning users can open in 1 click */
+      /* Pre-load recent HypnoDAW sessions immediately so returning users can open in 1 click */
       if (HX.api && HX.api.inApp) {
         HX.api.get('/api/daw/recent').then((rec) => {
           if (closed || !rec) return;
@@ -5262,12 +5262,12 @@
     const outsideRow = HX.api.inApp ? h('label.row.left', { title: 'Import: also copy audio the project points to outside its own folder (left out and listed in the report otherwise)' },
       outside, ' Import: also copy audio from outside the project') : null;
     const ctl = HX.api.inApp ? h('div.row.left', null,
-      btn('Start', () => HX.api.post('/api/daw/start', {}).then((st) => { if (st.connected) HX.engineLost = false; else if (st.state === 'stopped' && st.error) throw new Error(st.error); return st; }), 'Start the HypnoMix Studio engine (or use a HypnoMix Studio window that is already running)'),
+      btn('Start', () => HX.api.post('/api/daw/start', {}).then((st) => { if (st.connected) HX.engineLost = false; else if (st.state === 'stopped' && st.error) throw new Error(st.error); return st; }), 'Start the HypnoDAW engine (or use a HypnoDAW window that is already running)'),
       btn('Restart', () => HX.restartEngine(), 'Stop the engine and start it again on the same session'),
-      btn('Stop', stopEngine, 'Stop the engine the app started (a HypnoMix Studio window is only let go of)'),
+      btn('Stop', stopEngine, 'Stop the engine the app started (a HypnoDAW window is only let go of)'),
       btn('Open', () => panelGuarded((before) => HX.guardedPost('/api/daw/open', { path: sess.value.trim() }, 'Opening another session closes this one.', { before }), 'Opening…')(), 'Open this session in the engine'),
       btn('New', () => { const f = HX.splitNewPath(sess.value); return panelGuarded((before) => HX.guardedPost('/api/daw/new', f, 'Making a new session closes this one.', { before }), 'Making…')(); }, 'Make a new session: type the folder and the new name, e.g. ~/Music/HypnoMix/New Song'),
-      btn('Import project…', () => { const ao = outside.checked; closePop(); HX.importProject(sess.value, ao).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); return null; }, 'Import a project from another DAW (.als, .logicx, .band, .dawproject, .rpp, .mid; .ptx and .aaf with the HypnoMix Studio add-on) as a new session beside it, or beside its folder'),
+      btn('Import project…', () => { const ao = outside.checked; closePop(); HX.importProject(sess.value, ao).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); return null; }, 'Import a project from another DAW (.als, .logicx, .band, .dawproject, .rpp, .mid; .ptx and .aaf with the HypnoDAW add-on) as a new session beside it, or beside its folder'),
       browseSess,
       ...((HX.batchd && typeof HX.batchd.templateButtons === 'function' && HX.batchd.templateButtons(sess, act, closePop)) || [])) : null;
     const startBtn = HX.api.inApp ? ctl.firstChild : null;

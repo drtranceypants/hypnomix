@@ -88,7 +88,7 @@ A local listener needs both a native inference runtime (`llama-server` from [lla
   4. Verify kit contents (`bin/llama-server` executable, `LICENSE`, `NOTICE.txt`, no symlinks, no control characters).
   5. Record `ADDON.json` (version, sha256, platform, date) and atomically swap into place (`_swap`, `engine_addon.py:525-538`).
 - **User control:**
-  - Setup tab gets a **Local Listener** card (next to Extras / HypnoMix Studio) showing size, RAM requirement, and licence, with **Add** / **Remove** buttons.
+  - Setup tab gets a **Local Listener** card (next to Extras / HypnoDAW) showing size, RAM requirement, and licence, with **Add** / **Remove** buttons.
   - CLI command `hypnomix listener [status|install|remove|where]` mirrors `hypnomix engine` (`engine_addon.py:645-718`): report-only by default, mutates only with `--yes`, refuses removal while the local server is running.
 
 ---

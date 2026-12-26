@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Review intake: a few plain-words questions before the scan, and "Train on my taste".
+/* HypnoDAW · Review intake: a few plain-words questions before the scan, and "Train on my taste".
    Shown by review.js where it asks which scan to run (HX.reviewIntake.panel). Answers are pre-filled from the song
    (an automatic genre guess), from this song's last answers and from what the person usually picks (the server keeps
    the most common of the last five), and are saved when the scan starts (POST /api/dawreview/scan with `intake`).

@@ -19,7 +19,7 @@ Every tool stands on one file, the **lead sheet** (`sheet.json`). Build or load 
 
 | the person has | run |
 |---|---|
-| a song, recorded | `hypnomix leadsheet mix.wav --drums drums.wav --vocal vocal.wav --name "Song" --out lead` (also takes `--stems DIR`, a Live set, a REAPER project, a HypnoMix Studio session) |
+| a song, recorded | `hypnomix leadsheet mix.wav --drums drums.wav --vocal vocal.wav --name "Song" --out lead` (also takes `--stems DIR`, a Live set, a REAPER project, a HypnoDAW session) |
 | only an idea | `hypnomix leadsheet --new "Name" --bpm 92 --key "A minor" --chords "Am F C G" --form "intro 4, verse 8, chorus 8" --out lead` |
 | a sheet already | use it; `hypnomix leadsheet SHEET --show` prints it |
 
@@ -90,7 +90,7 @@ muted track per part; for a Live set a new `.als` beside it. Your song is never 
 
 - the **Live path has not been opened in Live**: tell them to keep the original, open the new set, and look;
 - the REAPER project is checked by HypnoMix re-reading it (REAPER 7.86 opened the same kind of project once, on a test song);
-- HypnoMix Studio and every other DAW get the files and the import notes only;
+- HypnoDAW and every other DAW get the files and the import notes only;
 - never start or save anything in Live without asking, and never `land` into a session they have open and unsaved.
 
 ## 6. Rules that stay

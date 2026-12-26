@@ -1,4 +1,4 @@
-"""Regression tests for the HypnoMix Studio GUI Layout & Polish Pass (R35).
+"""Regression tests for the HypnoDAW GUI Layout & Polish Pass (R35).
 
 Verifies that buttons, pills, labels, toolbars, top bar, Arrangement tool row,
 Session view grid/scenes, Mixer strips, Device Chain cards, Assistant panel,

@@ -54,7 +54,7 @@ class StoreGenerativeCoverageTests(unittest.TestCase):
                 continue
             self.assertIn(C.plugin_type_of(matched), C.PLUGIN_TYPES, matched["id"])
             self.assertTrue(matched["homepage"].startswith("https://"), matched["id"])
-            self.assertIn("HypnoMix Studio", matched.get("daws", []), matched["id"])
+            self.assertIn("HypnoDAW", matched.get("daws", []), matched["id"])
             # an LV2-only item cannot load in Live: the catalogue says so truthfully, and that is not a gap
             if "lv2" not in matched.get("tags", []):
                 self.assertIn("Ableton Live", matched.get("daws", []), matched["id"])

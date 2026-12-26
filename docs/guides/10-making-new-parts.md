@@ -152,7 +152,7 @@ hypnomix land takes/drums-1 takes/part-1 takes/part-2 takes/part-3 --sheet lead/
 
 With no song named (and a lead sheet that names none), `land` makes the **files**: each MIDI take copied and named for a
 DAW's import with the bars it belongs at in its name (`bass take 1 bars 1-24.mid`), an `import-notes.txt` that says, for
-Live, REAPER and HypnoMix Studio, how to bring them in, **and a NEW REAPER project made from the lead sheet alone**, `<song name>.rpp`,
+Live, REAPER and HypnoDAW, how to bring them in, **and a NEW REAPER project made from the lead sheet alone**, `<song name>.rpp`,
 in the same `landed/land-1/` folder: its tempo, its time signature, a marker at the start of every section, and one ordinary
 (not muted) track per part with its MIDI item or audio item at the right bar. Its bar lines come out within about a
 millisecond of the sheet's, and `land` says how far. It is re-read through HypnoMix's own project reader before the report
@@ -178,7 +178,7 @@ hypnomix leadsheet mix.wav --drums drums.wav --vocal vocal.wav --name Song --out
 ```
 
 Give it the mix, and the drum stem and the lead vocal if you have them (`--stems DIR` takes a folder of stems; a Live
-set, a REAPER project or a HypnoMix Studio session can be read too). A drum stem is the best source of the feel; the vocal says
+set, a REAPER project or a HypnoDAW session can be read too). A drum stem is the best source of the feel; the vocal says
 where the singer rests. It took about five seconds here and printed this, in part:
 
 ```
@@ -290,7 +290,7 @@ project and its tempo map are left exactly as they were: with the new tracks tak
 line for line, and `land` checks that. The audio is copied into a `hypnomix parts` folder beside it. The `project` command
 then lists six tracks, the last two `MUTED`. A MIDI track has no instrument on it: put one there.
 
-HypnoMix Studio and every other DAW get the files and `import-notes.txt`. For a Live set, give `--song Song.als` and `land` writes a
+HypnoDAW and every other DAW get the files and `import-notes.txt`. For a Live set, give `--song Song.als` and `land` writes a
 new set beside it, with a part's audio on a new switched-off audio track and a MIDI part on a switched-off clone of a
 MIDI track the set already has. A set with **no MIDI track** cannot take MIDI parts: the report, before and after writing,
 marks each one `[NOT in the Live set]` in its table and lists them under "Not placed" with the file that holds each

@@ -49,11 +49,11 @@ class TwoInstallersContract(unittest.TestCase):
         self.assertIn("optional add-on in Setup", a)
         g = flat(read("docs/guides/09-setup-and-ai.md"))
         self.assertIn("two separate installers", g.lower())
-        self.assertIn("Add HypnoMix Studio", g)
+        self.assertIn("Add HypnoDAW", g)
         s = flat(read("hypnomix/app/setup.py"))
         self.assertIn("two installers per platform", s.lower())
         self.assertIn("Plugin Suite and DAW companion", s)
-        self.assertIn("Add HypnoMix Studio", read("hypnomix/app/setup.js"))
+        self.assertIn("Add HypnoDAW", read("hypnomix/app/setup.js"))
         r = read("README.md")
         self.assertIn("Two separate installers", r)
         self.assertIn("Plugin Suite and DAW companion", r)
@@ -140,7 +140,7 @@ class RoadmapAndPages(unittest.TestCase):
         self.assertNotIn("it will be offered there once it is released", g)
         self.assertNotIn("the download page will offer it", g)
         self.assertIn("two separate installers", g.lower())
-        self.assertIn("Add HypnoMix Studio", g)
+        self.assertIn("Add HypnoDAW", g)
 
     def test_the_roadmap_gives_the_app_and_the_standalone_page_their_own_thresholds(self):
         r = flat(read("docs/ROADMAP.md"))
@@ -397,13 +397,13 @@ class DawNewWithoutEngine(unittest.TestCase):
             self.eng.new_session(self.td.name, "Song")
         msg = str(cm.exception)
         self.assertIn("no engine is installed", msg)
-        self.assertNotIn("attached to a HypnoMix Studio window", msg)
+        self.assertNotIn("attached to a HypnoDAW window", msg)
 
     def test_with_a_window_already_open_it_still_says_to_use_that_window(self):
         with mock.patch.object(self.DW, "is_engine", return_value=True):
             with self.assertRaises(RuntimeError) as cm:
                 self.eng.new_session(self.td.name, "Song")
-        self.assertIn("attached to a HypnoMix Studio window", str(cm.exception))
+        self.assertIn("attached to a HypnoDAW window", str(cm.exception))
 
 
 class ChatStateBetweenModules(unittest.TestCase):

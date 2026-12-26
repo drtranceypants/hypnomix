@@ -1984,7 +1984,7 @@ button { cursor: default; }
 .ptog:hover { color: var(--tx0); border-color: var(--tx2); }
 .ptog.on { background: var(--bg3); background: color-mix(in srgb, var(--acc) 14%, var(--bg3)); color: var(--acc); border-color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)); }
 .ptog:disabled { opacity: .45; cursor: not-allowed; }
-/* ── HypnoMix studio rainbow palette (matches mixer track spectrum & brand spiral) ── */
+/* ── HypnoDAW rainbow palette (matches mixer track spectrum & brand spiral) ── */
 @keyframes hx-prism-shift {
   0%   { background-position: 0% 50%, 0% 50%; }
   50%  { background-position: 0% 50%, 100% 50%; }
@@ -9344,7 +9344,7 @@ footer.status .ptog.gen-pill.on {
 /* PT Mix Master Fader pan placeholder (only shown by emulator_pt.css) */
 .strip .pt-master-pan-ph { display: none; }
 
-/* ── Native HypnoMix Studio UI Polish — Wave 49: Appbar, Topbar, Transport & Footer ── */
+/* ── Native HypnoDAW UI Polish — Wave 49: Appbar, Topbar, Transport & Footer ── */
 :root[data-emulator="default"] .appbar {
   background: var(--bg0);
   gap: 3px;
@@ -9503,7 +9503,7 @@ footer.status .ptog.gen-pill.on {
   color: #2e1065;
 }
 
-/* ── Native HypnoMix Studio UI Polish — Wave 50: Arrange Toolbar, Track Headers, Library & Device Rack ── */
+/* ── Native HypnoDAW UI Polish — Wave 50: Arrange Toolbar, Track Headers, Library & Device Rack ── */
 :root[data-emulator="default"] .arr-tools {
   background: var(--bg1);
   border-bottom: 1px solid var(--line);
@@ -9623,7 +9623,7 @@ footer.status .ptog.gen-pill.on {
   padding: 6px 8px;
 }
 
-/* ── Native HypnoMix Studio UI Polish — Wave 51: Mixer & Session View Craft ── */
+/* ── Native HypnoDAW UI Polish — Wave 51: Mixer & Session View Craft ── */
 :root[data-emulator="default"] .mx-bar,
 :root[data-emulator="default"] .sg-bar {
   background: var(--bg1);
@@ -9718,7 +9718,7 @@ footer.status .ptog.gen-pill.on {
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.16) inset, 0 2px 4px rgba(0, 0, 0, 0.45);
 }
 
-/* ── Native HypnoMix Studio UI Polish — Wave 53: Review Hero Card, Assistant Bar, Command Palette & DJ/Looper Polish ── */
+/* ── Native HypnoDAW UI Polish — Wave 53: Review Hero Card, Assistant Bar, Command Palette & DJ/Looper Polish ── */
 :root[data-emulator="default"] .rv-empty.hx-empty {
   max-width: 540px;
   padding: 28px 32px;
@@ -9882,7 +9882,7 @@ footer.status .ptog.gen-pill.on {
   min-height: 30px;
 }
 
-/* ── Native HypnoMix Studio UI Polish — Wave 54: Piano Roll Lane Bar, Audio Clip Tabs, Theme Picker & Help Modal ── */
+/* ── Native HypnoDAW UI Polish — Wave 54: Piano Roll Lane Bar, Audio Clip Tabs, Theme Picker & Help Modal ── */
 :root[data-emulator="default"] .pr-lane-tog {
   position: sticky;
   right: 0;
@@ -9918,7 +9918,7 @@ footer.status .ptog.gen-pill.on {
 }
 
 /* (.dev-chain keeps its own scrollbar: a thin one took room from the device cards and clipped their tab bars) */
-/* ── Native HypnoMix Studio UI Polish — Wave 55: Arranger CTA, Tempo Hover, Modal Cohesion & Thin Scrollbars ── */
+/* ── Native HypnoDAW UI Polish — Wave 55: Arranger CTA, Tempo Hover, Modal Cohesion & Thin Scrollbars ── */
 :root[data-emulator="default"] #arrgScanBtn.arrg-scan-btn:not(:disabled) {
   justify-content: center;
   border-radius: 7px;

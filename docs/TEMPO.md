@@ -1,6 +1,6 @@
 # Tempo, meter, free time, and variety
 
-All five tempo tools read a saved Live set, HypnoMix Studio session, REAPER project, or plain audio file, write
+All five tempo tools read a saved Live set, HypnoDAW session, REAPER project, or plain audio file, write
 only **new** files (or one undo step in the open Studio engine), run a structure check on every project they write,
 and let you hear the result before applying. Nothing here snaps a performance to a grid.
 
@@ -8,7 +8,7 @@ and let you hear the result before applying. Nothing here snaps a performance to
 |---|---|---|
 | a song or take played without a click | its tempo map, bar lines, meters and free time | `tempomap SONG.wav --click CHECK.wav --unsure-click UNSURE.wav` |
 | | Live's grid to follow the players (with meter changes) | `tempomap SET.als [--track T \| --guide T] --follow --apply NEW.als` |
-| | HypnoMix Studio's grid to follow the players (with meter changes) | `tempomap SESSION.ardour [--track T \| --guide T] --follow --engine` |
+| | HypnoDAW's grid to follow the players (with meter changes) | `tempomap SESSION.ardour [--track T \| --guide T] --follow --engine` |
 | | REAPER's grid to follow the players (with gradual ramps & meters) | `tempomap PROJECT.rpp [--track T \| --guide T] --follow --apply NEW.rpp` |
 | | one take warped / stretched onto a steady grid | `tempomap PROJECT --track T --conform --apply NEW_PROJECT` |
 | | a causal live-follow test over audio | `tempomap SONG.wav --live [--feel tight\|relaxed] --json OUT.json` |
@@ -53,7 +53,7 @@ tracker across `beats.track`, `tempomap`, `loops`, `tempo_ardour`, and `tempo_re
 
 - **Ableton Live (`.als`):** `--follow` (default when applying) writes tempo automation and `TimeSignature` meter
   changes while leaving the audio unwarped. Fixed-grid songs write one exact tempo. `--conform` writes warp markers.
-- **HypnoMix Studio (`.ardour` / `--engine`):** `--follow` writes `<Tempos>` and `<Meters>` into a new snapshot
+- **HypnoDAW (`.ardour` / `--engine`):** `--follow` writes `<Tempos>` and `<Meters>` into a new snapshot
   (structure-checked) or into the open engine (`tempo_set_points` + `tempo_set_meter`, one undo step). `--conform
   --engine` writes live warp anchors on bar lines or beats.
 - **REAPER (`.rpp`):** `hypnomix/session/tempo_reaper.py` writes `<TEMPOENVEX>` tempo points (`shape=0` gradual
@@ -68,7 +68,7 @@ tracker across `beats.track`, `tempomap`, `loops`, `tempo_ardour`, and `tempo_re
 no audio device I/O yet; `tempomap SONG.wav --live` feeds it from a file.
 
 What future real-time host wrappers will need on top of this core:
-- **HypnoMix Studio engine:** feed audio blocks via a lock-free ring buffer to a worker thread running the 100 Hz
+- **HypnoDAW engine:** feed audio blocks via a lock-free ring buffer to a worker thread running the 100 Hz
   causal flux + comb + PLL, publish `(bpm, phase, locked)` atomically to the transport clock, and expose Tight /
   Relaxed, Freeze, and Record Tempo Map controls.
 - **Max for Live device:** tap track audio into the same 100 Hz causal comb + PLL, drive `live_set tempo` with smooth

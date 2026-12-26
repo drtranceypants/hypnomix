@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HypnoMix Studio Pre-Release End-to-End Quality Gate (Layers 1-5).
+"""HypnoDAW Pre-Release End-to-End Quality Gate (Layers 1-5).
 
 Runs real, unmocked verification against an installed/packaged HypnoMix engine and DAW UI
 in a strictly isolated scratch HOME so real user preferences and plug-in caches are never mutated:
@@ -391,7 +391,7 @@ def layer5_transport_stress(engine_bin: Path):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="HypnoMix Studio Pre-Release E2E Quality Gate")
+    ap = argparse.ArgumentParser(description="HypnoDAW Pre-Release E2E Quality Gate")
     ap.add_argument("--engine", type=Path, default=_default_engine(), help="Path to hypnomix-engine binary")
     ap.add_argument("--plugins", default="", help="Optional comma-separated plugin names for Layer 3 editor matrix")
     args = ap.parse_args()
@@ -406,7 +406,7 @@ def main():
     ]
 
     failed = 0
-    print(f"=== HypnoMix Studio E2E Release Gate (engine: {args.engine}) ===")
+    print(f"=== HypnoDAW E2E Release Gate (engine: {args.engine}) ===")
     for name, fn in layers:
         t0 = time.time()
         try:

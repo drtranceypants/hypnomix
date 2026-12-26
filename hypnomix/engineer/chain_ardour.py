@@ -1,7 +1,7 @@
-"""`hypnomix chain --ardour`: the same mastering chain as in Live, built in the open HypnoMix Studio session over
-MCP, from its own ACE plug-ins and the two HypnoMix Studio devices (all free, all built into HypnoMix Studio).
+"""`hypnomix chain --ardour`: the same mastering chain as in Live, built in the open HypnoDAW session over
+MCP, from its own ACE plug-ins and the two HypnoDAW devices (all free, all built into HypnoDAW).
 
-    Live device          HypnoMix Studio                      set by
+    Live device          HypnoDAW                      set by
     EQ Eight             ACE EQ                               low cut / high cut on its High Pass / Low Pass bands
                                                               (12 or 48 dB/oct, as EQ Eight's Low Cut 12 / 48; the
                                                               cut is Butterworth, Q 0.71), low shelf (L), up to 4
@@ -20,12 +20,12 @@ MCP, from its own ACE plug-ins and the two HypnoMix Studio devices (all free, al
                                                               Analog Clip, Digital Clip (as Hard Clip); the plan's
                                                               offline warmth is a tanh curve, which is Analog Clip.
                                                               Any other curve is not built and is listed. An older
-                                                              HypnoMix Studio without it: left out and listed
+                                                              HypnoDAW without it: left out and listed
     Limiter              Hypnomix Limiter                     Gain, Ceiling (true peak, 4x oversampled), Release
 
 The chain goes on the master bus, before HypnoMix Main if it is there (Main measures what the chain makes),
 otherwise just before the fader. Values are set in the plug-in's own units (Hz, dB, ms, %), clamped to the
-control's range, so they read in HypnoMix Studio exactly as planned.
+control's range, so they read in HypnoDAW exactly as planned.
 
 If a step fails part-way, the build is taken back out: the plug-ins this run added are removed again, and (with
 --existing bypass, which is done only after the whole chain is built) yours are switched back on; the message says what
@@ -37,7 +37,7 @@ and Makeup, which change the loudness, it also counts as NOT SET), and the comma
 behind; an incomplete one leaves what it built (the table says what), to be removed from the master strip before running
 again. A plug-in whose add was applied but whose answer was lost is found by its position, never its name.
 
-The connection: HypnoMix Studio's MCP server (switched on in Preferences → Control Surfaces → MCPHttp) or hypnomix-engine, at $HYPNOMIX_MCP_URL or
+The connection: HypnoDAW's MCP server (switched on in Preferences → Control Surfaces → MCPHttp) or hypnomix-engine, at $HYPNOMIX_MCP_URL or
 http://127.0.0.1:4820/mcp. The address must be on this computer (http://127.0.0.1, localhost or [::1]): the client uses
 no proxy, follows no redirect and refuses any other address (core/loopback.py). Tools used: session_get_info,
 tracks_list, track_get_info, plugin_add_by_unique_id, plugin_list_available + plugin_add_by_plugin_id (the Lua filter),
@@ -165,7 +165,7 @@ class MCP:
         except MCPError:
             raise
         except (KeyError, TypeError, IndexError, AttributeError) as e:
-            raise MCPError(f"{name}: the engine's answer is not what HypnoMix Studio sends ({type(e).__name__}); "
+            raise MCPError(f"{name}: the engine's answer is not what HypnoDAW sends ({type(e).__name__}); "
                            "it is not MCP") from e
 
     @staticmethod
@@ -228,7 +228,7 @@ def obj(m, name, /, **args):
     """`m.call`, for tools whose answer is an object: anything else is an MCPError, not a crash further on."""
     r = m.call(name, **args)
     if not isinstance(r, dict):
-        raise MCPError(f"{name}: the engine's answer was not what HypnoMix Studio sends ({str(r)[:60]!r})")
+        raise MCPError(f"{name}: the engine's answer was not what HypnoDAW sends ({str(r)[:60]!r})")
     return r
 
 
@@ -268,13 +268,13 @@ class Builder:
                 hits = [p for p in obj(self.m, "plugin_list_available", search=uid, type="lua").get("plugins", [])
                         if isinstance(p, dict) and p.get("name") == uid]
                 if not hits:
-                    self.notes.append(f"{shown}: not found in this HypnoMix Studio (Lua scripts missing?); add it by hand")
+                    self.notes.append(f"{shown}: not found in this HypnoDAW (Lua scripts missing?); add it by hand")
                     return None
                 r = obj(self.m, "plugin_add_by_plugin_id", pluginId=hits[0]["pluginId"], **args)
             else:
                 r = obj(self.m, "plugin_add_by_unique_id", uniqueId=uid, type=kind, **args)
         except MCPToolError as e:             # the engine said no: a missing or older device. A broken link is fatal
-            self.notes.append(f"{shown}: could not be added ({e}); is this HypnoMix Studio older than the device?")
+            self.notes.append(f"{shown}: could not be added ({e}); is this HypnoDAW older than the device?")
             return None
         try:
             pi = int(r["pluginIndex"])
@@ -423,7 +423,7 @@ def _existing(m, rid):
     plugins = obj(m, "track_get_info", id=rid).get("plugins", [])
     out = [p for p in plugins if isinstance(p, dict)]
     if len(out) != len(plugins) or any("index" not in p for p in out):
-        raise MCPError("track_get_info: the engine's plug-in list is not what HypnoMix Studio sends")
+        raise MCPError("track_get_info: the engine's plug-in list is not what HypnoDAW sends")
     return out
 
 
@@ -585,7 +585,7 @@ def _failure_text(e, b, before, problems):
                 f"({len(made)} plug-in(s) removed, your own plug-ins as they were): the master is as it was.")
     return (f"The chain was NOT built: {why}. This run had added: {', '.join(made) or 'nothing it could name'}. "
             f"It could not take everything back out: " + "; ".join(problems) + ". Look at the master strip in "
-            "HypnoMix Studio: remove any plug-in of the chain that is still there and switch your own back on if they "
+            "HypnoDAW: remove any plug-in of the chain that is still there and switch your own back on if they "
             "are off.")
 
 
@@ -614,7 +614,7 @@ def _build_stages(b, plan):
                 if not on_eq:
                     # an older ACE EQ without the cut bands: the cuts on their own filter (filters in a row commute, so
                     # it sounds the same after the EQ as before it)
-                    b.notes.append("this HypnoMix Studio's ACE EQ has no High Pass / Low Pass bands (an older build): "
+                    b.notes.append("this HypnoDAW's ACE EQ has no High Pass / Low Pass bands (an older build): "
                                    "the cuts are on a separate ACE High/Low Pass Filter")
                     st = Stage(b, "ACE High/Low Pass Filter", step["why"])
                     st.pis = [b.filters(bands)]
@@ -678,7 +678,7 @@ def _build_stages(b, plan):
             if pi is None and not b.dry:
                 if b.notes and b.notes[-1].startswith(f"{SATURATOR[2]}: could not be added"):
                     b.notes.pop()                 # said once, below, in this stage's own words
-                b.notes.append(f"{said}: this HypnoMix Studio has no Hypnomix Saturator (an older build), so the warmth "
+                b.notes.append(f"{said}: this HypnoDAW has no Hypnomix Saturator (an older build), so the warmth "
                                "stage is left out")
                 rows.append(("(left out)", said, step["why"]))
                 continue
@@ -923,7 +923,7 @@ def _add_eq_stage(b, rows, label, bands, why):
     else:
         rows.append(st.done(tone_text, eqs))
     if not on_eq:
-        b.notes.append(f"{label}: this HypnoMix Studio's ACE EQ has no High Pass / Low Pass bands (an older build): "
+        b.notes.append(f"{label}: this HypnoDAW's ACE EQ has no High Pass / Low Pass bands (an older build): "
                        "the cuts are on a separate ACE High/Low Pass Filter")
         st_f = Stage(b, f"{label}: ACE High/Low Pass Filter", why)
         st_f.pis = [b.filters(bands)]
@@ -947,7 +947,7 @@ def _ordered_devices(track):
 def build_strips(m, recipe, existing="refuse", dry=False):
     """Build channel strips (ACE EQ, gentle ACE Expander on noisy vocals/drums, ACE Compressor, HypnoMix Utility),
     return buses (tempo-synced ACE Delay, ACE EQ low cut + ACE Reverb), and post-fader aux sends in the open
-    HypnoMix Studio session over MCP. Returns (rows, notes) with the same NOT BUILT / NOT SET / CLAMPED reporting,
+    HypnoDAW session over MCP. Returns (rows, notes) with the same NOT BUILT / NOT SET / CLAMPED reporting,
     --existing guard, and full rollback on failure as build_master."""
     rec = _load_recipe(recipe)
     routes = []
@@ -1294,7 +1294,7 @@ def write_strips_snapshot(session_path, recipe, out_path=None, dry=False):
     from hypnomix.project import ardour_edit as AE
     src = Path(session_path)
     if not src.is_file() or src.suffix.lower() != ".ardour":
-        print(f"not a HypnoMix Studio session file (.ardour): {src}", file=sys.stderr)
+        print(f"not a HypnoDAW session file (.ardour): {src}", file=sys.stderr)
         raise SystemExit(2)
     rec = _load_recipe(recipe)
     try:
@@ -1400,18 +1400,18 @@ def main_ardour(a, plan_master):
                 m = MCP(getattr(a, "mcp_url", None) or URL)
                 info = m.ping()
             except MCPError as e:
-                sys.exit(f"HypnoMix Studio isn't answering at {getattr(a, 'mcp_url', None) or URL}: open the session in HypnoMix Studio "
+                sys.exit(f"HypnoDAW isn't answering at {getattr(a, 'mcp_url', None) or URL}: open the session in HypnoDAW "
                          f"(its MCP server is switched on in Preferences → Control Surfaces → MCPHttp) or start hypnomix-engine. ({e})")
             name = info.get("name") if isinstance(info, dict) else None
-            print(f"HypnoMix Studio session {name or '(open)'}: building channel strips and return buses over MCP; "
+            print(f"HypnoDAW session {name or '(open)'}: building channel strips and return buses over MCP; "
                   f"if a step fails, what this run added is taken back out.", file=sys.stderr)
         try:
             rows, notes = build_strips(m, a.recipe, getattr(a, "existing", "refuse"), a.dry_run)
         except MCPError as e:
             sys.exit(str(e))
         except (KeyError, TypeError, ValueError, AttributeError) as e:
-            sys.exit(f"The engine's answer was not what HypnoMix Studio sends ({type(e).__name__}: {e}); nothing was changed.")
-        md = [f"# Channel strips and return buses in HypnoMix Studio{' (plan only)' if a.dry_run else ''}", "",
+            sys.exit(f"The engine's answer was not what HypnoDAW sends ({type(e).__name__}: {e}); nothing was changed.")
+        md = [f"# Channel strips and return buses in HypnoDAW{' (plan only)' if a.dry_run else ''}", "",
               "| strip / plug-in | settings | why |", "|---|---|---|", *[f"| {d} | {s} | {w} |" for d, s, w in rows]]
         if notes:
             md += ["", "Notes:", *[f"- {n}" for n in notes]]
@@ -1426,10 +1426,10 @@ def main_ardour(a, plan_master):
             m = MCP(getattr(a, "mcp_url", None) or URL)
             info = m.ping()
         except MCPError as e:
-            sys.exit(f"HypnoMix Studio isn't answering at {getattr(a, 'mcp_url', None) or URL}: open the session in HypnoMix Studio "
+            sys.exit(f"HypnoDAW isn't answering at {getattr(a, 'mcp_url', None) or URL}: open the session in HypnoDAW "
                      f"(its MCP server is switched on in Preferences → Control Surfaces → MCPHttp) or start hypnomix-engine. ({e})")
         name = info.get("name") if isinstance(info, dict) else None
-        print(f"HypnoMix Studio session {name or '(open)'}: the chain is built on the master bus; if a step fails, what this "
+        print(f"HypnoDAW session {name or '(open)'}: the chain is built on the master bus; if a step fails, what this "
               f"run added is taken back out.", file=sys.stderr)
     print(f"analysing {Path(a.bounce).name} …", file=sys.stderr)
     plan, ctx = plan_master(a.bounce, a.target, a.ceiling, a.reference, a.match, a.warmth, a.width)
@@ -1438,13 +1438,13 @@ def main_ardour(a, plan_master):
     except MCPError as e:
         sys.exit(str(e))
     except (KeyError, TypeError, ValueError, AttributeError) as e:      # a reply that is not what Hypnomix sends, before any change
-        sys.exit(f"The engine's answer was not what HypnoMix Studio sends ({type(e).__name__}: {e}); nothing was changed.")
-    md = [f"# Mastering chain on the HypnoMix Studio master bus{' (plan only)' if a.dry_run else ''}", "",
+        sys.exit(f"The engine's answer was not what HypnoDAW sends ({type(e).__name__}: {e}); nothing was changed.")
+    md = [f"# Mastering chain on the HypnoDAW master bus{' (plan only)' if a.dry_run else ''}", "",
           "| plug-in | settings | why |", "|---|---|---|", *[f"| {d} | {s} | {w} |" for d, s, w in rows]]
     if notes:
         md += ["", "Notes:", *[f"- {n}" for n in notes]]
     if getattr(a, "verify", False):
-        md += ["", "--verify isn't available in HypnoMix Studio yet (it needs an export over MCP). HypnoMix Main's "
+        md += ["", "--verify isn't available in HypnoDAW yet (it needs an export over MCP). HypnoMix Main's "
                "Match target turns the chain to the song card's loudness while the song plays."]
     print("\n".join(md))
     if incomplete(rows):

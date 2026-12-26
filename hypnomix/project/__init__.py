@@ -10,7 +10,7 @@ Supported: REAPER (.rpp), Ardour (.ardour), Ableton Live (.als) and a session-in
 from pathlib import Path
 
 SUFFIXES = {".rpp": "reaper", ".als": "live", ".ardour": "ardour"}
-NAMES = {"reaper": "REAPER", "live": "Live", "ardour": "HypnoMix Studio", "session_info": "session-info export"}
+NAMES = {"reaper": "REAPER", "live": "Live", "ardour": "HypnoDAW", "session_info": "session-info export"}
 
 
 def ardour_session(path):
@@ -61,7 +61,7 @@ class ProjectReadError(ValueError):
     with "not a readable ..." (the command line prints it after the file name, `e.name`, and exits with code 2, no traceback)."""
 
     def __init__(self, name, kind):
-        what = {"reaper": "a REAPER project", "ardour": "a HypnoMix Studio session", "live": "a Live set",
+        what = {"reaper": "a REAPER project", "ardour": "a HypnoDAW session", "live": "a Live set",
                 "session_info": "a session-info text export"}.get(kind, "a project")
         app = "your DAW" if kind == "session_info" else NAMES.get(kind, "its program")
         super().__init__(f"not a readable {what[2:]}: the file is empty, damaged or another kind of file; open it in "

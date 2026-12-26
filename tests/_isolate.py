@@ -108,7 +108,7 @@ def real_engine_binary():
 
     Those tests used to look in the developer's own ~/.hypnomix/engine (found through the password database, which a
     redirected HOME does not move), so a test run started the real engine, loaded the real plug-ins and competed with a
-    running HypnoMix Studio. They now run only when HYPNOMIX_TEST_ENGINE names the program (a path to `hypnomix-engine`,
+    running HypnoDAW. They now run only when HYPNOMIX_TEST_ENGINE names the program (a path to `hypnomix-engine`,
     inside its kit's bin folder); otherwise they are skipped with a line that says so. Nothing is looked for in any home."""
     p = os.environ.get(TEST_ENGINE)
     if not p:

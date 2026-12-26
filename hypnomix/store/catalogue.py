@@ -49,7 +49,7 @@ PLUGIN_TYPES = (
     "Multi-FX & Modular",
     "Sample Pack & Loops",
 )
-DAWS = ("Ableton Live", "REAPER", "HypnoMix Studio")
+DAWS = ("Ableton Live", "REAPER", "HypnoDAW")
 _CATEGORY_ALIASES = {
     "synths": "synth",
     "synthesizer": "synth",
@@ -460,7 +460,7 @@ def search(its, q="", kind="", fmt="", licence="", open_source=None, mpe=None, c
     """Filter items. q matches name, vendor, about, kind, category, plugin_type, tags, daws, formats and licence;
     category filters by normalized type/category (accepting plural/common aliases like 'synths', 'soundpacks',
     'loops', 'mixing', 'mastering'); plugin_type filters by granular PLUGIN_TYPES; tag filters by a tag;
-    daw filters by DAW compatibility (e.g. 'Ableton Live', 'REAPER', 'HypnoMix Studio'); licence 'open' / 'freeware'
+    daw filters by DAW compatibility (e.g. 'Ableton Live', 'REAPER', 'HypnoDAW'); licence 'open' / 'freeware'
     or an exact id; mpe=True keeps only the items with an MPE mark (MPE, MPE (partial) or MPE tool)."""
     words = [w for w in q.lower().split() if w]
     cat_want = _normalize_category(category)

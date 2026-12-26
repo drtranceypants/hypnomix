@@ -11,7 +11,7 @@ There are **two separate installers** for every platform: **HypnoDAW** (the full
 **HypnoDAW** engine inside the app so the DAW opens straight away with no extra engine download) and
 **HypnoMix** (Plugin Suite and DAW companion — pure MIT, smaller download without the engine, for Ableton Live, REAPER, or any other DAW).
 In HypnoMix, **HypnoDAW** remains available as an optional **add-on**: choose it in Setup (Your DAW)
-and press **Add HypnoMix Studio**, and only then is anything fetched (a download of about 27 MB, about 105 MB once
+and press **Add HypnoDAW**, and only then is anything fetched (a download of about 27 MB, about 105 MB once
 unpacked, on an Apple-silicon Mac, or about 95 MB on Windows (beta), once, from the project's release page, checked
 against a SHA-256 fingerprint before it is unpacked; it runs only while the DAW view is open, and **Setup → Extras**
 removes it). Its engine is **0.5.2** for **Apple-silicon Macs** (macOS 13 or later), and **0.5.1 beta** for Windows
@@ -94,10 +94,10 @@ on a Mac. On Windows that folder sits in your own user folder, which Windows kee
 | step | what it asks |
 |---|---|
 | How you work | just the app, an AI key, a model on your computer, or a desktop AI app (compared below) |
-| Your DAW | Ableton Live, REAPER, HypnoMix Studio or something else (the Wiki puts your DAW's pages first; choosing HypnoMix Studio shows what it is and an **Add HypnoMix Studio** button when an archive is published for your computer — Apple-silicon Macs, and as a beta on Windows and Intel Macs — or says it is coming later when none is published yet), and **teacher mode**: no thanks, the tour of HypnoMix in your DAW (for engineers), the 101 crash course, or the complete course, A to Z (for people new to audio). The wiki's Teacher mode page has all three |
+| Your DAW | Ableton Live, REAPER, HypnoDAW or something else (the Wiki puts your DAW's pages first; choosing HypnoDAW shows what it is and an **Add HypnoDAW** button when an archive is published for your computer — Apple-silicon Macs, and as a beta on Windows and Intel Macs — or says it is coming later when none is published yet), and **teacher mode**: no thanks, the tour of HypnoMix in your DAW (for engineers), the 101 crash course, or the complete course, A to Z (for people new to audio). The wiki's Teacher mode page has all three |
 | Connect | for an AI key: which company, your key, a test. For a local model: Ollama or LM Studio, and a test. For a desktop app: a `hypnomix` command and an agent folder |
-| your DAW's step | Live: copies the AbletonOSC remote script into Live's User Library, on your click (and offers to update an older copy for teacher mode). REAPER: starts the bridge. HypnoMix Studio: the **Add HypnoMix Studio** button, when it is available. Another DAW: nothing to install |
-| Extras | the optional extras, each on a click, and a card for HypnoMix Studio with its state, an add button when an archive is published, and Remove |
+| your DAW's step | Live: copies the AbletonOSC remote script into Live's User Library, on your click (and offers to update an older copy for teacher mode). REAPER: starts the bridge. HypnoDAW: the **Add HypnoDAW** button, when it is available. Another DAW: nothing to install |
+| Extras | the optional extras, each on a click, and a card for HypnoDAW with its state, an add button when an archive is published, and Remove |
 | Done | where to start (the Teacher tab, with teacher mode on) |
 
 ## Choosing how to work with AI
@@ -342,7 +342,7 @@ build the program first: `python3 packaging/acestep/fetch_or_build.py` (it needs
 The setup's **Ableton Live** step copies the AbletonOSC remote script into Live's User Library (a different copy
 already there is backed up first, in the HypnoMix folder under `backups`, never inside Live's folder). Then **restart Live** and choose **Settings → Link, Tempo & MIDI → Control
 Surface: AbletonOSC**. Scanning set files works without it; reading and controlling the open set needs it.
-REAPER needs nothing installed: see the guide "HypnoMix in REAPER". HypnoMix Studio sessions are read without it too; HypnoMix Studio itself is the add-on described at the top of this guide.
+REAPER needs nothing installed: see the guide "HypnoMix in REAPER". HypnoDAW sessions are read without it too; HypnoDAW itself is the add-on described at the top of this guide.
 
 ## When something doesn't work
 

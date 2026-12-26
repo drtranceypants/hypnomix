@@ -4,7 +4,7 @@ ardour {
 	["category"] = "Effect",
 	["license"] = "MIT",
 	["author"]  = "HypnoMix",
-	["description"] = [[Master & group-bus performance rack for HypnoMix Studio:
+	["description"] = [[Master & group-bus performance rack for HypnoDAW:
 clickless 4-pole (24 dB/oct) cascaded ZDF-SVF one-knob DJ filter (LPF <-> Flat <-> HPF, plus Wah-Wah & Talking Vowel Formant modes) with allpass phase-aligned wet/dry blend,
 3-band LR4 live isolator & kills, modulated Hadamard FDN reverb (Hall, Plate, constant-power +12st Shimmer),
 tempo-synced fractional delay up to 2 bars with Full Mix / Drums-Only transient gate (Ping-Pong, Tape, Dub, Stereo, Slapback, +12st Shimmer),

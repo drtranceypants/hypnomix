@@ -1,4 +1,4 @@
-"""HypnoMix Studio: every clickable control has a hit box of at least 16 x 16 CSS pixels.
+"""HypnoDAW: every clickable control has a hit box of at least 16 x 16 CSS pixels.
 
 Drives the real app in headless Chromium at 1440x900 (demo song), visits every main view (Arrange, Session, Mixer,
 Review, Modular, DJ, Looper) in Simple and in Advanced mode, collects each visible, enabled button, [role=button],

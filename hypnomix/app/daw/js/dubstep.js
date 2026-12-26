@@ -1,4 +1,4 @@
-/* HypnoMix Studio — Dubstep Mode (HypnoMix Dubstep live performance & sound-design rack)
+/* HypnoDAW — Dubstep Mode (HypnoMix Dubstep live performance & sound-design rack)
  * Dedicated dubstep effects chain inspired by The Hypnotizer, DJ Mode, and AI Remixer:
  *   LR4 Mono Sub Split -> Apply-To Target -> Pre-Grit -> 24 dB/oct Rhythmic Wobble Filter
  *   (the rhythm comes from the plug-in's Pattern, so this panel only sets which pattern plays)

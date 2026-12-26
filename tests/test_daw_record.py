@@ -1,4 +1,4 @@
-"""Tests for HypnoMix Studio Record mode (hypnomix/app/daw/js/record.js + mock.js + wiki)."""
+"""Tests for HypnoDAW Record mode (hypnomix/app/daw/js/record.js + mock.js + wiki)."""
 import json
 import subprocess
 import unittest
@@ -237,7 +237,7 @@ class TestRecordMode(unittest.TestCase):
         for name in out["names"]:
             self.assertTrue(name.startswith("Arm "), name)
         self.assertNotIn("24-bit", out["note"])                      # an engine without the tool: Settings are not applied
-        self.assertIn("need HypnoMix Studio engine 0.5.0", out["note"])
+        self.assertIn("need HypnoDAW engine 0.5.0", out["note"])
 
     def test_the_note_states_the_format_the_engine_records(self):
         out = run_node_record(r"""

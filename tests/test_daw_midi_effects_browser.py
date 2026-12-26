@@ -1,4 +1,4 @@
-"""Tests for built-in MIDI Effects in the HypnoMix Studio Browser.
+"""Tests for built-in MIDI Effects in the HypnoDAW Browser.
 
 Verifies that all 7 built-in MIDI effects:
   Arpeggiator, Chord, Scale, Velocity, Note Length, Pitch, Humanize

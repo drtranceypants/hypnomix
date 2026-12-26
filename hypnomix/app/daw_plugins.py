@@ -1,4 +1,4 @@
-"""What HypnoMix Studio knows about a plug-in beyond what the engine's MCP surface says.
+"""What HypnoDAW knows about a plug-in beyond what the engine's MCP surface says.
 
 The engine's `plugin_get_description` gives each control's label, range, flags and menu entries, but not its unit,
 its default, its group or the plug-in's presets, and `plugin_list_available` gives every LV2 plug-in the category

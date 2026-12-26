@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Parallel Audio Effect Rack Chains + 1–16 Macro Knob Bank & Variations UI.
+/* HypnoDAW · Parallel Audio Effect Rack Chains + 1–16 Macro Knob Bank & Variations UI.
    Wired directly to Engine 0.6.0 parallel rack MCP tools:
      rack_add_chain, rack_remove_chain, rack_set_chain (Gain dB, Pan, Mute, Solo, Chain/Key/Vel zones),
      rack_set_chain_selector (0..127), rack_save_preset, rack_load_preset,

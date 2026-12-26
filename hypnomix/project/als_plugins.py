@@ -1,4 +1,4 @@
-"""Third-party plug-ins carried from a Live set into a HypnoMix Studio session by `als2ardour`.
+"""Third-party plug-ins carried from a Live set into a HypnoDAW session by `als2ardour`.
 
 A VST3 (`PluginDevice` with a `Vst3PluginInfo`) or AU (`AuPluginDevice`) that is INSTALLED on this machine is written as
 the same plug-in on the same route at the same place in the chain, with its saved state, so it loads as it was. The
@@ -216,7 +216,7 @@ else:
 @functools.lru_cache(maxsize=None)
 def _vst3_scanned(dirs=tuple(VST3_CACHES)):
     """{class id: bundle} from the engine's own VST3 scan cache (`<cache>/vst-*/*.v3i`): it covers bundles
-    that ship no moduleinfo.json, once HypnoMix Studio has scanned them."""
+    that ship no moduleinfo.json, once HypnoDAW has scanned them."""
     out = {}
     for base in _dirs(dirs):
         for f in sorted(base.glob("vst-*/*.v3i")):
@@ -440,7 +440,7 @@ def plan(d, automated=(), als_path=None):
                     fmt = "AU"
                     pre_notes = [f"{n} (VST2) loaded via the installed AU twin ({au_uid}) at defaults"]
                 else:
-                    return None, "", [f"{n} is a VST2 plug-in: HypnoMix Studio loads VST3 and AU only"]
+                    return None, "", [f"{n} is a VST2 plug-in: HypnoDAW loads VST3 and AU only"]
         else:
             name = AD._v(v3, "./Name") or "?"
             pre = v3.find("./Preset/Vst3Preset")
@@ -468,7 +468,7 @@ def plan(d, automated=(), als_path=None):
                     else:
                         return None, "", [f"{name} (VST3 {cid}) is not installed on this computer"]
             else:
-                pre_notes = ([f"no installed bundle lists class id {cid} (some ship no moduleinfo.json and HypnoMix Studio "
+                pre_notes = ([f"no installed bundle lists class id {cid} (some ship no moduleinfo.json and HypnoDAW "
                               "has not scanned them yet): carried anyway; if it is missing, the session keeps it as a "
                               "stub with its state"] if found[1] == "unverified" else [])
                 chunk = vst3_chunk(cid, comp, cont) if comp else None

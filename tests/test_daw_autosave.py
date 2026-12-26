@@ -1,4 +1,4 @@
-"""HypnoMix Studio's crash autosave: it writes the engine's CURRENT state (never a copy of the stale saved file), says
+"""HypnoDAW's crash autosave: it writes the engine's CURRENT state (never a copy of the stale saved file), says
 saved only for a file it checked, remembers which engine tool works, and recovery prefers a newer autosave. A fake
 engine stands in for the real one."""
 import json, os, tempfile, time, unittest

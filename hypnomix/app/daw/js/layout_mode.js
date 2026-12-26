@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Simple / Advanced Layout Mode & Complete Tools Menu
+/* HypnoDAW · Simple / Advanced Layout Mode & Complete Tools Menu
    - Fresh launch defaults to Simple Mode (data-layout-mode="simple", persisted in hx_layout_mode).
    - Simple Mode collapses Library Browser and Bottom Device Rack on boot / switch to 'simple'
      while keeping the Voice-Mode AI Assistant front-and-center, without fighting explicit

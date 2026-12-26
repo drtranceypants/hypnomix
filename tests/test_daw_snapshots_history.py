@@ -1,4 +1,4 @@
-"""Save As, snapshots, and undo history in the HypnoMix Studio DAW view (hypnomix/app/daw/).
+"""Save As, snapshots, and undo history in the HypnoDAW DAW view (hypnomix/app/daw/).
 
 Runs both static checks and a Node.js behavioral harness against the real page scripts
 (util.js, mock.js, mcp.js, store.js, snapshots.js, history.js) with the mock engine."""

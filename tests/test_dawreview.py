@@ -708,7 +708,7 @@ class BounceRangeAndUnreadableSessions(unittest.TestCase):
 
     def test_a_session_the_reader_refuses_never_escapes_as_systemexit(self):
         def refuse(*a, **k):
-            raise SystemExit("Song.ardour: not a HypnoMix Studio session")
+            raise SystemExit("Song.ardour: not a HypnoDAW session")
         eng = types.SimpleNamespace(tools=lambda: [])
         with tempfile.TemporaryDirectory() as td:
             sess = self._session(td, "b11520")

@@ -10,7 +10,7 @@ Called by `fix` when the scan was of an .ardour session. In one pass, on the par
   mixer   a finding may carry a `mixer` edit: fader (dB), pan (-1..+1) and mute on a route
   mpe     the MPE glide fix: Discrete interpolation for a MIDI source's bend, channel pressure and CC 74 lists
           (all 16 channels, and per-note pressure where the clip has it), so values hold instead of gliding
-  colour  an approved colour proposal: a new switched-off track with HypnoMix Studio's own plug-ins and trimmed
+  colour  an approved colour proposal: a new switched-off track with HypnoDAW's own plug-ins and trimmed
           regions for those bars (note `amount=0..1` scales it)
 
 Everything else (track names and order, vocal stacks, timing, sidechain, tuning) stays by hand for an Ardour session.
@@ -124,7 +124,7 @@ def apply_edits(p, items, dec, log, failed, skipped, backups=None):
                 done.append(f["id"])
                 continue
             if not ed or ed.get("op") not in rank:
-                skipped.append((f, "a HypnoMix Studio session is written for fades, cuts, spikes, timing nudges, mixer moves, "
+                skipped.append((f, "a HypnoDAW session is written for fades, cuts, spikes, timing nudges, mixer moves, "
                                    "ACE Compressor, sidechain, masking cuts and the MPE glide fix only: do this one by hand"))
                 continue
             if ed["op"] == "ace-comp":
@@ -274,7 +274,7 @@ def apply_edits(p, items, dec, log, failed, skipped, backups=None):
 
 
 def _session_audio_dir(src, take_path):
-    """Best folder inside the HypnoMix Studio session for a newly tuned WAV (never outside the session)."""
+    """Best folder inside the HypnoDAW session for a newly tuned WAV (never outside the session)."""
     src_p = Path(src).resolve()
     sess_root = src_p.parent
     take_p = Path(take_path)
@@ -320,7 +320,7 @@ def _load_song_chroma(scan, log):
 
 
 def tune_takes(p, f, key, scan, sd, dec, log, failed, backups=None, answers=None, src=None, song_ch=_UNSET):
-    """Pitch-correct every audio take file played by this track's regions in a HypnoMix Studio session.
+    """Pitch-correct every audio take file played by this track's regions in a HypnoDAW session.
     Writes new non-overwriting '(tuned).wav' files into the session's audiofiles folder, backs up the track's
     playlist as '(Before Fix)', clones each `<Source>` with a fresh ID, and repoints the track's active regions."""
     import soundfile as sf

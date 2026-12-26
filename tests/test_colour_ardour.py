@@ -1,4 +1,4 @@
-"""colour for HypnoMix Studio sessions: report, --plan, and --apply writing a new .ardour snapshot with
+"""colour for HypnoDAW sessions: report, --plan, and --apply writing a new .ardour snapshot with
 switched-off tracks and Studio plug-ins, leaving the original snapshot byte-identical."""
 import json
 import subprocess
@@ -32,7 +32,7 @@ def hx(*args):
 
 
 def make_studio_session(td, names=("Pad", "Bass", "Lead", "Drums")):
-    """Create a minimal HypnoMix Studio session folder with synthetic audio (A B A B, 8 bars each)."""
+    """Create a minimal HypnoDAW session folder with synthetic audio (A B A B, 8 bars each)."""
     session_dir = Path(td) / "Demo"
     audio_dir = session_dir / "interchange" / "Demo" / "audiofiles"
     audio_dir.mkdir(parents=True, exist_ok=True)

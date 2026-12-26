@@ -1,4 +1,4 @@
-"""Collect All and Save for HypnoMix Studio (.ardour) sessions.
+"""Collect All and Save for HypnoDAW (.ardour) sessions.
 
 Scans a session's referenced external audio and SoundFont (.sf2/.sfz) files —
 including LV2 `plugins/<id>/<state-dir>/state.ttl` SoundFont URIs — copies any

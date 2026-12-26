@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Clean-Room Eurorack Modular Rack UI (window.HX.modularRack)
+/* HypnoDAW · Clean-Room Eurorack Modular Rack UI (window.HX.modularRack)
    10 Eurorack modules in a 2-row walnut & brushed-aluminum case, CNC knurled knobs,
    color-coded 3.5mm patch jacks, 22-node Verlet cable overlay, 50-step undo/redo,
    P31 phosphor CRT monitor (Split / Scope / FFT / VU), and playable 2-octave mini-keyboard.
@@ -2110,7 +2110,7 @@
 
     const syncBtn = el('button.mr-tb-btn.mr-sync-btn', {
       type: 'button',
-      'aria-label': 'Sync to HypnoMix Studio transport',
+      'aria-label': 'Sync to HypnoDAW transport',
       'aria-pressed': studioSync ? 'true' : 'false',
       text: 'SYNC',
       onclick: () => {

@@ -1,4 +1,4 @@
-"""Whole-song A/B inside one HypnoMix Studio snapshot.
+"""Whole-song A/B inside one HypnoDAW snapshot.
 
 `add_ab_twins(original, fixed)` compares the snapshot Review scanned (`original`) with the snapshot Apply All wrote
 (`fixed`). For every audio track the fixes changed it adds an "A" twin to `fixed`: a copy of the ORIGINAL track

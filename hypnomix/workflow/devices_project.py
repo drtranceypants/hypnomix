@@ -30,7 +30,7 @@ ReaComp is judged on the level after the first one's gain reduction. Folder trac
 of their own here, so their plug-ins are not judged. The master track's plug-ins (MASTERFXLIST) are not read by
 the project model, so they are not judged and are not listed.
 
-HypnoMix Studio sessions (.ardour), the plug-ins' saved controls (`project/ardour.py`):
+HypnoDAW sessions (.ardour), the plug-ins' saved controls (`project/ardour.py`):
 
   ACE Compressor  judged like a ReaComp: Threshold, Ratio, Attack, Release, Knee (6 x Knee dB), Makeup; Range caps
                   the reduction and Auto Release runs as the plug-in's two envelopes (`sidechain.gain_reduction`);
@@ -242,7 +242,7 @@ def _label(d):
 
 
 def ardour_device(p, t, d, k, x, kind, f0, base, items, notes, known, eqs, lo_cut):
-    """One plug-in of a HypnoMix Studio track, in chain order, on the signal `x` it gets. Returns the signal after it and
+    """One plug-in of a HypnoDAW track, in chain order, on the signal `x` it gets. Returns the signal after it and
     the walk's state (known level, EQs seen, low cut seen)."""
     label = d.name
     cut = ace_eq_low_cut(d)
@@ -455,7 +455,7 @@ def findings(p, items):
                              edit=dict(op="ace-comp", track=it["track"], route_id=it.get("route_id"),
                                        plugin_id=it.get("plugin_id"), fx=it["fx"], cur=c,
                                        settings=f["settings"], values=vals))
-                    f["fix"] += (". Set these in the device in HypnoMix Studio ("
+                    f["fix"] += (". Set these in the device in HypnoDAW ("
                                  + ", ".join(f"{k} {v:g}" for k, v in vals.items()) + ")")
             out.append(f)
         elif it["kind"] == "eq-lowcut" and ace:
@@ -481,7 +481,7 @@ def findings(p, items):
                             problem=f"'{it['device']}' ({st['curve']}, Drive {st['drive']:+.1f} dB, Mix {st['mix']:.0f} %) "
                                     f"is driven {it['over']:.1f} dB past where its curve saturates (-1.5 dBFS) on the "
                                     f"loudest peak: heavy clipping",
-                            fix=f"Drive {st['drive']:.1f} dB -> {it['new_drive']:.1f} dB in the device in HypnoMix Studio "
+                            fix=f"Drive {st['drive']:.1f} dB -> {it['new_drive']:.1f} dB in the device in HypnoDAW "
                                 "(then check its Output level), by ear. An option",
                             settings=dict(Drive=it["new_drive"])))
         elif it["kind"] == "unread":

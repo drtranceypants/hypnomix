@@ -1,5 +1,5 @@
 """The parts HypnoMix puts outside its own app, kept up to date with it: the Max for Live devices, the REAPER effects,
-the AbletonOSC remote script and the added HypnoMix Studio engine.
+the AbletonOSC remote script and the added HypnoDAW engine.
 
 Only what is already installed is looked at, and nothing new is ever added. A part is "outdated" when its files differ
 from what this version of the app would write (devices are made into a temporary folder and compared), so no version
@@ -177,7 +177,7 @@ def _engine_items():
     if s.get("bundled") or not s.get("installed"):          # a built-in engine updates with the app
         return []
     outdated = bool(s.get("needs_update") and s.get("available"))
-    return [_item("engine", "HypnoMix Studio engine", "", outdated)]
+    return [_item("engine", "HypnoDAW engine", "", outdated)]
 
 
 def _update_engine(run_dir):

@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Piano Roll Scales, Transformations and Generators (r22-app-midi-tools).
+/* HypnoDAW · Piano Roll Scales, Transformations and Generators (r22-app-midi-tools).
    Pure note-math helpers + scale tables used by pianoroll.js and tested directly in Node. */
 (function () {
   'use strict';

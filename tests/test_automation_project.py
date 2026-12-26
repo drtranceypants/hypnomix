@@ -1,4 +1,4 @@
-"""Tests for hypnomix automation list/show/offset/dip on REAPER (.rpp) and HypnoMix Studio (.ardour) projects."""
+"""Tests for hypnomix automation list/show/offset/dip on REAPER (.rpp) and HypnoDAW (.ardour) projects."""
 import contextlib
 import io
 import math

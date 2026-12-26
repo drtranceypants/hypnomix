@@ -1,4 +1,4 @@
-/* HypnoMix Studio · DAW Emulator Behaviors, Hotkeys & Pointer Tools (GB-style, Ableton Live, PT-style, Logic-style). */
+/* HypnoDAW · DAW Emulator Behaviors, Hotkeys & Pointer Tools (GB-style, Ableton Live, PT-style, Logic-style). */
 (function () {
   'use strict';
 

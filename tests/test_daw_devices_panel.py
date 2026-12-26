@@ -1,4 +1,4 @@
-"""HypnoMix Studio's Clip view and device rack (r16 fix-devices-panel): the Clip view follows its clip (waveform after a
+"""HypnoDAW's Clip view and device rack (r16 fix-devices-panel): the Clip view follows its clip (waveform after a
 split, start, length and fades after an edit, the real source file), a plug-in's own Enable control is not listed beside
 the header's Active button, the rack scrolls and keeps names readable, and a plug-in add or remove is one step in the
 edit queue so a quick undo waits for it.
@@ -74,7 +74,7 @@ class ClipView(unittest.TestCase):
 
     def test_source_is_the_files_name(self):
         dev, rg = read("js/devices.js"), read("js/regions.js")
-        self.assertIn("c.source || 'HypnoMix Studio region'", dev)
+        self.assertIn("c.source || 'HypnoDAW region'", dev)
         self.assertIn("source: baseName(g.sourceName)", rg)
         self.assertIn("info.sourceName", rg)
 

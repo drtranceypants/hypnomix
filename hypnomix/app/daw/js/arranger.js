@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Arranger: Arrangement toolbar button + slide-out side panel.
+/* HypnoDAW · Arranger: Arrangement toolbar button + slide-out side panel.
    Scans long takes (audio & MIDI) via POST /api/daw/arranger (or Demo mock results),
    groups loop picks by song part (Intro / Verse / Chorus / Bridge / Outro), auditions
    any pick by loop-playing its window, and sends checked picks into Session rows in

@@ -1,4 +1,4 @@
-"""Tests for the enriched built-in / free starter library in the HypnoMix Studio Browser.
+"""Tests for the enriched built-in / free starter library in the HypnoDAW Browser.
 
 Verifies that:
 - every Browser folder (afx, mfx, inst, drums, sounds, grooves, clips, samples) is registered

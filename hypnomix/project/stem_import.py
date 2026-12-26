@@ -1,6 +1,6 @@
 """Three-mode project import helper: full rebuild, wet/effected stems, and dry stems.
 
-Builds stems-only HypnoMix Studio sessions from any supported project format by
+Builds stems-only HypnoDAW sessions from any supported project format by
 first constructing the full reconstructed session in a temporary directory, then
 rendering each audio or instrument-bearing MIDI track either through headless
 `hypnomix-engine` (`stems_export`) or a deterministic pure-Python offline
@@ -1008,7 +1008,7 @@ def _write_stems_session(
     used_engine: bool,
     render_notes: list[str] | None = None,
 ) -> tuple[Path, Path, str]:
-    """Write the clean stems-only HypnoMix Studio session to `out_resolved` and verify read-back."""
+    """Write the clean stems-only HypnoDAW session to `out_resolved` and verify read-back."""
     from hypnomix.project import als2ardour as A
     from hypnomix.project import ardour
 

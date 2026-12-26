@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Tune & Align bottom panel (js/tune_align.js). Calm, theme-token colours; no moving background. */
+/* HypnoDAW · Tune & Align bottom panel (js/tune_align.js). Calm, theme-token colours; no moving background. */
 #taPanel {
   --ta-ok: #4fbf7f; --ta-ask: #e6cc4b; --ta-flag: var(--bad); --ta-fix: var(--acc);
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 70;

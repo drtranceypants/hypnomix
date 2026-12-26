@@ -10,7 +10,7 @@ Three ways in:
               actually plays, and (with --apply) sets each clip's Clip Gain in the open Live set through
               AbletonOSC. Tone differences are reported as EQ Eight moves, and --render writes matched copies.
   Project:  hypnomix clipmatch --project SONG.rpp --track "Lead Vox" [--ref 3] [--apply NEW.rpp]
-            → works on REAPER (.rpp) and HypnoMix Studio (.ardour) projects using rendered clips; with
+            → works on REAPER (.rpp) and HypnoDAW (.ardour) projects using rendered clips; with
               --apply NEW writes the matching item volume / region gain into a new project file (never
               touching clips under item-volume automation).
 
@@ -197,7 +197,7 @@ def project_clips(proj_path, track_name):
     from hypnomix.session.cliplevel_project import has_item_volume_automation
     p = PJ.load(proj_path)
     if p.daw not in ("reaper", "ardour"):
-        sys.exit(f"{Path(proj_path).name}: --project takes a REAPER (.rpp) or HypnoMix Studio (.ardour) project")
+        sys.exit(f"{Path(proj_path).name}: --project takes a REAPER (.rpp) or HypnoDAW (.ardour) project")
     t = p.track(track_name)
     if t is None:
         names = [x.name for x in p.audio_tracks()]

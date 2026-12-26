@@ -14,7 +14,7 @@ channel pair its field 9 names (2 = 3/4).
 
 A fix rewrites only those floats in the new .rpp; everything else in the plug-in's state stays byte for byte.
 
-HypnoMix Studio sessions: an ACE Compressor whose sidechain input is fed from another track (the
+HypnoDAW sessions: an ACE Compressor whose sidechain input is fed from another track (the
 engine's `plugin_set_sidechain`, or the DAW's pin dialog), read by `project/ardour.py` from the port connections.
 Its controls map one to one: Threshold dB, Ratio, Attack ms, Release ms, Knee (a-comp's knee width is 6 x Knee dB),
 peak detector, no lookahead; "Sidechain" must be on for the key to be used. Range (under 60 dB) caps the reduction in
@@ -117,7 +117,7 @@ def describe(c):
             f"pre-comp {la:.0f} ms, detector filters {f}")
 
 
-# ---------------------------------------------------------------- ACE Compressor (Ardour / HypnoMix Studio)
+# ---------------------------------------------------------------- ACE Compressor (Ardour / HypnoDAW)
 def is_ace_comp(d):
     return (d.uid or "").startswith("urn:ardour:a-comp") or "ace compressor" in d.name.lower()
 
@@ -338,7 +338,7 @@ def findings(p, results, W):
         if r is None:
             out.append(dict(id=f"sidechain-{n}", tool="sidechain", kind="sidechain", severity="info", track=t.name,
                             where="", problem=f"{head}: {why}",
-                            fix="check it in HypnoMix Studio (its device, and plugin_get_sidechain)" if ace else
+                            fix="check it in HypnoDAW (its device, and plugin_get_sidechain)" if ace else
                             "check its routing in REAPER", applies="info"))
             continue
         if ace:
@@ -363,7 +363,7 @@ def findings(p, results, W):
             f["ace"] = dict(track=t.name, route_id=t.route_id, plugin_index=s["fx"], plugin_id=pid, values=vals)
             f["edit"] = dict(op="ace-sidechain", track=t.name, route_id=t.route_id, plugin_id=pid, fx=s["fx"],
                              values=vals)
-            f["fix"] += (". Set these in the device in HypnoMix Studio (" + ", ".join(k for k in f["ace"]["values"]
+            f["fix"] += (". Set these in the device in HypnoDAW (" + ", ".join(k for k in f["ace"]["values"]
                                                                                 if k != "Sidechain") + ")")
         out.append(f)
     return out

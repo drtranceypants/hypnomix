@@ -3,7 +3,7 @@
   source_of(scan)         the song a scan was made from: the project or audio file, its bounce, its options
   tracks_of(path)         a fingerprint of every track and region of a project, read from the saved file
   bounce_metrics(path)    integrated loudness and true peak of a bounce (EBU R128, read by ffmpeg from the file)
-  busy_reason()           why a background scan has to wait: a recording in HypnoMix Studio, or a held daw.lock
+  busy_reason()           why a background scan has to wait: a recording in HypnoDAW, or a held daw.lock
   deep_scan(...)          `hypnomix scan` as a separate low-priority program, into a folder of its own
   remeasure(...)          the same check again on the project as it is now
   jobs on disk            <work>/guided-jobs/<id>.json, so another program can say how a scan is getting on
@@ -55,7 +55,7 @@ GROUP_WORDS = {
 # ---------------------------------------------------------------- the song behind a scan
 def source_of(scan_dir):
     """What a scan was made from -> {path, kind, mix, ref, key, backing, changed, groups_done}.
-    kind: 'als' | 'project' (REAPER, HypnoMix Studio, a session export) | 'folder' | 'file' | '' (unknown or gone)."""
+    kind: 'als' | 'project' (REAPER, HypnoDAW, a session export) | 'folder' | 'file' | '' (unknown or gone)."""
     from hypnomix.app import server as S
     from hypnomix.workflow import scan as SC
     sd = Path(scan_dir)
@@ -90,7 +90,7 @@ def source_of(scan_dir):
 
 
 def project_file(path):
-    """The file whose time says when a project was last saved (a HypnoMix Studio session may be given as its folder)."""
+    """The file whose time says when a project was last saved (a HypnoDAW session may be given as its folder)."""
     from hypnomix import project as PJ
     p = Path(path)
     if p.is_dir():
@@ -197,7 +197,7 @@ def lock_held(path):
 
 
 def is_recording():
-    """True while HypnoMix Studio's engine, connected to this app, is recording (or Follow Live is). The command line has no
+    """True while HypnoDAW's engine, connected to this app, is recording (or Follow Live is). The command line has no
     engine connection of its own: there, only daw.lock is known."""
     try:
         from hypnomix.app import daw_tempo_map as TMAP
