@@ -133,9 +133,11 @@ typedef struct {
 static inline float hr_sm_step(float *v, float tgt, float c, int snap) {
   if (snap) { *v = tgt; return tgt; }
   float d = tgt - *v;
-  if (fabsf(d) < 1e-5f) { *v = tgt; return tgt; }
-  *v += c * d;
-  return *v;
+  float next = *v + c * d;
+  /* close to 1 the step is smaller than a float can hold and would be rounded away: arrive */
+  if (fabsf(d) < 1e-5f || next == *v) next = tgt;
+  *v = next;
+  return next;
 }
 
 #define HR_SM_TIME_S 0.020f   /* gain / mix time constant */

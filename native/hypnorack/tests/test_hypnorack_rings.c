@@ -11,6 +11,7 @@
  *  - "Listen" is never loud, ends by itself, and is never written into a rendered file
  *  - state: old projects load with it off, found rings are saved, "find" and "listen" are not
  *  - what the finder writes is told to the host
+ *  - no sample does more than a small part of the search, the verdict included
  */
 #include <math.h>
 #include <stdio.h>
@@ -24,6 +25,8 @@
 #undef __APPLE__
 #define HR_RESTORE_APPLE 1
 #endif
+static long work; /* searches the ring finder did since the last look */
+#define HR_RF_WORK(n) (work += (n))
 #include "hr_clap_plugin.c"
 #ifdef HR_RESTORE_APPLE
 #define __APPLE__ 1
@@ -434,7 +437,37 @@ int main(void) {
     drop(p);
   }
 
-  printf("9. cost\n");
+  printf("9. no long step\n");
+  {
+    /* a held cluster of 70 tones, a few of them coming and going: the most the verdict can have to compare */
+    NEW(N);
+    for (int k = 0; k < 70; k++) for (int i = 0; i < N; i++)
+      if (k % 7 != (int)(i / SR * 5.0) % 7) x[i] += 0.02f * (float)sin(2.0 * M_PI * 105.0 * pow(2.0, k / 10.0) * i / SR + k * k);
+    hr_ring_finder *f = (hr_ring_finder *)calloc(1, sizeof *f);
+    if (!f) return 1;
+    hr_rf_init(f, (float)SR); hr_rf_start(f);
+    long most = 0, all = 0; int i = 0, heard = 0;
+    for (; i < N && f->active; i++) {
+      work = 0;
+      hr_rf_push(f, x[i], x[i]);
+      all += work;
+      if (work > most) most = work;
+      if (!heard && f->frames >= HR_RF_FRAMES) heard = i;
+    }
+    CHECK(!f->active && f->frames == HR_RF_FRAMES, "the search ends");
+    CHECK(all > 1000, "the work is counted (%ld)", all);
+    CHECK(most <= 200, "one sample does at most %ld searches", most);
+    CHECK(i - heard < 3000, "the verdict comes %d samples after the last sound it needs", i - heard);
+    /* a jump in the song while the verdict is made does not lose it */
+    hr_rf_start(f);
+    for (i = 0; i < N && f->frames < HR_RF_FRAMES; i++) hr_rf_push(f, x[i], x[i]);
+    hr_rf_seek(f);
+    for (heard = i; i < N && f->active; i++) hr_rf_push(f, x[i], x[i]);
+    CHECK(!f->active && i - heard < 3000, "still there after a jump");
+    free(f);
+  }
+
+  printf("10. cost\n");
   {
     NEW(N); melody(x, N, SR, 0, 0.12f); tone(x, N, SR, 2457.0, 0.03f);
     double base = 0.0;
