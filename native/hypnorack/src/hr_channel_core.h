@@ -1,12 +1,13 @@
 /*
  * HypnoChannel — AI Channel Strip & Mix Console DSP Core (C99)
- * Chain: Input -> HPF/Gate -> Spectral Sculpt -> 4-Band Dynamic EQ ->
+ * Chain: Input -> Ring cuts -> HPF/Gate -> Spectral Sculpt -> 4-Band Dynamic EQ ->
  *        Transient Shaper -> Multiband Exciter -> Console Compressor -> Soft Clipper -> Output + Mix Listen DSP.
  */
 #ifndef HR_CHANNEL_CORE_H
 #define HR_CHANNEL_CORE_H
 
 #include "hr_dsp_common.h"
+#include "hr_rings.h"
 
 enum {
   HC_P_BYPASS = 0,
@@ -48,7 +49,9 @@ enum {
   HC_P_CLIP_CEIL,
   /* EQ Curve Mode: 0=Digital (Biquad), 1=Analog Curve (Airwindows BezEQ4, MIT) */
   HC_P_EQ_MODE,
-  HC_NUM_PARAMS
+  /* Ring finder: one block at the end, see hr_rings.h */
+  HC_P_RINGS,
+  HC_NUM_PARAMS = HC_P_RINGS + HR_RP_COUNT
 };
 
 static const hr_param_desc hc_param_table[HC_NUM_PARAMS] = {
@@ -89,7 +92,9 @@ static const hr_param_desc hc_param_table[HC_NUM_PARAMS] = {
 
   {HC_P_CLIP_DRIVE, "Clipper Drive",   "%",    0.0f, 100.0f,   0.0f, 0},
   {HC_P_CLIP_CEIL,  "Clipper Ceil",    "dB",  -6.0f,   0.0f,  -0.3f, 0},
-  {HC_P_EQ_MODE,    "EQ Curve",        "",     0.0f,   1.0f,   0.0f, 1}
+  {HC_P_EQ_MODE,    "EQ Curve",        "",     0.0f,   1.0f,   0.0f, 1},
+
+  HR_RING_PARAM_TABLE(HC_P_RINGS)
 };
 
 typedef struct {
@@ -121,6 +126,7 @@ typedef struct {
   int ai_dirty;
   int coeffs_dirty;
   hr_smooth sm; /* gain / mix / bypass smoothing */
+  hr_rings rings;
 } hc_dsp;
 
 static inline void hc_update_coeffs(hc_dsp *d) {
@@ -177,6 +183,7 @@ static inline void hc_reset_state(hc_dsp *d) {
   d->tr_fast = 0.0f; d->tr_slow = 0.0f;
   hr_comp_reset(&d->comp);
   d->comp_gr_db = 0.0f; d->max_gr_db = 0.0f;
+  hr_rings_reset(&d->rings);
   hc_update_coeffs(d);
 }
 
@@ -188,6 +195,7 @@ static inline void hc_init(hc_dsp *d, float sr) {
   d->gate_gain = 1.0f;
   hr_bezeq4_init(&d->bez_eq, (double)d->sr); /* Analog Curve EQ needs the real rate (memset left it at 0) */
   hr_analyzer_init(&d->an, d->sr);
+  hr_rings_init(&d->rings, d->sr);
   hc_update_coeffs(d);
 }
 
@@ -289,6 +297,8 @@ static inline void hc_process(hc_dsp *d, const float *in_l, const float *in_r,
                               float *out_l, float *out_r, uint32_t n) {
   /* GUI queue is drained by the CLAP wrapper (hr_clap_plugin.c) so host gesture/param events are never dropped. */
   if (d->coeffs_dirty) hc_update_coeffs(d);
+  float *ring_p = &d->p[HC_P_RINGS];
+  hr_rings_begin(&d->rings, ring_p, d->sr);
 
   float byp_t = d->p[HC_P_BYPASS] > 0.5f ? 1.0f : 0.0f;
   float in_g_t = hr_db2lin(d->p[HC_P_IN_GAIN]);
@@ -338,6 +348,7 @@ static inline void hc_process(hc_dsp *d, const float *in_l, const float *in_r,
     float raw_r = hr_in_safe(in_r[i]);
     float l = raw_l;
     float r = raw_r;
+    hr_rings_listen(&d->rings, ring_p, raw_l, raw_r);
 
     /* Smoothed controls (gain / mix / bypass): no zipper or click on automation */
     float byp   = hr_sm_step(&d->sm.v[0], byp_t, sm_cb, snap);
@@ -347,14 +358,18 @@ static inline void hc_process(hc_dsp *d, const float *in_l, const float *in_r,
     float cmp_mix = hr_sm_step(&d->sm.v[4], cmp_mix_t, sm_c, snap);
 
     if (byp >= 1.0f) {
-      out_l[i] = raw_l;
-      out_r[i] = raw_r;
+      hr_rings_solo(&d->rings, ring_p, raw_l, raw_r, &l, &r, d->sr, sm_c);
+      out_l[i] = l;
+      out_r[i] = r;
       hr_analyzer_push(&d->an, raw_l, raw_r, d->sr);
       continue;
     }
 
     l *= in_g;
     r *= in_g;
+
+    /* 0. Rings out first, so nothing after this reacts to them */
+    if (d->rings.any) hr_rings_cut(&d->rings, &l, &r, sm_c);
 
     /* 1. HPF + Gate (with 35 ms hold + 3 dB hysteresis to prevent chatter) */
     l = hr_bq_proc(&d->hpf_l, l);
@@ -520,6 +535,7 @@ static inline void hc_process(hc_dsp *d, const float *in_l, const float *in_r,
       l += (raw_l - l) * byp;
       r += (raw_r - r) * byp;
     }
+    hr_rings_solo(&d->rings, ring_p, raw_l, raw_r, &l, &r, d->sr, sm_c);
     out_l[i] = hr_flush_denorm(l);
     out_r[i] = hr_flush_denorm(r);
     /* Tap pre-FX input during Mix Listen so AI analysis is idempotent */

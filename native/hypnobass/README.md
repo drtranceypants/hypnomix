@@ -1,6 +1,6 @@
 # HypnoBass — MPE Dubstep Super-Synth + Drum/Riser Generator + DJ Mode FX
 
-A unified, zero-dependency C99/C++20 **MPE Dubstep Super-Synth** (CLAP, VST3, AUv2 `aumu`/`HxBs`) paired with an **Equator 2-grade WebGL/Canvas Web Audio + Web MIDI MPE Studio** (`ui/`), **45 presets across 15 dubstep/EDM subgenres**, a built-in **procedural drum & tempo-synced Shepard riser generator** with automatic kick→bass sidechain ducking, and the **narrow 6-knob DJ Mode FX strip** powered by [hx_hypnotizer_core.h](../the-hypnotizer-daw/src/hx_hypnotizer_core.h).
+A unified, zero-dependency C99/C++20 **MPE Dubstep Super-Synth** (CLAP, VST3, AUv2 `aumu`/`HxBs`) paired with an **Equator 2-grade WebGL/Canvas Web Audio + Web MIDI MPE Studio** (`ui/`), **200 presets**, a built-in **procedural drum & tempo-synced Shepard riser generator** with automatic kick→bass sidechain ducking, and the **narrow 6-knob DJ Mode FX strip** powered by [hx_hypnotizer_core.h](../the-hypnotizer-daw/src/hx_hypnotizer_core.h).
 
 ---
 

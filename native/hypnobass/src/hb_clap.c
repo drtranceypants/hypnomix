@@ -52,7 +52,7 @@ static const char *features[] = {
 };
 static const clap_plugin_descriptor_t desc = {
   CLAP_VERSION_INIT, "org.hypnomix.hypnobass", "HypnoBass", "HypnoMix",
-  "https://hypnomix.org", "", "", "2.0.0",
+  "https://hypnomix.org", "", "", "2.1.0",
   "MPE Dubstep Super-Synth + 8-Lane Drums + Auto Conductor + Narrow DJ FX Strip", features
 };
 

@@ -378,8 +378,15 @@ bool hr_gui_set_parent(void *ptr, void *nsview_ptr) {
                     : 0.0f;
     float ai_sec = (s->an.ai_listening && s->sr > 1.0f) ? ((float)s->an.ai_samples / s->sr) : 0.0f;
 
+    int ring_status = 0; /* the ring finder: what it is doing, and how far it is */
+    float ring_prog = 0.0f;
+#ifdef HR_RING_BASE
+    ring_status = s->rings.find.status;
+    ring_prog = hr_rf_progress(&s->rings.find);
+#endif
+
     NSString *js = [NSString stringWithFormat:
-      @"if(window.__hrTick)window.__hrTick({pkL:%.4f,pkR:%.4f,lufsM:%.1f,lufsS:%.1f,corr:%.3f,width:%.3f,grC:%.2f,grM:%.2f,grS1:%.2f,grS2:%.2f,tube:%.3f,ai:%d,aiP:%.3f,aiSec:%.1f,crest:%.1f,sib:%.2f,t4:[%.1f,%.1f,%.1f,%.1f],spec:%@});",
+      @"if(window.__hrTick)window.__hrTick({pkL:%.4f,pkR:%.4f,lufsM:%.1f,lufsS:%.1f,corr:%.3f,width:%.3f,grC:%.2f,grM:%.2f,grS1:%.2f,grS2:%.2f,tube:%.3f,ai:%d,aiP:%.3f,aiSec:%.1f,crest:%.1f,sib:%.2f,ring:%d,ringP:%.3f,t4:[%.1f,%.1f,%.1f,%.1f],spec:%@});",
       hr_safe_f(s->an.peak_l), hr_safe_f(s->an.peak_r),
       hr_safe_f(s->an.lufs_momentary), hr_safe_f(s->an.lufs_short),
       hr_safe_f(s->an.correlation), hr_safe_f(s->an.width),
@@ -388,6 +395,7 @@ bool hr_gui_set_parent(void *ptr, void *nsview_ptr) {
       hr_safe_f(s->tube_glow),
       s->an.ai_listening, hr_safe_f(ai_prog), hr_safe_f(ai_sec),
       hr_safe_f(s->an.ai_crest_db), hr_safe_f(s->an.ai_sib_ratio),
+      ring_status, hr_safe_f(ring_prog),
       hr_safe_f(s->an.tonal_4[0]), hr_safe_f(s->an.tonal_4[1]),
       hr_safe_f(s->an.tonal_4[2]), hr_safe_f(s->an.tonal_4[3]),
       spec];

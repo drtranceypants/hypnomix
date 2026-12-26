@@ -91,8 +91,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **The AI agent folder comes with the app:** instructions, skills and the MCP file for your AI program are in
   `AI agent` inside your songs folder after the first start, and are brought up to date with the app. A file you changed is kept.
 - **More dubstep:** six new Dubstep Mode styles and four new bass effects in DJ Mode, where growl, drive and pump move
-  together, and eighteen new HypnoBass sounds in two packs ("Coupled-Mod Dubstep Lab" and "Sunburst FM Dubstep Lab"), with four
-  automation clips and four DJ chains.
+  together, and twenty-three new HypnoBass sounds in two packs ("Coupled-Mod Dubstep Lab" and "Sunburst FM Dubstep Lab"), with eight
+  automation clips and four DJ chains. HypnoBass now has 200 sounds.
+- **Find rings in HypnoChannel and HypnoVocal:** a room, a drum or a microphone can ring at one pitch while the music moves on.
+  Play the song and press Find rings. After three seconds the plug-in marks up to eight of these tones and cuts them gently.
+  One knob, Amount, sets how much. You can listen to one tone alone at a safe level, click it to switch its cut off, or clear
+  all, and Undo takes a search back. It would rather miss a ring than cut a note, so it finds most in drums, voices and room
+  recordings, and less under dense chords. Songs you already made sound as they did, and it adds no delay. The plug-ins' own
+  window is on Mac only: on Windows, Find Rings, Ring Amount and Listen to Ring are in the list of controls your DAW shows.
+- **The app offers the new HypnoBass, HypnoChannel and HypnoVocal** as an update when you already have the older ones.
 - **One Assistant chat in every view:** the same conversation follows you from Arrange to Review. Answers appear while they
   are written, long jobs show their progress and can be paused or cancelled, and you can queue, edit or resend a message.
   Dock the chat left, right or at the bottom, or let it float; HypnoDAW remembers the place for each view. Suggestions

@@ -40,6 +40,7 @@
   #define HR_MAX_S1_GR(d) (0.0f)
   #define HR_MAX_S2_GR(d) ((d)->max_gr_db)
   #define HR_LATENCY(d)   (0u)
+  #define HR_RING_BASE    HC_P_RINGS
   #define HR_PLUG_ID      "org.bradfieldenterprises.hypnochannel"
   #define HR_PLUG_NAME    "HypnoChannel"
   #define HR_PLUG_DESC    "AI Channel Strip & Mix Console — Sculpt, EQ, Transient, Comp, Exciter + Mix Listen"
@@ -61,6 +62,7 @@
   #define HR_MAX_S1_GR(d) (0.0f)
   #define HR_MAX_S2_GR(d) ((d)->max_gr_db)
   #define HR_LATENCY(d)   (0u)
+  #define HR_RING_BASE    HV_P_RINGS
   #define HR_PLUG_ID      "org.bradfieldenterprises.hypnovocal"
   #define HR_PLUG_NAME    "HypnoVocal"
   #define HR_PLUG_DESC    "AI Vocal Suite — Breath Gate, Auto-Level, De-Esser, Vocal EQ, Serial Comp, Tube/Space + Vocal Listen"

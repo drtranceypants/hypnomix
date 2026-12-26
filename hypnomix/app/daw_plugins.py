@@ -317,9 +317,9 @@ NATIVE_PLUGINS = {
         "category": "Audio Effects",
         "description": (
             "Channel strip: HPF/Gate, Spectral Sculpt, 4-band Dynamic EQ, Transient Shaper, "
-            "Exciter, Console Comp, and Soft Clipper."
+            "Exciter, Console Comp, Soft Clipper, and a finder for ringing tones."
         ),
-        "tags": ("channel strip", "hpf", "gate", "spectral sculpt", "dynamic eq", "transient shaper", "exciter", "console comp", "soft clipper"),
+        "tags": ("channel strip", "hpf", "gate", "spectral sculpt", "dynamic eq", "transient shaper", "exciter", "console comp", "soft clipper", "ring finder", "resonance"),
         "aliases": ("hypnochannel", "hypnomix channel"),
     },
     "HypnoVocal": {
@@ -327,9 +327,9 @@ NATIVE_PLUGINS = {
         "category": "Audio Effects",
         "description": (
             "Vocal chain: Breath Gate, Auto-Level Rider, Split-Band De-Esser, 4-band EQ, "
-            "Dual Comp, Tube Sat, Doubler, Plate, and Ping-Pong Delay."
+            "Dual Comp, Tube Sat, Doubler, Plate, Ping-Pong Delay, and a finder for ringing tones."
         ),
-        "tags": ("vocal", "breath gate", "level rider", "de-esser", "eq", "dual comp", "tube sat", "doubler", "plate reverb", "ping-pong delay"),
+        "tags": ("vocal", "breath gate", "level rider", "de-esser", "eq", "dual comp", "tube sat", "doubler", "plate reverb", "ping-pong delay", "ring finder", "resonance"),
         "aliases": ("hypnovocal", "hypnomix vocal"),
     },
     "HypnoBalance": {
@@ -348,11 +348,11 @@ NATIVE_PLUGINS = {
         "description": (
             "MPE wavetable + 6-op FM bass synth with ZDF filters, 3-band OTT, "
             "16-stage Disperser, and DJ FX — plus 7-mode Dubstep Mode, beat-locked Feel Lock wobble curves, "
-            "6-bank Push 3 Remote Controls, 177 synth presets, and 25 DJ FX chains."
+            "6-bank Push 3 Remote Controls, 200 synth presets, and 29 DJ FX chains."
         ),
         "tags": ("synth", "bass", "mpe", "wavetable", "fm", "zdf filter", "ott", "disperser", "dj fx", "dubstep", "push 3", "wobble", "remote controls", "presets"),
         "mpe": "MPE: 5D per-note pitch bend, pressure, and slide modulation across wavetable, FM, and ZDF filters (plus MIDI Auto-Express for standard non-MPE tracks)",
-        "presets": 177,
+        "presets": 200,
         "aliases": ("hypnobass", "hypnomix bass"),
     },
     "The Hypnotizer": {
