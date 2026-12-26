@@ -222,6 +222,19 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertEqual((out["trance"], out["mode"], out["div"], out["wash"], out["kl"]), (0.9, "dub", "1/4", 0.3, False))
         self.assertEqual(out["resent"], 0)    # what the engine already holds is not written back
 
+    def test_a_song_saved_with_dj_mode_on_opens_with_it_on(self):
+        out = self.run_js("""
+          ENGINE.chains.m.push({ index: 1, name: 'HypnoMix Entrancer', active: true, enabled: true });
+          ENGINE.values['m:1'] = { 0: 0.9 };
+          HX.S.session.name = 'One';
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); HX.emit('session'); await settle();
+          const first = HX.djState.djEnabled, off = calls.filter((c) => c[0] === 'plugin_set_enabled').length;
+          ENGINE.chains.m.pop(); calls.length = 0;
+          HX.S.session.name = 'Two'; HX.emit('session'); await settle();
+          console.log(JSON.stringify({ first, off, second: HX.djState.djEnabled, adds: calls.filter((c) => c[0].startsWith('plugin_add')).length }));
+        """, dj_on=False)
+        self.assertEqual(out, {"first": True, "off": 0, "second": False, "adds": 0})   # nor does DJ: ON of one song reach the next
+
     def test_only_changed_values_are_sent_after_the_link(self):
         out = self.run_js("""
           HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
@@ -1578,17 +1591,19 @@ class TestDjEntrancerLiveEngine(unittest.TestCase):
           HX.djState.bus = 'drums';
           HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await HX.djSyncEngine(); await settle();
           const viewAdds = calls.filter((c) => c[0].startsWith('plugin_add')).length;   // the view alone adds nothing
+          const defaultEnabled = HX.djState.djEnabled;
           await HX.setDjEnabled(true); await settle();                                  // DJ: ON puts it on the bus
-          console.log(JSON.stringify({ viewAdds, c: HX.djState.connected, ix: HX.djEngine.pluginIndex, reason: HX.djEngine.reason,
+          console.log(JSON.stringify({ viewAdds, defaultEnabled, c: HX.djState.connected, ix: HX.djEngine.pluginIndex, reason: HX.djEngine.reason,
             adds: calls.filter((c) => c[0].startsWith('plugin_add')).map((c) => c[1].pluginId) }));
         """, {"TID": str(tid)})
         self.assertEqual(out["viewAdds"], 0, out)
+        self.assertFalse(out["defaultEnabled"])                  # DJ Mode defaults to OFF on new songs
         self.assertTrue(out["c"], out)
         self.assertGreaterEqual(len(out["adds"]), 1)
         self.assertTrue(any(a.startswith("lua:") for a in out["adds"]))
         base = bounce("dj_default.wav")
 
-        # turn knobs: enable DJ Mode first (starts OFF by default on new songs), then set DJ filter to ~1 kHz high-pass
+        # turn knobs: enable DJ Mode first, then set DJ filter to ~1 kHz high-pass
         out = self.node("""
           HX.S.session.tracks = [{ id: process.env.TID, name: 'Drums', real: true, isGroup: true }];
           HX.S.session.master = { id: '__none__', name: 'Master', real: true };
@@ -1602,7 +1617,7 @@ class TestDjEntrancerLiveEngine(unittest.TestCase):
           await HX.djSyncEngine(); await settle();
           console.log(JSON.stringify({ adds, c: HX.djState.connected, defaultEnabled }));
         """, {"TID": str(tid)})
-        self.assertFalse(out["defaultEnabled"])                  # DJ Mode defaults to OFF on new songs
+        self.assertTrue(out["defaultEnabled"])                   # a page opened on this song finds DJ Mode as the song has it: ON
         self.assertEqual(out["adds"], 0)                         # already on the bus: not added twice
         turned = bounce("dj_hp.wav")
         self.assertLess(turned[1], base[1] - 0.3, f"high-pass knob should strip the lows: {base} -> {turned}")

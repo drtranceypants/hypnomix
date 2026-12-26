@@ -217,6 +217,45 @@
     }
   }
 
+  /* A song that was saved with Genre FX on opens with the effect playing: show it as on, with the settings it has,
+     so it can be changed and turned off. Asked once per opened song. */
+  async function adoptFromSong() {
+    const s = sess(), key = sessionKey();
+    if (link.askedKey === key || state.enabled || link.syncing || !mcpAlive() || !s || !Array.isArray(s.tracks) || !s.tracks.length) return;
+    link.askedKey = key;
+    const found = [];
+    for (const tr of s.tracks.concat(s.master ? [s.master] : [])) {
+      if (!tr) continue;
+      if (!tr.isMaster && Array.isArray(tr.devices) && !tr.devices.some(d => d && d.name === PLUGIN_NAME)) continue;
+      try {
+        const info = await HX.mcp.call('track_get_info', { id: tr.id });
+        const here = ((info && info.plugins) || []).find(x => x && x.active && (x.displayName || x.name) === PLUGIN_NAME);
+        if (here) found.push({ trackId: tr.id, pluginIndex: here.index, name: tr.name });
+      } catch (_) {}
+    }
+    if (!found.length) return;
+    const v = {};
+    try {
+      const d = await HX.mcp.call('plugin_get_description', { id: found[0].trackId, pluginIndex: found[0].pluginIndex });
+      ((d && d.parameters) || []).forEach(x => { if (x && Number.isFinite(+x.currentValue)) v[x.index] = +x.currentValue; });
+    } catch (_) {}
+    if (v[COUNTER_PORTS.snapHome] == null || state.enabled || sessionKey() !== key) return;
+    const saved = list()[Math.round(v[0])];
+    BIG_KNOBS.concat(TRIMS).forEach(k => { state[k.id] = v[k.port]; });
+    if (saved) state.programs[saved.id] = Math.round(v[1]);
+    state.phraseIdx = Math.round(v[3]);
+    state.keepLows = v[7] > 0.5;
+    state.splitHz = v[8];
+    state.ceiling = v[PORT_CEILING];
+    Object.keys(COUNTER_PORTS).forEach(k => { state.counters[k] = Math.round(v[COUNTER_PORTS[k]]); });
+    state.bus = found[0].trackId === (s.master && s.master.id) ? 'master' : (['bass', 'drums', 'music'].find(b => busTracks(b).some(t => t.id === found[0].trackId)) || state.bus);
+    link.targets = found;
+    link.sessionKey = key;
+    state.enabled = state.connected = true;
+    if (!saved || saved.id !== state.genreId) await pushAll();   /* another genre was picked just now: it takes over */
+    render();
+  }
+
   /* After the session changes: another session unlinks (its track and plug-in positions are not ours); the same
      session re-reads where the plug-in sits (plug-ins added or removed above it move it) and follows the tempo. */
   let resyncTimer = null;
@@ -264,6 +303,7 @@
 
   async function setEnabled(on) {
     state.enabled = on == null ? !state.enabled : !!on;
+    link.askedKey = sessionKey();
     if (state.enabled) {
       await attachToEngine();
     } else {
@@ -422,6 +462,7 @@
     if (!state.bus) state.bus = (genre() && genre().bus) || 'master';
     render();
     if (state.enabled && !state.connected && mcpAlive()) attachToEngine();
+    adoptFromSong();
   }
 
   if (typeof HX.on === 'function') {
@@ -433,5 +474,5 @@
     HX.on('session', onSession);
   }
 
-  HX.genres = { state, renderInto, attachToEngine, render, setEnabled, portValues };
+  HX.genres = { state, renderInto, adoptFromSong, attachToEngine, render, setEnabled, portValues };
 })();
