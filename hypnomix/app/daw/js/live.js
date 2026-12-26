@@ -991,6 +991,32 @@
     const safe = !!(o && o.safe);
     return HX.dialog({ title, body, cancel: false, buttons: [{ label: 'Cancel', value: false, focus: !safe }, { label: okLabel || 'OK', value: true, kind: safe ? 'primary' : 'danger', focus: safe }] });
   };
+  /* The undo list without a deleted track. Its clip edits stay steps of the engine's own undo list, on top of what was
+     done before them, so they go along (o.gone) with the entry before: its undo goes past them, or it would take back
+     the wrong step. A clip edit that other tracks have a part in is not such a step. */
+  const stepsOf = (id) => new Set(S.history.flatMap((e) => (typeof e.undo === 'function' ? [] : e.ops || [])).filter((o) => o.trackId === id && HX.engineUndoOp && HX.engineUndoOp(o)));
+  function withoutTrack(history, id, steps) {
+    const out = [];
+    let gone = [];
+    for (let i = history.length - 1; i >= 0; i--) {
+      const e = history[i];
+      if (!Array.isArray(e.ops)) { out.push(e); continue; }
+      if (!e.ops.length) { if (!e.anew && typeof e.undo === 'function') out.push(e); continue; }
+      const ops = e.ops.filter((o) => {
+        if (o.gone || o.trackId !== id) return true;
+        if (!steps.has(o)) return false;
+        const other = HX.engineOpTracks(o).find((x) => HX.track(x));
+        if (!other) o.gone = true;
+        else if (o.param === 'regionImport') o.trackId = other;
+        return !other || o.trackId === other;
+      });
+      if (!ops.some((o) => !o.gone)) { gone = ops.concat(gone); continue; }
+      e.ops = ops;
+      if (typeof e.undo !== 'function') { e.ops = ops.concat(gone); gone = []; }
+      out.push(e);
+    }
+    return out.reverse();
+  }
   HX.deleteTrack = async function (t) {
     if (!t || t.isMaster) return;
     const real = HX.mcp.connected && t.real;
@@ -1001,9 +1027,11 @@
       ? 'The engine cannot undo this. The track, its plug-ins and sends go; its recordings stay in the session’s sound folder.'
       : 'This is the mock session: nothing leaves this page.', 'Delete track');
     if (!yes) return;
+    let steps = new Set();
     try {
       if (real) {
-        await HX.mcp.call('track_remove', { track_id: t.id, confirm: true });
+        /* one after the other, and never while an edit, an undo or a remix is on its way: tracks removed at the same moment can crash the engine */
+        await HX.serial(() => { steps = stepsOf(t.id); return HX.mcp.call('track_remove', { track_id: t.id, confirm: true }); });
         /* the delete went through: a check that cannot be read (a slow engine) is not "Not deleted", which left a
            track on the page that the engine no longer has */
         let tl = null;
@@ -1015,12 +1043,7 @@
     sess.tracks = sess.tracks.filter((x) => x !== t); sess.returns = sess.returns.filter((x) => x !== t);
     /* steps on this track are gone with it. A step without ops (a group, a tempo) is not of this track and stays; a job of
        js/engine_job.js may have made it, so those go */
-    S.history = S.history.filter((e) => {
-      if (!Array.isArray(e.ops)) return true;
-      if (!e.ops.length) return !e.anew && typeof e.undo === 'function';
-      e.ops = e.ops.filter((o) => o.trackId !== t.id);
-      return e.ops.length > 0;
-    });
+    S.history = withoutTrack(S.history, t.id, steps);
     S.future = [];
     if (S.ui.trackId === t.id) S.ui.trackId = (sess.tracks[0] || sess.master).id;
     if (HX.buildScenes) S.scenes = HX.buildScenes(sess);

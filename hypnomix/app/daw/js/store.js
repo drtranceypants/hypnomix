@@ -737,7 +737,7 @@
   };
   /* region edits on the engine are undone by the engine (session_undo / session_redo, js/regions.js);
      everything else re-sends its "before" (or "after") value */
-  const viaEngine = (o) => !!(HX.engineUndoOp && HX.engineUndoOp(o));
+  const viaEngine = (o) => o.gone || !!(HX.engineUndoOp && HX.engineUndoOp(o));
   /* undo (dir 'undo': send each op's "before") or redo (send its "after"). An op the engine refuses is put back where it
      was (locally, and its entry stays on the stack it came from), the engine's reason is shown, and the view is read
      back from the engine: the history never says something the engine did not do. */
