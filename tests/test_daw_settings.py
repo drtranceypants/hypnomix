@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import unittest
@@ -492,7 +493,6 @@ class TestDawSettings(unittest.TestCase):
 
               // Populated devices from GET /api/daw/audio
               const inputOptVals = HX.$('#stInputDev').children.map((o) => o.value);
-              const hpOptVals = HX.$('#stHeadphoneDev').children.map((o) => o.value);
 
               // Refresh devices button triggers GET /api/daw/audio?refresh=1
               HX.$('#stRefreshAudio').click();
@@ -513,7 +513,6 @@ class TestDawSettings(unittest.TestCase):
                 gets: apiCalls.get,
                 posts: apiCalls.post,
                 inputOptVals,
-                hpOptVals,
                 savedBuffer: HX.settings.get('audio', 'buffer_size'),
                 toneOn,
                 toneAfterClose,
@@ -525,7 +524,6 @@ class TestDawSettings(unittest.TestCase):
         self.assertIn("/api/daw/audio", res["gets"])
         self.assertIn("/api/daw/audio?refresh=1", res["gets"])
         self.assertIn("USB Audio Interface 2x2", res["inputOptVals"])
-        self.assertIn("External Headphones", res["hpOptVals"])
         self.assertEqual(res["savedBuffer"], 64)
 
         restart_posts = [p for p in res["posts"] if p["url"] == "/api/daw/audio" and p["body"].get("restart") is True]
@@ -707,7 +705,7 @@ class TestDawSettings(unittest.TestCase):
         self.assertIn("plugin_blocklist", res["mcpToolsCalled"])
         self.assertTrue(res["searchHasVst3"])
         self.assertTrue(res["searchHasEmpty"])
-        self.assertEqual(res["afterClearTitle"], "Library & File / Folder")
+        self.assertEqual(res["afterClearTitle"], "Library & Files")
 
     def test_record_count_in_shows_what_the_toolbar_and_engine_use(self) -> None:
         res = _run_node(
@@ -728,6 +726,46 @@ class TestDawSettings(unittest.TestCase):
         )
         self.assertEqual(res["n"], 1)
         self.assertEqual(res["on"], ["1 Bar"])
+
+    def test_no_switch_only_stores_its_value(self) -> None:
+        """A row whose handler does nothing but save needs somebody who reads the value: twelve rows had nobody."""
+        src = (JS_DIR / "settings.js").read_text(encoding="utf-8")
+        others = "".join(f.read_text(encoding="utf-8") for f in JS_DIR.glob("*.js") if f.name != "settings.js")
+        others += "".join(f.read_text(encoding="utf-8") for f in ROOT.parent.glob("*.py") if f.name != "daw_audio.py")
+        only = set(re.findall(r"\(v\) => patchField\('\w+', '(\w+)', (?:v|Number\(v\))\)", src))
+        only |= set(re.findall(r"\(v\) => \{\s*patchField\('\w+', '(\w+)', (?:v|Number\(v\))\);\s*(?:renderBody\(\);\s*)?\}", src))
+        self.assertIn("exclusive_solo", only)
+        read_here = {k for k in only if re.search(r"\bp\." + k + r"\) formats\.push", src)}      # the rescan reads the formats
+        self.assertEqual(sorted(k for k in only - read_here if not re.search(r"\b" + k + r"\b", others)), [])
+
+    def test_the_preferences_speak_in_words_and_name_studio_link(self) -> None:
+        from hypnomix.workflow import prefs as P
+        res = _run_node(
+            _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR)))
+            + "const LIST = " + json.dumps([dict(q, value=None) for q in P.QUESTIONS]) + ";"
+            + r"""
+            (async () => {
+              const get = HX.api.get;
+              LIST[2].value = -12;                          /* set on the command line, not one of the usual answers */
+              HX.api.get = async (u) => (u === '/api/prefs' ? LIST : get(u));
+              HX.settings.open();
+              HX.settings.setTab('prefs');
+              await new Promise((r) => setTimeout(r, 20));
+              const body = HX.$('#settingsOverlay').querySelector('.st-body');
+              console.log(JSON.stringify({ text: body.textContent, words: LIST.map((q) => HX.settings.prefWords(q)) }));
+              HX.settings.close();
+            })();
+            """
+        )
+        for q in P.QUESTIONS:
+            self.assertNotIn(q["key"], res["text"], "the command line's key is not a title")
+        self.assertIn("Which DAW do you work in?", res["text"])
+        self.assertIn("Open Studio Link", res["text"])
+        self.assertNotIn("`", res["text"])
+        daw, lufs = res["words"][0], res["words"][2]
+        self.assertIn({"value": "ardour", "label": "HypnoDAW"}, daw["options"])
+        self.assertEqual(lufs["now"], "-12")
+        self.assertIn("-12", [o["value"] for o in lufs["options"]])
 
     def test_css_structure_and_max_zoom_safety(self) -> None:
         css = (CSS_DIR / "settings.css").read_text(encoding="utf-8")

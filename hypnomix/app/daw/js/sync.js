@@ -92,6 +92,15 @@
     }
   }
 
+  /* The Link switches are settings: every place that turns them writes the same saved value (the button in the
+     transport, the popover, Settings), and an engine that starts anew gets it once. */
+  let linkPushed = false;
+  function saveSwitch(key, on) {
+    const st = HX.settings;
+    if (!(HX.mcp && HX.mcp.connected) || !st || !st.get || !st.set || !!st.get('midi', key, false) === on) return;
+    Promise.resolve(st.set('midi', key, on)).catch(() => {});
+  }
+
   const S = (HX.sync = {
     state,
     SYNC_SOURCES,
@@ -152,8 +161,18 @@
       state.linkEnabled = next;
       if (!next) state.peers = 0;
       S.applyLinkState(res);
+      saveSwitch('link_enabled', next);
       if (state.linkEnabled) startPoll(); else stopPoll();
       return res;
+    },
+
+    /* a saved "Ableton Link: on" reaches a newly connected engine once (it starts with Link off) */
+    async applySavedLink() {
+      const st = HX.settings;
+      if (linkPushed || !(HX.mcp && HX.mcp.connected) || !S.canLink() || !st || !st.get || !st.get('midi', 'link_enabled', false)) return;
+      linkPushed = true;
+      if (st.get('midi', 'link_start_stop', false)) await S.setStartStopSync(true);
+      await S.setLinkEnabled(true);
     },
 
     async setStartStopSync(enabled) {
@@ -162,6 +181,7 @@
       const res = await linkWrite(() => callTool('link_set_start_stop_sync', { enabled: next }));
       state.startStopSync = next;
       S.applyLinkState(res);
+      saveSwitch('link_start_stop', next);
       return res;
     },
 
@@ -389,13 +409,13 @@
           S.syncUI();
           /* a saved "Send MIDI Clock: On" (seeded by settings.js) reaches a newly connected engine once */
           const conn = !!(HX.mcp && HX.mcp.connected);
-          if (!conn) clockPushed = false;
+          if (!conn) clockPushed = linkPushed = false;
           else if (!clockPushed && state.midiClockSend && S.canMidiClockSend()) {
             clockPushed = true;
             S.setMidiClockSend(true).catch(() => {});
           }
           if (HX.mcp && HX.mcp.connected && S.canLink()) {
-            S.refresh().then(() => { if (state.linkEnabled) startPoll(); }).catch(() => {});
+            S.refresh().then(() => { if (state.linkEnabled) startPoll(); return S.applySavedLink(); }).catch(() => {});
           } else {
             stopPoll();
           }

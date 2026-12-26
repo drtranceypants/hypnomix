@@ -1693,51 +1693,36 @@
           wrap.append(HX.h('div.hx-ov-card', null, HX.h('b', null, 'Preferences'), HX.h('p', null, 'No preferences loaded from server.')));
         }
         rows.forEach((item) => {
-          const curVal = item.value != null ? String(item.value) : String(item.default != null ? item.default : '');
+          const words = HX.settings.prefWords(item);
+          const save = async (e) => {
+            const nv = e.target.value;
+            try {
+              await postJson('/api/prefs', { [item.key]: nv });
+              item.value = nv;
+              if (HX.toast) HX.toast('Saved. ' + words.title.split(' (')[0], 1800);
+            } catch (err) {
+              if (HX.toast) HX.toast('Could not save that: ' + err.message, 2400);
+            }
+          };
           let ctrl;
-          if (Array.isArray(item.options) && item.options.length) {
-            ctrl = HX.h('select.hx-ov-sel', {
-              'aria-label': item.key,
-              onchange: async (e) => {
-                const nv = e.target.value;
-                try {
-                  const payload = {};
-                  payload[item.key] = nv;
-                  await postJson('/api/prefs', payload);
-                  item.value = nv;
-                  if (HX.toast) HX.toast('Saved ' + item.key + ' = ' + nv, 1600);
-                } catch (err) {
-                  if (HX.toast) HX.toast('Could not save preference: ' + err.message, 2400);
-                }
-              },
-            }, ...item.options.map((opt) => HX.h('option', { value: String(opt), selected: String(opt) === curVal }, String(opt))));
-            ctrl.value = curVal;
+          if (words.options.length) {
+            ctrl = HX.h('select.hx-ov-sel', { 'aria-label': words.title, onchange: save },
+              ...words.options.map((o) => HX.h('option', { value: o.value, selected: o.value === words.now }, o.label)));
+            ctrl.value = words.now;
           } else {
-            ctrl = HX.h('input.hx-ov-in', {
-              type: 'text',
-              value: curVal,
-              'aria-label': item.key,
-              onchange: async (e) => {
-                const nv = e.target.value;
-                try {
-                  const payload = {};
-                  payload[item.key] = nv;
-                  await postJson('/api/prefs', payload);
-                  item.value = nv;
-                  if (HX.toast) HX.toast('Saved ' + item.key, 1600);
-                } catch (err) {
-                  if (HX.toast) HX.toast('Could not save preference: ' + err.message, 2400);
-                }
-              },
-            });
+            ctrl = HX.h('input.hx-ov-in', { type: 'text', value: words.now, placeholder: item.hint || '', 'aria-label': words.title, onchange: save });
           }
           wrap.append(HX.h('div.hx-ov-row', null,
             HX.h('div.hx-ov-row-info', null,
-              HX.h('b', null, item.key),
-              HX.h('p', null, item.ask || ''),
-              item.why ? HX.h('small', null, item.why) : null),
+              HX.h('b', null, words.title),
+              words.why ? HX.h('small', null, words.why) : null),
             HX.h('div.hx-ov-row-ctl', null, ctrl)));
         });
+        wrap.append(HX.h('div.hx-ov-row', null,
+          HX.h('div.hx-ov-row-info', null,
+            HX.h('b', null, 'Studio Link'),
+            HX.h('small', null, 'Lets the HypnoMix app on a phone or tablet you pair play, stop and mix the open session and, if you allow it, send notes and orders for your remixes. Off unless you turn it on.')),
+          HX.h('div.hx-ov-row-ctl', null, HX.h('a.btn.sm', { href: '/studio-link', target: '_blank', rel: 'noopener' }, 'Open Studio Link ↗'))));
         pane.replaceChildren(wrap);
       }
 
@@ -5738,9 +5723,17 @@
     if ((act('solo') || (!HX.matchAction && !mod && !e.altKey && !e.shiftKey && (k === 's' || k === 'S'))) && sel && !sel.isMaster) {
       e.preventDefault();
       if (e.repeat) return;
-      const trackId = sel.id, prevSolo = !!sel.solo, name = sel.name;
-      HX.edit({ trackId, param: 'solo' }, !prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + name);
-      latchStart(String(e.key || '').toLowerCase(), () => { const cur = HX.track(trackId); if (cur && !!cur.solo !== prevSolo) HX.edit({ trackId, param: 'solo' }, prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + cur.name); });
+      const trackId = sel.id, prevSolo = !!sel.solo, others = HX.allTracks().filter((t) => t.solo && t.id !== trackId).map((t) => t.id);
+      HX.soloTrack(sel, false);
+      latchStart(String(e.key || '').toLowerCase(), () => {
+        const cur = HX.track(trackId);
+        if (!cur || !!cur.solo === prevSolo) return;
+        /* Exclusive Solo took other tracks' solo away: letting go of S gives it back in the same step */
+        const back = others.map((id) => HX.track(id)).filter((t) => t && !t.solo);
+        const label = (prevSolo ? 'Unsolo ' : 'Solo ') + cur.name;
+        if (!back.length) { HX.edit({ trackId, param: 'solo' }, prevSolo, label); return; }
+        HX.commit(label, [{ trackId, param: 'solo', before: !prevSolo, after: prevSolo }, ...back.map((t) => ({ trackId: t.id, param: 'solo', before: false, after: true }))]);
+      });
       return;
     }
     switch (true) {

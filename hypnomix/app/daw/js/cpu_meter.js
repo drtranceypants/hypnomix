@@ -41,10 +41,19 @@
     return Math.max(0, Math.min(100, n));
   }
 
+  /* Settings, CPU & Engine, High CPU Warning Threshold: red from there on, amber 25 % below it */
+  let highPct = 85;
+  function setHigh(pct) {
+    const n = Number(pct);
+    if (!(n >= 50 && n <= 100) || n === highPct) return;
+    highPct = n;
+    setCpu(currentPct);
+  }
+
   function levelFor(pct) {
     const p = clampPct(pct);
-    if (p >= 85) return 'high';
-    if (p >= 60) return 'warn';
+    if (p >= highPct) return 'high';
+    if (p >= highPct - 25) return 'warn';
     return 'normal';
   }
 
@@ -295,6 +304,7 @@
     poll,
     polling: () => pollTimer != null,
     levelFor,
+    setHigh,
     state: () => ({
       pct: Math.round(currentPct),
       level: currentLevel,

@@ -685,9 +685,21 @@
     const more = HX.groups && HX.groups.withMembers ? HX.groups.withMembers(op, after) : [];   // a group bus's solo / mute is its members' too
     return HX.commit(label || describe(op, after), [Object.assign({}, op, { before, after }), ...(Array.isArray(more) ? more : [])]);
   };
+  /* Settings, Record & Launch: with Exclusive Solo / Exclusive Arm on, one track at a time (Cmd/Ctrl-click adds one) */
+  const oneAtATime = (key, e) => !(e && (e.metaKey || e.ctrlKey)) && !!(HX.settings && HX.settings.get && HX.settings.get('record_warp_launch', key, false));
+  HX.armTrack = function (t, e) {
+    if (!t || t.isMaster || t.isReturn) return Promise.resolve();
+    const others = !t.arm && oneAtATime('exclusive_arm', e) ? HX.allTracks().filter((x) => x.id !== t.id && x.arm) : [];
+    if (!others.length) return HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name);
+    return HX.commit('Arm only ' + t.name, [
+      ...others.map((x) => ({ trackId: x.id, param: 'arm', before: true, after: false })),
+      { trackId: t.id, param: 'arm', before: false, after: true },
+    ]);
+  };
   /* solo: plain click toggles one track; Alt/Option-click solos only that track (and its group members if a group bus) */
-  HX.soloTrack = function (t, exclusive) {
+  HX.soloTrack = function (t, exclusive, e) {
     if (!t || t.isMaster) return Promise.resolve();
+    if (!exclusive && !t.solo && oneAtATime('exclusive_solo', e)) exclusive = true;
     if (!exclusive) return HX.edit({ trackId: t.id, param: 'solo' }, !t.solo, (t.solo ? 'Unsolo ' : 'Solo ') + t.name);
     const keepIds = new Set([t.id]);
     const members = HX.groups && typeof HX.groups.members === 'function' ? HX.groups.members(t) : [];
