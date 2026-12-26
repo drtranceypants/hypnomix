@@ -1499,6 +1499,18 @@ __BODY__
         self.assertEqual(out["unmuted"], [False, False])
         self.assertEqual(out["ids"], [["src"], ["src"]])
 
+    def test_the_new_tracks_play_as_loud_and_where_the_original_did(self):
+        out = self._live_split(r"""
+  HX.mcp.tools.push('track_set_fader_db', 'track_set_pan');
+  const call = HX.mcp.call, set = [];
+  HX.mcp.call = (name, a) => { if (/fader|pan/.test(name)) set.push([name, a.id, a.db !== undefined ? a.db : a.position]); return call(name, a); };
+  Object.assign(HX.track('src'), { faderDb: -7.5, pan: 0.5 });
+  await split();
+  out.set = set;
+""")
+        self.assertEqual(out["set"], [[tool, track, value] for track in ("eng-101", "eng-102")
+                                      for tool, value in (("track_set_fader_db", -7.5), ("track_set_pan", 0.25))])
+
     def test_a_track_muted_by_the_person_stays_muted_after_undo(self):
         out = self._live_split(r"""
   engine[0].mute = true;

@@ -273,8 +273,8 @@
       clips: [stemClip],
       devices: [],
       sends: [],
-      faderDb: 0,
-      pan: 0,
+      faderDb: srcTrack && Number.isFinite(srcTrack.faderDb) ? srcTrack.faderDb : 0,   /* it takes the original's place in the mix */
+      pan: srcTrack && Number.isFinite(srcTrack.pan) ? srcTrack.pan : 0,
       mute: false,
       solo: false,
       arm: false,
@@ -522,6 +522,12 @@
       }
       if (createdId && tr.color && mcpHasTool('track_set_color')) {
         try { await HX.mcp.call('track_set_color', { track_id: createdId, color: tr.color }); } catch (_) {}
+      }
+      if (createdId && tr.faderDb && mcpHasTool('track_set_fader_db')) {
+        try { await HX.mcp.call('track_set_fader_db', { id: createdId, db: Math.max(-193, tr.faderDb) }); } catch (_) {}
+      }
+      if (createdId && tr.pan && mcpHasTool('track_set_pan')) {
+        try { await HX.mcp.call('track_set_pan', { id: createdId, position: (1 - tr.pan) / 2 }); } catch (_) {}
       }
       if (tr.stemPath) {
         const M = HX.mcp;
