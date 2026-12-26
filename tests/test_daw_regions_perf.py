@@ -323,6 +323,39 @@ class RegionsPerfQueueTests(unittest.TestCase):
         self.assertFalse(r["finalLoading"])
         self.assertIsNone(r["finalPeakErr"])
 
+    def test_a_song_with_1200_clips_in_view_asks_for_each_waveform_once(self):
+        r = run_js(self, COMMON_HELPERS + r"""
+(async function () {
+  var n = 0, one = 0;
+  HX.mcp.call = async function (tool, args) {
+    if (tool !== 'region_get_peaks') return {};
+    n++; one = Math.ceil(args.length_samples / args.samples_per_pixel);
+    var pk = []; for (var i = 0; i < one; i++) pk.push([-0.25, 0.25]);
+    return { npeaks: one, channels: [{ peaks: pk }] };
+  };
+  var clips = [];
+  for (var i = 0; i < 1200; i++) clips.push(makeClip('c' + i, i, 2));
+  setupSession([{ id: 't1', name: 'T', kind: 'audio', real: true, clips: clips }]);
+  async function draw(list, spp) {
+    list.forEach(function (c) { HX.peaks.want(c, spp, 0, c.lenS); });
+    for (var k = 0; k < 400 && (k < 20 || HX.peaks.stats().queued || HX.peaks.stats().inflight); k++) await new Promise(function (ok) { setTimeout(ok, 10); });
+  }
+  var out = {};
+  await draw(clips, 1024); out.first = n; n = 0;
+  await draw(clips, 1024); out.second = n;
+  HX.peaks.drop('c0'); out.dropped = HX.peaks.stats().tiles; n = 0;
+  await draw(clips, 1024); out.again = n;
+  HX.peaks.clear(); n = 0;
+  var long = []; for (var j = 0; j < 1000; j++) long.push(makeClip('l' + j, j, 1365));
+  HX.S.session.tracks[0].clips = long;
+  await draw(long, 16384); out.bounded = HX.peaks.stats().tiles; out.points = one;
+  console.log(JSON.stringify(out)); process.exit(0);
+})();
+""")
+        self.assertEqual((r["first"], r["second"], r["dropped"], r["again"]), (1200, 0, 1199, 1), r)
+        self.assertGreater(r["points"], 1900)
+        self.assertLessEqual(r["bounded"] * r["points"], 900 * 2048, "the cache stays bounded")
+
     def test_fine_tiles_keep_priority_and_missing_globals_stay_safe(self):
         r = run_js(self, COMMON_HELPERS + r"""
 (async function () {

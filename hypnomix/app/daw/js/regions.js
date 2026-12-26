@@ -143,7 +143,10 @@
      at a time (the engine's replies are chunked with Content-Length, so big or overlapping replies arrive whole). Each region also gets
      one coarse pass (HX.PEAK_RES points a beat) that fills clip.peaks, which the clip detail and meters read and the
      arrangement draws while finer tiles load. Peaks come with the region gain applied: they are stored at 0 dB. */
-  const TILE = 2048, CACHE_MAX = 900, PARALLEL = 2;
+  const TILE = 2048, PARALLEL = 2;
+  /* bounded by points, not by tiles: a short clip's tile holds few points, and with more clips in view than the cache held every
+     draw threw some away and asked the engine for them again, for as long as the song was open */
+  const CACHE_POINTS = 900 * TILE;
   /* region_get_peaks: at most PEAK_INFLIGHT requests out at a time (the arrangement and the meters' own poll
      share the connection), each at most the engine's own cap of 40000 [min,max] pairs over all channels.
      A reply is still checked (|value| <= PEAK_MAX, +36 dBFS: a hot or clipped region with gain on it is still drawn;
@@ -173,6 +176,8 @@
     }
   }
   const cache = new Map();                 // rid|spp|tile → { lo: Float32Array, hi: Float32Array, n }
+  let cachePoints = 0;
+  const forget = (k) => { const t = cache.get(k); if (t) { cachePoints -= t.n; cache.delete(k); } };
   const origin = new Map();                // rid → clip.offS when its tiles were fetched (a front trim being dragged shifts them)
   const queue = [], inflight = new Set(), queued = new Set();
   const failed = new Map();                // key → time: a tile the engine could not give is asked again after 5 s, not every frame
@@ -200,13 +205,13 @@
     hold() { if (pumpT) { clearTimeout(pumpT); scheduleTilePump(); } },
     /* forget a region's peaks (its content changed: trim, split, undo); the next draw asks again */
     drop(rid) {
-      for (const k of [...cache.keys()]) if (k.startsWith(rid + '|')) cache.delete(k);
+      for (const k of [...cache.keys()]) if (k.startsWith(rid + '|')) forget(k);
       for (let i = queue.length - 1; i >= 0; i--) if (queue[i].rid === rid) { queued.delete(queue[i].k); queue.splice(i, 1); }
       for (const k of [...failed.keys()]) if (k.startsWith(rid + '|')) failed.delete(k);
       origin.delete(rid);
     },
     stats() { return { tiles: cache.size, queued: queue.length, inflight: inflight.size }; },
-    clear() { cache.clear(); origin.clear(); failed.clear(); queue.length = 0; queued.clear(); },
+    clear() { cache.clear(); cachePoints = 0; origin.clear(); failed.clear(); queue.length = 0; queued.clear(); },
   });
 
   function mergeChannels(res, n) {
@@ -236,8 +241,8 @@
           const n = res.npeaks || Math.ceil(length / job.spp);
           const m = mergeChannels(res, n);
           for (let j = 0; j < n; j++) { m.lo[j] /= g; m.hi[j] /= g; }
-          cache.set(job.k, { lo: m.lo, hi: m.hi, n });
-          if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+          forget(job.k); cache.set(job.k, { lo: m.lo, hi: m.hi, n }); cachePoints += n;
+          while (cachePoints > CACHE_POINTS && cache.size > 1) forget(cache.keys().next().value);
           markArrangeDirty();
         })
         .catch(() => { failed.set(job.k, performance.now()); setTimeout(markArrangeDirty, 5100); })  // asked again after 5 s (a file still being built, -32002, too)
