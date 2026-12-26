@@ -198,6 +198,16 @@ def _say_write_error(payload, raw, session):
     return _VAGUE.sub(lambda _m: json.dumps(why)[1:-1], text).encode() if why else raw
 
 
+def _file_state(path):
+    """((date, size), what is in it) of a file, or None when it cannot be read."""
+    try:
+        with open(path, "rb") as fh:
+            st = os.fstat(fh.fileno())
+            return (st.st_mtime_ns, st.st_size), hashlib.sha256(fh.read()).digest()
+    except (OSError, TypeError, ValueError):
+        return None
+
+
 def conf_path():
     """daw.json in the HypnoMix home (HYPNOMIX_HOME, read now so a test or a second copy has its own)."""
     return Path(os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix").expanduser() / "daw.json"
@@ -3321,6 +3331,7 @@ class Engine:
         self.state = "stopped"                     # stopped | starting | running | attached | crashed | exited | failed
         self.port = None
         self.session = None                        # what the engine was asked to open (a path), or a new one
+        self._disk = (None, None)                  # (the song's path, its file as this app opened or saved it last)
         self.new = None                            # (folder, name) for a new session
         self.made = None                           # the session file this app made new and has had open since (not one opened again)
         self.error = ""
@@ -3849,7 +3860,7 @@ class Engine:
         if not name or re.search(r'[\\/:*?"<>|\x00-\x1f]', name) or name.startswith(("-", ".")):
             raise ValueError("give the new session a name without / \\ : * ? \" < > |, that does not start with - or .")
         if len(name.encode("utf-8")) > 200:
-            raise ValueError("that session name is too long (200 characters at most)")
+            raise ValueError("that session name is too long")
         _fits(folder)
         try:
             d = Path(str(folder)).expanduser().absolute()     # absolute: the engine starts inside this folder
@@ -3971,6 +3982,23 @@ class Engine:
             self._autosave_live = False
         autosave_clear(self.session)
         return self.status()                           # (the session's path was read back in _rpc_send, after the session_save)
+
+    def _note_disk(self):
+        self._disk = (self.session, _file_state(self.session))
+
+    def _keep_other_version(self):
+        """Called before a save: when somebody else wrote the song's file since this app opened or saved it (a second copy
+        of the app, another computer that shares the folder), that version is kept beside the song, not lost under ours."""
+        path, was = self._disk
+        now = _file_state(path) if was and path == self.session else None
+        if not now or now[0] == was[0] or now[1] == was[1]:
+            return
+        from hypnomix.core.cow import clone_or_copy
+        p = Path(path)
+        dst = _unique_ardour_path(p.parent, f"{p.stem[:60]} (other copy {time.strftime('%Y-%m-%d %H.%M')})")
+        clone_or_copy(p, dst)
+        self.notice = (f"Somebody else saved this song while it was open here: another HypnoDAW window, or another computer. "
+                       f"Both versions are kept. The other one is “{dst.stem}”, in the folder of the song.")
 
     def _sync_session(self, url=None):
         """Read the open session's path back from the engine and update self.session and daw.json ("last").
@@ -4100,6 +4128,7 @@ class Engine:
                         continue                       # only the first READY (or ERROR) of this process counts
                     if m and int(m.group(1)) == self._want:   # the port it was told to use, nothing else
                         self.port, self.state = int(m.group(1)), "running"
+                        self._note_disk()
                         if not self.safe_mode_active:
                             self.load_crashed = False
                             self.load_crashed_at = 0.0
@@ -4354,6 +4383,11 @@ class Engine:
         guarded = self._guard_track_add_send(url, payload)
         if guarded is not None:
             return guarded
+        if _calls_tool(payload, "session_save"):
+            try:
+                self._keep_other_version()
+            except OSError as e:
+                return 200, _err(None, -32000, cannot_write_why(Path(self.session).parent) or f"The song was not saved: {e}")
         payload = self._fit_midi_clip(url, payload)
         renamed = self._give_up_names(url, payload)
         try:
@@ -4372,6 +4406,7 @@ class Engine:
             bad = _failed_ids(code, raw)
             if bad is not True and not bad:
                 self._sync_session(url)
+                self._note_disk()
                 if any(kind == "save" for _, kind in _events(payload)):   # saved through the proxy (the page, a script):
                     with self.lock:                                       # as Engine.save does
                         self._pending_expected = self._pending_loaded = False
@@ -4445,6 +4480,7 @@ class Engine:
             bad = _failed_ids(code, raw)
             if bad is not True and not bad:
                 self._sync_session(url)
+                self._note_disk()
                 if any(kind == "save" for _, kind in _events(batch)):
                     with self.lock:
                         self._pending_expected = self._pending_loaded = False

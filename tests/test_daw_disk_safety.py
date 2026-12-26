@@ -908,5 +908,37 @@ class TestTheReasonIsSaid(unittest.TestCase):
         self.assertEqual(DW._say_write_error(self.SAVE, self.REFUSED, str(self.song)), self.REFUSED)
 
 
+class TestTwoWindowsOnOneSong(unittest.TestCase):
+    """Two copies of the app (or two computers that share a folder) have one song open: the last save must not erase the other."""
+
+    def test_the_other_version_is_kept_beside_the_song(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-") as d:
+            song = Path(d) / "Song.ardour"
+            song.write_text(XML_SESSION % "as opened", encoding="utf-8")
+            eng = DW.Engine()
+            eng.session = str(song)
+            eng._note_disk()
+            eng._keep_other_version()
+            os.utime(song)                                            # a new date on the same song is nobody's work
+            eng._keep_other_version()
+            self.assertEqual([p.name for p in Path(d).iterdir()], ["Song.ardour"])
+            song.write_text(XML_SESSION % "from the other window", encoding="utf-8")
+            save = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "session_save", "arguments": {}}}
+
+            def engine_saves(url, payload, timeout):
+                if "session_save" in str(payload):
+                    song.write_text(XML_SESSION % "ours", encoding="utf-8")
+                return 200, b'{"jsonrpc": "2.0", "id": 1, "result": {"content": []}}'
+            with mock.patch.object(DW, "post_json", engine_saves):
+                eng._rpc_send("http://127.0.0.1:9/mcp", save, 5, 0)
+                other = [p for p in Path(d).glob("*other copy*.ardour")]
+                self.assertEqual(len(other), 1)
+                self.assertIn("from the other window", other[0].read_text(encoding="utf-8"))
+                self.assertIn("ours", song.read_text(encoding="utf-8"))
+                self.assertIn(other[0].stem, eng.notice)
+                eng._rpc_send("http://127.0.0.1:9/mcp", save, 5, 0)      # our own save is not somebody else's
+                self.assertEqual(len(list(Path(d).glob("*other copy*"))), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
