@@ -197,7 +197,11 @@
     else if (it.kind === 'thinking') drawThinking(row, it);
     else if (it.kind === 'tool') drawTool(row, it);
     else if (it.kind === 'card' && HX.chatCards) {
-      const ctx = {act: (action, value) => HX.chat.cardAct(it.id, action, value, (store.items[store.byId[it.id]] || it).rev)};
+      const ctx = {songs: true, act: async (action, value) => {
+        const r = await HX.chat.cardAct(it.id, action, value, (store.items[store.byId[it.id]] || it).rev), L = WS.listening();
+        if ((action === 'songs' || value === 'songs') && L) L.refresh();
+        return r;
+      }};
       const c = row.firstElementChild;
       if (c && row._card) HX.chatCards.update(c, it, ctx); else { row.innerHTML = ''; row.append(HX.chatCards.render(it, ctx)); row._card = true; }
     }
@@ -270,6 +274,8 @@
     const a = [], lt = store.lastTurn && store.lastTurn.count > 0 && !store.lastTurn.undone ? store.lastTurn : null;
     store.jobs.forEach(j => a.push(`<div class="ws-tr"><span class="ws-spin${j.state === 'paused' ? ' off' : ''}" aria-hidden="true"></span><span class="ws-trt"><b>${esc(j.label)}</b>${j.pct != null ? ' ' + Math.round(j.pct) + '%' : ''}${j.state === 'paused' ? ' (paused)' : ''}</span>
       ${j.pausable ? `<button type="button" class="ws-b" data-cjob="${esc(j.id)}" data-cjact="${j.state === 'paused' ? 'resume' : 'pause'}">${j.state === 'paused' ? 'Go on' : 'Pause'}</button>` : ''}<button type="button" class="ws-b" data-cjob="${esc(j.id)}" data-cjact="cancel">Cancel</button></div>`));
+    if (R.wants && (ai().ready || !el.ta.value.trim())) R.wants = false;
+    if (R.wants) a.push('<div class="ws-tr ws-wants"><span class="ws-trt">Connect an AI first. Your message is kept in the box.</span></div>');
     const L = WS.listening();      // orders for an agent, the same as in the Listening Zone
     (L && L.orders ? L.orders() : []).slice(0, 3).forEach(o => a.push(`<div class="ws-tr" data-order="${esc(o.id)}">${o.status === 'claimed' ? '<span class="ws-spin" aria-hidden="true"></span>' : ''}<span class="ws-trt" title="${esc(o.how)}"><b>${esc(o.song)}</b>, ${esc(o.what)}: ${esc(o.how)}</span>
       ${o.made ? `<button type="button" class="ws-b primary" data-ws-order="play">Play new ${esc(o.made)}</button>` : ''}${o.open ? '' : '<button type="button" class="ws-b" data-ws-order="hide" aria-label="Hide this order">×</button>'}</div>`));
@@ -435,8 +441,9 @@
     const a = ai();
     if (a.known && !a.ready) {
       if (o && o.chip) setDraft(text);
+      R.wants = true; drawTray(); say('Connect an AI first. Your message is kept in the box.');
       if (WS.guide) WS.guide.start('ai');
-      showMsg('Connect an AI first. Your message is kept in the box.', 'hint'); return false;
+      return false;
     }
     const n = WS.prefs.ctx && !(o && o.plain) ? nowLine() : null, whole = n ? `${text}\n\n[Listening: ${n.text}]` : text, box = !(o && o.chip);
     R.sending = true; if (box) setDraft(''); closeSlash(); toLatest();

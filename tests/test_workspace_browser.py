@@ -664,6 +664,18 @@ class WorkspaceBrowserTests(unittest.TestCase):
         page.click("[data-wg=never]")
         self.assertEqual(page.evaluate("[WS.guiding(), document.activeElement.id].join()"), "false,ctext")
 
+    def test_a_message_without_an_ai_stays_in_the_box_and_the_word_about_it_is_beside_the_box(self):
+        page = self.open()
+        self.say(page, "Is the bass too loud?")
+        page.wait_for_selector("#ws-tray .ws-wants")
+        self.assertIn("Connect an AI first", page.inner_text("#ws-tray"))
+        self.assertEqual(page.input_value("#ctext"), "Is the bass too loud?")
+        self.assertNotIn("Connect an AI first", page.inner_text("#msg"))
+        self.clean(page, "a message without an AI")
+        page.fill("#ctext", "")
+        self.assertEqual(page.locator("#ws-tray .ws-wants").count(), 0)
+        self.assertEqual(self.errors, [])
+
     def test_somebody_who_is_set_up_gets_no_guide(self):
         self.ready()
         page = self.open()

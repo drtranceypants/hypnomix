@@ -60,6 +60,7 @@ _MAJ_PROF = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66
 _MIN_PROF = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17], dtype=np.float64)
 
 ACTION_LABELS = {
+    "songs": "Add to my songs",
     "reference": "Use as reference",
     "import": "Import as track",
     "sampler": "Make sampler",
@@ -518,8 +519,7 @@ def _build_file_actions(recommended: str = "", sampler_available: bool = False) 
     """Build clickable action buttons for a dropped audio file (within chat_cards.MAX_ACTIONS = 6)."""
     rec = recommended if recommended in ACTION_LABELS else ""
     order = ["reference", "import"]
-    if sampler_available:
-        order.append("sampler")
+    order.append("sampler" if sampler_available else "songs")      # a page shows those it can do (chat_cards.js: usable)
     order.extend(["scan", "remix"])
     l_ready, _, _ = _listener_ready()
     if l_ready and len(order) < 6:
@@ -998,11 +998,12 @@ def create_batch_question(attachments: list[dict], *, note: str = "", sampler_av
     opts = [
         {"id": "reference", "label": f"Use all {n} as references", "why": "Hear them next to your mix, at the same loudness.", "recommended": rec == "reference"},
         {"id": "import", "label": f"Import all {n} as tracks", "why": "Each file on a track of its own, at the playhead.", "recommended": rec == "import"},
+        {"id": "songs", "label": f"Add all {n} to my songs", "why": "Copies them into your songs, to listen, rate and comment."},
         {"id": "scan", "label": f"Scan / review these {n}", "why": "Measures loudness, peaks and key on this computer.", "recommended": rec == "scan"},
         {"id": "remix", "label": "Use in a remix (own parts only)", "why": "Puts them on new tracks and opens Remix. They are used as they are, never split.", "recommended": rec == "remix"},
     ]
     if sampler_available and rec == "sampler":
-        opts[3] = {"id": "sampler", "label": "Make sampler instruments", "why": "Slice into playable pads using your own audio.", "recommended": True}
+        opts[-1] = {"id": "sampler", "label": "Make sampler instruments", "why": "Slice into playable pads using your own audio.", "recommended": True}
 
     q = f"{n} audio files dropped — what are they for?"
     return K.add(
@@ -1103,6 +1104,21 @@ def _apply_action_to_attachment(att: dict, action: str, *, mix_path: str = "", v
                 pass
         CH.tell_model(f"The person chose '{name}' (attachment {att['id']}) as a reference track for guided Review (ears/match.py).")
         return True, detail, dict(action_taken="reference", **match_data)
+
+    if action == "songs":
+        from hypnomix.app import listening_api as LA
+        if path.suffix.lower() not in LA.RD.SOUNDS or Path(name).suffix.lower() != path.suffix.lower():
+            title = Path(name).stem + path.suffix             # the readable copy of a format the Listening Zone does not take
+        else:
+            title = name
+        try:
+            got = LA.add_copy(path, title)
+        except LA.Refused as r:
+            return False, r.message, {}
+        except OSError as e:
+            return False, f"'{name}' could not be saved ({e.strerror or 'the disk refused it'}).", {}
+        CH.tell_model(f"The person added '{name}' (attachment {att['id']}) to their songs in the Listening Zone, as '{got['song']}', version {got['version']}.")
+        return True, f"'{got['song']}' is in your songs now.", {"action_taken": "songs", "added": got}
 
     if action == "import":
         SIG.dropped_audio_action("import", name=name, project=song_name, att_id=att["id"])
@@ -1205,7 +1221,7 @@ def on_batch_choice(card: dict, action: str, value) -> dict:
         Q.add(said["label"], card.get("data", {}).get("view"), own=True)
         return {"state": "done", "data": {"answer": said}, "result": said["label"]}
     act = said["id"]
-    done_names = []
+    done_names, why = [], ""
     files = []                                        # what the page still has to do with them (add tracks, open the deck)
     for aid in ids:
         att = get_attachment(aid)
@@ -1218,9 +1234,14 @@ def on_batch_choice(card: dict, action: str, value) -> dict:
                           "url": f"/api/chat/attachments/audio?id={aid}"})
             if att.get("card_id"):
                 K.update(att["card_id"], state="done", data=extra, result=msg)
+        elif act == "songs":
+            why = why or msg
     if not done_names:
         return {"state": "failed", "data": {"answer": said},
-                "result": "Nothing was done: the chat's copies of these files are no longer there. Drop them again."}
+                "result": why or "Nothing was done: the chat's copies of these files are no longer there. Drop them again."}
+    if why:
+        return {"state": "failed", "data": {"answer": said},
+                "result": f"{len(done_names)} of {len(ids)} files are in your songs now. {why}"}
     return {
         "state": "done",
         "data": {"answer": said, "applied_ids": ids, "action_taken": act, "files": files},

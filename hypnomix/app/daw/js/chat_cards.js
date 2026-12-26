@@ -296,6 +296,11 @@
     return el;
   }
 
+  /* What a file's card offers depends on the page: new tracks, slices and the reference deck need the DAW's page;
+     the page of the songs (ctx.songs) adds a file to them. */
+  const NEEDS_DAW = ['import', 'remix', 'sampler', 'reference'];
+  const usable = (ctx, id) => (ctx && ctx.songs ? !NEEDS_DAW.includes(id) : id !== 'songs');
+
   function appendFooter(el, card, ctx, customActions) {
     const actions = Array.isArray(customActions) ? customActions : (Array.isArray(card.actions) ? card.actions : []);
     const isOpen = card.state === 'open';
@@ -331,7 +336,8 @@
     const pickedId = data.answer && data.answer.id;
     const pickedLabel = (data.answer && data.answer.label) || card.result || '';
     const list = h('div.hx-choice-list', { role: 'group', 'aria-label': data.question || card.title || 'Choices' });
-    (Array.isArray(data.options) ? data.options : []).forEach((o) => {
+    const options = Array.isArray(data.options) ? data.options : [];
+    (data.reply === 'attachments_batch' ? options.filter((o) => usable(ctx, o.id)) : options).forEach((o) => {
       const picked = pickedId ? pickedId === o.id : (card.state === 'done' && pickedLabel === o.label);
       const btn = h('button.hx-choice-opt' + (o.recommended ? '.rec' : '') + (picked ? '.picked' : ''), {
         type: 'button',
@@ -696,7 +702,10 @@
     );
     if (metaRow.childNodes.length) body.append(metaRow);
     if (data.note) body.append(h('div.hx-file-note', null, '“' + data.note + '”'));
-    if (card.state === 'open' && data.prompt) body.append(h('div.hx-file-prompt', null, data.prompt));
+    const actions = (Array.isArray(card.actions) ? card.actions : []).filter((a) => usable(ctx, a.id));
+    if (card.state === 'open' && data.prompt) {
+      body.append(h('div.hx-file-prompt', null, !data.recommended_action || usable(ctx, data.recommended_action) ? data.prompt : 'What should we do with this file?'));
+    }
 
     if (card.state === 'open' && data.needs_listener_consent) {
       body.append(h('div.hx-file-consent', { role: 'alert' },
@@ -709,7 +718,7 @@
     }
 
     el.append(body);
-    appendFooter(el, card, ctx);
+    appendFooter(el, card, ctx, actions);
     return el;
   }
 

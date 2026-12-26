@@ -109,7 +109,8 @@ def clean_actions(actions):
 def _choices(data):
     opts = []
     raw = data.get("options")
-    if not isinstance(raw, list) or not 2 <= len(raw) <= 4:
+    most = 5 if data.get("reply") == "attachments_batch" else 4         # of those each page shows the ones it can do
+    if not isinstance(raw, list) or not 2 <= len(raw) <= most:
         raise ValueError("a question has 2 to 4 options")
     for n, o in enumerate(raw, 1):
         o = _dict(o, "an option")

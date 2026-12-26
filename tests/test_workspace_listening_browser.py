@@ -97,6 +97,27 @@ class Together(Library, unittest.TestCase):
         self.assertEqual(p.locator("#ws-tray .ws-chip:has-text('First Light')").count(), 0)      # and the song hangs on no message
         self.assertEqual((song.exists(), self.errors), (True, []))
 
+    def test_a_file_dropped_in_the_chat_can_become_a_song_and_nothing_is_offered_that_needs_the_daw(self):
+        """"Import as track" and "Use in remix" were offered here, said that it was done, and did nothing."""
+        drops = self.root / "Downloads"
+        one, two, three = (tone(drops / (n + ".wav"), 4) for n in ("First Light", "Low Tide", "High Tide"))
+        self.ready()
+        p = self.open()
+        p.evaluate("f => { WS.dropPaths([f]); }", str(one))
+        p.wait_for_selector(".hx-card-file [data-card-action=songs]")
+        self.assertEqual(p.locator(".hx-card-file .hx-card-actions button").all_inner_texts(), ["Add to my songs", "Scan / review"])
+        p.click("[data-card-action=songs]")
+        p.wait_for_selector("#ws-lz .ls-song:has-text('First Light')")
+        self.assertIn("'First Light' is in your songs now.", p.inner_text(".hx-card-file"))
+        p.evaluate("f => { WS.dropPaths(f); }", [str(two), str(three)])
+        p.wait_for_selector(".hx-choice-list")
+        self.assertEqual(p.locator(".hx-choice-list .hx-choice-lbl").all_inner_texts(), ["Add all 2 to my songs", "Scan / review these 2"])
+        p.click("[data-choice-id=songs]")
+        for name in ("Low Tide", "High Tide"):
+            p.wait_for_selector(f"#ws-lz .ls-song:has-text('{name}')")
+        self.assertEqual(sorted(f.name for f in drops.iterdir()), ["First Light.wav", "High Tide.wav", "Low Tide.wav"])
+        self.assertEqual(self.errors, [])
+
     # ------------------------------------------------------------ one moment in the song
     def test_numbered_files_are_one_song_and_the_ai_knows_the_moment(self):
         script = self.ready("I looked at it.")

@@ -139,6 +139,7 @@ body:not(.ws-on) #ws-bar{position:fixed;left:0;right:0;bottom:0}
 #ws-tray .ws-chips{justify-content:flex-start;margin:0 0 8px}
 #ws{--ai:var(--accent);--ai-ink:var(--accent-ink)}   /* the cards are HypnoDAW's: here they wear this app's colour */
 #ws .hx-choice-rec,#ws .hx-card-badge.st-busy{color:var(--tx0)}#ws .note{font-size:.92em}
+#ws .hx-card-file .hx-file-name{display:none}#ws .hx-card-file .hx-wave-play{order:-1}      /* the name is the card's title already */
 @media(max-width:700px){#ws-tray .ws-chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-10px;padding-right:10px}#ws-tray .ws-chip{flex:none;white-space:nowrap}}
 .ws-chip{border-radius:99px;padding:.35em 1em;min-height:2.1em;text-align:left;font-size:.94em}
 .ws-chip.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:650}

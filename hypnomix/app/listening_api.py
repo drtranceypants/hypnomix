@@ -267,15 +267,33 @@ def choose_agent(studio, body):
 
 # ---------------------------------------------------------------- a song dropped on the page
 def upload(h, desk, query):
-    name = os.path.basename(str(query.get("name") or "").replace("\\", "/"))
+    size = (h.headers.get("Content-Length") or "").strip()
+    if h.headers.get("Transfer-Encoding") or not re.fullmatch(r"[0-9]{1,18}", size) or not int(size):
+        size = 0
+    try:
+        changed = float(query.get("changed") or 0) / 1000
+    except ValueError:
+        changed = 0
+    h._disarm()
+    return 201, take_in(desk, query.get("name"), int(size), h.rfile.read, changed)
+
+
+def add_copy(path, name):
+    """A file the chat has a copy of becomes a song here -> what take_in says."""
+    st = os.stat(path)
+    with open(path, "rb") as f:
+        return take_in(RD.Desk(), name, st.st_size, f.read, st.st_mtime)
+
+
+def take_in(desk, name, size, read, changed=0):
+    """Write one song file into the folder that is shown -> which version it became."""
+    name = os.path.basename(str(name or "").replace("\\", "/"))
     stem, ending = os.path.splitext(name)
     stem = re.sub(r'[:*?"<>|\x00-\x1f]+', "_", stem).strip(" .").lstrip("._~$")[:120]
     if ending.lower() not in RD.SOUNDS or not stem:
         raise Refused(400, f"HypnoMix can play {', '.join(e[1:].upper() for e in RD.SOUNDS if e != '.aiff')} files here.")
-    size = (h.headers.get("Content-Length") or "").strip()
-    if h.headers.get("Transfer-Encoding") or not re.fullmatch(r"[0-9]{1,18}", size) or not int(size):
+    if not size:
         raise Refused(400, "That file is empty.")
-    size = int(size)
     if size > MAX_UPLOAD:
         raise Refused(413, "That file is larger than 2 GB.")
     shown = desk.shown()
@@ -290,12 +308,11 @@ def upload(h, desk, query):
                 if not (d / "remixes.json").exists() and (d.is_dir() or not d.exists()))    # a list of its own is not added to
     home.mkdir(exist_ok=True)
     part = home / f".{os.urandom(8).hex()}.part"
-    h._disarm()
     try:
         with open(part, "xb") as f:
             left = size
             while left:
-                block = h.rfile.read(min(left, 1 << 20))
+                block = read(min(left, 1 << 20))
                 if not block:
                     raise Refused(400, "The file did not arrive whole. Drop it once more.")
                 f.write(block)
@@ -309,17 +326,13 @@ def upload(h, desk, query):
         except OSError:
             pass
     before = time.time() - RD.SETTLED_SECONDS - 1                   # it is whole: no need to wait and see whether it still grows
-    try:
-        changed = float(query.get("changed") or 0) / 1000
-    except ValueError:
-        changed = 0
     changed = changed if 0 < changed < before else before
     os.utime(kept, (changed, changed))
     for s in desk.library():
         for r in s["remixes"]:
             for v in r["versions"]:
                 if v["path"] == kept.resolve():
-                    return 201, {"slug": s["slug"], "letter": r["letter"], "version": v["version"], "song": s["title"]}
+                    return {"slug": s["slug"], "letter": r["letter"], "version": v["version"], "song": s["title"]}
     raise Refused(409, "The song is saved. It shows here once the order for this song is done.")
 
 
