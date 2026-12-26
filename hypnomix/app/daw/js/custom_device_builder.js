@@ -205,13 +205,23 @@
     st.statusText = 'Installing ' + offer.name + ' from the HypnoMix Store…';
     st.statusKind = '';
     render();
+    const SI = HX.storeInstall;
+    const later = ' You can still build with the built-in tools.';
     try {
-      await apiPost('/api/store/install', { id: offer.id });
-      st.statusText = offer.name + ' install started in the HypnoMix Store — refreshing plan when ready (or click Build Now).';
-      st.statusKind = 'ok';
-      if (HX.toast) HX.toast('Started Store install for ' + offer.name, 3200);
+      let r = await SI.start(offer, { quiet: true });
+      while (r && r.kind === 'ask') {   // a download nobody can check, or a copy that is already there: the person decides
+        const yes = HX.confirm && await HX.confirm('Install ' + offer.name + '?', r.text, r.want === 'replace' ? 'Replace it' : 'Install anyway');
+        if (!yes) { SI.forget(offer.id); break; }
+        const before = r.want;
+        r = await SI.start(offer, { quiet: true, unverified: true, replace: before === 'replace' });
+        if (r && r.kind === 'ask' && r.want === before) break;
+      }
+      st.statusText = !r || r.kind === 'ask' ? offer.name + ' was not installed.' + later
+        : r.kind === 'err' ? offer.name + ' was not installed. ' + r.text + later
+          : r.kind === 'pkg' ? offer.name + ': ' + r.text : offer.name + ' is installed. Click Design Patch to use it here.';
+      st.statusKind = r && (r.kind === 'ok' || r.kind === 'pkg') ? 'ok' : 'err';
     } catch (e) {
-      st.statusText = 'Store install could not start: ' + ((e && e.message) || e) + ' — you can still Build Now with built-in tools.';
+      st.statusText = 'Store install could not start: ' + ((e && e.message) || e) + '.' + later;
       st.statusKind = 'err';
     }
     st.installingStoreId = '';

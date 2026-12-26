@@ -435,6 +435,34 @@ class Installer(unittest.TestCase):
             with self.assertRaises(I.StoreError):
                 I.resolve(dict(item, id="none"), fresh=True)
 
+    def test_without_a_network_it_says_what_to_do(self):
+        import socket
+        import urllib.error
+        off = urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
+        for err, words in ((off, "Check your internet connection"), (urllib.error.URLError(socket.gaierror(8, "no such host")), "Check your internet connection"),
+                           (urllib.error.HTTPError("https://example.org/x", 404, "Not Found", {}, None), "answered 404")):
+            with self.subTest(err=err), mock.patch.object(I, "_open", side_effect=err), tempfile.TemporaryDirectory(prefix="hypnomix-store-") as d:
+                with self.assertRaises(I.StoreError) as c:
+                    I.download("https://example.org/x.zip", Path(d) / "x.zip")
+                self.assertIn(words, str(c.exception))
+                self.assertNotIn("Errno", str(c.exception))
+        with mock.patch.object(I, "_open", side_effect=off), self.assertRaises(I.StoreError) as c:
+            I._github("/repos/x/y")
+        self.assertIn("Check your internet connection", str(c.exception))
+
+    def test_the_texts_count_what_the_store_holds(self):
+        """The wiki and the README said 69 items while the Store held 108."""
+        from collections import Counter
+        its = C.items()
+        kinds, free = Counter(i["kind"] for i in its), sum(bool(i["open_source"]) for i in its)
+        page = sum(i["method"] == "page" for i in its)
+        wiki = (Path(__file__).resolve().parents[1] / "hypnomix/app/wiki/articles/18-store.html").read_text(encoding="utf-8")
+        self.assertIn(f"the Store now lists {len(its)} ({kinds['effect']} effects, {kinds['synth']} synths, {kinds['instrument']} instruments, "
+                      f"{kinds['sfz instrument']} SFZ instruments, {kinds['drum kit']} drum kits and {kinds['sample pack']} sample pack; "
+                      f"{free} open source and {len(its) - free} freeware). It installs {len(its) - page} of them; the cards of the other {page} open", wiki)
+        self.assertIn(f"{len(its)} free plug-ins, synths, instruments, drum kits and sample packs ({free} open source)",
+                      (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8"))
+
     def test_page_items_are_not_downloaded(self):
         with self.assertRaises(I.StoreError):
             I.install(dict(C.get("surge-xt"), id="page-only", method="page",
@@ -828,6 +856,14 @@ class Safety(unittest.TestCase):
             self.assertTrue(I.supported())
         with mock.patch.dict(os.environ, {"HYPNOMIX_STORE_ROOT": ""}), mock.patch.object(I.sys, "platform", "win32"):
             self.assertTrue(I.supported())
+            # the plug-in downloads are Mac builds: never copied into a Windows folder and called installed
+            with mock.patch.object(I, "resolve", side_effect=AssertionError("nothing is looked up")):
+                with self.assertRaisesRegex(I.StoreError, "for Macs only, so nothing was installed"):
+                    I.install(C.get("vorago"))
+            for iid, macs in (("vorago", True), ("openhorn", True), ("drskit", False), ("sitala", False)):
+                self.assertEqual(I.only_for_macs(C.get(iid)), macs, iid)
+        with mock.patch.dict(os.environ, {"HYPNOMIX_STORE_ROOT": ""}), mock.patch.object(I.sys, "platform", "darwin"):
+            self.assertFalse(I.only_for_macs(C.get("vorago")))
         with mock.patch.dict(os.environ, {"HYPNOMIX_STORE_ROOT": ""}), mock.patch.object(I.sys, "platform", "freebsd14"):
             self.assertFalse(I.supported())
             code, st = ST.handle_get("/api/store/state", {})
@@ -843,7 +879,7 @@ class Safety(unittest.TestCase):
                 cli.main()                                                              # prints, does not fail
             self.assertTrue(bool(out.getvalue().strip()))
         self.assertTrue(I.supported())                                                  # a test root makes it available anywhere
-        self.assertIn("macOS only for now", cli.__doc__)
+        self.assertIn("the plug-in downloads are Mac builds", cli.__doc__)
 
 
 class Loopback(unittest.TestCase):
@@ -1228,7 +1264,7 @@ class App(unittest.TestCase):
 
         def fake2(url, method, params=None, timeout=3.0):
             calls.append((method, params))
-            return {"tools": [{"name": "plugin_rescan"}]} if method == "tools/list" else {}
+            return {"tools": [{"name": "plugin_scan_status"}, {"name": "plugin_rescan"}]} if method == "tools/list" else {}
         with mock.patch.object(ST, "_rpc", side_effect=fake2):
             r = ST.rescan()
         self.assertTrue(r["ok"])

@@ -572,7 +572,7 @@ class Documented(unittest.TestCase):
         for rel in ("docs/APP.md", "hypnomix/app/wiki/articles/18-store.html", "README.md"):
             self.assertRegex(squash(read(rel)), r"(?i)\bMac only\b|macOS only|only on (a )?Mac", rel)
         from hypnomix.store import cli as store_cli
-        self.assertRegex(store_cli.__doc__ or "", r"macOS only")
+        self.assertRegex(store_cli.__doc__ or "", r"plug-in downloads are Mac builds")
 
 
 class Environment(unittest.TestCase):

@@ -1,6 +1,6 @@
 // The Store tab (hypnomix/app/store.py, hypnomix/store/): free and open-source plug-ins, instruments, drum kits and
 // sample packs. Search and filter, read the licence and the source, then Install / Update / Uninstall with progress.
-// macOS only for now (on another system the tab says so). A download nobody can verify is installed only after a second,
+// On Windows and Linux only the sound sets install: the plug-in downloads are Mac builds, so those cards link to the maker. A download nobody can verify is installed only after a second,
 // plain-words confirmation (unverified: true); a running install can be cancelled.
 // Uses the page's own helpers: $, esc, get, post, go, S.
 const ST = {data: null, q: '', ptype: '', kind: '', fmt: '', lic: '', sort: 'best', mine: false, mpe: false, open: {}, updates: {}, checking: false, timer: null, pollFails: 0, pollErr: '', updateErr: ''};
@@ -181,7 +181,7 @@ async function storeView() {
   const D = await storeLoad();
   const opt = (v, cur, label) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label || v)}</option>`;
   if (D.supported === false) return `<div class="store"><h1>Store</h1><p class="sub">Free plug-ins, synths, instruments, drum kits and sample packs.</p>
-    <div class="warn">${esc(D.platform_note || 'The Store works on macOS only for now.')}</div>
+    <div class="warn">${esc(D.platform_note || 'The Store does not work on this system yet.')}</div>
     <p class="note"><a href="#" data-wiki="store">How the store works</a></p></div>`;
   const test = D.targets.test_root ? `<div class="warn">Test mode (HYPNOMIX_STORE_ROOT): everything installs under <code>${esc(D.targets.test_root)}</code>, not into your Library.</div>` : '';
   const counts = stTypeCounts(D);
@@ -209,7 +209,7 @@ async function storeView() {
       <a class="btn" href="https://github.com/ACE-Music/ACE-Step-1.5" target="_blank" rel="noopener">GitHub (ACE-Music)</a>
     </div>
   </div>
-  <p class="note">The Store works on macOS only for now. Plug-ins go into <code>${esc(D.targets.plugins)}</code>, sounds into <code>${esc(D.targets.library)}</code>. SFZ instruments and drum kits play in <b>sfizz</b> (in this store). <a href="#" data-wiki="store">How the store works</a></p>
+  <p class="note">${D.items.some(it => it.only_for_macs) ? 'The plug-ins here are the makers\' Mac downloads, so on this computer their cards open the maker\'s page; drum kits, instruments and samples install here. ' : ''}Plug-ins go into <code>${esc(D.targets.plugins)}</code>, sounds into <code>${esc(D.targets.library)}</code>. SFZ instruments and drum kits play in <b>sfizz</b> (in this store). <a href="#" data-wiki="store">How the store works</a></p>
   <div id="stlist">${storeList()}</div>
   <h2>Not in the store, and why</h2><ul class="note">${(Array.isArray(D.left_out) ? D.left_out : []).filter(x => x && typeof x === 'object').map(x => `<li><b>${esc(x.name)}</b>: ${esc(x.why)}</li>`).join('')}</ul>
   <p class="note">Catalogue ${esc(D.version)}. Licences are the publishers'; read them on their pages before releasing music made with sample content (CC-BY asks for a credit).</p></div>`;
@@ -274,7 +274,7 @@ function storeCard(it) {
       + (r.rescan ? `<div class="msg">${esc(r.rescan.message)}</div>` : '');
   }
   const acts = [];
-  if (it.method === 'page') acts.push(home ? `<a class="btn" href="${esc(home)}" target="_blank" rel="noopener">Get it from ${esc(it.vendor)}</a>` : `<span class="note">Get it from ${esc(it.vendor)}</span>`);
+  if (it.method === 'page' || it.only_for_macs && !s.installed) acts.push(home ? `<a class="btn" href="${esc(home)}" target="_blank" rel="noopener">Get it from ${esc(it.vendor)}</a>` : `<span class="note">Get it from ${esc(it.vendor)}</span>`);
   else if (!s.installed) acts.push(`<button class="primary" data-stinst="${esc(it.id)}" ${any ? 'disabled' : ''}>Install</button>`);
   else {
     if (u.update) acts.push(`<button class="primary" data-stinst="${esc(it.id)}" ${any ? 'disabled' : ''}>Update to ${esc(u.latest)}</button>`);

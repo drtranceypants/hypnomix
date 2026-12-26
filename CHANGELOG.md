@@ -113,7 +113,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   track to follow, and `--unsure-click` makes a click for only the spots worth checking by ear.
 - **Ten dubstep styles in Remix Mode and the Assistant:** five that change only the bass and keep your drums (the default), and five
   with a whole new drop, played by HypnoBass and HypnoDAW's built-in drums.
-- **Three more free plug-ins in the Store:** Neural Amp Modeler (NAM), OpenHorn (wind and brass) and Vorago (drones).
+- **Three more free plug-ins in the Store:** Neural Amp Modeler (NAM), OpenHorn (wind and brass) and Vorago (drones). The
+  Store in HypnoDAW now shows how far an install is, asks when it needs your answer, and says when something went wrong.
 
 ### Changed
 - **One name for the DAW: HypnoDAW.** The window title, menus, help and setup used to mix it with "HypnoMix Studio". It is

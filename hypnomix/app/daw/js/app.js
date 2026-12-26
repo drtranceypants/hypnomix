@@ -2160,6 +2160,15 @@
           '.hx-store-pop.top{border-color:rgba(242,184,75,.55);color:#f2b84b;background:rgba(242,184,75,.11)}',
           '.hx-store-pop.popular{border-color:var(--acc);border-color:color-mix(in srgb,var(--acc) 45%,var(--line2));color:var(--tx0)}',
           '.hx-store-urate{appearance:none;font-size:11px;font-weight:650;padding:2px 7px;border-radius:999px;border:1px solid var(--acc);background:var(--acc-bg,rgba(224,137,93,.15));color:var(--acc);cursor:pointer}',
+          '.hx-store-more{font-size:max(11px, calc(10.5px * var(--ui-scale, 1.45)));color:var(--tx1)}',
+          '.hx-store-more summary{cursor:pointer;color:var(--tx2);font-weight:600}',
+          '.hx-store-more p{margin:4px 0 0}',
+          '.hx-store-more a{color:var(--hx-acc-tx, var(--acc))}',
+          '.hx-store-job{display:grid;gap:6px;padding:8px 10px;border-radius:8px;border:1px solid var(--line2);background:var(--bg0);color:var(--tx0);font-size:max(11.5px, calc(10.5px * var(--ui-scale, 1.45)));line-height:1.45;overflow-wrap:anywhere}',
+          '.hx-store-job.err,.hx-store-job.ask{border-color:var(--acc)}',
+          '.hx-store-job-acts{display:flex;gap:6px;flex-wrap:wrap}',
+          '.hx-store-prog{height:5px;border-radius:3px;background:var(--line2);overflow:hidden}',
+          '.hx-store-prog i{display:block;height:100%;background:var(--acc)}',
           '.hx-store-ptype{font-size:11px;font-weight:650;padding:2px 8px;border-radius:999px;border:1px solid var(--acc);border:1px solid color-mix(in srgb,var(--acc) 50%,var(--line2));background:var(--bg1);color:var(--tx0)}',
         ].join('\n');
         target.appendChild(st);
@@ -2199,7 +2208,10 @@
           });
           return best;
         };
-        const isInstalled = (it) => !!((status[it.id] || {}).installed || it.installed);
+        const SI = HX.storeInstall;
+        if (SI) SI.adopt(data);
+        const statusOf = (it) => (SI && SI.status(it.id)) || status[it.id] || {};
+        const isInstalled = (it) => !!(statusOf(it).installed || it.installed);
 
         const typeCounts = Object.create(null);
         items.forEach((it) => {
@@ -2303,15 +2315,28 @@
         function buildCard(it) {
           const installed = isInstalled(it);
           let actBtn;
-          if (!installed && it.method === 'page' && it.homepage) {
+          if (!installed && (it.method === 'page' || it.only_for_macs) && it.homepage) {
             actBtn = HX.h('a.btn.sm.primary', {
               href: it.homepage, target: '_blank', rel: 'noopener',
             }, 'Get Free ↗');
           } else {
-            actBtn = HX.h('button.btn.sm' + (installed ? '' : '.primary'), {
+            // an installer package is only kept for the person to run: the plug-in is there once they did
+            const kept = installed && statusOf(it).method === 'pkg' && !statusOf(it).installer_missing;
+            const again = installed && statusOf(it).method === 'pkg' && !kept;
+            actBtn = HX.h('button.btn.sm' + (installed && !again ? '' : '.primary'), {
               type: 'button',
+              disabled: !!(SI && (SI.read(it.id) || {}).kind === 'busy'),
               onclick: async () => {
-                if (installed) {
+                if (kept) {
+                  try {
+                    const r = await postJson('/api/store/open-installer', { id: it.id });
+                    if (!(r && r.opened) && HX.toast) HX.toast('The installer could not be opened here. It is kept in ' + statusOf(it).installer, 5200);
+                  } catch (err) {
+                    if (HX.toast) HX.toast('Store: ' + err.message, 4200);
+                  }
+                  return;
+                }
+                if (installed && !again) {
                   HX.closeAppOverlay();
                   if (HX.toast) HX.toast(it.name + ' is installed — find it in the Studio Browser', 2200);
                   return;
@@ -2319,16 +2344,14 @@
                 actBtn.disabled = true;
                 actBtn.textContent = 'Installing…';
                 try {
-                  await postJson('/api/store/install', { id: it.id });
-                  actBtn.textContent = 'Queued ✓';
-                  if (HX.toast) HX.toast('Installing ' + it.name + '…', 2400);
+                  await SI.start(it);
                 } catch (err) {
                   actBtn.disabled = false;
                   actBtn.textContent = 'Install Free';
-                  if (HX.toast) HX.toast('Store install: ' + err.message, 2600);
+                  if (HX.toast) HX.toast('Store install: ' + err.message, 4200);
                 }
               },
-            }, installed ? 'Installed ✓' : 'Install Free');
+            }, kept ? 'Show installer' : again ? 'Get the installer again' : installed ? 'Installed ✓' : 'Install Free');
           }
           const fmts = Array.isArray(it.formats) && it.formats.length ? it.formats.join('/') : '';
           const metaLine = [it.vendor || it.creator, fmts, it.size, it.licence || it.license].filter(Boolean).join(' · ');
@@ -2337,7 +2360,7 @@
             : it.mpe_level === 'tool'
               ? HX.h('span.hx-ov-active-dot', { title: it.mpe_note || 'MPE tool' }, 'MPE tool')
               : (it.mpe ? HX.h('span.hx-ov-active-dot', { title: it.mpe_note || 'MPE supported' }, 'MPE') : null);
-          return HX.h('div.hx-ov-card', null,
+          const card = HX.h('div.hx-ov-card', { 'data-store-id': it.id },
             HX.h('div.hx-ov-card-h', null,
               HX.h('b', null, it.name || it.id),
               HX.h('div.hx-ov-badges', null,
@@ -2345,13 +2368,52 @@
                 HX.h('span.hx-store-ptype', null, getPType(it)))),
             buildRatingRow(it),
             HX.h('p', null, it.about || it.what || it.summary || it.description || 'Free & open-source studio tool.'),
+            buildDetails(it),
+            SI ? SI.view(it) : null,
             HX.h('div.hx-ov-card-acts', null,
               HX.h('small', null, metaLine),
               actBtn));
+          cards.set(it.id, { it, card });
+          return card;
+        }
+
+        /* what to know before installing: the maker's note, where the file comes from and how it is checked */
+        const opened = new Set();
+        function buildDetails(it) {
+          const src = it.source || {};
+          const from = src.type === 'github' ? 'https://github.com/' + src.repo + '/releases' : it.homepage;
+          const host = src.type === 'url' ? (/^https:\/\/([^/]+)/i.exec(String(src.url || '')) || [])[1] : '';
+          const check = {
+            pinned: 'The download is checked against a fingerprint kept in the Store.',
+            github: 'The download is checked against the fingerprint GitHub publishes for it. If there is none, you are asked first.',
+            none: 'The maker publishes no fingerprint, so the download cannot be checked. You are asked first.',
+          }[it.verification];
+          const lines = [
+            it.note ? HX.h('p', null, it.note) : null,
+            it.only_for_macs ? HX.h('p', null, 'The Store’s own download is for Macs. The maker’s page shows whether there is one for this computer.') : it.method === 'pkg' ? HX.h('p', null, 'It comes as an installer from its maker: the Store downloads it, and you read it and run it yourself.') : null,
+            check && it.method !== 'page' && !it.only_for_macs ? HX.h('p', null, check) : null,
+            /^https:\/\//i.test(String(from || '')) ? HX.h('p', null, src.type === 'github' ? 'Source: ' : 'Maker: ', HX.h('a', { href: from, target: '_blank', rel: 'noopener' }, String(from).replace(/^https:\/\//i, '').replace(/\/$/, '')), host ? '. The file comes from ' + host + '.' : null) : null,
+          ].filter(Boolean);
+          if (!lines.length) return null;
+          return HX.h('details.hx-store-more', {
+            open: opened.has(it.id),
+            ontoggle: (e) => { if (e.target.open) opened.add(it.id); else opened.delete(it.id); },
+          }, HX.h('summary', null, it.note ? 'Good to know before you install' : 'Where it comes from'), ...lines);
+        }
+
+        const cards = new Map();
+        if (SI) {
+          SI.watch((id) => {
+            if (!grid.isConnected) return false;
+            const c = cards.get(id);
+            if (c && c.card.isConnected) c.card.replaceWith(buildCard(c.it));
+            return true;
+          });
         }
 
         function draw() {
           grid.replaceChildren();
+          cards.clear();
           const words = query ? query.split(/\s+/).filter(Boolean) : [];
           const filtered = items.filter((it) => {
             const ptype = getPType(it);
