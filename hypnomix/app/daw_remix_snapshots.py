@@ -1126,10 +1126,15 @@ def restore_snapshot(
     dest_existed = dest is not None and dest.is_file()
 
     # 2. Mandatory pre-restore auto-backup of the file about to be replaced
+    # (going back to such a backup: its own name goes in, not the whole sentence once more inside the sentence)
+    said, head = str(target.get("summary") or snapshot_id), "Auto-backup before restoring "
+    title = f"'{said}'" if not said.startswith(head) else said[len(head):]
+    if said.startswith(head + "'"):
+        title = f"the backup made before {title}"
     backup_res = create_timetravel_snapshot(
         folder,
         trigger="pre_restore_backup",
-        summary=f"Auto-backup before restoring '{target.get('summary', snapshot_id)}'",
+        summary=f"Auto-backup before restoring {title}",
         human_edits_count=0,
         ardour_path=dest if dest_existed else active_ardour,
         make_active=False,
