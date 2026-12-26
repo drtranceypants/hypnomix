@@ -2109,8 +2109,9 @@
       // Even when a session has no Return buses yet, always show ready-to-use A REV & B DLY knobs.
       // Dragging either knob (or pressing ArrowUp / clicking Post) lazily creates the Return bus + plugin + send.
       const defaultVirtualReturns = [
-        { letter: 'A', name: 'Reverb', pluginName: 'ACE Reverb', lv2Uri: 'lv2:urn:ardour:a-reverb', color: '#4db6ac' },
-        { letter: 'B', name: 'Delay', pluginName: 'ACE Delay', lv2Uri: 'lv2:urn:ardour:a-delay', color: '#7986cb' },
+        /* set = its controls: a return carries only the effect (Blend / Dry-Wet all the way up), the delay follows the tempo */
+        { letter: 'A', name: 'Reverb', pluginName: 'ACE Reverb', lv2Uri: 'lv2:urn:ardour:a-reverb', set: { 4: 1 }, color: '#4db6ac' },
+        { letter: 'B', name: 'Delay', pluginName: 'ACE Delay', lv2Uri: 'lv2:urn:ardour:a-delay', set: { 7: 100, 4: 1 }, color: '#7986cb' },
       ];
       HX._creatingDefaultReturnBus = HX._creatingDefaultReturnBus || {};
       const ensureDefaultReturnBus = async (spec, targetDb) => {
@@ -2123,13 +2124,20 @@
           if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
             try {
               if (!found) {
-                await HX.mcp.call('tracks_add', { type: 'bus', count: 1, name: spec.name, insert: 'end' });
+                await HX.mcp.call('buses_add', { type: 'audio', count: 1, name: spec.name, inputChannels: 2, outputChannels: 2 });
                 createdBus = true;
                 if (typeof HX.loadFromEngine === 'function') await HX.loadFromEngine();
                 const refreshedRets = (S.session && Array.isArray(S.session.returns)) ? S.session.returns : [];
                 found = refreshedRets.find((rt) => rt && String(rt.name || '').trim().toLowerCase() === key);
-                if (found && (!HX.mcp.has || HX.mcp.has('plugins_add'))) {
-                  try { await HX.mcp.call('plugins_add', { track: found.id, plugin: spec.lv2Uri }); } catch (_) {}
+                if (found) {
+                  try {
+                    const fx = await HX.mcp.call('plugin_add_by_plugin_id', { id: found.id, pluginId: spec.lv2Uri });
+                    for (const c of Object.keys(spec.set)) {
+                      await HX.mcp.call('plugin_set_parameter_by_control_value', { id: found.id, pluginIndex: (fx && fx.pluginIndex) || 0, controlId: Number(c), value: spec.set[c] });
+                    }
+                  } catch (e) {
+                    if (HX.log) HX.log('err', spec.pluginName + ' · ' + (e && e.message ? e.message : e));
+                  }
                 }
               }
               let sentOk = false;

@@ -1699,38 +1699,32 @@
           t = updated.slice().reverse().find((tr) => tr && !tr.isMaster && !tr.isReturn) || null;
         }
         if (!t) {
-          if (HX.toast) HX.toast('Add or select a track first to load native hx-looper');
+          if (HX.toast) HX.toast('Add or select a track first: the HypnoMix Looper plug-in goes on a track');
           return false;
         }
-        const desc = { name: 'hx-looper', pluginId: 'hx-looper', uniqueId: 'hx-looper', type: 'CLAP', format: 'CLAP', isEffect: true };
-        if (typeof HX.insertPlugin === 'function') await HX.insertPlugin(t, desc);
-        else if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-          await HX.mcp.call('plugin_add', { id: t.id, pluginId: 'hx-looper', uniqueId: 'hx-looper', type: 'CLAP' });
-        }
-        if (HX.toast) HX.toast('Loaded Native Engine hx-looper on ' + t.name);
-        return true;
+        return !!(HX.insertPlugin && HX.ENGINE_PLUGINS && await HX.insertPlugin(t, HX.ENGINE_PLUGINS.looper));   /* it says itself what happened */
       }
 
       const engineOn = !!(HX.mcp && HX.mcp.connected);
       ui.audioModeBadge = el('span', {
         className: 'hx-engine-badge ' + (engineOn ? 'is-bridge' : 'is-webaudio'),
-        title: engineOn ? 'WebAudio Looper Console — Engine connected (load native hx-looper for zero-latency engine audio)' : 'WebAudio Looper Console — runs in browser AudioWorklet',
+        title: engineOn ? 'WebAudio Looper Console — Engine connected (put the HypnoMix Looper plug-in on a track to loop inside the engine)' : 'WebAudio Looper Console — runs in browser AudioWorklet',
         text: engineOn ? 'WebAudio · Engine Ready' : 'WebAudio Looper',
       });
       ui.loadNativeLooperBtn = el('button', {
         type: 'button',
         className: 'lp-act-btn hx-load-native-btn',
-        'aria-label': 'Load Native Engine hx-looper on Track',
-        title: 'Insert the native engine looper plugin (hx-looper) onto the selected track',
-        text: '+ Native hx-looper',
+        'aria-label': 'Put the HypnoMix Looper plug-in on the selected track',
+        title: 'Put the HypnoMix Looper, the engine’s own looper plug-in, on the selected track',
+        text: '+ Looper plug-in',
         onClick: () => { loadNativeLooperOnTrack(); },
       });
       ui.loadNativeSynthBtn = el('button', {
         type: 'button',
         className: 'lp-act-btn hx-load-native-btn',
-        'aria-label': 'Load Native Engine hx-synth on Track',
-        title: 'Insert native engine synth (hx-synth) on a MIDI track and bridge MPE Synth playback to the engine',
-        text: '+ Native hx-synth',
+        'aria-label': 'Put the HypnoMix Synth plug-in on a MIDI track',
+        title: 'Put the HypnoMix Synth, the engine’s own synthesizer, on a MIDI track and play it from the MPE Synth',
+        text: '+ Synth plug-in',
         onClick: () => {
           if (HX.mpeSynth && typeof HX.mpeSynth.loadNativeEngineOnTrack === 'function') HX.mpeSynth.loadNativeEngineOnTrack();
         },
@@ -1739,8 +1733,8 @@
       const padFlavors = (HX.sliceMidi && Array.isArray(HX.sliceMidi.PAD_FLAVORS) && HX.sliceMidi.PAD_FLAVORS.length)
         ? HX.sliceMidi.PAD_FLAVORS
         : [
-            { id: 'op1-varispeed',   short: 'OP-1 Varispeed' },
-            { id: 'messina-harmony', short: 'Messina Pads' },
+            { id: 'op1-varispeed',   short: 'Varispeed'      },
+            { id: 'messina-harmony', short: 'Choir Pads' },
             { id: 'cavern-delay',    short: 'Cavern Delay' },
             { id: 'broken-tape',     short: 'Broken Tape' },
             { id: 'micro-stutter',   short: 'Micro-Stutter' },
@@ -1748,8 +1742,8 @@
           ];
       ui.padFlavorSel = el('select', {
         className: 'lp-act-btn lp-pad-flavor-sel',
-        'aria-label': 'Bon Iver Pad Instrument Flavor',
-        title: 'Choose Bon Iver sampler flavor when slicing a loop or clip to Push 3 pads',
+        'aria-label': 'Sound of the playable pads',
+        title: 'How the slices sound when a loop or a clip is cut up for the pads',
       }, ...padFlavors.map((f) => el('option', { value: f.id, text: f.short || f.name })));
 
       function encodeAudioBufferInt16B64(buf) {
@@ -1781,7 +1775,7 @@
         return { samples_b64: btoa(bin), channels: nCh, sr: Math.max(8000, Math.round(rawSr / stride)) };
       }
 
-      async function sliceActiveLoopToBonIverPads() {
+      async function sliceActiveLoopToPads() {
         if (!HX.sliceMidi || typeof HX.sliceMidi.sliceToPadInstrument !== 'function') {
           if (HX.toast) HX.toast('Pad sampler module is not loaded yet');
           return null;
@@ -1810,7 +1804,7 @@
           ? (srcTrack.clips.find((c) => c && c.id === selClipId && c.kind === 'audio') || srcTrack.clips.find((c) => c && c.kind === 'audio') || null)
           : null;
         if (!encoded && !srcClip) {
-          if (HX.toast) HX.toast('Record a loop or select an audio clip first, then slice to Bon Iver Pads');
+          if (HX.toast) HX.toast('Record a loop or select an audio clip first, then slice it to pads');
           return null;
         }
         return HX.sliceMidi.sliceToPadInstrument(srcTrack, srcClip, flavor, {
@@ -1823,12 +1817,12 @@
 
       ui.sliceLooperToPadsBtn = el('button', {
         type: 'button',
-        id: 'lpSliceBonIverPadsBtn',
+        id: 'lpSlicePadsBtn',
         className: 'lp-act-btn hx-load-native-btn',
-        'aria-label': 'Slice Loop or Track to Bon Iver Pad Instrument',
-        title: 'Slice the active loop or selected track clip into a 16-pad Bon Iver Sampler Instrument armed for Push 3',
+        'aria-label': 'Slice the loop or track to playable pads',
+        title: 'Slice the active loop or selected track clip into 16 playable pads on a new track, ready to record',
         text: 'Slice → Pads',
-        onClick: () => { sliceActiveLoopToBonIverPads().catch((e) => HX.toast && HX.toast(e.message)); },
+        onClick: () => { sliceActiveLoopToPads().catch((e) => HX.toast && HX.toast(e.message)); },
       });
 
       const actionGroup = el('div', { className: 'lp-actions-group' },
@@ -2989,12 +2983,7 @@
         const tracks = (sess && sess.tracks) || [];
         let t = (HX.track && HX.S && HX.S.ui && HX.track(HX.S.ui.trackId)) || tracks[0] || null;
         if (!t) return false;
-        const desc = { name: 'hx-looper', pluginId: 'hx-looper', uniqueId: 'hx-looper', type: 'CLAP', format: 'CLAP', isEffect: true };
-        if (typeof HX.insertPlugin === 'function') await HX.insertPlugin(t, desc);
-        else if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-          await HX.mcp.call('plugin_add', { id: t.id, pluginId: 'hx-looper', uniqueId: 'hx-looper', type: 'CLAP' });
-        }
-        return true;
+        return !!(HX.insertPlugin && HX.ENGINE_PLUGINS && await HX.insertPlugin(t, HX.ENGINE_PLUGINS.looper));
       },
     };
   }

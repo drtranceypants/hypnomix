@@ -60,6 +60,7 @@ from pathlib import Path
 from hypnomix.core import loopback, tools
 _ORIG_LOOPBACK_URLOPEN = loopback.urlopen
 from . import daw_audio
+from . import daw_midi_clip_length as MCL
 
 READY = re.compile(r"^HYPNOMIX-ENGINE READY port=(\d+)(?: .*)?$")       # whole lines only, from the engine's stdout
 ERROR = re.compile(r"^HYPNOMIX-ENGINE ERROR (.*)$")
@@ -3305,6 +3306,7 @@ class Engine:
         self.dirty = False                         # a changing call went through since the last save (or since it started)
         self._imports = 0                          # session_import_audio calls in flight: the engine answers nothing else meanwhile
         self._imports_lock = threading.Lock()
+        self._stems_kept = False                   # tracks were written out as stems: see _give_up_names
         self._edits = 0                            # changes so far: a save only clears what it saw
         self.edirty = False                        # the engine's OWN unsaved flag, as last read (changes made without the app)
         self._eseen = 0.0                          # when it was last read (or last tried)
@@ -4314,6 +4316,8 @@ class Engine:
         guarded = self._guard_track_add_send(url, payload)
         if guarded is not None:
             return guarded
+        payload = self._fit_midi_clip(url, payload)
+        renamed = self._give_up_names(url, payload)
         try:
             code, raw = post_json(url, payload, timeout)
         except Exception as e:
@@ -4324,6 +4328,7 @@ class Engine:
                 self.mode, self.state = None, "stopped"
                 self.error = f"the HypnoDAW window at {url} stopped answering"
             return 502, _err(None, -32000, f"engine unreachable at {url}: {e}")
+        self._names_back(url, renamed, code, raw)
         self._track(payload, edits0, code, raw)
         if code == 200 and self._calls_session_sync_tool(payload):
             bad = _failed_ids(code, raw)
@@ -4373,6 +4378,8 @@ class Engine:
                 sent += 1
                 replies.append(bytes(guarded_i[1]).strip())
                 continue
+            item = self._fit_midi_clip(url, item)
+            renamed_i = self._give_up_names(url, item)
             try:
                 c_i, r_i = post_json(url, item, left)
             except Exception as e:
@@ -4387,6 +4394,7 @@ class Engine:
                 return partial(502, f"engine unreachable at {url} after {sent} of {total} messages: {e}")
             sent += 1
             r_i = r_i if isinstance(r_i, (bytes, bytearray)) else str(r_i or "").encode()
+            self._names_back(url, renamed_i, c_i, r_i)
             if not r_i.strip() and c_i in (200, 202, 204):      # a notification has no reply: never `[,{...}]`
                 continue
             if c_i != 200 and code == 200:
@@ -4478,6 +4486,57 @@ class Engine:
                 },
             }).encode()
         return None
+
+    def _fit_midi_clip(self, url, payload):
+        """A new or resized MIDI clip in a song whose tempo changes: the message with the end that makes the clip as long as
+        it was asked for (daw_midi_clip_length.py says why it would not be). Anything else goes as it came."""
+        if isinstance(payload, (bytes, bytearray)) and b"region" not in payload or isinstance(payload, str) and "region" not in payload:
+            return payload
+        try:
+            msg = json.loads(payload) if isinstance(payload, (bytes, bytearray, str)) else payload
+            name, args = str(msg["params"]["name"]).replace("/", "_"), msg["params"]["arguments"]
+        except (ValueError, TypeError, KeyError):
+            return payload
+        if name not in MCL.NEW + MCL.RESIZE or not isinstance(args, dict):
+            return payload
+        if name in MCL.RESIZE:                             # an audio clip is as long as it is told to be
+            info = self._read_tool(url, "region_get_info", {"regionId": str(args.get("regionId"))})
+            if not info or info.get("type") != "midi":
+                return payload
+        fitted = MCL.fitted(args, self._read_tool(url, "tempo_get_map", {}))
+        if fitted is None:
+            return payload
+        msg = {**msg, "params": {**msg["params"], "arguments": fitted}}
+        return json.dumps(msg).encode() if isinstance(payload, (bytes, bytearray)) else json.dumps(msg) if isinstance(payload, str) else msg
+
+    def _give_up_names(self, url, payload):
+        """The engine (0.6.2) holds on to every track it has written out as a stem until the session is closed, also
+        after the track was removed, and with it the name of its outputs: a new track of that name could not be made
+        ("unable to create port"), and an imported one could not be renamed to it. So a track that is about to be
+        removed gives its name up first. -> (track id, the name it had) for `_names_back`, or None."""
+        if _calls_tool(payload, "stems_export"):
+            self._stems_kept = True
+        if not self._stems_kept or not _calls_tool(payload, "track_remove"):
+            return None
+        try:
+            msg = json.loads(payload) if isinstance(payload, (bytes, bytearray, str)) else payload
+            args = msg["params"]["arguments"]
+        except (ValueError, TypeError, KeyError):
+            return None
+        if not isinstance(args, dict) or args.get("confirm") is not True:       # it will be refused
+            return None
+        rid = next((str(args[k]) for k in ("track_id", "trackId", "id") if args.get(k) not in (None, "")), "")
+        listed = self._read_tool(url, "tracks_list", {"includeHidden": True}) or {}
+        tracks = listed.get("tracks") if isinstance(listed.get("tracks"), list) else []
+        name = next((str(t.get("name") or "") for t in tracks if isinstance(t, dict) and str(t.get("id")) == rid), "")
+        if not name or self._read_tool(url, "track_rename", {"id": rid, "newName": f"{name[:80]} (removed {rid})"}) is None:
+            return None
+        return rid, name
+
+    def _names_back(self, url, renamed, code, raw):
+        """The track was not removed after all: it is called what it was called."""
+        if renamed and _failed_ids(code, raw):
+            self._read_tool(url, "track_rename", {"id": renamed[0], "newName": renamed[1]})
 
     def _calls_session_sync_tool(self, payload):
         return any(_calls_tool(payload, t) for t in self._SESSION_SYNC_TOOLS)
@@ -6401,7 +6460,7 @@ def audio_to_midi_post(body):
 
 
 def slice_pad_instrument_post(body):
-    """POST /api/daw/slice-pad-instrument: slice a clip/track/looper buffer into a 16-pad Bon Iver sampler instrument."""
+    """POST /api/daw/slice-pad-instrument: slice a clip/track/looper buffer into a 16-pad sampler instrument."""
     import base64
     import math
     import tempfile
@@ -7865,10 +7924,10 @@ def handle_post(path, body, headers=None, *, host_context=False, client_addr="")
         return mpe_set(body)
     if path == "/api/daw/audio-to-midi":              # Slice to MIDI Track / Convert Audio to MIDI (Drums / Melody / Harmony)
         return audio_to_midi_post(body)
-    if path == "/api/daw/pad-flavors":                # List Bon Iver Clip-to-Pad Sampler Instrument flavors
+    if path == "/api/daw/pad-flavors":                # List the clip-to-pad sampler instrument flavors
         from hypnomix.create import pad_sampler as PS
         return 200, {"ok": True, "flavors": PS.list_pad_flavors()}
-    if path == "/api/daw/slice-pad-instrument":       # Slice clip/track/looper audio into 16-pad Bon Iver Sampler Instrument
+    if path == "/api/daw/slice-pad-instrument":       # Slice clip/track/looper audio into a 16-pad sampler instrument
         return slice_pad_instrument_post(body)
     if path == "/api/daw/entrancer":                  # DJ Mode / The Entrancer live DSP via entrancer_fx.render
         return entrancer_post(body)
@@ -8145,6 +8204,12 @@ def handle_post(path, body, headers=None, *, host_context=False, client_addr="")
         except ImportError:
             return 503, {"ok": False, "error": "Stem separation backend is not installed"}
         return DSTM.handle_post(path, body, engine=ENGINE)
+    if path == "/api/daw/clip-file":                  # one file with exactly the part of the recording a clip plays
+        from hypnomix.app import daw_clip_file as DCF
+        return DCF.handle_post(path, body, engine=ENGINE)
+    if path in ("/api/daw/parts/levels", "/api/daw/parts/loudness"):   # how loud new tracks, and tracks with new effects, are
+        from hypnomix.app import daw_part_levels as DPL
+        return DPL.handle_post(path, body, engine=ENGINE)
     if path == "/api/daw/render-and-measure":
         from hypnomix.app import daw_measure_render as DMR
         return DMR.render_and_measure(body, engine=ENGINE)

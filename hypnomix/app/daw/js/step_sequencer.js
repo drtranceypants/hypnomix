@@ -427,15 +427,16 @@
     }
 
     const livePos = typeof HX.pos === 'function' ? HX.pos() : NaN;
-    const startBeat = Number.isFinite(livePos)
-      ? Math.max(0, Math.floor(livePos))
-      : ((S.transport && Number.isFinite(S.transport.beat)) ? Math.max(0, Math.floor(S.transport.beat)) : 0);
+    const heard = Number.isFinite(livePos) ? livePos : (S.transport && Number.isFinite(S.transport.beat) ? S.transport.beat : 0);
+    /* the beat of the music the playhead is in, and the pattern's length from there (js/tempogrid.js) */
+    const G = HX.grid && HX.grid.map ? HX.grid : null;
+    const startBeat = Math.max(0, G ? G.view(Math.floor(G.music(heard) + 1e-6)) : Math.floor(heard));
     const clipName = 'Step Pattern (' + (PRESETS[state.preset] ? PRESETS[state.preset].label.split('·')[0].trim() : 'Custom') + ')';
     const hasTool = (name) => !!(HX.mcp && (!HX.mcp.has || HX.mcp.has(name)));
 
     if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function'
       && (hasTool('midi_region_add_samples') || hasTool('midi_region_add_bbt'))
-      && hasTool('midi_note_import_json_into_region')) {
+      && hasTool('midi_note_edit')) {
       try {
         const sr = Number(S.session && S.session.sampleRate) || 48000;
         /* the timeline's beats run at the session's own tempo, whatever it is (currentBpm() is the preview's
@@ -443,7 +444,8 @@
         const rawTempo = Number(S.session && (S.session.tempo || S.session.bpm));
         const bpm = Number.isFinite(rawTempo) && rawTempo > 0 ? rawTempo : currentBpm();
         const startSample = Math.round((startBeat * 60 / bpm) * sr);
-        const endSample = startSample + Math.max(1, Math.round((lenBeats * 60 / bpm) * sr));
+        const viewLen = G ? HX.noteToView(startBeat, lenBeats) : lenBeats;
+        const endSample = startSample + Math.max(1, Math.round((viewLen * 60 / bpm) * sr));
         const mt = sessionMeter();
         const bpb = mt.bpb;
         const startBar = Math.floor(startBeat / bpb + 1e-9) + 1;
@@ -468,17 +470,13 @@
             });
         const rid = reg && ((reg.created && reg.created.regionId) || reg.regionId || reg.region_id || reg.id);
         if (rid) {
-          await HX.mcp.call('midi_note_import_json_into_region', {
+          /* written as edits, not as an import: only those carry each step's chance (js/mcp.js sends percent as 0-1) */
+          await HX.mcp.call('midi_note_edit', {
             regionId: String(rid),
-            midi: {
-              midi_events: notes.map((n) => ({
-                note: n.pitch,
-                start_beats: n.start,
-                length_beats: n.duration,
-                velocity: n.velocity,
-                chance: n.chance,
-              })),
-            },
+            edits: notes.map((n) => ({
+              add: true, channel: 1, note: n.pitch, startBeats: n.start, lengthBeats: n.duration, velocity: n.velocity,
+              probability: Math.round(n.chance * 100),
+            })),
           });
           if (HX.toast) HX.toast('Printed ' + notes.length + ' notes to ' + target.name, 2600);
           return { ok: true, count: notes.length, trackId: target.id, regionId: rid };

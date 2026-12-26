@@ -6401,9 +6401,9 @@
     if (voiceDlg && voiceDlg.ov.isConnected) { voiceDlg.focus(); return voiceDlg.ov; }
     const prevFocus = document.activeElement;
     const hit = findAudioClip('vox') || findAudioClip();
-    const st = { source: '', beat: 0, target: '', caps: null, backend: 'seed_vc', busy: false, closed: false };
+    const st = { source: '', clip: null, beat: 0, target: '', caps: null, backend: 'seed_vc', busy: false, closed: false };
     const fileName = (p) => String(p || '').split(/[\\/]/).pop();
-    if (hit) { st.source = String(hit.clip.path || hit.clip.sourcePath || '').trim(); st.beat = Number(hit.clip.start) || 0; }
+    if (hit) { st.clip = hit.clip; st.beat = Number(hit.clip.start) || 0; }   // its file is asked for when the work starts: a cut clip sends only its own part
 
     const status = h('div.vc-status', { role: 'status', 'aria-live': 'polite' }, 'Checking which voice converters are on this computer…');
     const srcName = h('span.vc-file');
@@ -6422,7 +6422,7 @@
     for (let n = 12; n >= -12; n--) pitch.append(h('option', { value: String(n) }, n === 0 ? 'Same pitch' : (n > 0 ? '+' : '−') + Math.abs(n) + ' semitone' + (Math.abs(n) === 1 ? '' : 's')));
     pitch.value = '0';
     const pickFile = (set) => async () => { const p = await HX.pickPath('audio'); if (p && !st.closed) { set(p); sync(); } };
-    const srcBtn = h('button.btn.sm', { type: 'button', onclick: pickFile((p) => { st.source = p; st.beat = 0; }) }, 'Choose…');
+    const srcBtn = h('button.btn.sm', { type: 'button', onclick: pickFile((p) => { st.source = p; st.clip = null; st.beat = 0; }) }, 'Choose…');
     const tgtBtn = h('button.btn.sm', { type: 'button', onclick: pickFile((p) => { st.target = p; }) }, 'Choose…');
     const goBtn = h('button.btn.primary', { type: 'button', disabled: true, onclick: () => convert() }, 'Convert to a New Track');
     const closeBtn = h('button.btn', { type: 'button', onclick: () => close() }, 'Close');
@@ -6431,14 +6431,14 @@
     /* RVC counts a voice model you pick here, so a missing model alone only means "choose one" */
     const needsModelOnly = (c) => !!c && !c.available && st.backend === 'rvc_v2' && (c.missing_dependencies || []).length > 0 && c.missing_dependencies.every((m) => /\.pth/.test(m));
     function sync() {
-      srcName.textContent = st.source ? fileName(st.source) : 'None chosen';
-      srcName.title = st.source;
+      srcName.textContent = st.clip ? (st.clip.name || 'Audio clip') : (st.source ? fileName(st.source) : 'None chosen');
+      srcName.title = st.clip ? 'The clip in the song, exactly as long as it plays' : st.source;
       tgtName.textContent = st.target ? fileName(st.target) : 'None chosen';
       tgtName.title = st.target;
       tgtLabel.textContent = st.backend === 'rvc_v2' ? 'Voice model (.pth)' : 'New voice (sample)';
       const c = cap();
       const usable = !!c && (c.available || needsModelOnly(c));
-      goBtn.disabled = st.busy || !(usable && st.source && st.target);
+      goBtn.disabled = st.busy || !(usable && (st.source || st.clip) && st.target);
       goBtn.textContent = st.busy ? 'Converting…' : 'Convert to a New Track';
       [srcBtn, tgtBtn, engine, pitch, vibrato.inp, breath.inp].forEach((el) => { el.disabled = st.busy; });
       if (st.busy || !st.caps) return;
@@ -6463,13 +6463,26 @@
     async function convert() {
       st.busy = true; sync();
       say('Converting your vocal. A full song can take several minutes; you can close this and keep working.');
+      let failed = '', doneMsg = '', source = st.source;
+      if (st.clip) {
+        try {
+          source = (await HX.stemSeparate.clipFile(st.clip)).path;
+          if (!source) failed = HX.stemSeparate.NO_CLIP_FILE;
+        } catch (e) { failed = String((e && e.message) || e); }
+        if (failed) {
+          st.busy = false;
+          if (st.closed) { HX.toast('Could not convert the vocal: ' + failed, 7000); return; }
+          sync(); say('Could not convert the vocal: ' + failed, true);
+          return;
+        }
+        st.beat = Number(st.clip.start) || 0;
+      }
       const body = {
-        backend: st.backend, source_audio_path: st.source,
+        backend: st.backend, source_audio_path: source,
         keep_human_vibrato: Number(vibrato.inp.value) / 100, keep_human_breath: Number(breath.inp.value) / 100,
         pitch_shift_semitones: Number(pitch.value) || 0,
       };
       body[st.backend === 'rvc_v2' ? 'model_path' : 'reference_audio_path'] = st.target;
-      let failed = '', doneMsg = '';
       try {
         const r = await HX.api.post('/api/daw/voice-convert/run', body);
         if (!r || !r.output_path) throw new Error((r && r.error) || 'no new take was made');

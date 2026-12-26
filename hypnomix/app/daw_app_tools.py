@@ -285,10 +285,10 @@ def execute(
         if not matched:
             return {"ok": False, "error": f"No tracks matched target {target!r}", "added": []}
 
-        # Resolve plugin uniqueId/name from engine's plugin_list (exact/canonical match only)
+        # Resolve plugin uniqueId/name from the engine's plug-in list (exact/canonical match only)
         aliases = HYPNO_PLUGIN_ALIASES.get(plugin_req.lower(), (plugin_req,))
         alias_l = {a.lower() for a in aliases}
-        search_res = _engine_call(engine, "plugin_list", {"search": aliases[0]}) or {}
+        search_res = _engine_call(engine, "plugin_list_available", {"search": aliases[0]}) or {}
         plist = search_res.get("plugins") if isinstance(search_res, dict) else (search_res or [])
         chosen = None
         for cand in plist:
@@ -333,20 +333,16 @@ def execute(
                 skipped.append({"track_id": tid, "track_name": tr.get("name"), "reason": "already_present"})
                 continue
 
-            add_args: dict[str, Any] = {"id": tid}
-            if chosen_uid:
-                add_args["uniqueId"] = chosen_uid
-                if chosen.get("type"):
-                    add_args["type"] = chosen["type"]
-            else:
-                add_args["name"] = chosen_name
             try:
-                res = _engine_call(engine, "plugin_add", add_args)
+                if chosen.get("pluginId"):
+                    res = _engine_call(engine, "plugin_add_by_plugin_id", {"id": tid, "pluginId": str(chosen["pluginId"])})
+                else:
+                    res = _engine_call(engine, "plugin_add_by_unique_id", {"id": tid, "uniqueId": chosen_uid, "type": str(chosen.get("type") or "")})
                 entry = {"track_id": tid, "track_name": tr.get("name"), "plugin": chosen_name}
                 if preset_name and isinstance(res, dict) and res.get("pluginIndex") is not None:
                     try:
                         _engine_call(engine, "plugin_load_preset", {
-                            "id": tid, "pluginIndex": int(res["pluginIndex"]), "preset": preset_name,
+                            "track_id": tid, "processor_id": str(int(res["pluginIndex"])), "preset": preset_name,
                         })
                         entry["preset"] = preset_name
                     except Exception as pe:

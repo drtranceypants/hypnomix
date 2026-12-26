@@ -1349,18 +1349,25 @@
     if (HX.mcp && HX.mcp.connected) {
       /* through live.js: checks the edit lock, reads the chain back and records one undo step (plugChain) */
       if (HX.liveEngine && HX.liveEngine.addPlugin) return HX.liveEngine.addPlugin(t, p, { viaAdd: HX.mcp.has('plugin_add') });
-      return;
+      return false;
     }
     try {
       await callPluginTool('plugin_add', { id: t.id, pluginId: p.pluginId, uniqueId: p.uniqueId, type: p.type, name: p.name });
       HX.log && HX.log('mock', 'plugin_add ' + JSON.stringify({ id: t.id, pluginId: p.pluginId }));
       HX.toast && HX.toast('Added ' + p.name + ' to ' + t.name);
       S.ui.bottom = 'devices'; HX.emit('devices', t.id); HX.emit('session-light');
+      return true;
     } catch (e) {
       HX.toast && HX.toast('Could not add ' + p.name + ': ' + e.message, 3200);
+      return false;
     }
   }
-  HX.insertPlugin = insertPlugin;
+  HX.insertPlugin = insertPlugin;   /* resolves to true when the plug-in is on the track */
+  /* the engine's own synth and looper, by the names and ids its plug-in list gives them */
+  HX.ENGINE_PLUGINS = {
+    synth: { name: 'HypnoMix Synth', pluginId: 'lv2:urn:hypnomix:synth', uniqueId: 'urn:hypnomix:synth', type: 'lv2', format: 'LV2', isInstrument: true },
+    looper: { name: 'HypnoMix Looper', pluginId: 'lv2:urn:hypnomix:looper', uniqueId: 'urn:hypnomix:looper', type: 'lv2', format: 'LV2', isEffect: true },
+  };
 
   /* ── HypnoMix Turnaround in Studio is the real Lua plug-in (hypnomix/ardour/lua/hypnomix_turnaround.lua):
      its Preset control (index 22) picks one of the 16 built-in presets inside the DSP, Mode (index 31) selects

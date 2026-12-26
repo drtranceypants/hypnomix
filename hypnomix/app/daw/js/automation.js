@@ -2588,6 +2588,8 @@
     },
     done: (op) => A.loadLane(op.trackId, op.key).then(A.refreshHeaders).catch(() => {}),
   };
+  /* the first tempo is what the view's time axis is measured in: the transport keeps the audio and the playhead in place */
+  const firstTempo = (bpm) => { if (HX.tempo && typeof HX.tempo.applyLocalBpm === 'function') HX.tempo.applyLocalBpm(bpm); else S.session.tempo = bpm; };
   H.tempoPoints = {
     undo: 'set tempo map',
     tracks: () => [],
@@ -2596,7 +2598,7 @@
       const next = normTempoPoints(v);
       A.tempo.points = next;
       A.tempo.loaded = true;
-      if (S && S.session && next.length) { S.session.tempo = next[0].bpm; S.session._userSetTempo = true; }   // drawn by hand: a dropped file never replaces it
+      if (S && S.session && next.length) { firstTempo(next[0].bpm); S.session._userSetTempo = true; }   // drawn by hand: a dropped file never replaces it
       if (HX.arrange) HX.arrange.dirty = true;
       A.refreshHeaders();
     },
@@ -2610,8 +2612,9 @@
       };
     },
     done: (op, v) => {
-      if (S && S.session && v && v.length) S.session.tempo = normTempoPoints(v)[0].bpm;   // an engine undo or redo does not come through apply
-      return HX.mcp && HX.mcp.connected ? A.loadTempo().catch(() => {}) : Promise.resolve();
+      if (S && S.session && v && v.length) firstTempo(normTempoPoints(v)[0].bpm);   // an engine undo or redo does not come through apply
+      if (!(HX.mcp && HX.mcp.connected)) return Promise.resolve();
+      return A.loadTempo().catch(() => {}).then(() => (HX.tempo && HX.tempo.settle ? HX.tempo.settle() : null)).catch(() => {});
     },
   };
   H.autoState = {

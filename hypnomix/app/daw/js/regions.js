@@ -2458,11 +2458,49 @@
       await readTempoBack();
     }
   }
+  /* The undo of an import removes the tracks it had made, and the engine's own redo would put the clips on those: tracks
+     that are gone. So its redo brings the files in once more. The engine forgets its other undone steps with that, and
+     the edits that followed name the old tracks, so those can't be redone. */
+  const importTracksGone = (o) => {
+    const ids = (o.param === 'regionImport' && o.after && o.after.trackIds) || [];
+    return ids.length > 0 && !ids.some((id) => HX.track(id));
+  };
+  async function importAgain(o) {
+    const a = o.after;
+    const before = new Set(HX.allTracks().map((t) => t.id));
+    HX.mcp._importing = (HX.mcp._importing || 0) + 1;
+    let r;
+    try {
+      r = await HX.mcp.call('session_import_audio', { paths: a.paths, position_samples: a.position || 0, mode: 'new_tracks' }, { timeoutMs: 600000 });
+    } finally { HX.mcp._importing--; }
+    if (!r || !r.imported || !r.imported.length) {
+      const f = r && r.failed && r.failed[0];
+      throw new Error(HX.cleanEngineError((f && (f.error || f.reason)) || 'the files could not be read again'));
+    }
+    if (HX.engineJob) HX.engineJob.pruneRedo(); else S.future.length = 0;
+    o.engineSteps = ['insert file'];
+    await reloadKeepingHistory();
+    a.trackIds = HX.allTracks().filter((t) => !before.has(t.id)).map((t) => t.id);
+    o.trackId = a.trackIds[0] || o.trackId;
+    if (a.insertBelowTrackId && a.trackIds.length) await reorderTracksBelow(a.trackIds, a.insertBelowTrackId);
+    const put = a.tempoApplied && a.tempoApplied.put;
+    if (put) {
+      const t = await applyEngineTempoPoints(put.points, put.meters, put.bpm, { fromEmptyDrop: true });
+      o.engineSteps = o.engineSteps.concat(t.steps);
+      await restoreImportTempo([o], 'redo');
+    }
+  }
   /* undo / redo of the engine ops of one history entry, one engine step at a time; each step's name is checked
      against the op, and when it does not match (someone else changed the session since) it is put back */
   HX.engineUndo = async function (entry, dir) {
     const eops = entry.ops.filter(HX.engineUndoOp);
     if (!eops.length) return true;
+    if (dir === 'redo' && eops.length === 1 && importTracksGone(eops[0])) {
+      try { await importAgain(eops[0]); return true; } catch (e) {
+        HX.toast('Not redone: ' + e.message, 4200); HX.log('err', 'redo of an import · ' + e.message);
+        return false;
+      }
+    }
     const seq = dir === 'undo' ? [...eops].reverse() : eops;
     const tool = dir === 'undo' ? 'session_undo' : 'session_redo', back = dir === 'undo' ? 'session_redo' : 'session_undo';
     let done = 0, bad = null;
@@ -2704,6 +2742,7 @@
     divisions_per_bar: m.divisions_per_bar || m.divisionsPerBar || 4,
     note_value: m.note_value || m.noteValue || 4,
   });
+  const meterBar = (m) => (m.bbt && m.bbt.bar) || m.bar || 1;
 
   /* the page's picture of a tempo map: readout, grid, tempo lane. Nothing is sent. */
   function showTempoMap(pts, meters, fallbackBpm, opts) {
@@ -2711,9 +2750,11 @@
     /* the readout first: it works out where the playhead is from the tempo that was there */
     if (HX.tempo && typeof HX.tempo.applyLocalBpm === 'function') HX.tempo.applyLocalBpm(bpm);
     if (S && S.session) {
+      /* a song that starts on a pickup: its short first bar is not what the song is in (js/tempogrid.js) */
+      const asMap = { meters: meters.map((m) => { const e = engineMeter(m); return { bar: e.bar, divisionsPerBar: e.divisions_per_bar, noteValue: e.note_value }; }) };
       const m0 = engineMeter(meters[0]);
       S.session.tempo = bpm;
-      S.session.meter = [Number(m0.divisions_per_bar), Number(m0.note_value)];
+      S.session.meter = (HX.grid && HX.grid.songMeter && HX.grid.songMeter(asMap)) || [Number(m0.divisions_per_bar), Number(m0.note_value)];
       const sig = HX.$ && HX.$('#timeSig');
       if (sig) sig.textContent = S.session.meter[0] + ' / ' + S.session.meter[1];
     }
@@ -2780,6 +2821,14 @@
     }
   }
 
+  /* the time signatures the engine has now */
+  async function metersInEngine() {
+    if (hasEngineTool('tempo_get_map')) {
+      try { const m = await HX.mcp.call('tempo_get_map', {}, { quiet: true }); if (m && Array.isArray(m.meters)) return m.meters; } catch (_) {}
+    }
+    return (HX.grid && HX.grid.map && HX.grid.map.meters) || [];
+  }
+
   /* where every clip sits, in seconds: what a tempo change moved is the difference */
   function clipTimes() {
     const at = new Map();
@@ -2808,11 +2857,23 @@
         ((r && r.followRegions) || []).forEach((g) => follow.add(String((g && (g.regionId || g.id)) || g)));
       };
       try {
+        /* The bars first: a tempo point is given by its bar and beat, and those are counted in the time signatures. New
+           tempo points leave the old time signature changes where they are, so the ones this map does not have go. */
+        if (hasEngineTool('tempo_set_meter')) {
+          const want = new Map(meters.map((m) => [m.bar || 1, engineMeter(m)]));
+          const now = await metersInEngine();
+          for (const m of now) {
+            const bar = meterBar(m);
+            if (bar > 1 && !want.has(bar)) did(await HX.mcp.call('tempo_set_meter', { bar, remove: true }), 'set meter');
+          }
+          for (const m of want.values()) {
+            const is = now.find((x) => meterBar(x) === m.bar);
+            if (is && is.divisionsPerBar === m.divisions_per_bar && is.noteValue === m.note_value) continue;   // it is there: no empty undo step
+            did(await HX.mcp.call('tempo_set_meter', m), 'set meter');
+          }
+        }
         if (hasEngineTool('tempo_set_points')) {
           did(await HX.mcp.call('tempo_set_points', { mode: 'replace-all', points: pts.map(engineTempoPoint) }), 'set tempo map');
-        }
-        if (hasEngineTool('tempo_set_meter')) {
-          for (const m of meters) did(await HX.mcp.call('tempo_set_meter', engineMeter(m)), 'set meter');
         }
       } catch (e) {
         if (out.steps.length) await HX.mcp.call('session_undo', { count: out.steps.length }).catch((x) => HX.log('err', 'session_undo · ' + x.message));
@@ -2833,6 +2894,7 @@
       }
       out.audio = follow.size;
     }
+    if (live && HX.liveEngine && typeof HX.liveEngine.readMarkers === 'function') await HX.liveEngine.readMarkers();
     return out;
   }
 
@@ -2941,6 +3003,13 @@
       && Math.abs(now.tempo - was.tempo) < 0.005 && now.meter[0] === was.meter[0] && now.meter[1] === was.meter[1];
   }
 
+  /* where each imported file was put, in seconds: the song's bars are counted from there, not from 0:00. Several files on
+     one track stand end to end in the order of the paths; on tracks of their own they start together. */
+  function startsOf(paths, clips) {
+    const at = (clips || []).map((c) => HX.beatsToSec(c.start || 0)).filter((s) => isFinite(s)).sort((a, b) => a - b);
+    return paths.map((p, i) => Math.max(0, at.length === paths.length ? at[i] : (at[0] || 0)));
+  }
+
   async function postImportTempoCheck(paths, opts, ctx) {
     if (!HX.api || typeof HX.api.post !== 'function' || !paths || !paths.length) return null;
     const sessDir = S && S.session ? S.session.dir : null;
@@ -2951,7 +3020,7 @@
     }
     if (ctx.wasEmptyForTempo) {
       try {
-        const ff = await HX.api.post('/api/daw/tempo-map/first-file', { paths, session_dir: sessDir });
+        const ff = await HX.api.post('/api/daw/tempo-map/first-file', { paths, session_dir: sessDir, starts: startsOf(paths, ctx.newAudioClips) });
         if (!S.history.includes(ctx.entry)) return null;               // the import was undone, or another session is open
         if (!ff || !(ff.bpm > 0)) return null;
         /* The analysis takes a moment. A tempo typed, an edit made or a second file dropped meanwhile wins: this is asked
@@ -2963,7 +3032,10 @@
           const r = await applyEngineTempoPoints(ff.engine_points, ff.engine_meters, ff.bpm, { fromEmptyDrop: true });
           /* the same entry as the import: one undo takes back the tempo, the time signature and the file */
           ctx.op.engineSteps = (ctx.op.engineSteps || ['insert file']).concat(r.steps);
-          ctx.op.after.tempoApplied = { before: ctx.beforeTempoState, after: captureTempoSnapshot(), map: ff.map || null };
+          ctx.op.after.tempoApplied = {
+            before: ctx.beforeTempoState, after: captureTempoSnapshot(), map: ff.map || null,
+            put: { points: ff.engine_points, meters: ff.engine_meters, bpm: ff.bpm },
+          };
           HX.emit('history');
           return r;
         });
@@ -3057,6 +3129,7 @@
     const before = new Set(HX.allTracks().map((tr) => tr.id));
     const beforeClipIds = new Set(HX.allTracks().flatMap((trk) => (trk.clips || []).map((c) => c.id)));
     const sr = (S && S.session && S.session.sampleRate) || 48000;
+    const atSamples = b2s(opts.beat || 0);
     const metaByPath = new Map();
     if (Array.isArray(opts.fileMeta)) {
       opts.fileMeta.forEach((m) => { if (m && m.path) metaByPath.set(m.path, m); });
@@ -3104,7 +3177,7 @@
         }
         r = { imported: importedAll, failed: failedAll };
       } else {
-        const args = { paths: orderedPaths, position_samples: b2s(opts.beat || 0), mode };
+        const args = { paths: orderedPaths, position_samples: atSamples, mode };
         if (toTrack) args.track_id = t.id;
         r = await M.call('session_import_audio', args, { timeoutMs: 600000 });
         if (r && r.imported && r.imported.length) engineSteps.push('insert file');
@@ -3139,6 +3212,7 @@
         before: null,
         after: {
           paths: orderedPaths,
+          position: atSamples,
           trackIds: fresh,
           mode,
           insertBelowTrackId: opts.insertBelowTrackId || null,
