@@ -316,7 +316,7 @@ def old_spelling_counts():
     return left, used
 
 
-HONESTY_LINE = "HypnoDAW is new: its engine is for Apple-silicon Macs. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoDAW yet."
+HONESTY_LINE = "HypnoDAW is young: its engine runs on Apple-silicon Macs, with a beta for Intel Macs and Windows. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoDAW yet."
 DISCLOSURE_SENTENCE = "It is built on Ardour, a free open-source DAW under the GNU General Public License."
 WIKI = "hypnomix/app/wiki/articles"
 ENGINE_SOURCE = "https://github.com/drtranceypants/hypnomix-daw"

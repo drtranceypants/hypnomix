@@ -7,14 +7,14 @@ teaser: The installers, the guided setup, and the four ways to work (just the ap
 
 # Setting up
 
-There are **two separate installers** for every platform: **HypnoDAW** (the full desktop DAW installer, which bundles the verified
-**HypnoDAW** engine inside the app so the DAW opens straight away with no extra engine download) and
+There are **two separate installers** for every platform: **HypnoDAW** (a whole studio to record, write, remix, mix and master in, with its
+engine inside, so it is ready as soon as it opens) and
 **HypnoMix** (Plugin Suite and DAW companion — pure MIT, smaller download without the engine, for Ableton Live, REAPER, or any other DAW).
 In HypnoMix, **HypnoDAW** remains available as an optional **add-on**: choose it in Setup (Your DAW)
-and press **Add HypnoDAW**, and only then is anything fetched (a download of about 27 MB, about 105 MB once
-unpacked, on an Apple-silicon Mac, or about 95 MB on Windows (beta), once, from the project's release page, checked
+and press **Add HypnoDAW**, and only then is anything fetched (a download of about 29 MB, about 105 MB once
+unpacked, on an Apple-silicon Mac, or about 97 MB on Windows (beta), once, from the project's release page, checked
 against a SHA-256 fingerprint before it is unpacked; it runs only while the DAW view is open, and **Setup → Extras**
-removes it). Its engine is **0.5.2** for **Apple-silicon Macs** (macOS 13 or later), and **0.5.1 beta** for Windows
+removes it). Its engine is **0.6.2** for **Apple-silicon Macs** (macOS 13 or later), and a **beta** of it for Windows
 10/11 (64-bit) and Intel Macs (macOS 12 Monterey or later, including Apple-silicon Macs running macOS 12 via Rosetta;
 Setup marks beta platforms as not tested on many computers yet). Where no archive is published (such as Linux), Setup
 says HypnoDAW is coming later and that HypnoMix (Plugin Suite and DAW companion) works with Live, REAPER or another DAW, remembers

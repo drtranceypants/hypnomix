@@ -65,7 +65,7 @@ EXTRA = ("terms", "settings", "listen", "app", "mistakes", "try", "quiz", "hear"
 
 # Said once, at the first step of each HypnoDAW course (tour, 101, A to Z), because that DAW is new. Its wording is pinned
 # word for word by tests/test_repo_rules.py (HONESTY_LINE) and repeated in wiki/articles/28-ardour.html: change all three together.
-HONESTY = ("HypnoDAW is new: its engine is for Apple-silicon Macs. Steps written here for it were written "
+HONESTY = ("HypnoDAW is young: its engine runs on Apple-silicon Macs, with a beta for Intel Macs and Windows. Steps written here for it were written "
            "against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoDAW yet.")
 
 
