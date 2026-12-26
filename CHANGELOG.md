@@ -113,6 +113,25 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   with a whole new drop, played by HypnoBass and HypnoDAW's built-in drums.
 - **Three more free plug-ins in the Store:** Neural Amp Modeler (NAM), OpenHorn (wind and brass) and Vorago (drones).
 
+### Changed
+- **One name for the DAW: HypnoDAW.** The window title, menus, help and setup used to mix it with "HypnoMix Studio". It is
+  the same program, and your songs and settings stay where they are. HypnoMix is still the name of the plug-ins and the
+  companion for the DAW you already use.
+- **Remixes listen to your song.** Remix Desk and the Gen AI panel follow the song's own chords, tempo and bars, also in a
+  song people played, and cut the chops from your own tracks. When there is nothing to listen to, they say so.
+- **The chops are an instrument:** a sampler track with up to 64 pads and notes you can edit, ready for a pad controller,
+  instead of a finished audio clip.
+- **Every style has its own drum kit:** played kits for rock, pop, hip-hop, jazz and indie, machine kits for club styles, the
+  same kit as audio and as notes. Before, every style shared one.
+- **New parts sit level with yours or a little under.** Each one is measured beside your tracks before you hear it. Parts that
+  would double one of yours come in muted, and your drums are lowered by 3 dB at most and never filtered.
+- **"Transform My Tracks" really changes the sound:** 19 styles set the app's own effects for drums, bass, keys, guitars,
+  strings and voices, and every track stays as loud as it was.
+- **One Undo takes back a whole remix**, or everything the Gen AI panel added, and older edits can still be undone after it. A
+  remix that fails leaves nothing behind.
+- **The Gen AI panel starts gently:** it adds to your song and leaves your beat and bass alone unless you ask.
+- **Pads and presets are named after what they do.** Songs saved with the old names still open.
+
 ### Fixed
 - **HypnoDAW's first screen comes at once on Windows** when no engine is running. Looking for an open engine window took
   about two seconds each time, and the page looked again every three.
@@ -121,6 +140,22 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   seconds or get lost, and a panel stayed empty until you reloaded.
 - **Escape closes the panel you are in.** While the offer of the first tour was on the screen, the key answered the offer
   with "Not now" and the panel stayed open.
+- **The tempo map lines up with the audio,** also for recordings that were moved, trimmed or cut, or opened again later. Typing
+  a tempo no longer changes how long your recordings are drawn.
+- **Stems recorded to a click get that click's tempo,** even when the drummer drags for a few bars.
+- **Bar numbers follow the tempo map everywhere:** in dialogs, exports, markers, takes, lyrics and slices.
+- **MIDI clips are as long as you asked in songs whose tempo changes.** Their last notes could be cut off.
+- **Slicing, audio to MIDI, playable pads, Voice Convert, Tune & Align, chord detection, lyrics and the groove tools work on
+  songs you open again and on cut clips.** Slicing never makes up notes, and lyrics appear where the voice is in the song.
+- **A remix's bass, pads and chops are really heard,** and its sections, markers and scenes start on the right bar.
+- **New beats hear your kick, snare and hats as they are.** Every eighth note could be taken for a snare.
+- **Reverb and Delay returns, the HypnoMix Synth and Looper buttons, and the Step Sequencer's "print to MIDI clip" work.** The
+  Assistant can add a plug-in to several tracks at once.
+- **Redo of an import brings the tracks back,** and making new parts again after an Undo works.
+- **The Remix page shows only this song's remixes,** counts their tracks correctly, and says when the song itself, not the
+  remix, is too loud.
+- **Import audio starts with "Choose files",** Tour and Help stay on the screen on laptops, long messages can be read to the
+  end, and the Undo and Redo icons are visible.
 
 ## [2.2.0] - 2026-12-21
 
