@@ -60,6 +60,8 @@ keep their addresses. With HypnoDAW, `/` goes to `/daw/` and none of this is loa
   named `Song v1`, `Song v2` are versions of one remix.
 - **Access:** as for the rest of the app: this computer only, the page's token, no foreign website. The answers hold file
   names but no paths. A sound is asked for by song, letter and version, never by a path.
+- **A file dropped in the chat** gets a card. On this page it offers `songs` ("Add to my songs", a copy through
+  `listening_api.add_copy`) and leaves out what needs HypnoDAW's tracks (`usable` in `chat_cards.js`, `ctx.songs`).
 - **Same loudness:** `GET loudness/<slug>/<letter>/<version>` measures a file once (integrated LUFS and highest sample,
   kept in `remix-desk/loudness.json`). The page plays the versions of a song at one loudness: quiet ones are turned up as far as
   -1 dBFS allows, loud ones down. In WebKit (the app's own window on a Mac, Safari) songs play without Web Audio, because it lags

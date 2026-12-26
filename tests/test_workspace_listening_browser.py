@@ -119,7 +119,7 @@ class Together(Library, unittest.TestCase):
         self.assertEqual(self.errors, [])
 
     def test_the_player_keeps_room_for_the_position_and_the_name(self):
-        """At 1024 the position bar was 45 pixels wide, and at 700 the name read "Night ..."."""
+        """At 1024 the position bar was 74 pixels wide, and at 700 the name read "Night ..."."""
         self.ready()
         p = self.open()
         self.play(p, "Night Drive", "2")
