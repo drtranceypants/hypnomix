@@ -15,6 +15,7 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
+  const plugName = (n) => (HX.plugName ? HX.plugName(n) : String(n));   // our plug-ins read "HypnoMix …" (util.js)
   let root, list, cats, query = '', cat = 'afx', selItem = null;
   let previewing = null, prevBtn = null, prevName = null, prevMeta = null;
   let scannedPlugins = [], scanStatus = { scanning: false, scanned: 0, total: 0, current: '' }, scanTimer = null, rescanBusy = false;
@@ -2483,7 +2484,7 @@
       const entry = {
         p, fmt, c, bad, reason,
         pw: bad ? '' : pw,
-        info: bad ? p.name + ' · ' + reason : p.name + (pd ? ' · ' + pd : (pw ? ' · ' + pw : '')) + ' (' + fmt + ' · ' + c + ') · double-click or drag onto a track',
+        info: bad ? plugName(p.name) + ' · ' + reason : plugName(p.name) + (pd ? ' · ' + pd : (pw ? ' · ' + pw : '')) + ' (' + fmt + ' · ' + c + ') · double-click or drag onto a track',
         hay: ((p.name || '') + ' ' + fmt + ' ' + c + ' ' + (p.maker || '') + ' ' + (p.reason || '') + ' ' + pw + ' ' + pd + ' ' + pt).toLowerCase(),
       };
       let byCat = byFormat.get(fmt);
@@ -2560,7 +2561,7 @@
             'data-plugin-id': p.pluginId,
             'data-status': p.status || 'ok',
             'data-info': info,
-          }, h('i.ico.fx'), h('span.br-name', null, p.name), pw ? h('span.what', null, pw) : null, bad ? h('small.br-reason', null, reason) : null);
+          }, h('i.ico.fx'), h('span.br-name', null, plugName(p.name)), pw ? h('span.what', null, pw) : null, bad ? h('small.br-reason', null, reason) : null);
           row.addEventListener('click', () => select(row, p.pluginId));
           row.addEventListener('dblclick', () => insertPlugin(null, p));
           row.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); insertPlugin(null, p); } });
@@ -2930,14 +2931,15 @@
         : null;
       const bad = it.plugin && (it.plugin.status === 'failed' || it.plugin.status === 'blocklisted');
       const interactive = !it.off && !bad;
+      const shown = it.plugin || k === 'hx' || k === 'afx' || k === 'inst' || k === 'plug' ? plugName : String;   /* our plug-ins as HypnoMix …; other files keep their names */
       const row = h('div.br-item' + (selItem === key ? '.sel' : '') + (it.current ? '.cur' : '') + (it.off ? '.off' : '') + (bad ? '.plugin-bad' : '') + (it.kind === 'kit' ? '.kit' : ''), {
-        'data-info': hint(k, it),
+        'data-info': shown(hint(k, it)),
         'data-item-key': key,
         'aria-current': it.current ? 'true' : undefined,
         draggable: (snd || (it.plugin && !bad)) ? 'true' : undefined,
         tabIndex: interactive ? 0 : undefined,
         role: interactive ? 'button' : undefined,
-        'aria-label': snd ? it.name + ' · Space previews, Enter puts it on the selected track' : (interactive ? it.name + ' · Enter to add' : undefined),
+        'aria-label': snd ? it.name + ' · Space previews, Enter puts it on the selected track' : (interactive ? shown(it.name) + ' · Enter to add' : undefined),
         onkeydown: interactive ? (e) => {
           if (e.target !== row) return;
           if (!e.metaKey && !e.ctrlKey && !e.altKey && /^[1-7]$/.test(e.key)) {
@@ -2958,7 +2960,7 @@
             playPreview(it);
           }
         } : undefined,
-      }, playBtn || ico, ...colDots, h('span.br-name', null, it.name), w ? h('span.what', null, w) : null, sub ? h('small', null, sub) : null, simBtn, switchBtn);
+      }, playBtn || ico, ...colDots, h('span.br-name', null, shown(it.name)), w ? h('span.what', null, w) : null, sub ? h('small', null, sub) : null, simBtn, switchBtn);
       if (snd) {
         row.addEventListener('dragstart', (e) => {
           const sec = Number(it.seconds || it.dur || it.duration || 0);

@@ -12,6 +12,7 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, T = HX.T, h = HX.h;
+  const plugName = (n) => (HX.plugName ? HX.plugName(n) : String(n));   // our plug-ins read "HypnoMix …" (util.js)
 
   const L = (HX.liveEngine = {
     on: false,            // connected and running
@@ -1252,7 +1253,7 @@
         catch (e) { r = await HX.mcp.call('plugin_add_by_unique_id', { id: t.id, uniqueId: p.uniqueId, type: p.type }); }
       }
       let devs = await rereadAfter(t);
-      if (!devs) { HX.toast('Added ' + p.name + ' to ' + t.name + '. The device list will catch up in a moment.', 3600); return true; }
+      if (!devs) { HX.toast('Added ' + plugName(p.name) + ' to ' + t.name + '. The device list will catch up in a moment.', 3600); return true; }
       let ix = r && typeof r.pluginIndex === 'number' ? r.pluginIndex : (devs.filter((d) => d.name === p.name).pop() || {}).index;
       /* Keep Master's trailing limiter / mastering processor / meters & analyzers last */
       if (t.isMaster && ix != null) {
@@ -1274,7 +1275,7 @@
         S.future = [];
         HX.emit('history');
       }
-      HX.toast(nd ? 'Added ' + p.name + ' to ' + t.name : 'The engine did not add ' + p.name, 2600);
+      HX.toast(nd ? 'Added ' + plugName(p.name) + ' to ' + t.name : 'The engine did not add ' + plugName(p.name), 2600);
       S.ui.bottom = 'devices'; HX.emit('bottom');
       return !!nd;
     } catch (e) { HX.toast('Could not add ' + p.name + ': ' + e.message, 3600); return false; }

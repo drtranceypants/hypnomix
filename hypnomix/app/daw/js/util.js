@@ -46,6 +46,15 @@
     if (Math.abs(p) < 0.005) return 'C';
     return Math.round(Math.abs(p) * 50) + (p < 0 ? 'L' : 'R');
   };
+  /* How a plug-in is called on the page. The name in the engine (small m) stays its identifier; people read
+     "HypnoMix Chorus". The maker: ours for our own plug-ins (six of their files carry the engine's stock credit), the
+     name its file gives for everybody else's, and nothing where the engine knows none. */
+  HX.plugName = (n) => String(n == null ? '' : n).replace(/^hypnomix(?= )/i, 'HypnoMix');
+  HX.plugMaker = (p) => {
+    const by = String((p && (p.creator || p.maker)) || '').trim();
+    if (/^hypnomix\b/i.test(by) || /^HypnoMix /i.test(String((p && p.name) || '')) || /urn:hypnomix:/.test(String((p && p.uniqueId) || ''))) return 'HypnoMix';
+    return /^unknown$/i.test(by) ? '' : by;
+  };
   HX.esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   /* tiny element builder: h('div.cls#id', {attrs}, children...) */
