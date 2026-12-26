@@ -200,19 +200,51 @@ registry, `ace-step-native`, offered first. `ai_arranger._ace()` picks the insta
 - **The program** is built by `packaging/acestep/fetch_or_build.py` from one commit; `.github/workflows/acestep-native.yml`
   builds it for Mac (Apple silicon with Metal, Intel) and Windows (processor and Vulkan in one folder) and starts it without a
   model as a smoke test. It is never in git.
-- **`make_part`** `{part, caption, start_s, end_s, count 1-4, sources, bpm, key, timesignature}`: the `lego` task on the base
-  model, with the ticked tracks (or silence) as what it hears. The turbo model cannot do `lego`; every download has the base one.
-  A part shorter than 24 s hears some of the song around it, and is cut to length afterwards.
-- **Does it give one instrument?** Measured on the demo song (bars 9 to 16, four instruments, four seeds each, htdemucs as the
-  judge, at least 90 % of the energy in the right stem): turbo `text2music` asked for one instrument 10 of 16, base `lego` with
-  no track to hear 15 of 16, base `lego` hearing the song 3 of 16. The last follows the song's rhythm best but often plays some
-  drums or bass of its own, so the app never calls a result a clean stem. guidance 7 and shift 1 were the best of six settings.
-- **Checks of the native engine only** (`_misfit`): a pitched part that more than 7 of the 12 keys fit better is out of key; a
-  guitar, keyboard, strings, brass or woodwind part with over half its energy under 120 Hz is a rumble. 7 of those last 16 parts were
-  one or the other. They are tried again like the other drops; if nothing better comes, they are kept and marked `unsure`. With
-  no key set, `heard_key` reads one from the tracks the model hears.
+- **New parts are switched off on this engine** (`ace_native.PARTS = False`): "Make a part" is hidden and refused, and "Add a
+  part" needs Lyria 4 or the Python engine. The download then needs only the turbo model (2.6 or 3.7 GB in place of 4.0 or 6.2).
+- **Why parts failed first.** `lego` is a task of the base model only, and it was asked for rightly. Hearing the song, it plays
+  the song's own instruments back: a bass was a bass in 1 of 4 takes. With silence to hear it gave the right instrument 16 of 16
+  times, but on a beat and often in a key of its own. acestep.cpp #122 and ACE-Step-1.5 #1375 report the same.
+- **What it does now, when switched on** (`_guided`): the app hears the key, chords, feel and tempo map of the song, writes the
+  notes itself (`ai_guide.write`), plays them on simple sounds, and the turbo model turns that into the instrument
+  (`cover-nofsq`, strength 0.5; guitar 0.38 and 0.25 in turn). The song's audio never goes to the model. Every take is checked
+  against the notes (`ai_judge.check`: instrument, beat, key, gaps), and bad ones are made again for up to 110 s.
+- **The light check of the instrument** (`ai_judge.npz`, 40 KB, numpy only) is a small net taught frame by frame from htdemucs and
+  htdemucs_6s on 1,210 takes. On songs it had not seen, of the takes it kept at its limits the separator agreed for 98 % of the
+  basses, all drums and keys and about 92 % of the guitars.
+- **The test that decided it.** Four songs (three never used while building it), four instruments, five requests each. Good means
+  at least one take with 60 % or more of the asked-for stem (drums and bass by htdemucs; guitar, and piano plus other for keys, by
+  htdemucs_6s), on the beat, in key, above -30 dB and within 120 s. **65 of 80 (81 %); the bar is 72 (90 %).** Four of the misses
+  failed on level only, because the demo song itself is quiet; with them it would be 69 (86 %).
+
+  | Song | Bass | Drums | Keys | Guitar |
+  |---|---|---|---|---|
+  | demo (128, F# minor) | 3 of 5 (2: level, 3: level) | 5 of 5 | 4 of 5 (2: level) | 3 of 5 (2: level, 4: beat) |
+  | soul (84, D# minor) | 4 of 5 (4: beat) | 2 of 5 (2: beat, 4: beat, 5: beat) | 4 of 5 (4: beat) | 3 of 5 (2: beat, 4: beat) |
+  | house (122, G) | 5 of 5 | 5 of 5 | 4 of 5 (4: beat) | 4 of 5 (4: beat) |
+  | folk (138, C) | 5 of 5 | 5 of 5 | 5 of 5 | 4 of 5 (2: instr) |
+
+  The numbers are the requests in the order of `bar.py`'s list. The weakest were overdriven guitar with long power chords (1 of
+  4) and drums on the slow, loose song (played about 35 ms early). The judge's first beat measure was wrong (it passed none of the
+  written basses, which are on the grid) and gave 43 of 80. It was replaced by one chosen only on sound with known timing: exact
+  notes score .78 or more, a tempo 7 % off at most .59, notes 60 ms loose at most .45; the limit is .60.
+- **To switch it on again:** reach 72 of 80 with new songs, then set `PARTS = True`. The tests of the switched-on state still run.
 - **`remix_clip`** `{caption, strength, start_s, end_s, count 1-4, sources, lyrics, track_name}`: `cover-nofsq` or `cover` on the
-  turbo model. `REMIX_STRENGTHS` maps the four words to the model's settings. The result gets the loudness of the original.
+  turbo model. `REMIX_STRENGTHS` maps the three words to the model's settings. The result gets the loudness of the original.
+  Measured on six clips from synthesis (likeness to the original's notes / its hits / difference in band balance):
+
+  | Setting | Notes | Hits | Balance | Offered as |
+  |---|---|---|---|---|
+  | `cover-nofsq` 0.88 | .96 | .93 | 1.0 dB | |
+  | `cover-nofsq` 0.75 | .91 | .89 | 1.4 dB | Close (the default) |
+  | `cover-nofsq` 0.63 | .81 | .85 | 2.2 dB | |
+  | `cover-nofsq` 0.50 | .71 | .69 | 3.6 dB | Free |
+  | `cover-nofsq` 0.38 | .44 | .35 | 5.1 dB | |
+  | `cover-nofsq` 0.25 | .17 | .19 | 5.7 dB | |
+  | `cover` 1.0 | .27 | .49 | 5.0 dB | Freest |
+
+  The model fades out where its source ends, so `_go_round` pads a clip that has nothing around it with its own end and
+  beginning. A take that is silent where the original plays is dropped and made once more.
 - **Routes:** `POST /api/daw/ai/models/install` takes `size` (`full`, `small`); `cancel-install` and `remove` take `model`;
   `GET /api/daw/ai/models/licences` gives the licence texts.
 - **Quitting:** the app ends the server at exit. If the app was killed, the next start of a model ends the one left over

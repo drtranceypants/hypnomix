@@ -1,6 +1,7 @@
 /* HypnoDAW · AI Arranger panel (js/ai_arranger.js).
    "Add a part": pick an instrument, describe it, press Generate; 2 to 4 variants come back, each on its own new track.
    "Make a part": one instrument from words, a number of bars long, at the playhead or the loop range (1 to 4 variants).
+   Shown only when the app says the model on this computer is good enough at it (offer.parts, ace_native.PARTS); it is not yet.
    "Remix": the selected clip, or the mix of the ticked tracks, played again in another style.
    "Redo a section": the model rewrites the loop range of one track; the variants land under it and the original is never
    edited. Nothing runs until the person presses Generate. The app (hypnomix/app/ai_models.py, ai_arranger.py) does the
@@ -611,7 +612,7 @@
   }
   async function setEngine(id) {
     st.engine = id; st.error = ''; st.keyError = '';
-    if (isLyria() && NATIVE_MODES[st.mode]) st.mode = 'add';
+    fixMode();
     try { window.localStorage.setItem(ENGINE_LS, id); } catch (e) { /* the choice just is not remembered */ }
     render();
     if (isLyria() && inApp()) { await loadLyriaKey(); render(); }
@@ -675,6 +676,15 @@
   const NATIVE = 'ace-step-native', PYTHON = 'ace-step-1.5';
   const NATIVE_MODES = { make: 1, remix: 1 };
   function nativeModel() { return models().find((m) => m.id === NATIVE) || null; }
+  const partsOn = () => { const m = nativeModel(); return !!(m && m.offer && m.offer.parts); };
+  const pythonReady = () => models().some((m) => m.id === PYTHON && m.installed);
+  /* What the chosen engine can do. A new part on this computer needs the Python engine, or a native one with parts on. */
+  function modes() {
+    if (isLyria()) return ['add', 'redo'];
+    const add = !nativeModel() || pythonReady() || (partsOn() && nativeReady());
+    return (add ? ['add'] : []).concat(partsOn() ? ['make'] : [], ['redo', 'remix']);
+  }
+  function fixMode() { const m = modes(); if (m.indexOf(st.mode) < 0) st.mode = !isLyria() ? 'remix' : m[0]; }
   const nativeReady = () => { const m = nativeModel(); return !!(m && m.installed); };
   const gb = (mb) => (Number(mb) >= 1024 ? (Number(mb) / 1024).toFixed(1) + ' GB' : Math.round(Number(mb) || 0) + ' MB');
   function updateChip() {
@@ -717,17 +727,12 @@
   function droppedNote(res) {
     const d = (res && res.dropped) || [];
     if (!d.length) return '';
-    const WHY = { noise: 'mostly noise', copy: 'too much like a copy of your mix', silent: 'silent', broken: 'broken sound', key: 'out of key', rumble: 'only a low rumble',
+    const WHY = { noise: 'mostly noise', copy: 'too much like a copy of your mix', silent: 'silent', broken: 'broken sound', key: 'out of key',
       instrument: 'mostly another instrument', beat: 'off the beat', gap: 'silent for part of it' };
     const why = Object.keys(WHY).filter((k) => d.some((x) => x.reason === k)).map((k) => WHY[k]);
     const some = (Number(res.wanted) || 0) - (res.variants || []).length;
     return (some > 0 ? 'Only ' + (res.variants || []).length + ' of ' + res.wanted + ' passed the check. ' : '') +
       d.length + (d.length === 1 ? ' variant was dropped: ' : ' variants were dropped: ') + 'it was ' + (why.join(', ') || 'not usable') + '.';
-  }
-  function unsureNote(res) {
-    const v = ((res && res.variants) || []).filter((x) => x.unsure);
-    if (!v.length) return '';
-    return v.map((x) => x.name).join(', ') + (v.some((x) => x.unsure === 'key') ? ' may not be in the key of the song.' : ' may be too low for this instrument.') + ' Listen before you keep it.';
   }
 
   const gbytes = (b) => ((Number(b) || 0) / 1e9).toFixed(1) + ' GB';
@@ -886,13 +891,15 @@
       h('button.aia-chip' + (isLyria() ? '.on' : ''), { type: 'button', 'data-act': 'engine-lyria', onclick: () => setEngine('lyria-4') }, 'Google Lyria 4 (your key)')));
     if (engineOnly) return;                              /* ACE-Step not installed: only the engine row, next to the install card */
     if (isLyria()) renderLyriaKey(f);
+    const can = modes();
     const TABS = [['add', 'Add a part'], ['make', 'Make a part'], ['redo', 'Redo a section'], ['remix', 'Remix']];
-    f.append(h('div.aia-tabs', { role: 'tablist' }, TABS.filter((t) => !(isLyria() && NATIVE_MODES[t[0]])).map((t) =>
+    f.append(h('div.aia-tabs', { role: 'tablist' }, TABS.filter((t) => can.indexOf(t[0]) >= 0).map((t) =>
       h('button.aia-tab' + (st.mode === t[0] ? '.on' : ''), { type: 'button', role: 'tab', 'aria-selected': st.mode === t[0] ? 'true' : 'false', 'data-act': 'tab-' + t[0],
         onclick: () => { st.mode = t[0]; st.error = ''; render(); } }, t[1]))));
     f.append(h('p.aia-dim', { 'data-role': 'mode-help', text: { add: 'A new instrument for the loop range or the whole song, made to fit the tracks you tick.',
       make: 'One instrument, as many bars long as you choose, from your own words.', redo: 'One stretch of one track, played again.',
       remix: 'A clip or a mix of tracks, played again in another style.' }[st.mode] }));
+    if (can.indexOf('add') < 0) f.append(h('p.aia-dim', { 'data-role': 'no-parts', text: 'For a new instrument part, choose Google Lyria 4 above. The model on this computer is not good enough at that yet.' }));
     if (NATIVE_MODES[st.mode] && !nativeReady()) {
       f.append(h('p.aia-dim', { 'data-role': 'needs-native', text: 'This works with the music model above. Download it first.' }));
       if (st.error) f.append(h('p.aia-warn', { 'data-role': 'error', text: st.error }));
@@ -961,8 +968,6 @@
         }
         const note = droppedNote(j.result);
         if (note) card.append(h('p.aia-dim', { 'data-role': 'dropped', text: note }));
-        const unsure = unsureNote(j.result);
-        if (unsure) card.append(h('p.aia-dim', { 'data-role': 'unsure', text: unsure }));
         const rec = readLanded()[j.id];
         const vs = variantTracks(j.id);
         if (!rec) card.append(h('p.aia-dim', { text: 'Adding the variants to your session…' }));
@@ -984,6 +989,7 @@
     if (!ui || !st.open) return;
     ui.demo.hidden = inApp();
     ui.body.hidden = !inApp();
+    if (st.models) fixMode();
     renderInstall();
     if (inApp()) resolveSources();
     const noModel = !isLyria() && models().length > 0 && !models().some((x) => x.installed);

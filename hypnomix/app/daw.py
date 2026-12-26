@@ -8226,6 +8226,9 @@ def _ai_post(path, body):
                 raise ValueError('this request needs "params" (an object)')
             if _ai_params_hold_secret(params):
                 raise ValueError("API keys are stored once in the AI Arranger, not sent with a job.")
+            from hypnomix.app import ace_native
+            if kind == "make_part" and not ace_native.PARTS:
+                raise ValueError(ace_native.NO_PARTS)
             _ai_register_once()
             return 202, AIM.submit(kind, params)
         if path.startswith("/api/daw/ai/jobs/") and path.endswith("/cancel") and path.count("/") == 6:

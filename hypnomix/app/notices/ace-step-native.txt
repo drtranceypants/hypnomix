@@ -5,7 +5,7 @@ HypnoDAW does not contain the model. It is downloaded only when you ask for it, 
 https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF (revision 666ac70204440867d8c01ba4b119cc79c95b370a), which holds the
 makers' files converted to the GGUF format by a third party.
 
- 1. ACE-Step 1.5, the music model (acestep-v15-base, acestep-v15-turbo, vae): MIT
+ 1. ACE-Step 1.5, the music model (acestep-v15-turbo, vae): MIT
     https://huggingface.co/ACE-Step/Ace-Step1.5
  2. acestep.cpp, the program that runs it (ace-server), built from commit dea01b490beb0a58dfd6d4b8d37bfb8392236176 with the
     small change in packaging/acestep/: MIT

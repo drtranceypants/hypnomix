@@ -88,6 +88,12 @@ WHY = {"instrument": "other instruments in it", "beat": "off the beat", "key": "
        "silent": "silence", "broken": "broken sound"}
 
 
+def share_of(y, part, sr=SR):
+    """How much of this take is the part that was asked for, 0 to 1."""
+    est = shares(y, sr)
+    return sum(est[k] for k in KIND.get(part, OTHER)) if est else 0.0
+
+
 def _smooth(o, k=5):
     return np.convolve(o, np.ones(k) / k, "same")
 
@@ -137,8 +143,7 @@ def check(y, part, guide, key, sr=SR):
         return dict(out, why=bad)
     if part == "fx":                                                 # a sweep has no beat, no key and no stem
         return out
-    est = shares(y, sr)
-    mine = sum(est[k] for k in KIND.get(part, OTHER)) if est else 0.0
+    mine = share_of(y, part, sr)
     out["instrument"] = round(mine, 3)
     c, late = beat_match(y, guide)
     out["beat"], out["late_s"] = round(c, 3), late

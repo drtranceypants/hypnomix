@@ -8,12 +8,13 @@ from tests import test_ai_arranger_panel as P
 MORE = r"""
 const GB = 1e9;
 const offer = (o) => Object.assign({ supported: true, why: null, ram_gb: 32, max_s: 600, set: null, program: true, program_help: null,
-  sizes: [{ id: 'full', label: 'Full quality', bytes: 6.2 * GB, left: 6.2 * GB, recommended: true }, { id: 'small', label: 'Smaller files', bytes: 4 * GB, left: 4 * GB, recommended: false }],
+  sizes: [{ id: 'full', label: 'Full quality', bytes: 3.7 * GB, left: 3.7 * GB, recommended: true }, { id: 'small', label: 'Smaller files', bytes: 2.6 * GB, left: 2.6 * GB, recommended: false }],
   licences: [{ what: 'ACE-Step 1.5 (the music model)', licence: 'MIT', owner: 'ACE-Step', url: 'https://example.invalid/a' },
     { what: 'Qwen3-Embedding-0.6B', licence: 'Apache 2.0', owner: 'Alibaba Cloud', url: 'https://example.invalid/q' }], from: 'huggingface.co/x' }, o || {});
 const native = (o, m) => Object.assign({ id: 'ace-step-native', name: 'ACE-Step 1.5 (native)', state: 'not_installed', installed: false, rss_mb: 0, offer: offer(o) }, m || {});
 const python = (on) => ({ id: 'ace-step-1.5', name: 'ACE-Step 1.5', state: on ? 'stopped' : 'not_installed', installed: !!on, rss_mb: 0 });
 const ready = () => ({ models: [native({ set: 'full' }, { state: 'stopped', installed: true }), python(false)], free_disk_gb: 80 });
+const parts = () => { const m = ready(); m.models[0].offer.parts = true; return m; };       /* the switch in ace_native.py */
 const role = (n, r) => all(n).filter((e) => e.attrs && e.attrs['data-role'] === r);
 const show = async (models, mode) => { apiState = { models: Array.isArray(models) ? { models, free_disk_gb: 80 } : models, jobs: apiState.jobs || [] };
   HX.openAiArranger(mode); await HX.aiArranger.refresh(); return document.body.children[0]; };
@@ -35,7 +36,7 @@ await click(byAct(p, 'size-small')[0]);
 await click(byAct(p, 'install')[0]);
 console.log(JSON.stringify({ text, n: byAct(p, 'install').length, py: byAct(p, 'install-python').length, posts, gen: byAct(p, 'generate').length }));
 """)
-        for w in ("Full quality · 6.2 GB", "Smaller files · 4.0 GB", "Download 6.2 GB", "80 GB free", "MIT, by ACE-Step", "Apache 2.0, by Alibaba Cloud"):
+        for w in ("Full quality · 3.7 GB", "Smaller files · 2.6 GB", "Download 3.7 GB", "80 GB free", "MIT, by ACE-Step", "Apache 2.0, by Alibaba Cloud"):
             self.assertIn(w, out["text"])
         self.assertLess(out["text"].index("Download the music model"), out["text"].index("The Python version"))
         self.assertEqual((out["n"], out["py"], out["gen"]), (1, 1, 0))
@@ -43,16 +44,16 @@ console.log(JSON.stringify({ text, n: byAct(p, 'install').length, py: byAct(p, '
 
     def test_progress_stop_and_continue(self):
         out = self.js(r"""
-let p = await show([native({}, { state: 'installing', download: { done: 1.5 * GB, total: 6 * GB }, install_log_tail: ['File 2 of 4'] }), python(false)]);
+let p = await show([native({}, { state: 'installing', download: { done: 1.5 * GB, total: 3 * GB }, install_log_tail: ['File 2 of 3'] }), python(false)]);
 const during = p.textContent;
 await click(byAct(p, 'dl-cancel')[0]);
-const o = offer(); o.sizes[0].left = 4.7 * GB;
+const o = offer(); o.sizes[0].left = 1.7 * GB;
 apiState.models = { models: [native(o), python(false)], free_disk_gb: 80 }; await HX.aiArranger.refresh();
 console.log(JSON.stringify({ during, after: p.textContent, posts }));
 """)
-        self.assertIn("1.5 GB of 6.0 GB · 25%", out["during"])
-        self.assertIn("File 2 of 4", out["during"])
-        self.assertIn("Continue (4.7 GB left)", out["after"])
+        self.assertIn("1.5 GB of 3.0 GB · 50%", out["during"])
+        self.assertIn("File 2 of 3", out["during"])
+        self.assertIn("Continue (1.7 GB left)", out["after"])
         self.assertEqual(out["posts"], [{"u": "/api/daw/ai/models/cancel-install", "b": {"model": "ace-step-native"}}])
 
     def test_too_small_and_no_program_offer_no_download(self):
@@ -81,17 +82,38 @@ console.log(JSON.stringify({ first, posts }));
         out = self.js(r"""
 const p = await show([native(), python(true)]);
 const add = [byAct(p, 'generate').length, role(p, 'native-card').length];
-await click(byAct(p, 'tab-make')[0]);
-const make = [byAct(p, 'generate').length, role(p, 'native-card').length, role(p, 'needs-native').length];
-console.log(JSON.stringify({ add, make }));
+await click(byAct(p, 'tab-remix')[0]);
+const remix = [byAct(p, 'generate').length, role(p, 'native-card').length, role(p, 'needs-native').length];
+console.log(JSON.stringify({ add, remix, make: byAct(p, 'tab-make').length, no: role(p, 'no-parts').length }));
 """)
         self.assertEqual(out["add"], [1, 0])
-        self.assertEqual(out["make"], [0, 1, 1])
+        self.assertEqual(out["remix"], [0, 1, 1])
+        self.assertEqual((out["make"], out["no"]), (0, 0))
+
+    def test_no_new_parts_on_this_computer(self):
+        out = self.js(r"""
+const tabs = (p) => all(p).map((e) => (e.attrs || {})['data-act'] || '').filter((a) => /^tab-/.test(a));
+const p = await show(ready());
+const here = { tabs: tabs(p), mode: HX.aiArranger.state.mode, text: p.textContent };
+await show(ready(), 'make');
+const asked = HX.aiArranger.state.mode;
+await click(byAct(p, 'engine-lyria')[0]);
+const lyria = { tabs: tabs(p), no: role(p, 'no-parts').length };
+await click(byAct(p, 'tab-add')[0]);
+await click(byAct(p, 'engine-ace')[0]);
+console.log(JSON.stringify({ here, asked, lyria, back: HX.aiArranger.state.mode, on: tabs(await show(parts())) }));
+""")
+        self.assertEqual(out["here"]["tabs"], ["tab-redo", "tab-remix"])
+        self.assertEqual((out["here"]["mode"], out["asked"], out["back"]), ("remix", "remix", "remix"))
+        self.assertNotIn("Make a part", out["here"]["text"])
+        self.assertIn("choose Google Lyria 4", out["here"]["text"])
+        self.assertEqual((out["lyria"]["tabs"], out["lyria"]["no"]), (["tab-add", "tab-redo"], 0))
+        self.assertEqual(out["on"], ["tab-add", "tab-make", "tab-redo", "tab-remix"])
 
     def test_make_a_part_in_the_loop_or_so_many_bars_at_the_playhead(self):
         out = self.js(r"""
-const p = await show(ready(), 'make');
-const parts = all(p).filter((e) => /^part-/.test((e.attrs || {})['data-act'] || '')).length;
+const p = await show(parts(), 'make');
+const every = all(p).filter((e) => /^part-/.test((e.attrs || {})['data-act'] || '')).length;
 await click(byAct(p, 'generate')[0]);
 const none = [sent().length, p.textContent];
 type(role(p, 'desc')[0], 'warm upright bass');
@@ -101,7 +123,7 @@ HX.S.session.loop.on = false; HX.S.transport = { beat: 33.2 }; HX.S.session.sig 
 await click(byAct(p, 'bars-4')[0]);
 const line = role(p, 'region')[0].textContent;
 await click(byAct(p, 'generate')[0]);
-console.log(JSON.stringify({ parts, none, sent: sent(), line }));
+console.log(JSON.stringify({ parts: every, none, sent: sent(), line }));
 """)
         self.assertEqual(out["parts"], 10)                      # every instrument, no singing
         self.assertEqual(out["none"][0], 0)
@@ -163,7 +185,7 @@ console.log(JSON.stringify({ names: HX.S.session.tracks.map((t) => t.name), comm
 
     def test_too_long_for_this_computer(self):
         out = self.js(r"""
-const m = ready(); m.models[0].offer.max_s = 3;
+const m = parts(); m.models[0].offer.max_s = 3;
 const p = await show(m, 'make');
 type(role(p, 'desc')[0], 'x');
 await click(byAct(p, 'generate')[0]);

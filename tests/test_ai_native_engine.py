@@ -32,8 +32,12 @@ def wait_for(fn, timeout=30, step=0.05):
     return fn()
 
 
+SHIPPED = N.PARTS
+
+
 class Base(unittest.TestCase):
     ram = 32.0
+    parts = True                                        # the way it works when it is switched on
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -53,7 +57,7 @@ class Base(unittest.TestCase):
                   mock.patch.object(M, "REGISTRY", {N.MODEL_ID: native, "ace-step-1.5": python}),
                   mock.patch.object(M, "KILL_AFTER_S", 3.0), mock.patch.object(M, "WATCHDOG_S", 0.2),
                   mock.patch.object(N, "find_program", lambda: sys.executable), mock.patch.object(N, "POLL_S", 0.02),
-                  mock.patch.object(N, "installed_set", lambda folder: "full"),
+                  mock.patch.object(N, "installed_set", lambda folder: "full"), mock.patch.object(N, "PARTS", self.parts),
                   mock.patch.object(N, "total_ram_gb", lambda: self.ram)):
             p.start()
             self.addCleanup(p.stop)
@@ -292,30 +296,28 @@ class JobTests(Base):
         self.assertNotIn(N.MODEL_ID, json.loads((self.home / "ai" / "servers.json").read_text(encoding="utf-8")))
 
 
-class FitTests(unittest.TestCase):
-    """Is a sound in a key, and which key is it?"""
+class PartsOffTests(Base):
+    """As it ships: the checked parts of this engine stay off until nine in ten requests end well."""
+    parts = False
 
-    def chords(self, *chords):
-        t = np.arange(SR * 2) / SR
-        y = np.concatenate([sum(np.sin(2 * np.pi * 440 * 2 ** ((n - 69) / 12) * t) for n in c) for c in chords])
-        return np.stack([y, y], axis=1).astype(np.float32) * 0.1
+    def test_no_new_parts_from_this_engine(self):
+        self.assertFalse(SHIPPED)
+        self.assertFalse(N.offer(self.home)["parts"])
+        for kind in ("make_part", "add_part"):
+            for part in ("bass", "vocals")[:1 if kind == "make_part" else 2]:
+                j = self.run_job(kind, part=part, count=2, sources=[self.source()])
+                self.assertEqual((j["state"], j["error"]), ("failed", N.NO_PARTS))
+        self.assertIsNone(M._rt(N.MODEL_ID).get("proc"))                       # refused before a model is started
+        self.assertFalse(list(self.song.rglob("*.wav")))
 
-    def test_key(self):
-        y = self.chords((54, 57, 61), (50, 57, 66), (57, 61, 64), (52, 59, 68))         # F#m D A E
-        self.assertLessEqual(A.key_rank(y, SR, "F# minor"), 3)
-        self.assertEqual(A.key_rank(y, SR, "F# minor"), A.key_rank(y, SR, "A major"))     # the same seven notes
-        self.assertEqual(A.key_rank(y, SR, "Gb minor"), A.key_rank(y, SR, "F#m"))
-        self.assertGreater(A.key_rank(y, SR, "F minor"), A.KEY_RANK_LIMIT)
-        self.assertIn(A.heard_key(y, SR), ("A major", "F# minor"))
+    def test_the_python_engine_still_adds_parts(self):
+        self.have.update(python=True)
+        self.assertEqual(A._part_engine(M, "bass").id, "ace-step-1.5")
+        self.assertEqual(A._ace(M).id, N.MODEL_ID)                              # remix and redo stay with the native one
 
-    def test_no_key(self):
-        y = self.chords((54, 57, 61))
-        self.assertIsNone(A.key_rank(y, SR, ""))
-        self.assertIsNone(A.key_rank(y, SR, "H dorian"))
-        silent = np.zeros((SR, 2), np.float32)
-        self.assertIsNone(A.key_rank(silent, SR, "C major"))
-        self.assertIsNone(A.heard_key(silent, SR))
-        self.assertEqual(A.low_share(silent, SR), 0.0)
+    def test_remix_and_redo_work(self):
+        self.assertEqual(self.run_job("remix_clip", sources=[self.source()])["state"], "done")
+        self.assertEqual(self.run_job("redo_section", count=2, source=self.source(), track_name="Bass")["state"], "done")
 
 
 class ChoiceTests(Base):
@@ -360,7 +362,7 @@ class InstallTests(Base):
 
     def test_download_cancel_and_remove_through_the_manager(self):
         def slow(spec, choice, say, progress, cancelled):
-            say("File 1 of 4")
+            say("File 1 of 3")
             progress(5, 10)
             while not cancelled():
                 time.sleep(0.01)

@@ -111,8 +111,8 @@ class FactsTests(unittest.TestCase):
             self.assertRegex(sha, r"^[0-9a-f]{64}$")
         used = set(N.files_of("small")) | set(N.files_of("full"))
         self.assertEqual(used, set(N.FILES))
-        for s in N.SETS:                                # one instrument needs the base model: it is in every download
-            self.assertTrue(any("-base-" in f for f in N.files_of(s)))
+        self.assertFalse(any("-base-" in f for f in used))      # Remix and Redo a section use the fast model only
+        self.assertEqual([round(N.bytes_of(s) / 1e9, 1) for s in ("small", "full")], [2.6, 3.7])      # as the wiki says
 
     def test_the_program_is_built_from_the_same_commit(self):
         src = (ROOT / "packaging" / "acestep" / "fetch_or_build.py").read_text(encoding="utf-8")

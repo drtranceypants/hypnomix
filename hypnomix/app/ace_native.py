@@ -48,18 +48,22 @@ HF_REPO = "Serveurperso/ACE-Step-1.5-GGUF"
 HF_PIN = "666ac70204440867d8c01ba4b119cc79c95b370a"
 BASE_URL = "https://huggingface.co/%s/resolve/%s/" % (HF_REPO, HF_PIN)
 
+# New instrument parts ("Make a part", "Add a part") on this engine. Off: of 80 requests over four songs only 81 % ended with
+# the right instrument in time, in key and at a normal level, and the bar is 90 % (docs/plans/ai-arranger.md has the table).
+# The panel and the routes read this one switch. Remix and Redo a section do not depend on it.
+PARTS = False
+NO_PARTS = "The music model on this computer can't make new instrument parts well enough yet. Remix and Redo a section work."
+
 # name -> (bytes, SHA-256), as published for the pinned revision
 FILES = {
     "Qwen3-Embedding-0.6B-Q8_0.gguf": (784144960, "972f23255e46adfe744a0eb9a0039f3c63988f65753b0968d776e8b27168c321"),
-    "acestep-v15-base-Q4_K_M.gguf": (1445710208, "942ec6a7bc11a40809af5f337063f2af2acc63e4fcd4a92b0cb42dc2bc7c41e8"),
-    "acestep-v15-base-Q8_0.gguf": (2549527936, "10329f321010cedc3571c24b6371d002ce49238f48be47def4a1c76bf27ee150"),
     "acestep-v15-turbo-Q4_K_M.gguf": (1445710272, "55b4d8514850f3d0f82536f37e99673aaf48df802b5ae5b153eea32a2e2daa5e"),
     "acestep-v15-turbo-Q8_0.gguf": (2549528000, "288f708a61cfc241013a98a62f98ba331f83fe34d0d3559acdd9b0f6a2f7cd6b"),
     "vae-BF16.gguf": (337420928, "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8"),
 }
 SETS = {
-    "small": {"label": "Smaller files", "base": "acestep-v15-base-Q4_K_M.gguf", "turbo": "acestep-v15-turbo-Q4_K_M.gguf"},
-    "full": {"label": "Full quality", "base": "acestep-v15-base-Q8_0.gguf", "turbo": "acestep-v15-turbo-Q8_0.gguf"},
+    "small": {"label": "Smaller files", "turbo": "acestep-v15-turbo-Q4_K_M.gguf"},
+    "full": {"label": "Full quality", "turbo": "acestep-v15-turbo-Q8_0.gguf"},
 }
 COMMON = ("Qwen3-Embedding-0.6B-Q8_0.gguf", "vae-BF16.gguf")
 MANIFEST = "manifest.json"
@@ -183,7 +187,7 @@ def program_missing_text():
 
 def files_of(choice):
     s = SETS[choice]
-    return [COMMON[0], s["base"], s["turbo"], COMMON[1]]
+    return [COMMON[0], s["turbo"], COMMON[1]]
 
 
 def bytes_of(choice):
@@ -250,7 +254,7 @@ def offer(folder) -> dict:
     for s in (("full", "small") if t["set"] == "full" else ("small",)) if t["ok"] else ():
         sizes.append({"id": s, "label": SETS[s]["label"], "bytes": bytes_of(s), "left": bytes_left(folder, s),
                       "recommended": s == t["set"]})
-    return {"supported": t["ok"], "why": t["why"], "ram_gb": t["ram_gb"], "max_s": t["max_s"], "sizes": sizes,
+    return {"supported": t["ok"], "why": t["why"], "ram_gb": t["ram_gb"], "max_s": t["max_s"], "sizes": sizes, "parts": PARTS,
             "set": installed_set(folder), "program": bool(prog), "program_help": None if prog else program_missing_text(),
             "licences": [dict(x) for x in LICENCES], "from": "huggingface.co/" + HF_REPO, "revision": HF_PIN}
 
