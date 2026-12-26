@@ -317,9 +317,9 @@ NATIVE_PLUGINS = {
         "category": "Audio Effects",
         "description": (
             "Channel strip: HPF/Gate, Spectral Sculpt, 4-band Dynamic EQ, Transient Shaper, "
-            "Exciter, Console Comp, and Soft Clipper."
+            "Exciter, Console Comp, Soft Clipper, and a finder for ringing tones."
         ),
-        "tags": ("channel strip", "hpf", "gate", "spectral sculpt", "dynamic eq", "transient shaper", "exciter", "console comp", "soft clipper"),
+        "tags": ("channel strip", "hpf", "gate", "spectral sculpt", "dynamic eq", "transient shaper", "exciter", "console comp", "soft clipper", "ring finder", "resonance"),
         "aliases": ("hypnochannel", "hypnomix channel"),
     },
     "HypnoVocal": {
@@ -327,9 +327,9 @@ NATIVE_PLUGINS = {
         "category": "Audio Effects",
         "description": (
             "Vocal chain: Breath Gate, Auto-Level Rider, Split-Band De-Esser, 4-band EQ, "
-            "Dual Comp, Tube Sat, Doubler, Plate, and Ping-Pong Delay."
+            "Dual Comp, Tube Sat, Doubler, Plate, Ping-Pong Delay, and a finder for ringing tones."
         ),
-        "tags": ("vocal", "breath gate", "level rider", "de-esser", "eq", "dual comp", "tube sat", "doubler", "plate reverb", "ping-pong delay"),
+        "tags": ("vocal", "breath gate", "level rider", "de-esser", "eq", "dual comp", "tube sat", "doubler", "plate reverb", "ping-pong delay", "ring finder", "resonance"),
         "aliases": ("hypnovocal", "hypnomix vocal"),
     },
     "HypnoBalance": {

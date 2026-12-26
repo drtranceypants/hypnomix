@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
   set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal macOS build (Apple Silicon + Intel 12.7.6+)" FORCE)
 endif()
-project(HypnoBass VERSION 2.0.0 LANGUAGES C CXX)
+project(HypnoBass VERSION 2.1.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJC)
   enable_language(OBJCXX)
@@ -93,8 +93,8 @@ if(APPLE)
   target_link_libraries(HypnoBass_clap PRIVATE "-framework Cocoa" "-framework WebKit")
   set_target_properties(HypnoBass_clap PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION clap
     OUTPUT_NAME "HypnoBass" MACOSX_BUNDLE_GUI_IDENTIFIER org.hypnomix.hypnobass
-    MACOSX_BUNDLE_BUNDLE_NAME "HypnoBass" MACOSX_BUNDLE_BUNDLE_VERSION "2.0.0"
-    MACOSX_BUNDLE_SHORT_VERSION_STRING "2.0.0" LIBRARY_OUTPUT_DIRECTORY "${HB_ART}")
+    MACOSX_BUNDLE_BUNDLE_NAME "HypnoBass" MACOSX_BUNDLE_BUNDLE_VERSION "2.1.0"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "2.1.0" LIBRARY_OUTPUT_DIRECTORY "${HB_ART}")
   hb_bundle_ui_resources(HypnoBass_clap "${HB_ART}/HypnoBass.clap")
   hx_finalize_bundle(HypnoBass_clap "${HB_ART}/HypnoBass.clap")
 else()
