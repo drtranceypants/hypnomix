@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
   set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal macOS build (Apple Silicon + Intel 12.7.6+)" FORCE)
 endif()
-project(TheHypnotizerDAW VERSION 1.0.1 LANGUAGES C CXX)
+project(TheHypnotizerDAW VERSION 1.1.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJC)
   enable_language(OBJCXX)
@@ -85,8 +85,8 @@ endif()
 if(APPLE)
   set_target_properties(TheHypnotizer_clap PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION clap
     OUTPUT_NAME "The Hypnotizer" MACOSX_BUNDLE_GUI_IDENTIFIER org.hypnomix.hypnotizer
-    MACOSX_BUNDLE_BUNDLE_NAME "The Hypnotizer" MACOSX_BUNDLE_BUNDLE_VERSION "1.0.1"
-    MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0.1" LIBRARY_OUTPUT_DIRECTORY "${HX_ART}")
+    MACOSX_BUNDLE_BUNDLE_NAME "The Hypnotizer" MACOSX_BUNDLE_BUNDLE_VERSION "1.1.0"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "1.1.0" LIBRARY_OUTPUT_DIRECTORY "${HX_ART}")
   hx_finalize_bundle(TheHypnotizer_clap "${HX_ART}/The Hypnotizer.clap")
 else()
   set_target_properties(TheHypnotizer_clap PROPERTIES OUTPUT_NAME "The Hypnotizer" SUFFIX ".clap" PREFIX ""

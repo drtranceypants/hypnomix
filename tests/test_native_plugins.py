@@ -330,6 +330,8 @@ class SourceVersionTests(unittest.TestCase):
             cmake = (self.ROOT / folder / "CMakeLists.txt").read_text(encoding="utf-8")
             version = re.search(r"project\(\w+ VERSION ([\d.]+)", cmake).group(1)
             self.assertEqual(NP.status_of(version, released), "outdated", folder)       # released = what 2.2.0 installed
+            # the Audio Unit wrapper drops the third number, so macOS only sees a new version in the first two
+            self.assertNotEqual(version.split(".")[:2], released.split(".")[:2], folder)
             for said in re.findall(r'(?:BUNDLE_VERSION|SHORT_VERSION_STRING) "([\d.]+)"', cmake):
                 self.assertEqual(said, version, folder)
             c = (self.ROOT / folder / "src" / source).read_text(encoding="utf-8")
