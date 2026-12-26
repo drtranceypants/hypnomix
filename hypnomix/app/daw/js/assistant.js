@@ -457,7 +457,7 @@
       if (res && Array.isArray(res.errors) && res.errors.length) {
         HX.toast && HX.toast(res.errors[0], 5000);
       } else if (res && res.sets && res.sets.length && !res.attachments.length) {
-        HX.toast && HX.toast('Routed ' + res.sets[0].name + ' to Attach a set.', 3200);
+        HX.toast && HX.toast('“' + res.sets[0].name + '” is a whole project: open it with File → Open Set….', 6000);
       }
       if (R.on) realPoll(false);
     }
@@ -499,7 +499,7 @@
         asDragDepth = 0;
         asDropOverlay.hidden = true;
         HX.chatDrop.extractDropped(e.dataTransfer).then((payload) => {
-          if ((payload.files && payload.files.length) || (payload.paths && payload.paths.length)) {
+          if ((payload.files && payload.files.length) || (payload.paths && payload.paths.length) || (payload.errors && payload.errors.length)) {
             handleAssistantDrop(payload);
           }
         });
@@ -3028,6 +3028,7 @@
     return HX.chatCards.render(it, {
       act: (action, value) => HX.api.post('/api/chat/card', { id: it.id, action, value, rev: it.rev }).then((res) => {
         if (res && res.card && HX.chat && HX.chat.cardFollowUp) HX.chat.cardFollowUp(res.card);
+        if (HX.chat && HX.chat.cardRefused) HX.chat.cardRefused(res);
         realPoll(false);
         return res;                    /* the card goes on from its own answer (the slices card adds its track) */
       }),

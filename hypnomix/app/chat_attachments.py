@@ -793,10 +793,11 @@ def save_uploaded_file(rfile, length: int, name: str, *, note: str = "", song: s
     if kind == "drm":
         raise ValueError(drm_message(cleaned))
     if kind == "set":
-        # Route set files to "Attach a set"
-        _chat().say("note", f"Set file '{cleaned}' dropped — use Attach a set to link your project folder.")
-        return {"ok": True, "kind": "set", "action": "attach_set", "name": cleaned,
-                "message": f"'{cleaned}' is a project set file. Routed to Attach a set."}
+        # the browser hands over the project file alone, not the folder with its recordings: say where the way in is
+        text = (f"'{cleaned}' is a whole project, and a dropped project does not say where its recordings are. "
+                "In HypnoDAW, open it with File → Open Set…. In the companion's Assistant tab, use Attach a set….")
+        _chat().say("note", text)
+        return {"ok": True, "kind": "set", "action": "attach_set", "name": cleaned, "message": text}
     if kind == "unsupported":
         raise ValueError(unsupported_message(cleaned))
 

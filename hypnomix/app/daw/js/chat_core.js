@@ -371,7 +371,8 @@
   async function extractDropped(dt) {
     const files = [];
     const paths = [];
-    if (!dt) return { files, paths };
+    const errors = [];
+    if (!dt) return { files, paths, errors };
 
     /* 1. Internal HypnoDAW / Browser / Chat card drags carrying a file path */
     try {
@@ -399,7 +400,14 @@
     }
     if (entries.length) {
       const nested = await Promise.all(entries.map(readDirectoryEntry));
-      nested.flat().forEach((f) => { if (f) files.push(f); });
+      nested.forEach((list, i) => {
+        /* in a folder, notes, pictures and hidden files lie beside the audio: they are passed over, and only a folder
+           without anything to use is worth a word */
+        const dir = entries[i] && entries[i].isDirectory;
+        const got = list.filter((f) => f && (!dir || (f.name[0] !== '.' && classifyFileName(f.name) !== 'unsupported')));
+        if (dir && !got.length) errors.push("There is no audio in the folder '" + entries[i].name + "'. Audio files are .wav, .aiff, .flac, .mp3, .m4a and .ogg.");
+        files.push(...got);
+      });
     } else if (dt.files && dt.files.length) {
       Array.from(dt.files).forEach((f) => { if (f) files.push(f); });
     }
@@ -415,7 +423,7 @@
       } catch (_) {}
     }
 
-    return { files, paths };
+    return { files, paths, errors };
   }
 
   function samplerToolRegistered() {
@@ -451,7 +459,7 @@
     const note = String(o.note || '').trim();
     const song = String(o.song || (HX.S && HX.S.session && HX.S.session.name) || '');
     const samplerAvailable = o.samplerAvailable != null ? !!o.samplerAvailable : samplerToolRegistered();
-    const errors = [];
+    const errors = (payload && Array.isArray(payload.errors)) ? payload.errors.slice() : [];
     const uploaded = [];
     const sets = [];
     const videos = [];
@@ -595,12 +603,19 @@
     }
   }
 
+  /* a press that was refused while the question stays open (no AI to read typed words, or the card changed): the reason is
+     said, or the press looks dead. A card that failed says it itself. */
+  function cardRefused(r) {
+    if (r && r.ok === false && r.why && (!r.card || r.card.state === 'open') && HX.toast) HX.toast(r.why, 6000);
+  }
+
   async function cardAct(id, action, value, rev) {
     const r = await apiPost('/api/chat/card', { id, action, value, rev });
     if (r && r.card && r.card.id) {
       applyDelta({ changed: [r.card], items: [], total: store.total, rev: Math.max(store.rev, r.card.rev || 0) }, false);
       cardFollowUp(r.card);
     }
+    cardRefused(r);
     await sync(false);
     return r;
   }
@@ -1612,7 +1627,7 @@
       if (res && Array.isArray(res.errors) && res.errors.length) {
         setVoiceBar(res.errors.join(' '), 'err');
       } else if (res && res.sets && res.sets.length && !res.attachments.length) {
-        setVoiceBar('Routed ' + res.sets[0].name + ' to Attach a set.', 'info');
+        setVoiceBar('“' + res.sets[0].name + '” is a whole project: open it with File → Open Set….', 'info');
       } else {
         setVoiceBar('', '');
       }
@@ -1649,7 +1664,7 @@
       dropOverlay.hidden = true;
       root.classList.remove('hx-drag-over');
       extractDropped(e.dataTransfer).then((payload) => {
-        if ((payload.files && payload.files.length) || (payload.paths && payload.paths.length)) {
+        if ((payload.files && payload.files.length) || (payload.paths && payload.paths.length) || (payload.errors && payload.errors.length)) {
           handleDropFiles(payload);
         }
       });
@@ -1850,6 +1865,7 @@
     queueOp,
     cardAct,
     cardFollowUp,
+    cardRefused,
     jobAct,
     newChat,
     highlightApproveIn,

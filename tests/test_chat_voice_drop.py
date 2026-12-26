@@ -322,6 +322,35 @@ print(JSON.stringify({ ok: ok, cap: cap, errMsg: errMsg, starts: starts, held: h
         self.assertEqual(out["starts"], 1)
         self.assertTrue(out["held"])
 
+    def test_a_dropped_folder_passes_over_what_is_not_audio(self):
+        from tests.test_chat_ui_browser import NODE_DOM_STUB
+
+        script = (NODE_DOM_STUB + "\n" + (DAW_JS / "chat_cards.js").read_text(encoding="utf-8") + "\n"
+                  + (DAW_JS / "chat_core.js").read_text(encoding="utf-8") + r"""
+function fileEntry(n) { return { isFile: true, name: n, file: function (ok) { ok({ name: n }); } }; }
+function folder(n, names) {
+  return { isDirectory: true, name: n, createReader: function () {
+    var left = names.map(fileEntry);
+    return { readEntries: function (ok) { ok(left.splice(0)); } };
+  } };
+}
+function drop(entries) {
+  return HX.chatDrop.extractDropped({ items: entries.map(function (e) { return { webkitGetAsEntry: function () { return e; } }; }) });
+}
+Promise.all([
+  drop([folder('Ideas', ['Bass.wav', 'notes.txt', '.DS_Store', '.old.wav', 'Song.als'])]),
+  drop([folder('Texts', ['notes.txt'])]),
+  drop([fileEntry('notes.txt')]),
+]).then(function (r) {
+  print(JSON.stringify(r.map(function (x) { return { files: x.files.map(function (f) { return f.name; }), errors: x.errors }; })));
+});
+""")
+        mixed, texts, single = _run_node(self, script)
+        self.assertEqual(mixed, {"files": ["Bass.wav", "Song.als"], "errors": []})
+        self.assertEqual(texts["files"], [])
+        self.assertIn("no audio in the folder 'Texts'", texts["errors"][0])
+        self.assertEqual(single["files"], ["notes.txt"])          # a file dropped by itself still gets its answer
+
 
 class SpokenMemoryAndAttachmentsBackendTests(unittest.TestCase):
     """Backend tests for spoken Taste Memory + D3-b audio drag-and-drop, privacy, restart & Disk care."""
@@ -481,6 +510,14 @@ class SpokenMemoryAndAttachmentsBackendTests(unittest.TestCase):
         for a in res["attachments"]:
             fc = K.get(a["card_id"])
             self.assertEqual(fc["state"], "done")
+
+    def test_a_dropped_project_says_how_to_open_it(self):
+        import io
+
+        r = self.CA.save_uploaded_file(io.BytesIO(b"x"), 1, "My Song.rpp")
+        self.assertEqual(r["kind"], "set")
+        self.assertIn("File → Open Set…", r["message"])
+        self.assertNotIn("Routed", r["message"])
 
     def test_import_all_tells_the_page_every_file_and_the_question_speaks_plainly(self):
         """'Import all 2 as tracks' was marked done and brought nothing in: the page was never told which files."""

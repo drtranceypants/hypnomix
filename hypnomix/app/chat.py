@@ -3804,6 +3804,10 @@ def turn_over(ok):
         Q.hand_over(nxt)
 
 
+class NoAI(ValueError):
+    """Nothing can answer yet: no program, key or model is chosen. The person sets one up and asks again."""
+
+
 def send(text, view=None, taken=None):
     """Start one message. taken: it comes out of the queue (chat_queue.deliver). view: the DAW view the person is looking at ('arrange', 'session', 'mixer', 'review'): it
     decides which engine tools this request carries (see daw_assist.offered); None keeps the core."""
@@ -3811,12 +3815,12 @@ def send(text, view=None, taken=None):
     if p == "cli":
         from hypnomix.app import cli_provider as CP
         if model not in CP.CLIS:
-            raise ValueError("choose claude, codex, gemini, agy, or opencode in the settings")
+            raise NoAI("choose claude, codex, gemini, agy, or opencode in the settings")
     else:
         if not key:
-            raise ValueError(f"add a {d['label']} key in the settings first")
+            raise NoAI(f"No AI is connected yet. Add your key for {d['label']} in the settings, or choose another AI there.")
         if not model:
-            raise ValueError("choose a model in the settings (List models shows what your key can use)")
+            raise NoAI("choose a model in the settings (List models shows what your key can use)")
     session_map = _session_map_dynamic_note()             # read from the engine before the lock: it is I/O
     with LOCK:
         if CHAT["busy"] or CHAT.get("next") is not taken:

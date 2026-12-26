@@ -935,12 +935,25 @@
   }
 
   let pickerEl = null;
+  let pickerFrom = null;                             /* what had the focus before: it gets it back */
+
+  function onPickerKey(e) {
+    if (e.key !== 'Escape' || !pickerEl) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeModeSelector();
+  }
 
   function closeModeSelector() {
+    const from = pickerFrom;
+    const had = !!(pickerEl && pickerEl.contains && pickerEl.contains(document.activeElement));
     if (pickerEl && pickerEl.parentNode) {
       pickerEl.parentNode.removeChild(pickerEl);
     }
     pickerEl = null;
+    pickerFrom = null;
+    if (document.removeEventListener) document.removeEventListener('keydown', onPickerKey, true);
+    if (had && from && from.isConnected && typeof from.focus === 'function') from.focus();
   }
 
   function renderModeSelector(containerEl, opts) {
@@ -1052,8 +1065,12 @@
       },
     }));
     modal.appendChild(body);
+    pickerFrom = document.activeElement || null;
     document.body.appendChild(modal);
     pickerEl = modal;
+    if (document.addEventListener) document.addEventListener('keydown', onPickerKey, true);
+    const first = modal.querySelector ? modal.querySelector('.hx-stem-sel-item.active') : null;
+    if (first && typeof first.focus === 'function') first.focus();
     return modal;
   }
 
