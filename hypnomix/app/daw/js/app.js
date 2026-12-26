@@ -3882,6 +3882,7 @@
     if (!bar) return;
     clearEngineNoticeTimer();
     bar.onmouseenter = null; bar.onmouseleave = null;
+    bar._keep = !!(text && opts && opts.keep);     // an offer about this song: neither a save nor the engine check takes it away
     if (!text) { bar.hidden = true; bar.replaceChildren(); return; }
     const hideBar = () => {
       clearEngineNoticeTimer();
@@ -3901,7 +3902,7 @@
       arm(ms);
     }
   }
-  function clearEngineNotice() { showEngineNotice(''); }
+  function clearEngineNotice() { const bar = HX.$('#engineNotice'); if (!(bar && !bar.hidden && bar._keep)) showEngineNotice(''); }
   HX.showEngineNotice = showEngineNotice;
   HX.on('saved', clearEngineNotice);
 

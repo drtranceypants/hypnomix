@@ -925,6 +925,88 @@
       });
   };
 
+  /* ── tracks that play to nothing ──
+     A song saved by an older version can hold tracks whose group lost its channel: their output goes nowhere, so they are
+     silent. When a song opens they are named, and one click connects them to the Main (one Undo). Left alone: a track that
+     feeds a sidechain or a return, one that plays to a hardware output, and one that records the Main itself. */
+  const Q = { quiet: true };
+  const silentOut = (io) => !!(io && Array.isArray(io.outputs) && io.outputs.length && io.outputs.every((x) => !(x || []).length));
+  IO.lostTracks = async function () {
+    const list = ((S.session && S.session.tracks) || []).filter((t) => t && t.real && !t.isMaster && !t.isReturn);
+    const lost = [];
+    if (!list.length || !['track_get_io', 'route_connect_output', 'route_disconnect_output'].every(hasDeclaredTool)) return lost;
+    for (const t of list) {
+      const io = await getTrackIo(t);
+      if (silentOut(io) && !/\/audio_out \d/.test(JSON.stringify(io.inputs || []))) lost.push(t);
+    }
+    if (!lost.length) return lost;
+    const keys = new Set(), noChannel = new Set();
+    if (hasDeclaredTool('plugin_get_sidechain')) {
+      const r = await HX.mcp.call('plugin_get_sidechain', {}, Q);
+      ((r && r.sidechains) || []).forEach((x) => (x.sources || []).forEach((k) => keys.add(String(k.trackId))));
+    }
+    if (hasDeclaredTool('group_list')) {
+      const r = await HX.mcp.call('group_list', {}, Q);
+      ((r && r.groups) || []).forEach((g) => { if (g.busId == null) (g.members || []).forEach((m) => noChannel.add(String(m.trackId))); });
+    }
+    const out = [];
+    for (const t of lost) {
+      const id = String(t.id);
+      if (keys.has(id) || ((t.ioRouting || {}).audioTo === 'sends-only')) continue;
+      const info = noChannel.has(id) ? null : await HX.mcp.call('track_get_info', { id }, Q);
+      if (!info || !(info.sends || []).length) out.push(t);
+    }
+    return out;
+  };
+
+  IO.connectToMain = function (tracks) {
+    const ids = tracks.map((t) => String(t.id)), ports = targetPortsFor('master');
+    const each = async (tool, call, extra) => {
+      for (const id of ids) for (let ch = 0; ch < 2; ch++) await call(tool, Object.assign({ route_id: id, channel: ch, port: ports[ch] }, extra), Q);
+    };
+    const fill = async (job) => {
+      job.takeBack(() => each('route_disconnect_output', HX.mcp.call.bind(HX.mcp)));
+      await each('route_connect_output', job.call, { exclusive: true });
+      for (const id of ids) if (silentOut(await HX.mcp.call('track_get_io', { track_id: id }, Q))) throw new Error('the engine did not connect it');
+    };
+    const run = async () => {
+      const job = await HX.engineJob.begin();
+      if (!job) throw new Error('the engine is not ready');
+      try { await fill(job); } catch (e) { await job.drop(); throw e; }
+      await job.finish(tracks.length > 1 ? 'Connect ' + tracks.length + ' tracks to the Main' : 'Connect ' + tracks[0].name + ' to the Main', { redo: fill });
+    };
+    return typeof HX.serial === 'function' ? HX.serial(run) : run();
+  };
+
+  let looked = '', lookTimer = 0, told = false;
+  async function lookForLost() {
+    const key = isConnected() && S.session ? String(S.session.path || S.session.name || '') : '';
+    if (!key || key === looked || !HX.showEngineNotice || !HX.engineJob || !HX.engineJob.able()) return;
+    if (told) { told = false; HX.showEngineNotice(''); }                               // it was about the song before
+    const bar = document.getElementById('engineNotice');
+    if (bar && !bar.hidden) { lookTimer = setTimeout(lookForLost, 3000); return; }      // another notice first
+    looked = key;
+    const lost = await IO.lostTracks().catch(() => []);
+    if (!lost.length || String(S.session.path || S.session.name || '') !== key) return;
+    const names = lost.map((t) => t.name), many = names.length > 1;
+    const who = names.length > 4 ? names.slice(0, 3).join(', ') + ' and ' + (names.length - 3) + ' more tracks' : many ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
+    const go = h('button.btn.primary', { type: 'button', onclick: async () => {
+      go.disabled = true;
+      try {
+        await IO.connectToMain(lost);
+        told = false;
+        HX.showEngineNotice('');
+        if (HX.toast) HX.toast((many ? names.length + ' tracks play' : names[0] + ' plays') + ' to the Main again. Undo takes it back.', 3600);
+      } catch (e) {
+        go.disabled = false;
+        if (HX.toast) HX.toast('Could not connect to the Main: ' + ((e && e.message) || e), 4200);
+      }
+    } }, 'Connect to the Main');
+    HX.showEngineNotice(who + ' can not be heard: the output of ' + (many ? 'these tracks' : 'this track') + ' is connected to nothing.', [go], { keep: true });
+    told = true;
+  }
+  HX.on('session', () => { clearTimeout(lookTimer); lookTimer = setTimeout(lookForLost, 1500); });
+
   /* ── UI helpers for Mixer view ── */
   IO.renderToggleButton = function () {
     const btn = h('button.mx-io-toggle' + (visible ? '.on' : ''), {

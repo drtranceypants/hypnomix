@@ -480,6 +480,9 @@ def execute(
             prob = DA.export_problem(targs)
             if prob:
                 raise ValueError(prob)
+        prob = DA.page_command_problem(tname, targs, lambda rn, ra: _engine_call(engine, rn, ra, timeout=10.0))
+        if prob:
+            raise ValueError(prob)
         is_dest = (
             tname in _CH.DESTRUCTIVE_DAW_TOOLS
             or bool(_CH._DESTRUCTIVE_NAME_RE.search(tname))

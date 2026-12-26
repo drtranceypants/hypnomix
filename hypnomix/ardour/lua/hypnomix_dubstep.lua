@@ -301,7 +301,8 @@ local prev_g, prev_side_g, prev_low_g = 0.0, 1.0, 1.0
 --  103-110 vocal room: growl / song voice band, envelopes, depth   111-116 air band
 --  117-118 high-band wobble R   119-120 post-filter DC blocker   121-124 post-clip DC blockers L/R
 --  125-130 cavern reverb half-rate prev/curr/in state   131-134 output safety DC blockers L/R
-local NST = 136
+--  137-155 loudness match: detector filters, sums, input / output loudness, gain   156-159 the input's own peak
+local NST = 159
 local st = {}
 for i = 1, NST do st[i] = 0.0 end
 local dz = {}
@@ -409,6 +410,7 @@ local function reset_state()
 	st[87] = 1.0
 	st[92] = 1.0
 	st[99] = 1.0
+	st[154], st[155] = 1.0, 1.0
 	st[95] = 0.18
 	for i = 1, YN * 2 do Y.buf[i] = 0.0 end
 	Y.w, Y.cnt, Y.cand, Y.run = 1, 0, 55.0, 0
@@ -454,6 +456,11 @@ function dsp_init(rate)
 	KSR.lim1_rel   = sra(0.0012)
 	KSR.lim2_att   = sra(0.45)
 	KSR.lim2_rel   = sra(0.0005)
+	-- loudness match: detectors run on every fourth sample (38 Hz high-pass twice, +4 dB above about 1.5 kHz, as in LUFS)
+	KSR.lm_hp      = 1.0 - exp(-TWO_PI * 38.135 * 4.0 / srate)
+	KSR.lm_sh      = 1.0 - exp(-TWO_PI * 1500.0 * 4.0 / srate)
+	KSR.lm_fall    = sra(0.005)
+	KSR.lm_rise    = sra(0.0004)
 	Y.dec = floor(srate / 1500.0 + 0.5)
 	local rs = math.ceil(srate / 48000.0 - 1e-9); if rs < 1 then rs = 1 end
 	COMB_MAX = 2048 * rs
@@ -753,6 +760,16 @@ local function eval_block(blk)
 
 	C.agc = clamp(0.22 / (st[95] + 0.02), 0.4, 4.0)
 
+	-- Loudness match (2 s): the effect plays 1.5 dB under what came in, never over it. In silence the gain stays where it is.
+	local lm_a = 1.0 - exp(-blk / (srate * 2.0))
+	st[152] = st[152] + lm_a * (st[150] - st[152])
+	st[153] = st[153] + lm_a * (st[151] - st[153])
+	st[150], st[151] = 0.0, 0.0
+	if st[152] > 1.0e-7 and st[153] > 1.0e-9 then st[155] = clamp((0.708 * st[152] / st[153]) ^ 0.5, 0.05, 1.41) end
+	-- the input's own peak over the last 2 to 4 s is the ceiling; a silent stretch does not lower it (echoes ring on)
+	st[158] = st[158] + blk
+	if st[158] >= srate * 2.0 and st[156] > 0.001 then st[157] = st[156]; st[156] = 0.0; st[158] = 0.0 end
+
 	-- OTT gains (upward and downward toward a target level)
 	if P.ott_m > 0.02 then
 		local e = 0.70 * P.ott_m
@@ -816,6 +833,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 	local dn, db0, db1 = C.dn, C.db0, C.db1
 	local min_per, max_per = srate / 230.0, srate / 28.0
 	local dc_r, dc_out_r, dly_lp, wid_a = KSR.dc_r, KSR.dc_out_r, KSR.dly_lp, KSR.wid_a
+	local lm_hp, lm_sh, lm_fall, lm_rise = KSR.lm_hp, KSR.lm_sh, KSR.lm_fall, KSR.lm_rise
 	local pos = 1
 
 	while pos <= n_samples do
@@ -840,6 +858,21 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			local rl, rr = in_l[s], in_r[s]
 			if rl ~= rl or abs(rl) > 1.0e6 then rl = 0.0 end
 			if rr ~= rr or abs(rr) > 1.0e6 then rr = 0.0 end
+
+			-- 0. How loud the song itself is here
+			local in_pk = abs(rl); if abs(rr) > in_pk then in_pk = abs(rr) end
+			if in_pk > st[156] then st[156] = in_pk end
+			local lm_on = st[137] < 0.5
+			st[137] = lm_on and 3.0 or st[137] - 1.0
+			if lm_on then
+				st[138] = st[138] + lm_hp * (rl - st[138]); v1 = rl - st[138]
+				st[139] = st[139] + lm_hp * (v1 - st[139]); v1 = v1 - st[139]
+				st[140] = st[140] + lm_sh * (v1 - st[140]); v1 = v1 + 0.585 * (v1 - st[140])
+				st[141] = st[141] + lm_hp * (rr - st[141]); v2 = rr - st[141]
+				st[142] = st[142] + lm_hp * (v2 - st[142]); v2 = v2 - st[142]
+				st[143] = st[143] + lm_sh * (v2 - st[143]); v2 = v2 + 0.585 * (v2 - st[143])
+				st[150] = st[150] + v1 * v1 + v2 * v2
+			end
 
 			-- 1. Crossover: bass band below 380 Hz, everything else above
 			v3 = rl - st[2]; v1 = C.ba1 * st[1] + C.ba2 * v3; v2 = st[2] + C.ba2 * st[1] + C.ba3 * v3
@@ -1199,15 +1232,32 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			end
 
 			if SOLO then bl = gl; br = gr end
-			-- 16. Soft safety ceiling just under full scale
+			-- 15b. As loud as the song was here, or a little under (what the ceiling below takes away is counted)
+			if lm_on then
+				st[144] = st[144] + lm_hp * (bl * st[99] - st[144]); v1 = bl * st[99] - st[144]
+				st[145] = st[145] + lm_hp * (v1 - st[145]); v1 = v1 - st[145]
+				st[146] = st[146] + lm_sh * (v1 - st[146]); v1 = v1 + 0.585 * (v1 - st[146])
+				st[147] = st[147] + lm_hp * (br * st[99] - st[147]); v2 = br * st[99] - st[147]
+				st[148] = st[148] + lm_hp * (v2 - st[148]); v2 = v2 - st[148]
+				st[149] = st[149] + lm_sh * (v2 - st[149]); v2 = v2 + 0.585 * (v2 - st[149])
+				st[151] = st[151] + v1 * v1 + v2 * v2
+			end
+			st[154] = st[154] + ((st[155] < st[154]) and lm_fall or lm_rise) * (st[155] - st[154])
+			bl = bl * st[154]; br = br * st[154]
+
+			-- 16. Soft ceiling at the song's own peak, and always just under full scale
 			local pk = abs(bl); local pk2 = abs(br); if pk2 > pk then pk = pk2 end
-			local lt = (pk > 0.97) and (0.97 / pk) or 1.0
+			local top = st[156]; if st[157] > top then top = st[157] end
+			top = top * 0.92 -- the DC blocker behind this can lift a peak a little
+			if top > 0.97 then top = 0.97 elseif top < 0.003 then top = 0.003 end
+			local lt = (pk > top) and (top / pk) or 1.0
 			st[99] = st[99] + ((lt < st[99]) and KSR.lim2_att or KSR.lim2_rel) * (lt - st[99])
 			bl = bl * st[99]; br = br * st[99]
-			if bl > 0.91 then local ov = bl - 0.91; bl = 0.91 + 0.06 * (ov / (0.06 + ov))
-			elseif bl < -0.91 then local ov = -bl - 0.91; bl = -(0.91 + 0.06 * (ov / (0.06 + ov))) end
-			if br > 0.91 then local ov = br - 0.91; br = 0.91 + 0.06 * (ov / (0.06 + ov))
-			elseif br < -0.91 then local ov = -br - 0.91; br = -(0.91 + 0.06 * (ov / (0.06 + ov))) end
+			local knee, bend = top * 0.94, top * 0.06
+			if bl > knee then local ov = bl - knee; bl = knee + bend * (ov / (bend + ov))
+			elseif bl < -knee then local ov = -bl - knee; bl = -(knee + bend * (ov / (bend + ov))) end
+			if br > knee then local ov = br - knee; br = knee + bend * (ov / (bend + ov))
+			elseif br < -knee then local ov = -br - knee; br = -(knee + bend * (ov / (bend + ov))) end
 			-- checked BEFORE the output DC blocker: a NaN stored in its state would stick for good, and clamp() turns a NaN
 			-- into its low bound, so a check after it would let a constant -0.98 (full-scale DC) through instead of silence
 			if bl ~= bl or abs(bl) > 1.0e6 then bl = 0.0 end

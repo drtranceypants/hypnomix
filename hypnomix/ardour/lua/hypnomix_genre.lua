@@ -1370,6 +1370,9 @@ local function reset_audio()
 	TP.w, TP.pw, TP.pf, TP.ck, TP.ckr, TP.nlp, TP.nrp, TP.dirty = 1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false
 	TS.st, TS.w, TS.r, TS.fade, TS.wait = 0, 1, 1.0, 1.0, false
 	LM.d, LM.w, LM.g = 0.0, 0.0, 1.0
+	-- whole output against whole input: sums, loudness, target gain, gain, one-in-four counter, filter states
+	LM.si, LM.so, LM.ei, LM.eo, LM.tp, LM.pg, LM.n = 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0
+	for j = 1, 12 do LM[j] = 0.0 end
 	O.pk, O.lg, O.init = 0.0, 1.0, false
 	E.env = 0.0
 	DL.m0, DL.dm, R.m0, R.dm, M.m0, M.dm, D.m0, D.dm, C.m0, C.dm = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
@@ -1935,6 +1938,10 @@ local function control(m, b0, bps, bpm)
 		O.wet_on = (w > 0.004) or (O.gw0 > 0.004) or (O.gw1 > 0.004)
 		LM.ad = 1.0 - exp(-m / (2.0 * sr))
 		LM.ag = 1.0 - exp(-m / (0.5 * sr))
+		-- weighted like LUFS (38 Hz high-pass twice, +4 dB above about 1.5 kHz), on every fourth sample
+		LM.hp = 1.0 - exp(-6.2831853 * 38.135 * 4.0 / sr)
+		LM.sh = 1.0 - exp(-6.2831853 * 1500.0 * 4.0 / sr)
+		LM.fall, LM.rise = 1.0 - 0.995 ^ (48000.0 / sr), 1.0 - 0.9996 ^ (48000.0 / sr)
 	end
 
 	-- Tape stop restart on the next bar
@@ -2430,6 +2437,16 @@ end
 -- Sub-block render
 -- ---------------------------------------------------------------------------
 -- m samples from `first`, which is sample i0 of the control block (a host block can end part way through one)
+local function weigh(j, x)
+	local hp, a, b = LM.hp, LM[j], LM[j + 1]
+	a = a + hp * (x - a); x = x - a
+	b = b + hp * (x - b); x = x - b
+	local c = LM[j + 2] + LM.sh * (x - LM[j + 2])
+	LM[j], LM[j + 1], LM[j + 2] = a, b, c
+	x = x + 0.585 * (x - c)
+	return x * x
+end
+
 local function run_sub(m, first, i0, il, ir, ol, or_)
 	local keep = P.keep
 	local f_on, d_on, c_on, m_on, t_on = F.on, D.on, C.on, M.on, T.on
@@ -2442,6 +2459,7 @@ local function run_sub(m, first, i0, il, ir, ol, or_)
 	local gd, gw = O.gd0 + dwd * i0, O.gw0 + dww * i0
 	local sum_d, sum_w = 0.0, 0.0
 	local lg = LM.g
+	local pg, tp, ln, fall, rise = LM.pg, wet_on and LM.tp or 1.0, LM.n, LM.fall, LM.rise
 	local tinc = T.inc
 	local pk = O.pk
 	local rel = O.rel
@@ -2486,6 +2504,20 @@ local function run_sub(m, first, i0, il, ir, ol, or_)
 			yl, yr = lo + hl, lo + hr
 		end
 		gd = gd + dwd; gw = gw + dww
+		-- never louder than what came in: the whole output is turned down by what the effects added
+		if wet_on then
+			ln = ln + 1
+			if ln >= 4 then
+				ln = 0
+				LM.si = LM.si + weigh(1, xl) + weigh(4, xr)
+				LM.so = LM.so + weigh(7, yl) + weigh(10, yr)
+			end
+		end
+		if pg ~= tp then
+			pg = pg + (tp - pg) * ((tp < pg) and fall or rise)
+			if pg > 0.9999 and tp == 1.0 then pg = 1.0 end
+		end
+		yl, yr = yl * pg, yr * pg
 		-- peak limiter (instant attack, slow release) then soft clip, both at the ceiling
 		local a = max(abs(yl), abs(yr))
 		pk = max(a, pk * rel)
@@ -2501,6 +2533,12 @@ local function run_sub(m, first, i0, il, ir, ol, or_)
 		ol[s], or_[s] = yl, yr
 	end
 	O.pk = pk
+	LM.pg, LM.n = pg, ln
+	if wet_on and i0 + m >= SUB then
+		LM.ei, LM.eo = LM.ei + LM.ad * (LM.si - LM.ei), LM.eo + LM.ad * (LM.so - LM.eo)
+		LM.si, LM.so = 0.0, 0.0
+		if LM.ei > 1e-8 and LM.eo > 1e-10 then LM.tp = clamp(sqrt(0.89 * LM.ei / LM.eo), 0.1, 1.0) end
+	end
 	-- slow loudness match (2 s detectors, +/- 6 dB)
 	if i0 == 0 then S.sum_d, S.sum_w = 0.0, 0.0 end
 	S.sum_d, S.sum_w = S.sum_d + sum_d, S.sum_w + sum_w
