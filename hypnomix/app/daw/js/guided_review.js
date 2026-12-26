@@ -202,6 +202,7 @@
         if (HX.chatCards && HX.chatCards.usePreviewVolume) HX.chatCards.usePreviewVolume(aud);
         const p = aud.play();
         if (p && typeof p.catch === 'function') p.catch(() => {});
+        if (HX.emit) HX.emit('review', { what: 'ab', side: s.toUpperCase() });      /* the review tour waits for both sides (the other branch says so itself) */
       } catch (_) {}
     } else if (G.lastCtx && typeof G.lastCtx.playAB === 'function') {
       try { G.lastCtx.playAB(fid, s.toUpperCase()); } catch (_) {}

@@ -309,7 +309,7 @@
     if (simple) {
       root.append(h('h3.rvi-title', null, 'Ready when you are'),
         h('p.rvi-sub', null, 'Pick your preferences or leave Genre on Auto-detect so the first listening agent figures out your song\u2019s style.'),
-        guidedTasteCallout(redraw),
+        guidedTasteCallout(redraw) || '',
         genreRow(redraw),
         seg('How polished?', POLISH, 'polish', redraw, 'Keep it raw changes the least; Radio polish is the most finished. Fixes stay gentle either way'),
         h('div.rvi-acts.rvi-go', null,
@@ -321,7 +321,7 @@
     }
     root.append(
       h('h3.rvi-title', null, 'About this song'),
-      guidedTasteCallout(redraw),
+      guidedTasteCallout(redraw) || '',
       genreRow(redraw), refsRow(redraw),
       h('h3.rvi-title', null, 'How should it sound?'),
       seg('How polished?', POLISH, 'polish', redraw, 'Where every fix starts: from barely touched to fully finished'),
@@ -340,7 +340,7 @@
         h('span', null, 'Work with me: ask before each kind of fix')),
       tastePanel(redraw),
       h('h3.rvi-title', null, 'Which scan?'),
-      opts.picker ? opts.picker() : null);
+      opts.picker ? opts.picker() : '');
     return { el: root, simple };
   }
 

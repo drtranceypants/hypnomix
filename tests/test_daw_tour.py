@@ -220,6 +220,16 @@ class TheData(unittest.TestCase):
             self.assertIn("?", ui[k], k)
             self.assertNotIn("top right", ui[k], k)
 
+    def test_the_words_fit_the_page_as_it_is(self):
+        """What the tours say about places and saving: the Save, Export and engine buttons are not at the top right, the
+        Assistant is not a column on the right, and there is a safety copy between saves."""
+        text = json.dumps(self.d["tours"], ensure_ascii=False)
+        for wrong in ("never saves by itself", "column on the right", "engine button is at the top right", "Save is at the top right", "bottom right", "Save and scan", "in the browser"):
+            self.assertNotIn(wrong, text)
+        page = (ROOT / "index.html").read_text(encoding="utf-8")
+        for button in ("Library", "Devices"):
+            self.assertRegex(page, r'id="tog(Browser|Devices)"[^>]*>%s</button>' % button)
+
     def test_the_teacher_glossary_words_are_used_the_same_way(self):
         """The tours reuse the lessons' words: the plain meanings of these terms must still be the ones the tours rely on."""
         g = {x["term"].lower(): x["entries"][0]["meaning"] for x in TE.glossary("live")}
@@ -316,6 +326,44 @@ print(JSON.stringify(out));
         self.assertEqual(r["mixer"], {"view": "mixer", "note": "Switched to the Mixer view for this step."})
         self.assertEqual(r["review"], {"view": "review", "note": "Switched to the Review view for this step."})
 
+    def test_a_closed_panel_a_step_is_about_is_opened_once_and_the_card_says_so(self):
+        """The simple layout starts with the Library and the devices closed: half of the first tour pointed at nothing."""
+        r = run_js(r"""
+var out = {}, app = { closed: { 'browser-min': 1, 'bottom-min': 1 } }, did = [];
+app.classList = { contains: function (c) { return !!app.closed[c]; } };
+var find = K.env.find;
+K.env.find = function (sel) { return sel === '#app' ? app : (sel === '#browser' && app.closed['browser-min']) || (/^#devices/.test(sel) && app.closed['bottom-min']) ? null : find(sel); };
+HX.toggleBrowser = function () { did.push('library'); delete app.closed['browser-min']; };
+HX.toggleBottom = function () { did.push('devices'); delete app.closed['bottom-min']; };
+HX.toggleDock = function () { did.push('assistant'); };
+TR.start('first-look'); for (var i = 0; i < 5; i++) TR.next();
+out.devices = { kind: last().t.kind, note: last().m.note, view: HX.S.ui.view };
+TR.next(); out.library = { kind: last().t.kind, note: last().m.note };
+app.closed['browser-min'] = 1; K.refresh(true); out.closedAgain = last().t.kind;       // closed by the person: it stays closed
+out.opened = did.slice();
+TR.next(); TR.next(); out.assistant = { view: HX.S.ui.view, note: last().m.note };      // it is open: nothing to open
+out.after = did.slice();
+print(JSON.stringify(out));
+""")
+        self.assertEqual(r["devices"], {"kind": "ok", "note": "Switched to the Arrange view for this step. Opened the device chain for this step.", "view": "arrange"})
+        self.assertEqual(r["library"], {"kind": "ok", "note": "Opened the Library for this step."})
+        self.assertEqual(r["closedAgain"], "missing")
+        self.assertEqual(r["opened"], ["devices", "library"])
+        self.assertEqual(r["assistant"], {"view": "arrange", "note": "Switched to the Arrange view for this step."})
+        self.assertEqual(r["after"], ["devices", "library"])
+
+    def test_an_answer_on_a_card_of_the_guided_review_counts(self):
+        r = run_js(r"""
+var out = {};
+TR.start('scan-review'); for (var i = 0; i < 4; i++) TR.next();
+out.step = last().m.title;
+HX.emit('chat-card-action', { card: { card: 'choices' }, actionId: 'choose' }); out.other = last().m.status;
+HX.emit('chat-card-action', { card: { card: 'ab' }, actionId: 'undo' }); out.undo = last().m.status;
+HX.emit('chat-card-action', { card: { card: 'ab' }, actionId: 'approve' }); out.approve = last().m.status;
+print(JSON.stringify(out));
+""")
+        self.assertEqual(r, {"step": "Approve or skip", "other": "waiting", "undo": "waiting", "approve": "done"})
+
     def test_a_target_that_cannot_be_found_says_what_to_open(self):
         r = run_js(r"""
 var out = {};
@@ -325,7 +373,7 @@ out.missing = { kind: last().t.kind, rect: last().t.rect, note: last().m.note };
 hidden['#browser'] = false; K.refresh(true);
 out.found = { kind: last().t.kind, note: last().m.note };
 // a view-bound target that is in another view also says to open it
-TR.end('x'); hidden['#viewReview .rv-empty .btn.ai'] = true; hidden['#viewReview .rv-empty .rv-actions .btn.primary'] = true; hidden['#viewReview .rv-empty:has(.scanbar)'] = true;
+TR.end('x'); ['scanGo', 'scanStart', 'scanConfirm'].forEach(function (k) { hidden[HX.TOURS.targets[k].sel] = true; }); hidden['#viewReview .rv-empty:has(.scanbar)'] = true;
 TR.start('scan-review'); TR.next(); HX.S.ui.view = 'mixer';          // the scan step wants Review; the person went away
 HX.S.ui.view = 'mixer'; K.refresh(true);
 out.otherView = last().m.note;
@@ -333,7 +381,7 @@ print(JSON.stringify(out));
 """)
         self.assertEqual(r["missing"]["kind"], "missing")
         self.assertIsNone(r["missing"]["rect"])
-        self.assertIn("hidden because this window is narrow", r["missing"]["note"])
+        self.assertIn("The Library is closed. Press Library in the bar at the bottom", r["missing"]["note"])
         self.assertIn("⌘Alt+B", r["missing"]["note"])
         self.assertEqual(r["found"], {"kind": "ok", "note": ""})
         self.assertIn("Open the Review view", r["otherView"])
@@ -488,12 +536,12 @@ print(JSON.stringify(out));
         r = run_js(r"""
 var out = {};
 // the scan's own start buttons are gone and its progress bar is there
-hidden['#viewReview .rv-empty .btn.ai'] = true; hidden['#viewReview .rv-empty .rv-actions .btn.primary'] = true;
+['scanGo', 'scanStart', 'scanConfirm'].forEach(function (k) { hidden[HX.TOURS.targets[k].sel] = true; });
 HX.S.ui.view = 'mixer';
 TR.start('scan-review'); TR.next();                                  // open Review, then the scan step
 out.step = last().m.title; out.view = HX.S.ui.view;
 out.running = { key: last().t.key, note: last().m.note };
-// nothing running and the findings already there: the old "already has findings" note
+// nothing running and the findings already there: the old "was scanned already" note
 hidden['#viewReview .rv-empty:has(.scanbar)'] = true; K.refresh(true);
 out.already = last().m.note;
 // the scan finishes: the findings are lit, and the card has no note at all
@@ -502,12 +550,12 @@ HX.emit('review', { what: 'scanned' });
 out.done = { status: last().m.status, key: last().t.key, note: last().m.note };
 print(JSON.stringify(out));
 """)
-        self.assertEqual(r["step"], "Save and scan")
+        self.assertEqual(r["step"], "Scan your song")
         self.assertEqual(r["running"]["key"], "scanning")
         self.assertIn("scan is running", r["running"]["note"])
-        self.assertNotIn("already has findings", r["running"]["note"])
-        self.assertIn("already has findings", r["already"])
-        self.assertEqual(r["done"], {"status": "done", "key": "findings", "note": ""})
+        self.assertNotIn("was scanned already", r["running"]["note"])
+        self.assertIn("was scanned already", r["already"])
+        self.assertEqual(r["done"], {"status": "done", "key": "fixCard", "note": ""})
 
     def test_hearing_before_and_after_needs_both_sides(self):
         r = run_js(r"""
@@ -557,8 +605,8 @@ print(JSON.stringify(out));
         self.assertEqual(r["done"], ["mix"])
         self.assertIsNone(r.get("at"))
         self.assertEqual(r["half"], {"at": 2, "done": -1})
-        self.assertIn("demo song shows a badge", r["demo"])
-        self.assertIn("This is the name of the open session", r["real"])
+        self.assertIn("On the demo song it stays grey", r["demo"])
+        self.assertIn("lights up while your song has changes", r["real"])
 
     def test_the_region_resolver_points_at_the_selected_region(self):
         r = run_js(r"""

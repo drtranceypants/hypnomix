@@ -4,8 +4,9 @@
    step by step on the real screen: a soft spotlight on ONE real control and a small card beside it. A step may wait for the
    person to do the thing (it listens to the page's own events); "Next" is always there as "I'll do it later".
 
-   What it never does: change the session, send an engine command, or click for the person. The only thing it moves by
-   itself is the view (Arrange, Mixer, Review), and it says so on the card.
+   What it never does: change the session, send an engine command, or click for the person. The only things it moves by
+   itself are the view (Arrange, Mixer, Review) and a closed panel a step is about (the Library, the devices, the
+   Assistant), and it says so on the card.
 
    Progress (which tours are done, the step a tour was left at, the answer to the first offer) is kept in this browser
    (localStorage "hx.tour") and, inside the app, on its server (POST /api/teach/tour, with the page's token like every other
@@ -17,6 +18,13 @@
   const KEY = 'hx.tour';
   const NARROW = 700;                                   // at or under this width the card docks to the bottom
   const VIEWS = { arrange: 'Arrange', session: 'Session', mixer: 'Mixer', review: 'Review' };
+
+  /* the panels a step may open (`panel`): the class on #app that means closed, and the page's own switch for it */
+  const PANELS = {
+    browser: { closed: 'browser-min', name: 'the Library', open: () => HX.toggleBrowser && HX.toggleBrowser() },
+    devices: { closed: 'bottom-min', name: 'the device chain', open: () => HX.toggleBottom && HX.toggleBottom() },
+    assistant: { closed: 'dock-min', name: 'the Assistant', open: () => HX.toggleDock && HX.toggleDock() },
+  };
 
   const tourById = (id) => D.tours.find((t) => t.id === id) || null;
   const MAC = /Mac|iPhone|iPad/i.test((typeof navigator !== 'undefined' && (navigator.platform || navigator.userAgent)) || '');
@@ -94,7 +102,8 @@
     'review-scanned': review('scanned'),
     /* both sides, one after the other (the song starts on A, so B and then A): one press is not "you heard both" */
     'review-ab': { events: ['review'], start: () => ({ A: false, B: false }), test: (d, was) => { if (d && d.what === 'ab' && was && (d.side === 'A' || d.side === 'B')) was[d.side] = true; return !!(was && was.A && was.B); } },
-    'review-decided': review('decided'),
+    /* the guided page answers on a card in its chat, the Advanced layout with its own buttons */
+    'review-decided': { events: ['review', 'chat-card-action'], test: (d) => !!d && (d.what === 'decided' || !!(d.card && d.card.card === 'ab' && ['approve', 'skip', 'change'].includes(d.actionId))) },
     'review-applied': review('applied'),
     'assistant-asked': assistant('asked'),
     'assistant-card': assistant('card'),
@@ -202,6 +211,8 @@
     return { kind: 'missing', rect: null, el: null };
   }
 
+  const isClosed = (panel) => { const app = env.find('#app'); return !!(app && app.classList && app.classList.contains(panel.closed)); };
+
   function disarm() { C.offs.forEach((f) => f()); C.offs = []; }
   function arm(step) {
     disarm();
@@ -257,6 +268,8 @@
       C.viewDone = true;
       const step = cur();
       if (step.view && S.ui.view !== step.view) { HX.setView(step.view); C.note = fill(D.ui.switched, { view: VIEWS[step.view] }); }
+      const panel = step.panel && PANELS[step.panel];      // a closed panel the step is about, once, and only when nothing of the step shows
+      if (panel && resolve(pause).kind === 'missing' && isClosed(panel)) { panel.open(); C.note = (C.note ? C.note + ' ' : '') + fill(D.ui.opened, { panel: panel.name }); }
     }
     let t = resolve(pause);
     if (t.kind === 'ok' && !C.scrolled) {                // a strip or a device out of sight is brought into view, once

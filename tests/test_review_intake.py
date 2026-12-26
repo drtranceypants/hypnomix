@@ -288,11 +288,17 @@ var out = {};
   var raw = simple.el.find(function (e) { return e.attrs['data-v'] === 'raw'; })[0];
   raw.listeners.click();
   out.sp = HX.reviewIntake.payload(function () { return 'quick'; });
+  /* opening the taste section takes its invitation away: a page writes an appended null as the word "null" */
+  var gone = function (p) { return p.el.kids.filter(function (k) { return k == null; }).length; };
+  simple.el.find(function (e) { return e.id === 'rviStartTaste'; })[0].listeners.click();
+  await settle(); HX.reviewIntake.panel(opts); await settle();
+  out.nulls = [gone(HX.reviewIntake.panel(opts))];
   /* Advanced */
   await settle(); document.documentElement.dataset.layoutMode = 'advanced';
   HX.reviewIntake.reset(); HX.reviewIntake.panel(opts); await settle();
   var adv = HX.reviewIntake.panel(opts);
   out.advQuestions = adv.el.find(function (e) { return e.classList.contains('rvi-q'); }).map(function (e) { return e.text(); });
+  out.nulls.push(gone(adv));
   out.advHasWork = adv.el.find(function (e) { return e.id === 'rviWork'; }).length === 1;
   var firm = adv.el.find(function (e) { return e.attrs['data-v'] === 'firm'; })[0]; firm.listeners.click();
   var work = adv.el.find(function (e) { return e.id === 'rviWork'; })[0]; work.checked = true; work.listeners.change();
@@ -315,6 +321,7 @@ var out = {};
         self.assertNotIn("error", o, o.get("error"))
         self.assertIn("Looking at your song", o["loadingText"])
         self.assertTrue(o["simple"])
+        self.assertEqual(o["nulls"], [0, 0], "the word null on the page")
         self.assertEqual(o["simpleQuestions"], ["What kind of music is it?", "How polished?"])
         self.assertIn("Improve the mix (measured checks)", o["simpleButtons"])
         self.assertTrue(o["genreGuessed"])
