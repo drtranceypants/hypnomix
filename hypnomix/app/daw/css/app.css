@@ -8948,10 +8948,9 @@ svg.hx-ico {
   accent-color: #a855f7;
 }
 .dub-knobs-panel {
-  flex: 1 1 auto;
+  flex: 1 0 auto;             /* never smaller than its knobs: the page scrolls instead */
   display: flex;
   flex-direction: column;
-  min-height: 0;
 }
 .dub-knobs-grid {
   flex: 1 1 auto;

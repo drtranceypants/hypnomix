@@ -329,6 +329,25 @@ class TestRemixModeBrowser(unittest.TestCase):
             page.wait_for_timeout(150)
             page.screenshot(path=str(SHOT_DIR / "review_1440x900.png"))
 
+            # Dubstep Mode in DJ Mode: the effect knobs keep their full height, the page scrolls instead of squeezing them away
+            page.evaluate("() => { HX.setView('dj'); }")
+            page.wait_for_timeout(300)
+            panel = page.evaluate("""() => {
+                const box = document.createElement('div');
+                box.style.cssText = 'height:380px;width:1200px';
+                document.body.append(box);
+                const was = HX.djRackMode;
+                HX.djRackMode = 'dubstep';
+                HX.dubstep.renderInto(box);
+                HX.djRackMode = was;
+                const p = box.querySelector('.dub-knobs-panel');
+                const out = { seen: p.clientHeight, needs: p.scrollHeight, knobs: p.querySelectorAll('.dj-knob, .dub-knob').length };
+                box.remove();
+                return out;
+            }""")
+            self.assertGreater(panel["needs"], 100)
+            self.assertGreaterEqual(panel["seen"] + 1, panel["needs"], panel)
+
             self.assertEqual(page_errors, [], f"Uncaught page errors: {page_errors}")
             ctx.close()
             browser.close()
