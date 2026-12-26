@@ -456,6 +456,7 @@ function dsp_init(rate)
 	KSR.lim1_rel   = sra(0.0012)
 	KSR.lim2_att   = sra(0.45)
 	KSR.lim2_rel   = sra(0.0005)
+	KSR.lim2_hold  = floor(srate * 0.080 + 0.5)
 	-- loudness match: detectors run on every fourth sample (38 Hz high-pass twice, +4 dB above about 1.5 kHz, as in LUFS)
 	KSR.lm_hp      = 1.0 - exp(-TWO_PI * 38.135 * 4.0 / srate)
 	KSR.lm_sh      = 1.0 - exp(-TWO_PI * 1500.0 * 4.0 / srate)
@@ -1250,10 +1251,20 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			local top = st[156]; if st[157] > top then top = st[157] end
 			top = top * 0.92 -- the DC blocker behind this can lift a peak a little
 			if top > 0.97 then top = 0.97 elseif top < 0.003 then top = 0.003 end
-			local lt = (pk > top) and (top / pk) or 1.0
-			st[99] = st[99] + ((lt < st[99]) and KSR.lim2_att or KSR.lim2_rel) * (lt - st[99])
-			bl = bl * st[99]; br = br * st[99]
 			local knee, bend = top * 0.94, top * 0.06
+			local lt = (pk > knee) and (knee / pk) or 1.0
+			if lt < st[99] then
+				st[99] = st[99] + KSR.lim2_att * (lt - st[99])
+				st[159] = KSR.lim2_hold
+			else
+				if lt < 1.0 and lt <= st[99] * 1.005 then st[159] = KSR.lim2_hold end
+				if st[159] > 0.0 then
+					st[159] = st[159] - 1.0
+				else
+					st[99] = st[99] + KSR.lim2_rel * (lt - st[99])
+				end
+			end
+			bl = bl * st[99]; br = br * st[99]
 			if bl > knee then local ov = bl - knee; bl = knee + bend * (ov / (bend + ov))
 			elseif bl < -knee then local ov = -bl - knee; bl = -(knee + bend * (ov / (bend + ov))) end
 			if br > knee then local ov = br - knee; br = knee + bend * (ov / (bend + ov))

@@ -782,7 +782,7 @@ def _local_pad_candidates(als_dir, norm_abs, norm_rel):
     """Collect project-local sample candidates (Collect All and Save / Imported / Processed / Recorded) first."""
     base = Path(als_dir)
     cands = []
-    if norm_rel:
+    if norm_rel and not netpath.elsewhere(norm_rel, base) and not norm_rel.startswith("/"):
         cands.append(base / norm_rel)
         if norm_rel.startswith("Samples/"):
             sub_rel = norm_rel[len("Samples/"):]
@@ -814,6 +814,12 @@ def _local_pad_candidates(als_dir, norm_abs, norm_rel):
 
 
 def _resolve_pad_path(abs_p, rel_p, als_dir=None):
+    abs_far = netpath.elsewhere(abs_p, als_dir)
+    rel_far = netpath.elsewhere(rel_p, als_dir)
+    if abs_far:
+        abs_p = str(netpath.local(abs_p, als_dir)) if als_dir is not None else ""
+    if rel_far:
+        rel_p = netpath.local(rel_p, als_dir).name if als_dir is not None else ""
     cands = []
     norm_abs = abs_p.replace("\\", "/") if abs_p else ""
     norm_rel = rel_p.replace("\\", "/") if rel_p else ""
@@ -828,7 +834,7 @@ def _resolve_pad_path(abs_p, rel_p, als_dir=None):
                 up = os.environ.get("USERPROFILE")
                 if up:
                     cands.append(Path(up) / "Documents" / "Ableton" / tail)
-    if norm_rel:
+    if norm_rel and not rel_far and not norm_rel.startswith("/"):
         for root in _library_roots(str(Path.home()), os.environ.get("USERPROFILE", "")):
             cands.append(root / norm_rel)
             if norm_rel.startswith("Samples/"):

@@ -3320,8 +3320,14 @@
       h('div.hx-tool-row', null, ico, h('span.hx-tool-lbl', null, it.label || it.text || it.name || 'Tool'), msStr ? h('span.hx-tool-ms', null, msStr) : null, detBtn),
       detEl);
   }
+  let queueChain = Promise.resolve();
+  function enqueueQueueCall(fn) {
+    const next = queueChain.then(fn, fn);
+    queueChain = next.catch(() => {});
+    return next;
+  }
   function realQueueOp(op, id, text) {
-    return HX.api.post('/api/chat/queue', { op, id, text, view: S.ui && S.ui.view })
+    return enqueueQueueCall(() => HX.api.post('/api/chat/queue', { op, id, text, view: S.ui && S.ui.view }))
       .then((res) => { if (op === 'send_now' || op === 'resend') { R.esBroken = false; openRealStream(); } realPoll(false); return res; })
       .catch((e) => { HX.toast && HX.toast((e && e.message) || 'Queue action failed', 3000); });
   }
@@ -3601,11 +3607,18 @@
       uiActionsBootstrapped = true;
       if (HX.$('#app').classList.contains('dock-min')) HX.toggleDock();
       setTab('chat');
+      const clean = text.trim();
+      const view = S.ui && S.ui.view;
       if (R.busy) {
         toLatest = true;
-        HX.api.post('/api/chat/queue', { op: 'add', text: text.trim(), view: S.ui && S.ui.view, spoken })
-          .then((res) => { if (res && res.queue && Array.isArray(res.queue.items)) R.queue = res.queue.items; renderBody(); realPoll(false); })
-          .catch(() => { R.queue.push({ text: text.trim(), view: S.ui && S.ui.view }); renderBody(); });
+        enqueueQueueCall(() => HX.api.post('/api/chat/queue', { op: 'add', text: clean, view, spoken }))
+          .then((res) => {
+            if (res && res.queue && Array.isArray(res.queue.items)) R.queue = res.queue.items;
+            if (res && !res.queued) { R.busy = true; openRealStream(); }
+            renderBody();
+            realPoll(false);
+          })
+          .catch(() => { R.queue.push({ text: clean, view }); renderBody(); });
         HX.toast('Queued — will send after this step (edit, Send now, or ↑ to recall)', 2400);
         return true;
       }
@@ -3614,7 +3627,12 @@
       if (workingPill && HX.$('#app') && HX.$('#app').classList.contains('as-solo-compact')) workingPill.hidden = false;
       toLatest = true;                                       // your own message is always in view
       renderBody();
-      HX.api.post('/api/chat/send', { text, view: S.ui && S.ui.view, spoken }).then(() => { R.sending = false; openRealStream(); return realPoll(false); }).catch((e) => {
+      enqueueQueueCall(() => HX.api.post('/api/chat/queue', { op: 'add', text: clean, view, spoken })).then((res) => {
+        R.sending = false;
+        if (res && res.queue && Array.isArray(res.queue.items)) R.queue = res.queue.items;
+        openRealStream();
+        return realPoll(false);
+      }).catch((e) => {
         R.sending = false; awaitingReplyPopup = false; R.busy = false; if (workingPill) workingPill.hidden = true;
         if (typed && input && !input.value) input.value = text;   /* not sent: the words are back in the box, not lost */
         HX.toast((e && e.message ? e.message : 'The message could not be sent') + (typed ? ' · your message is back in the box' : ''), 3600); renderBody();

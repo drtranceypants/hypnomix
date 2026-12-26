@@ -502,6 +502,7 @@ class ChatCoreBrowserTests(unittest.TestCase):
             p.start()
         ctx, page = self._open_daw((1440, 900))
         try:
+            page.wait_for_function("() => !!(window.HX && HX.assistantHasAi && HX.assistantHasAi())", timeout=15000)
             page.evaluate("() => { document.getElementById('app').classList.remove('dock-min', 'as-clip-hide', 'as-view-hide'); HX.chatDock.setMode('bottom'); HX.setView('arrange'); }")
             # the poll while an answer is written comes a minute late here: only the stream can say that it ended
             page.evaluate("() => { const t = window.setTimeout; window.setTimeout = (f, ms, ...a) => t(f, ms === 700 ? 60000 : ms, ...a); }")
@@ -546,6 +547,7 @@ class ChatCoreBrowserTests(unittest.TestCase):
             p.start()
         ctx, page = self._open_daw((1440, 900))
         try:
+            page.wait_for_function("() => !!(window.HX && HX.assistantHasAi && HX.assistantHasAi())", timeout=15000)
             page.evaluate("() => { document.getElementById('app').classList.remove('dock-min', 'as-clip-hide', 'as-view-hide'); HX.chatDock.setMode('bottom'); HX.setView('arrange'); }")
             box = page.locator("#assistant input[placeholder^='Ask, or']").first
             box.fill("t")
@@ -603,6 +605,7 @@ class ChatCoreBrowserTests(unittest.TestCase):
           v = c.querySelector('td.after').getBoundingClientRect(), y = c.querySelector('[data-approve]').getBoundingClientRect();
           return { body: b.height, above: b.top - q.top, below: y.bottom - b.bottom, right: v.right - q.right }; }"""
         try:
+            page.wait_for_function("() => !!(window.HX && HX.assistantHasAi && HX.assistantHasAi())", timeout=15000)
             page.evaluate("() => { document.getElementById('app').classList.remove('dock-min', 'as-clip-hide', 'as-view-hide'); document.getElementById('app').classList.add('bottom-min'); HX.chatDock.setMode('bottom'); HX.setView('arrange'); }")
             box = page.locator("#assistant input[placeholder^='Ask, or']").first
             box.fill("bass down")

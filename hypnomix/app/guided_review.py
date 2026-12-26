@@ -963,7 +963,7 @@ def _drop_old_snapshots(scan_dir: Path, keep: str) -> None:
             shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink()
     except OSError:
         pass
-    shutil.rmtree(Path(scan_dir) / "guided_deep", ignore_errors=True)    # left by a scan whose program was ended
+    GH._rmtree_retry(Path(scan_dir) / "guided_deep")    # left by a scan whose program was ended
 
 
 def current_session_state(snapshot: dict, *, session_path: Path | None = None, tracks=None) -> dict:
