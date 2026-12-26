@@ -7,6 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+import soundfile as sf
+
 from hypnomix.app import daw_remix_snapshots as DRS
 
 
@@ -152,12 +155,13 @@ class TestRemixSnapshotsAndClipboard(unittest.TestCase):
                 DRS.switch_remix_version(eng, "../../etc/passwd", session_path=main_ardour)
 
     def test_paste_reads_fader_dict_pan_bar_shift_stereo_and_prune_audio_track_types(self):
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(prefix="hypnomix-") as td:
             td_path = Path(td)
             ch_l = td_path / "stem_L.wav"
             ch_r = td_path / "stem_R.wav"
-            ch_l.write_bytes(b"RIFF")
-            ch_r.write_bytes(b"RIFF")
+            ramp = np.arange(4 * 48000, dtype="float32") / (4 * 48000)
+            sf.write(str(ch_l), ramp, 48000, subtype="FLOAT")
+            sf.write(str(ch_r), -ramp, 48000, subtype="FLOAT")
             main_ardour = td_path / "SongDemo.ardour"
             main_ardour.write_text("<Session/>", encoding="utf-8")
 
@@ -195,12 +199,16 @@ class TestRemixSnapshotsAndClipboard(unittest.TestCase):
                             "type": "audio",
                             "startBbt": {"bars": 1, "beats": 1},
                             "endBbt": {"bars": 5, "beats": 1},
-                            "startSample": 0,
+                            "startSample": getattr(self, "regions_at", 0),
                             "lengthSamples": 96000,
-                            "offsetSamples": 4800,
-                            "gainDb": -1.5,
+                            "sourceStartSamples": 4800,
                             "sourceFiles": [str(ch_l), str(ch_r)],
                         }]})}]}
+                    if name == "region_get_info":              # what the engine tells of a clip only when asked for that clip
+                        return {"content": [{"text": json.dumps({
+                            "regionId": "701", "muted": True, "audio": {"gainDb": -1.5}, "sourceStartSamples": 4800,
+                            "fadeInSamples": 64, "fadeOutSamples": 960, "fadeInActive": True, "fadeOutActive": True, "envelopeActive": False,
+                        })}]}
                     if name == "tempo_get_map" and getattr(self, "tempo_map", None):
                         return {"content": [{"text": json.dumps(self.tempo_map)}]}
                     if name == "session_get_info":
@@ -210,7 +218,8 @@ class TestRemixSnapshotsAndClipboard(unittest.TestCase):
                             "timeSignature": {"numerator": 4, "denominator": 4},
                         })}]}
                     if name == "session_import_audio":
-                        return {"content": [{"text": json.dumps({"ok": True, "regionId": "901"})}]}
+                        return {"content": [{"text": json.dumps({"imported": [
+                            {"regionId": "901", "regionName": "stem", "positionSample": args["position_samples"], "lengthSamples": 96000}]})}]}
                     if name == "session_save" and args.get("snapshotName"):
                         p = Path(self.session).parent / f"{args['snapshotName']}.ardour"
                         p.write_text("<Session/>", encoding="utf-8")
@@ -239,7 +248,17 @@ class TestRemixSnapshotsAndClipboard(unittest.TestCase):
             pan_call = next(a for n, a in eng.calls if n == "track_set_pan")
             self.assertEqual(pan_call["position"], 0.25)
             imp_call = next(a for n, a in eng.calls if n == "session_import_audio")
-            self.assertEqual(imp_call["paths"], [str(ch_l), str(ch_r)])
+            # one stereo file with exactly the part the clip plays: its two halves given to the engine would be two clips
+            self.assertEqual(len(imp_call["paths"]), 1)
+            heard, rate = sf.read(imp_call["paths"][0], always_2d=True)
+            self.assertEqual((heard.shape, rate), ((96000, 2), 48000))
+            self.assertAlmostEqual(heard[0, 0], ramp[4800], places=6)
+            self.assertAlmostEqual(heard[0, 1], -ramp[4800], places=6)
+            got = {n: a for n, a in eng.calls}
+            self.assertEqual(got["region_set_gain_db"], {"regionId": "901", "db": -1.5})
+            self.assertEqual((got["region_set_fades"]["fade_in_samples"], got["region_set_fades"]["fade_out_samples"]), (64, 960))
+            self.assertEqual(got["region_mute"], {"region_id": "901", "muted": True})
+            self.assertEqual(next(a for n, a in eng.calls if n == "tracks_add")["type"], "audio")   # not "audio_track"
             # At 120 BPM 4/4 48kHz, 1 bar = 2.0s = 96000 samples; bar_shift = +4 bars -> 384000 samples
             self.assertEqual(imp_call["position_samples"], 384000)
 
@@ -250,6 +269,22 @@ class TestRemixSnapshotsAndClipboard(unittest.TestCase):
             self.assertTrue(DRS.paste_into_session(eng, target_bar=5, base_dir=td_path)["ok"])
             imp_call = next(a for n, a in eng.calls if n == "session_import_audio")
             self.assertEqual(imp_call["position_samples"], 12 * 48000)
+
+            # copied at 100 BPM from the second beat of bar 3, pasted at 120: on that beat, at its own tempo or stretched to the song's
+            eng.tempo_map = {"tempos": [{"quarters": 0, "time": 0, "bpm": 100.0}], "meters": [{"bbt": {"bar": 1}, "divisionsPerBar": 4, "noteValue": 4}]}
+            eng.regions_at = 9 * 28800
+            self.assertEqual(DRS.copy_from_session(eng, kind="track", track_id="10", base_dir=td_path)["items"][0]["tempo"], 100)
+            eng.tempo_map["tempos"][0]["bpm"] = 120.0
+            for match in (False, True):
+                eng.calls.clear()
+                r = DRS.paste_into_session(eng, match_tempo=match, base_dir=td_path)
+                self.assertEqual(r["tempo"], {"clips": 100, "song": 120, "matched": match})
+                got = {n: a for n, a in eng.calls}
+                self.assertEqual(got["session_import_audio"]["position_samples"], 9 * 24000)
+                self.assertEqual("region_set_warp" in got, match)
+            self.assertEqual(got["region_set_warp"]["anchors"], [{"source_time": 0.0, "timeline_time": 4.5},
+                                                                {"source_time": 2.0, "timeline_time": round(4.5 + 2 / 1.2, 6)}])
+            self.assertEqual(got["region_resize_samples"], {"regionId": "901", "startSample": 216000, "endSample": 216000 + 80000})
 
 
 if __name__ == "__main__":

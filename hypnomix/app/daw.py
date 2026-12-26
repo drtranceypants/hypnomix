@@ -8189,6 +8189,7 @@ def handle_post(path, body, headers=None, *, host_context=False, client_addr="")
             ENGINE,
             target_track_id=b.get("target_track_id"),
             target_bar=b.get("target_bar"),
+            match_tempo=b.get("match_tempo") is True,
         )
     if path.startswith("/api/daw/groove_drummer/"):
         from hypnomix.app import daw_groove_drummer as DGD

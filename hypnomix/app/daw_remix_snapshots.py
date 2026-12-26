@@ -387,6 +387,66 @@ def save_clipboard(payload: dict[str, Any], base_dir: Path | None = None) -> dic
     return out
 
 
+def _song_ruler(engine: Any) -> tuple[Any, int]:
+    """The open song's tempo map (None when the engine does not tell it) and its sample rate."""
+    from hypnomix.app import daw_midi_clip_length as MCL
+    sr = 48000
+    try:
+        info = _tool_json(engine, "session_get_info", {}) or {}
+        sr = int(info.get("sampleRate") or sr)
+    except Exception:
+        pass
+    try:
+        return MCL.ruler(_tool_json(engine, "tempo_get_map", {})), sr
+    except Exception:
+        return None, sr
+
+
+def _bpm_at(ruler: Any, quarters: float) -> float:
+    """Quarter notes a minute at a place of the song."""
+    return 60.0 / max(1e-6, (ruler.seconds(quarters + 0.01) - ruler.seconds(quarters)) * 100.0)
+
+
+def _copy_audio_clip(engine: Any, rg: dict[str, Any], entry: dict[str, Any], left_out: set[str]) -> None:
+    """What an audio clip needs to sound the same elsewhere: the part of its recording, gain, fades, mute, gain line, warp."""
+    rid = str(rg.get("regionId") or rg.get("id"))
+    try:
+        info = _tool_json(engine, "region_get_info", {"regionId": rid}) or {}
+    except Exception:
+        info = {}
+    start = info.get("sourceStartSamples", rg.get("sourceStartSamples"))
+    if start is not None:
+        entry["offset_samples"] = int(start)
+    audio = info.get("audio") if isinstance(info.get("audio"), dict) else {}
+    if audio.get("gainDb") is not None:
+        entry["gain_db"] = audio["gainDb"]
+    if audio.get("polarityInverted"):
+        entry["inverted"] = True
+    if info.get("muted", rg.get("muted")):
+        entry["muted"] = True
+    if info.get("fadeInSamples") is not None and info.get("fadeOutSamples") is not None:
+        entry["fades"] = [int(info["fadeInSamples"]) if info.get("fadeInActive", True) else 0,
+                          int(info["fadeOutSamples"]) if info.get("fadeOutActive", True) else 0]
+    if info.get("fx_count"):
+        left_out.add("the effects on single clips")
+    if info.get("envelopeActive"):
+        from hypnomix.app import daw_clip_line as DCL
+        got = DCL.handle_post(DCL.ROUTE, {"region_id": rid})
+        if got and got[0] == 200:
+            entry["gain_line"] = got[1]["points"]
+        else:
+            left_out.add("gain lines")
+    if rg.get("warped"):
+        try:
+            warp = _tool_json(engine, "region_get_warp", {"region_id": rid}) or {}
+        except Exception:
+            warp = {}
+        if len(warp.get("anchors") or []) >= 2 or warp.get("semitones") or warp.get("cents"):
+            entry["warp"] = {k: warp.get(k) for k in ("mode", "semitones", "cents", "anchors")}
+        else:
+            left_out.add("warping")
+
+
 def copy_from_session(
     engine: Any,
     *,
@@ -413,6 +473,8 @@ def copy_from_session(
         if not regs:
             return {"ok": False, "error": f"Region {region_id} not found on track {track_id}"}
 
+    ruler, sr = _song_ruler(engine)
+    left_out: set[str] = set()
     serialized_regs: list[dict[str, Any]] = []
     for rg in regs:
         rtype = str(rg.get("type") or info.get("type") or "audio").lower()
@@ -438,6 +500,13 @@ def copy_from_session(
                     entry["midi"] = mj["midi"]
             except Exception:
                 pass
+        else:
+            _copy_audio_clip(engine, rg, entry, left_out)
+        if ruler is not None and rg.get("startSample") is not None:      # where it stands in the music, for a song of another tempo
+            q0 = ruler.quarters(entry["start_sample"] / sr)
+            q1 = ruler.quarters((entry["start_sample"] + entry["length_samples"]) / sr)
+            bar, beat = ruler.bbt(q0)
+            entry.update(at_bar=bar, at_beat=beat, quarters=round(q1 - q0, 9))
         serialized_regs.append(entry)
 
     # Capture plugin chain + 64-pad sampler zones if copying a full track
@@ -446,6 +515,12 @@ def copy_from_session(
         for idx, pl in enumerate(info.get("plugins") or []):
             if not isinstance(pl, dict):
                 continue
+            try:                                           # the track's own list has neither the plug-in's id nor its settings
+                desc = _tool_json(engine, "plugin_get_description", {"id": str(track_id), "pluginIndex": int(pl.get("index", idx))}) or {}
+            except Exception:
+                desc = {}
+            if isinstance(desc.get("plugin"), dict):
+                pl = {**pl, **{k: v for k, v in desc["plugin"].items() if v is not None}}
             p_rec: dict[str, Any] = {
                 "index": idx,
                 "name": str(pl.get("name") or ""),
@@ -453,6 +528,11 @@ def copy_from_session(
                 "type": str(pl.get("type") or "lv2").lower(),
                 "enabled": bool(pl.get("enabled", True)),
             }
+            p_rec["settings"] = [[q["index"], q["currentValue"]] for q in desc.get("parameters") or []
+                                 if isinstance(q, dict) and q.get("isInput") and q.get("currentValue") is not None
+                                 and q.get("currentValue") != q.get("default")]
+            if p_rec["type"] not in ("lv2", "lua", "luaproc"):
+                left_out.add("what a plug-in keeps besides its controls")
             if "sampler" in p_rec["name"].lower() or "sampler" in p_rec["uniqueId"].lower():
                 try:
                     prop = _tool_json(
@@ -466,6 +546,12 @@ def copy_from_session(
                     pass
             plugins_out.append(p_rec)
 
+    if k == "track":
+        if info.get("sends"):
+            left_out.add("sends")
+        lanes = info.get("automation") if isinstance(info.get("automation"), dict) else {}
+        if any(isinstance(v, dict) and v.get("has_events") for v in lanes.values()):
+            left_out.add("automation")
     fader_obj = info.get("fader")
     fader_db = (
         fader_obj.get("db")
@@ -487,7 +573,12 @@ def copy_from_session(
         "pan": pan_pos,
         "plugins": plugins_out,
         "regions": serialized_regs,
+        "sample_rate": sr,
+        "left_out": sorted(left_out),
     }
+    if ruler is not None:
+        first = min((r["start_sample"] for r in serialized_regs), default=0)
+        item["tempo"] = round(_bpm_at(ruler, ruler.quarters(first / sr)), 3)
     return save_clipboard(
         {
             "source_version": str(source_version or ""),
@@ -507,9 +598,12 @@ def paste_into_session(
     *,
     target_track_id: str | None = None,
     target_bar: int | None = None,
+    match_tempo: bool = False,
     base_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Paste the persistent Cross-Version Clipboard (track or clip) into the currently open snapshot."""
+    """Paste the persistent Cross-Version Clipboard (track or clip) into the currently open snapshot. Every clip lands on
+    the bar and beat it had. In a song of another tempo an audio clip runs at its own speed, or, with `match_tempo`, is
+    stretched to this song's; `tempo` in the answer says which."""
     cb = load_clipboard(base_dir=base_dir)
     items = cb.get("items") or []
     if not items:
@@ -517,7 +611,7 @@ def paste_into_session(
 
     item = items[0]
     kind = item.get("kind") or "track"
-    track_type = item.get("track_type") or "audio"
+    track_type = "midi" if str(item.get("track_type") or "").startswith("midi") else "audio"     # the engine says "audio_track"
     dest_tid = str(target_track_id) if target_track_id else None
     created_track = False
 
@@ -525,18 +619,18 @@ def paste_into_session(
         base_name = str(item.get("track_name") or "Pasted Track")
         src_v = str(item.get("source_version") or "").strip()
         new_name = f"{base_name} ({src_v})" if (src_v and src_v not in base_name) else base_name
+        def tracks() -> list[dict[str, Any]]:
+            tl = _tool_json(engine, "tracks_list", {}) or {}
+            return [t for t in (tl.get("tracks") or [] if isinstance(tl, dict) else []) if isinstance(t, dict)]
+
+        had = {str(t.get("id")) for t in tracks()}         # a second paste gets a numbered name: the new track is the one that was not there
         _tool_json(
             engine,
             "tracks_add",
             {"type": track_type, "count": 1, "name": new_name, "insert": "end"},
         )
-        tl = _tool_json(engine, "tracks_list", {}) or {}
-        tracks = tl.get("tracks", []) if isinstance(tl, dict) else []
-        for tr in reversed(tracks):
-            if isinstance(tr, dict) and tr.get("name") == new_name:
-                dest_tid = str(tr["id"])
-                created_track = True
-                break
+        dest_tid = next((str(t["id"]) for t in reversed(tracks()) if str(t.get("id")) not in had), None)
+        created_track = dest_tid is not None
         if not dest_tid:
             return {"ok": False, "error": f"Failed to create pasted track '{new_name}'"}
 
@@ -578,6 +672,9 @@ def paste_into_session(
                         "enabled": bool(pl.get("enabled", True)),
                     },
                 )
+                for index, value in pl.get("settings") or []:
+                    _tool_json(engine, "plugin_set_parameter_by_index_value",
+                               {"id": dest_tid, "pluginIndex": idx, "parameterIndex": index, "value": value})
                 if pl.get("sampler_zones"):
                     _tool_json(
                         engine,
@@ -594,37 +691,15 @@ def paste_into_session(
                 pass
 
     pasted_regions = 0
+    missing: list[str] = []
     regs = item.get("regions") or []
-    first_bar = min((int(r.get("start_bar") or 1) for r in regs), default=1)
+    first_bar = min((int(r.get("at_bar") or r.get("start_bar") or 1) for r in regs), default=1)
     bar_shift = (int(target_bar) - first_bar) if target_bar is not None else 0
-
-    def bar_sample(bar: float) -> int:
-        """Where a bar of this song starts, in samples: by its tempo map, or by its one tempo."""
-        return int(round(ruler.bar_seconds(bar) * sr)) if ruler is not None else int(round((bar - 1) * bar_sec * sr))
-
-    ruler, sr, bar_sec = None, 48000, 2.0
-    if bar_shift != 0 or any(rg.get("start_sample") is None for rg in regs):
-        bpm, ts_num, ts_den = 120.0, 4.0, 4.0
-        try:
-            sinfo = _tool_json(engine, "session_get_info", {}) or {}
-            if isinstance(sinfo, dict):
-                if sinfo.get("sampleRate"):
-                    sr = int(sinfo["sampleRate"])
-                if sinfo.get("tempoBpm"):
-                    bpm = float(sinfo["tempoBpm"])
-                ts = sinfo.get("timeSignature") if isinstance(sinfo.get("timeSignature"), dict) else {}
-                if ts.get("numerator"):
-                    ts_num = float(ts["numerator"])
-                if ts.get("denominator"):
-                    ts_den = float(ts["denominator"])
-        except Exception:
-            pass
-        bar_sec = (60.0 / max(1.0, bpm)) * (ts_num * 4.0 / max(1.0, ts_den))
-        from hypnomix.app import daw_midi_clip_length as MCL
-        try:                                               # tempoBpm is only the tempo at the playhead
-            ruler = MCL.ruler(_tool_json(engine, "tempo_get_map", {}))
-        except Exception:
-            ruler = None
+    ruler, sr = _song_ruler(engine)
+    if ruler is None:                                      # an engine that does not tell its tempo map: one tempo, one meter
+        ruler = _plain_ruler(engine)
+    from_sr = int(item.get("sample_rate") or sr)
+    stretch: list[float] = []                              # how much longer (or shorter) this song's bars are, clip by clip
 
     for rg in regs:
         rtype = str(rg.get("type") or track_type).lower()
@@ -646,65 +721,110 @@ def paste_into_session(
             )
             pasted_regions += 1
         elif rg.get("source_files"):
-            src_paths = [str(p) for p in rg["source_files"] if Path(str(p)).is_file()]
-            if src_paths:
-                if rg.get("start_sample") is not None:
-                    was = max(1, int(rg.get("start_bar") or 1))      # as far into its bar as it was
-                    shift = bar_sample(was + bar_shift) - bar_sample(was) if bar_shift else 0
-                    pos_samples = max(0, int(rg["start_sample"]) + shift)
+            src_paths = [Path(str(p)) for p in rg["source_files"] if Path(str(p)).is_file()]
+            name = str(rg.get("name") or "Pasted Clip")
+            if len(src_paths) < len(rg["source_files"]):
+                missing.append(name)
+                continue
+            q0 = ruler.at(max(1, int(rg.get("at_bar") or rg.get("start_bar") or 1) + bar_shift),
+                          float(rg.get("at_beat") or rg.get("start_beat") or 1))
+            at_s = max(0.0, ruler.seconds(q0))
+            long_s = int(rg.get("length_samples") or 0) / from_sr
+            ratio = 1.0
+            if rg.get("quarters") and long_s > 0:
+                ratio = (ruler.seconds(q0 + float(rg["quarters"])) - at_s) / long_s
+                if abs(ratio - 1.0) * long_s < 0.005:      # the same tempo
+                    ratio = 1.0
                 else:
-                    pos_samples = max(0, bar_sample(sb))
-                imp_args: dict[str, Any] = {
-                    "paths": src_paths,
-                    "mode": "to_track",
-                    "track_id": dest_tid,
-                    "position_samples": pos_samples,
-                    "names": [str(rg.get("name") or "Pasted Clip")],
-                }
-                if rg.get("offset_samples"):
-                    imp_args["offset_samples"] = int(rg["offset_samples"])
-                if rg.get("length_samples"):
-                    imp_args["length_samples"] = int(rg["length_samples"])
-                if rg.get("gain_db") is not None:
-                    imp_args["gain_db"] = float(rg["gain_db"])
-                imp_res = _tool_json(
-                    engine,
-                    "session_import_audio",
-                    imp_args,
-                    timeout=60.0,
-                )
-                new_rid = None
-                if isinstance(imp_res, dict):
-                    new_rid = imp_res.get("regionId") or imp_res.get("region_id")
-                    if not new_rid and isinstance(imp_res.get("regionIds"), list) and imp_res["regionIds"]:
-                        new_rid = imp_res["regionIds"][0]
-                if new_rid:
-                    if rg.get("length_samples"):
-                        try:
-                            _tool_json(engine, "region_resize_samples", {
-                                "regionId": str(new_rid),
-                                "startSample": pos_samples,
-                                "endSample": pos_samples + int(rg["length_samples"]),
-                            })
-                        except Exception:
-                            pass
-                    if rg.get("gain_db") is not None:
-                        try:
-                            _tool_json(engine, "region_set_gain_db", {
-                                "regionId": str(new_rid),
-                                "db": float(rg["gain_db"]),
-                            })
-                        except Exception:
-                            pass
-                pasted_regions += 1
+                    stretch.append(ratio)
+            _paste_audio_clip(engine, rg, src_paths, dest_tid, name, at_s, long_s, ratio if match_tempo else 1.0, from_sr, sr)
+            pasted_regions += 1
 
-    return {
+    res = {
         "ok": True,
         "track_id": dest_tid,
         "created_track": created_track,
         "pasted_regions": pasted_regions,
         "summary": cb.get("summary") or "",
     }
+    if stretch:
+        res["tempo"] = {"clips": item.get("tempo"), "song": round(_bpm_at(ruler, ruler.at(first_bar + bar_shift, 1.0)), 3),
+                        "matched": bool(match_tempo)}
+    if missing:
+        res["missing"] = missing
+    if item.get("left_out"):
+        res["left_out"] = item["left_out"]
+    return res
+
+
+def _plain_ruler(engine: Any) -> Any:
+    from hypnomix.app import daw_midi_clip_length as MCL
+    bpm, num, den = 120.0, 4.0, 4.0
+    try:
+        info = _tool_json(engine, "session_get_info", {}) or {}
+        bpm = float(info.get("tempoBpm") or bpm)
+        ts = info.get("timeSignature") if isinstance(info.get("timeSignature"), dict) else {}
+        num, den = float(ts.get("numerator") or num), float(ts.get("denominator") or den)
+    except Exception:
+        pass
+    return MCL.Ruler({"tempos": [{"quarters": 0, "time": 0, "bpm": max(1.0, bpm)}],
+                      "meters": [{"bbt": {"bar": 1}, "noteValue": max(1.0, den), "divisionsPerBar": max(1.0, num)}]})
+
+
+def _paste_audio_clip(engine: Any, rg: dict[str, Any], paths: list[Path], track_id: str, name: str,
+                      at_s: float, long_s: float, ratio: float, from_sr: int, sr: int) -> None:
+    """One audio clip on a track: the part of the recording it plays, at `at_s`, with its gain, fades, mute, line and warp.
+    `ratio` other than 1 stretches it (the pitch stays) so that it lasts as many beats as where it came from."""
+    from hypnomix.app import daw_clip_file as DCF
+    from hypnomix.app import daw_stems as DSTM
+    warp = rg.get("warp") or {}
+    was_at = int(rg.get("start_sample") or 0) / from_sr
+    offset_s, take_s = int(rg.get("offset_samples") or 0) / from_sr, long_s or None
+    anchors = [(float(a["source_time"]), at_s + (float(a["timeline_time"]) - was_at) * ratio) for a in warp.get("anchors") or []
+               if a.get("source_time") is not None and a.get("timeline_time") is not None]
+    if len(anchors) < 2 and (ratio != 1.0 or warp):
+        anchors = [(offset_s, at_s), (offset_s + long_s, at_s + long_s * ratio)]
+    place_s = at_s
+    if anchors:                                            # a warped clip needs its recording from the first anchor to the last
+        while len(anchors) > 2 and anchors[1][1] <= max(0.0, at_s):
+            anchors.pop(0)
+        if anchors[0][1] < 0:                              # the song starts here: begin at the source moment heard there
+            (s0, t0), (s1, t1) = anchors[0], anchors[1]
+            anchors[0] = (s0 + (s1 - s0) * (0.0 - t0) / max(1e-9, t1 - t0), 0.0)
+        offset_s, place_s = anchors[0]
+        take_s = anchors[-1][0] - offset_s
+        anchors = [(s - offset_s, t) for s, t in anchors]
+    got = DCF.clip_file(paths, offset_s, take_s, DSTM._normalize_session_dir(engine=engine))
+    imp = _tool_json(engine, "session_import_audio", {
+        "paths": [got["path"]], "mode": "to_track", "track_id": track_id,
+        "position_samples": int(round(place_s * sr)), "names": [name],
+    }, timeout=60.0) or {}
+    made = next((m for m in imp.get("imported") or [] if isinstance(m, dict) and m.get("regionId")), None)
+    if made is None:
+        raise RuntimeError(f"the engine did not take the clip {name}")
+    rid = str(made["regionId"])
+    if made.get("regionName") != name:                     # the engine names it after the file
+        _tool_json(engine, "region/rename", {"region_id": rid, "name": name})
+    if anchors:
+        _tool_json(engine, "region_set_warp", {
+            "region_id": rid, "mode": str(warp.get("mode") or "mixed"),
+            "semitones": warp.get("semitones") or 0, "cents": warp.get("cents") or 0,
+            "anchors": [{"source_time": round(s, 6), "timeline_time": round(t, 6)} for s, t in anchors],
+        }, timeout=60.0)
+    start, end = int(round(at_s * sr)), int(round((at_s + long_s * ratio) * sr))
+    if long_s and (int(made.get("positionSample") or start) != start or int(made.get("lengthSamples") or 0) != end - start):
+        _tool_json(engine, "region_resize_samples", {"regionId": rid, "startSample": start, "endSample": end})
+    if rg.get("gain_db") or rg.get("inverted"):
+        _tool_json(engine, "region_set_gain_db", {"regionId": rid, "db": float(rg.get("gain_db") or 0.0),
+                                                  **({"invertPolarity": True} if rg.get("inverted") else {})})
+    to_here = ratio * sr / from_sr
+    if rg.get("fades"):
+        _tool_json(engine, "region_set_fades", {"region_id": rid, "fade_in_samples": int(round(rg["fades"][0] * to_here)),
+                                                "fade_out_samples": int(round(rg["fades"][1] * to_here))})
+    if rg.get("gain_line"):
+        _tool_json(engine, "region_set_envelope", {"region_id": rid, "points": [[int(round(t * to_here)), g] for t, g in rg["gain_line"]]})
+    if rg.get("muted"):
+        _tool_json(engine, "region_mute", {"region_id": rid, "muted": True})
 
 
 # ---------------------------------------------------------------------------
