@@ -229,7 +229,7 @@ def _plain(e, it):
 def _missing(modes):
     """Why the models for one of `modes` cannot run here, or ""."""
     if DS.active_backend(fresh=True) == "none":
-        return DS.MISSING_EXTRA_MESSAGE
+        return DS.missing_extra_message(min(modes, key=lambda m: (DS.STEM_MODES[m].get("stage") != 2, m)))   # the one that needs most
     for m in modes:
         if DS.STEM_MODES[m].get("stage") == 2:
             why = DS._stage2_unavailable_reason(m)
@@ -338,7 +338,7 @@ def _split(b, it, job, rate):
         rate.append((time.monotonic() - t0, max(1.0, it["seconds"])))
         return s["stems"]
     if s.get("missing_ml"):
-        raise NeedsExtra(s.get("error") or DS.MISSING_EXTRA_MESSAGE)
+        raise NeedsExtra(s.get("error") or DS.missing_extra_message(it["mode"]))
     raise RuntimeError(s.get("error") or "The split did not work")
 
 

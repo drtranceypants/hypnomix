@@ -400,7 +400,7 @@ class DawNewWithoutEngine(unittest.TestCase):
         self.assertNotIn("attached to a HypnoDAW window", msg)
 
     def test_with_a_window_already_open_it_still_says_to_use_that_window(self):
-        with mock.patch.object(self.DW, "is_engine", return_value=True):
+        with mock.patch.object(self.DW, "_listens", return_value=True), mock.patch.object(self.DW, "is_engine", return_value=True):
             with self.assertRaises(RuntimeError) as cm:
                 self.eng.new_session(self.td.name, "Song")
         self.assertIn("attached to a HypnoDAW window", str(cm.exception))

@@ -127,6 +127,7 @@ const HX = {{
   renderArrangeHeaders: () => {{}},
   setView: (v) => {{ HX.S.ui.view = v; }},
   toggleSessionArrange: () => {{ HX.S.ui.view = HX.S.ui.view === 'session' ? 'arrange' : 'session'; }},
+  soloTrack: (t) => HX.edit({{ trackId: t.id, param: 'solo' }}, !t.solo, 'Solo'),
   edit: (target, val, label) => {{
     const t = HX.track(target.trackId);
     if (t) t[target.param] = val;

@@ -73,12 +73,12 @@ class TestHypnoBassBank(unittest.TestCase):
             exe = Path(tmp) / "hb_render_wav"
             built = subprocess.run([shutil.which("clang") or shutil.which("cc"), "-std=gnu99", "-O2", f"-I{HB / 'src'}",
                                     str(HB / "tools/hb_render_wav.c"), "-o", str(exe), "-lm"],
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, encoding="utf-8")
             if built.returncode:
                 self.skipTest("the renderer does not build with this compiler")
             for style in ("--mpe", "--std"):
                 run = subprocess.run([str(exe), str(HB / "presets/dist/hb_presets.json"), "--batch", picks, "--out-dir", tmp,
-                                      "--manifest", str(Path(tmp) / "m.json"), style], capture_output=True, text=True)
+                                      "--manifest", str(Path(tmp) / "m.json"), style], capture_output=True, text=True, encoding="utf-8")
                 self.assertEqual(run.returncode, 0, run.stderr)
                 rows = re.findall(r"\[\d+\] (.+?)\s*\|.*?Peak:\s*(\S+) dBFS \| RMS:\s*(\S+) dBFS \| DC: (\S+) \| "
                                   r"NonFin: (\d+) \| Clip: (\d+)", run.stdout)

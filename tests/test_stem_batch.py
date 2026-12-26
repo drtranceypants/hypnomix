@@ -284,7 +284,7 @@ class WithoutTheExtra(Case):
 
     def test_it_says_once_what_to_install(self):
         _, r = self.post(items=[{"path": str(wav(self.tmp / f"{n}.wav", n))} for n in range(3)], session_dir=str(self.song))
-        self.assertEqual((r["ok"], r["missing_ml"], r["error"]), (False, True, DS.MISSING_EXTRA_MESSAGE))
+        self.assertEqual((r["ok"], r["missing_ml"], r["error"]), (False, True, DS.missing_extra_message("4stem")))
         self.assertEqual(B._BATCHES, {})
 
     def test_an_extra_that_goes_missing_stops_the_queue_once(self):
@@ -295,7 +295,7 @@ class WithoutTheExtra(Case):
             raise ImportError("no models")
         with mock.patch.object(SEP, "separate_to", gone):
             v = self.until(self.start(wav(self.tmp / "a.wav", 1), wav(self.tmp / "b.wav", 2), mode="4stem")["id"], "stopped")
-        self.assertEqual((len(self.split.seen), v["missing_ml"], v["error"]), (1, True, DS.MISSING_EXTRA_MESSAGE))
+        self.assertEqual((len(self.split.seen), v["missing_ml"], v["error"]), (1, True, DS.missing_extra_message("4stem")))
         self.assertEqual([it["state"] for it in v["items"]], ["waiting", "waiting"])
 
 
