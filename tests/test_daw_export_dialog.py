@@ -261,6 +261,26 @@ class TestDawExportDialog(unittest.TestCase):
         self.assertNotEqual(res["firstFocus"], res["secondFocus"])
         self.assertEqual(res["restoredFocus"], "btnExport")
 
+    def test_export_ends_with_the_song_and_not_with_the_empty_room_after_it(self):
+        res = _run_node(
+            _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR)))
+            + r"""
+            HX.S.session.loop.enabled = false;
+            HX.S.session.lengthBeats = 96;                       // the Arrange view: the last clip and four bars of room
+            const out = {};
+            for (const end of [64, 61.5, 0]) {
+              HX.timeOps = { songEndBeats: () => end, sessionLengthBeats: () => 96 };
+              HX.exportDialog.open();
+              out[end] = HX.exportDialog.getOptions().lengthBeats;
+              HX.exportDialog.close();
+            }
+            console.log(JSON.stringify(out));
+            """
+        )
+        self.assertEqual(res["64"], 68, "sixteen bars of music: one bar more to ring out, no more")
+        self.assertEqual(res["61.5"], 68, "a last bar that is not full is exported whole")
+        self.assertEqual(res["0"], 96, "an empty song keeps the length of the view")
+
     def test_payloads_and_32bit_dither_rule(self):
         res = _run_node(
             _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR)))
