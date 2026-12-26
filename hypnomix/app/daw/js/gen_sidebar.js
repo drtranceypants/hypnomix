@@ -2297,7 +2297,7 @@
     if (!DELIVERY_MODES.some((m) => m.id === state.prefs.delivery_mode)) state.prefs.delivery_mode = DELIVERY_MODES[0].id;
     state.prefs.engine_mode = 'daw_native';
     state.remix = null;
-    state.notice = 'Loaded preset “' + preset.name + '” — click ' + (state.prefs.delivery_mode === 'transform_existing_fx' ? 'One-Click Transform FX' : 'One-Click Auto-Remix') + ' to apply.';
+    state.notice = 'Loaded preset “' + preset.name + '” — click ' + (state.prefs.delivery_mode === 'transform_existing_fx' ? 'Put Effects on My Tracks' : 'One-Click Auto-Remix') + ' to apply.';
     render();
     return true;
   }

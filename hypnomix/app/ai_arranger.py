@@ -58,6 +58,7 @@ TASK_TIMEOUT_S = 3600.0
 NOISE_EXEMPT = ("drums", "percussion", "fx")
 SILENT_PEAK = 0.003               # -50 dBFS: nothing a person would call a part
 PEAK = 10 ** (-1.0 / 20.0)        # results are saved with 1 dB to spare
+SHAVE_DB = 6.0                    # a remix that must get louder may lose this much of its highest hits
 REMIX_MARGIN_S = 4.0
 REMIX_ROUNDS = 2                  # a remix that is silent where the clip plays is made once more
 PART_WINDOW_S = 24.0              # the native engine hears at least this much of the song, also for a shorter part
@@ -547,10 +548,14 @@ def _to_peak(y, peak=PEAK, only_down=False):
 
 
 def _loud_as(y, ref):
-    """y at the loudness (RMS) of ref, but never over the peak limit."""
+    """y at the loudness (RMS) of ref, but never over the peak limit. A few drum hits do not hold the rest down: a limiter
+    takes up to SHAVE_DB off them, and only what is left over turns the whole remix down."""
     a, b = float(np.sqrt(np.mean(np.square(y)))), float(np.sqrt(np.mean(np.square(ref)))) if ref.size else 0.0
     if a > 1e-6 and b > 1e-6:
         y = y * np.float32(b / a)
+    if y.size and float(np.max(np.abs(y))) > PEAK:
+        from hypnomix.core import dsp
+        y = dsp.limit(_to_peak(y, PEAK * 10 ** (SHAVE_DB / 20.0), only_down=True), SR, 20 * math.log10(PEAK))[0].astype(np.float32)
     return _to_peak(y, only_down=True)
 
 

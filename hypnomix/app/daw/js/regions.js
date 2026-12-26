@@ -2647,11 +2647,14 @@
       const al = STEP_ALIASES[w];
       return !!(al && al.some((a) => g === a || g.includes(a)));
     };
-    for (const want of steps) {
+    let passed = 0;
+    for (let i = 0; i < steps.length; i++) {
+      const want = steps[i];
       let r;
       try { r = await HX.mcp.call(tool, { count: 1 }); } catch (e) { bad = e.message; break; }
       const moved = dir === 'undo' ? r.undoDepthAfter < r.undoDepthBefore : r.redoDepthAfter < r.redoDepthBefore;
       const name = dir === 'undo' ? r.nextRedo : r.nextUndo;
+      if (moved && HX.passesStep && HX.passesStep(name, want)) { done++; passed++; i--; continue; }   // the loop was moved after this edit
       if (!moved) { bad = 'the engine has nothing to ' + (dir === 'undo' ? 'undo' : 'redo'); break; }
       if (want && !stepMatches(want, name)) {
         await HX.mcp.call(back, { count: 1 }).catch(() => {});
@@ -2661,6 +2664,7 @@
       done++;
     }
     if (bad && done) await HX.mcp.call(back, { count: done }).catch(() => {});
+    if (!bad && passed && HX.liveEngine && HX.liveEngine.readLoop) await HX.liveEngine.readLoop();
     /* an older engine does not report fades: the view puts the undone (or redone) lengths back itself;
        custom fade shapes are always restored from op history because region_get_info does not carry shapes */
     if (!bad) for (const o of seq) if (o.param === 'regionFades') {

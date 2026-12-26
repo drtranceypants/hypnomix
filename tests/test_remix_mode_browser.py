@@ -236,6 +236,10 @@ class TestRemixModeBrowser(unittest.TestCase):
             self.assertGreater(v1["startBar"], 1)
 
             # Change genre -> Dubstep, verify D3-f 10 dubstep styles ("Bass only, keep my drums" first, full drop opt-in only)
+            drums_and_bass = """() => { const p = HX.remixMode.state.prefs;
+                return [p.organic_only, p.add_new_drums, p.add_buildups, p.instrument_actions.drums, p.instrument_actions.bass,
+                        ...['drums', 'sub_bass', 'synth_bass', 'fx_risers'].map((k) => p.allowed_new_instruments[k])]; }"""
+            before_dubstep = page.evaluate(drums_and_bass)
             page.click('.rmx-chip[data-genre="dubstep"]')
             page.wait_for_selector("#rmxDubstepStyleBox", timeout=5000)
 
@@ -298,6 +302,13 @@ class TestRemixModeBrowser(unittest.TestCase):
             self.assertEqual(v2["version"], 2)
             self.assertGreater(v2["startBar"], v1["endBar"], "Remix #2 must sit strictly AFTER Remix #1 on the timeline")
 
+            # A whole new drop replaces drums and bass; the next genre starts from what was set before Dubstep again
+            page.click('#rmxDubstepCatTabs button[data-dubstep-cat="full_drop"]')
+            page.click('#rmxDubstepStyleGrid button[data-dubstep-style="drop_melodic_anthem_supersaw"]')
+            self.assertNotEqual(page.evaluate(drums_and_bass), before_dubstep)
+            page.click('.rmx-chip[data-genre="lofi"]')
+            self.assertEqual(page.evaluate(drums_and_bass), before_dubstep)
+
             # Capture screenshot with 2 stacked remixes in history
             page.screenshot(path=str(SHOT_DIR / "remix_1440x900_stacked.png"))
 
@@ -317,6 +328,25 @@ class TestRemixModeBrowser(unittest.TestCase):
             page.evaluate("() => { HX.setView('review'); }")
             page.wait_for_timeout(150)
             page.screenshot(path=str(SHOT_DIR / "review_1440x900.png"))
+
+            # Dubstep Mode in DJ Mode: the effect knobs keep their full height, the page scrolls instead of squeezing them away
+            page.evaluate("() => { HX.setView('dj'); }")
+            page.wait_for_timeout(300)
+            panel = page.evaluate("""() => {
+                const box = document.createElement('div');
+                box.style.cssText = 'height:380px;width:1200px';
+                document.body.append(box);
+                const was = HX.djRackMode;
+                HX.djRackMode = 'dubstep';
+                HX.dubstep.renderInto(box);
+                HX.djRackMode = was;
+                const p = box.querySelector('.dub-knobs-panel');
+                const out = { seen: p.clientHeight, needs: p.scrollHeight, knobs: p.querySelectorAll('.dj-knob, .dub-knob').length };
+                box.remove();
+                return out;
+            }""")
+            self.assertGreater(panel["needs"], 100)
+            self.assertGreaterEqual(panel["seen"] + 1, panel["needs"], panel)
 
             self.assertEqual(page_errors, [], f"Uncaught page errors: {page_errors}")
             ctx.close()

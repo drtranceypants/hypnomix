@@ -1281,12 +1281,14 @@
     const seq = dir === 'undo' ? [...steps].reverse() : steps;
     let done = 0;
     let bad = null;
-    for (const want of seq) {
+    for (let i = 0; i < seq.length; i++) {
+      const want = seq[i];
       let r;
       try { r = await HX.mcp.call(tool, { count: 1 }); } catch (e) { bad = cueErr(e); break; }
       const moved = dir === 'undo' ? r.undoDepthAfter < r.undoDepthBefore : r.redoDepthAfter < r.redoDepthBefore;
       const name = dir === 'undo' ? r.nextRedo : r.nextUndo;
       if (!moved) { bad = 'the engine has nothing to ' + (dir === 'undo' ? 'undo' : 'redo'); break; }
+      if (HX.passesStep && HX.passesStep(name, want)) { done++; i--; continue; }   // the loop was moved after it
       if (want && name && String(name).toLowerCase() !== want) {
         await HX.mcp.call(back, { count: 1 }).catch(() => {});
         bad = 'the engine\u2019s last step is \u201c' + name + '\u201d, not this edit';

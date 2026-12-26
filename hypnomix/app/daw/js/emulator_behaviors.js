@@ -501,8 +501,7 @@
       HX.arrange.insertBeat = b;
       HX.arrange.dirty = true;
     }
-    if (typeof HX.seek === 'function') HX.seek(b);
-    else if (typeof HX.locate === 'function') HX.locate(b);
+    if (typeof HX.locate === 'function') HX.locate(b);
     return b;
   }
 

@@ -4545,7 +4545,7 @@
         hasClipboard && !t.isReturn && !t.isMaster && { label: 'Paste Here', kbd: '⌘V', run: () => HX.pasteClip && HX.pasteClip(t.id, at) },
         t.kind === 'midi' && !t.isReturn && !t.isMaster && {
           label: 'Insert Empty MIDI Clip', kbd: '⇧⌘M',
-          run: () => HX.insertEmptyMidiClip && HX.insertEmptyMidiClip({ trackId: t.id, start: at, len: Math.max(4, snapBeats() * 4) }),
+          run: () => HX.insertEmptyMidiClip && HX.insertEmptyMidiClip({ trackId: t.id, start: at, len: snapBeats() > 1 ? snapBeats() * 4 : 0 }),
         },
         t.kind === 'audio' && !t.isReturn && !t.isMaster && { label: 'Import Audio Here…', run: () => openImport && openImport() },
         { sep: true },
@@ -4907,7 +4907,7 @@
   HX.nudgeClip = nudgeSelectedClip;
 
   HX.opHandlers.midiClipInsert = HX.opHandlers.midiClipInsert || {
-    undo: 'insert midi clip',
+    undo: 'add midi region',   // the engine's own name of the step; with notes a second one, see op.engineSteps
     get: (op) => {
       const t = HX.track && HX.track(op.trackId);
       const found = t && Array.isArray(t.clips) ? t.clips.find((c) => c && c.id === op.key) : null;
@@ -4946,6 +4946,7 @@
           startSample,
           endSample,
         });
+        op.engineSteps = ['add midi region'];
         const newId = res && ((res.created && res.created.regionId) || (res.region && (res.region.regionId || res.region.id)) || res.regionId || res.id);   // the real engine answers {created:{regionId}}
         if (newId) {
           const t = HX.track && HX.track(op.trackId);
@@ -4965,7 +4966,7 @@
             await HX.mcp.call('midi_note_import_json_into_region', {
               regionId: String(newId),
               midi: importJson(v.notes),   // the engine's format is midi.midi_events (bar / b / n / v / l), not midi.notes
-            }).catch(() => {});
+            }).then(() => op.engineSteps.push('import midi json')).catch(() => {});
           }
           HX.liveEngine && HX.liveEngine.refreshRegions && HX.liveEngine.refreshRegions();
         }
@@ -5083,9 +5084,12 @@
     const ts = S.ui && S.ui.timeSel && S.ui.timeSel.end > S.ui.timeSel.start + 1e-6 ? S.ui.timeSel : null;
     const rawStart = typeof o.start === 'number' ? o.start : (ts ? ts.start : (S.ui && typeof S.ui.insertBeat === 'number' ? S.ui.insertBeat : HX.pos()));
     const start = Math.max(0, snap(rawStart));
+    /* `beats` counts beats of the music (what a clip's notes count), `len` lies on the view's axis. Neither: one bar, as long as
+       the bar at that place is, also after a change of tempo or time signature. */
+    const G = HX.grid, music = o.beats > 0 ? o.beats : (G ? G.barLength(G.barOf(start)) : 4);
     const len = typeof o.len === 'number' && o.len > 0
       ? o.len
-      : (ts ? Math.max(0.25, ts.end - ts.start) : Math.max(4, (S.session && S.session.meter && S.session.meter[0]) || 4));
+      : (ts && !(o.beats > 0) ? Math.max(0.25, ts.end - ts.start) : (G ? HX.noteToView(start, music) : music));
     const clip = {
       id: 'midi.' + t.id + '.' + Date.now().toString(36) + '.' + (++dupSeq),
       name: o.name || (t.name + ' MIDI'),

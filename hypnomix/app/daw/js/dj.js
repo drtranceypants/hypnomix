@@ -1662,6 +1662,8 @@
 
     link.trackId = t.id; link.pluginIndex = ix; link.paramCount = fresh ? 36 : null; link.sent = {}; link.reason = '';
     state.connected = true;
+    /* a song saved with DJ Mode on opens with it playing: show ON and leave it on, never switch a song's sound off by looking at it */
+    if (!fresh && here && here.active === true) state.djEnabled = true;
     /* already off (a saved session): switching it off again would count as an edit and mark a just-opened session unsaved */
     const alreadyOff = !fresh && here && (here.active === false || here.enabled === false);
     if (!state.djEnabled && !alreadyOff && mcpHas('plugin_set_enabled')) {
@@ -5918,8 +5920,15 @@
     });
     /* a session load never adds HypnoMix Entrancer (owner's choice): it goes on the bus when DJ Mode is used
        (DJ: ON); outside the DJ view nothing is linked, inside it only an Entrancer already on the bus is */
+    let songKey = null;
     HX.on('session', () => {
       syncSessionCueStripVisibility();
+      const now = HX.S && HX.S.session, key = now ? String(now.id || now.path || now.name || '') : '';
+      if (key && songKey && key !== songKey) {   /* another song: ON or OFF is what that song has, not what the last one had */
+        state.djEnabled = false;
+        if (state.connected) unlink('');
+      }
+      if (key) songKey = key;
       const t = busTrack(state.bus);
       if (state.connected && t && t.id === link.trackId) return;
       if (!inDj()) {

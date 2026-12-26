@@ -103,8 +103,10 @@
       || (typeof k.scale === 'string' && SCALES.includes(k.scale) ? k.scale : 'Minor');
     return { root: rootName, scale: scaleName };
   }
+  /* the song's tempo where the playhead is: a song may have several */
+  const songBpm = () => (HX.tempo && HX.tempo.here ? HX.tempo.here() : S.session.tempo);
   function effectiveBpm() {
-    if (state.syncProject && S.session && S.session.tempo) return Math.round(S.session.tempo * 100) / 100;
+    if (state.syncProject && S.session && S.session.tempo) return Math.round(songBpm() * 100) / 100;
     return state.customBpm || 96;
   }
   function effectiveRoot() {
@@ -803,7 +805,7 @@
     closeAiPartModal();
     partModalPrevFocus = opener;
     const k = projectKey();
-    const bpm = Math.round(((S.session && S.session.tempo) || 92) * 100) / 100;
+    const bpm = Math.round(((S.session && S.session.tempo && songBpm()) || 92) * 100) / 100;
     const from = Number(S.transport && S.transport.loop ? S.transport.loopStart : HX.pos ? HX.pos() : S.transport && S.transport.pos) || 0;
     const startBar = Math.max(1, HX.barOf ? Math.floor(HX.barOf(from) + 1e-6) : Math.floor(from / 4) + 1);
     const startsAt = HX.barStart ? HX.barStart(startBar) : (startBar - 1) * 4;

@@ -22,6 +22,16 @@
     return ['session_undo', 'session_redo', 'markers_add', 'track_remove'].every(has);
   }
 
+  /* Moving the loop or the punch range is a step of the engine's list, but not of the page's: an undo or redo of an edit
+     made before it goes past it. `want`: the step that is looked for, by the engine's name. */
+  const passes = HX.passesStep = (name, want) => /^set auto (loop|punch) range$/i.test(String(name || '')) && String(want || '').toLowerCase() !== String(name).toLowerCase();
+  /* one step back; past the loop moves that came after step `end` */
+  async function oneBack(end) {
+    let r, n = 0;
+    do { r = await call('session_undo', { count: 1 }); n++; } while (r.undoDepthAfter < r.undoDepthBefore && r.undoDepthBefore > end && passes(r.nextRedo));
+    return { r, n };
+  }
+
   /* how many steps the engine can take back now: no tool says it without one, so a marker is set and taken back at once.
      The engine could redo that marker: js/store.js knows it by its name and leaves it out. */
   const PROBE = 'HypnoDAW undo check';
@@ -131,10 +141,10 @@
         await steady(async () => {
           if (job.end == null) job.end = await depth();        // it stopped half way
           if (job.end <= job.base) return;
-          const r = await call('session_undo', { count: 1 });
+          const { r, n } = await oneBack(job.end);
           if (!(r.undoDepthAfter < r.undoDepthBefore)) return;
           if (r.undoDepthBefore !== job.end) {                 // steps the page knows nothing of came after it: those stay
-            await call('session_redo', { count: 1 });
+            await call('session_redo', { count: n });
             return;
           }
           if (r.undoDepthAfter > job.base) await call('session_undo', { count: r.undoDepthAfter - job.base });
@@ -183,9 +193,9 @@
      last one. True when it did; steps that came after it stay. */
   async function backTo(base, end) {
     if (!able() || !(end > base)) return false;
-    const r = await call('session_undo', { count: 1 });
+    const { r, n } = await oneBack(end);
     if (!(r.undoDepthAfter < r.undoDepthBefore)) return false;
-    if (r.undoDepthBefore !== end) { await call('session_redo', { count: 1 }); return false; }
+    if (r.undoDepthBefore !== end) { await call('session_redo', { count: n }); return false; }
     if (r.undoDepthAfter > base) await call('session_undo', { count: r.undoDepthAfter - base });
     return true;
   }

@@ -676,16 +676,19 @@
     return (m && Number(m[0]) > 0) ? Number(m[0]) : 4;
   }
 
+  function playheadBeat() {
+    const at = typeof HX.pos === 'function' ? Number(HX.pos()) : NaN;
+    return isFinite(at) ? Math.max(0, at) : 0;
+  }
+  function playheadToEnd() {
+    if (typeof HX.locate === 'function' && HX.timeOps && HX.timeOps.songEndBeats) HX.locate(HX.timeOps.songEndBeats());
+  }
   function stepPlayheadBars(deltaBars) {
-    const curBeat = (HX.T && typeof HX.T.beat === 'number') ? HX.T.beat : 0;
+    const curBeat = playheadBeat();
     const nextBeat = HX.barOf && HX.barStart
       ? HX.barStart(HX.barOf(curBeat) + deltaBars)
       : Math.max(0, Math.round((curBeat + deltaBars * getBeatsPerBar()) * 4) / 4);
-    if (typeof HX.seek === 'function') HX.seek(nextBeat);
-    else if (HX.T) {
-      HX.T.beat = nextBeat;
-      if (typeof HX.emit === 'function') HX.emit('pos', nextBeat);
-    }
+    if (typeof HX.locate === 'function') HX.locate(nextBeat);
   }
 
   function dbToVolPct(db) {
@@ -862,7 +865,7 @@
         };
       }
     }
-    const totalBeats = (HX.T && typeof HX.T.beat === 'number' && isFinite(HX.T.beat)) ? Math.max(0, HX.T.beat) : 0;
+    const totalBeats = playheadBeat();
     const bpb = getBeatsPerBar();
     const bar = Math.floor(totalBeats / bpb) + 1;
     const remBeat = totalBeats % bpb;
@@ -993,8 +996,7 @@
           setTextIfChanged(selEndEl, formatPtBeats(ts.end, false));
           setTextIfChanged(selLenEl, formatPtBeats(ts.end - ts.start, true));
         } else {
-          const curBeat = (HX.T && typeof HX.T.beat === 'number' && isFinite(HX.T.beat)) ? Math.max(0, HX.T.beat) : null;
-          const posTxt = curBeat != null ? formatPtBeats(curBeat, false) : curBbt;
+          const posTxt = typeof HX.pos === 'function' ? formatPtBeats(playheadBeat(), false) : curBbt;
           setTextIfChanged(selStartEl, posTxt);
           setTextIfChanged(selEndEl, posTxt);
           setTextIfChanged(selLenEl, '0|0|000');
@@ -2237,10 +2239,10 @@
     ]);
 
     const transport = createEl('div', { className: 'emu-grp emu-pt-transport', role: 'group', 'aria-label': 'PT-style Transport' }, [
-      mkIconBtn('btnPtStart', 'rew-start', 'Return to Zero', 'emu-pt-tr', () => { if (!clickEl('#btnStart') && typeof HX.seek === 'function') HX.seek(0); }),
+      mkIconBtn('btnPtStart', 'rew-start', 'Return to Zero', 'emu-pt-tr', () => { if (!clickEl('#btnStart') && typeof HX.locate === 'function') HX.locate(0); }),
       mkIconBtn('btnPtRew',   'rew',       'Rewind',         'emu-pt-tr', () => stepPlayheadBars(-1)),
       mkIconBtn('btnPtFfw',   'ffw',       'Fast Forward',   'emu-pt-tr', () => stepPlayheadBars(1)),
-      mkIconBtn('btnPtEnd',   'ffw-end',   'Go to End',      'emu-pt-tr', () => stepPlayheadBars(8)),
+      mkIconBtn('btnPtEnd',   'ffw-end',   'Go to End',      'emu-pt-tr', playheadToEnd),
       mkIconBtn('btnPtStop',  'stop',      'Stop',           'emu-pt-tr', () => { if (!clickEl('#btnStop') && typeof HX.stop === 'function') HX.stop(); syncToolbarState(); }),
       mkIconBtn('btnPtPlay',  'play',      'Play',           'emu-pt-tr emu-tr-play', () => { if (!clickEl('#btnPlay') && typeof HX.toggle === 'function') HX.toggle(); syncToolbarState(); }),
       mkIconBtn('btnPtRec',   'rec',       'Record',         'emu-pt-tr emu-tr-rec', () => { if (!clickEl('#btnRec') && typeof HX.toggleRec === 'function') HX.toggleRec(); syncToolbarState(); }),
@@ -2369,7 +2371,7 @@
         mkIconBtn('btnGbEditor',    'scissors',  'Editors',        'emu-gb-btn', onEditor),
       ]),
       createEl('div', { className: 'emu-grp emu-gb-transport', role: 'group', 'aria-label': 'Transport' }, [
-        mkIconBtn('btnGbStart', 'rew-start', 'Go to Beginning', 'emu-gb-btn', () => { if (!clickEl('#btnStart') && typeof HX.seek === 'function') HX.seek(0); }),
+        mkIconBtn('btnGbStart', 'rew-start', 'Go to Beginning', 'emu-gb-btn', () => { if (!clickEl('#btnStart') && typeof HX.locate === 'function') HX.locate(0); }),
         mkIconBtn('btnGbRew',   'rew',       'Rewind',          'emu-gb-btn', () => stepPlayheadBars(-1)),
         mkIconBtn('btnGbFfw',   'ffw',       'Forward',         'emu-gb-btn', () => stepPlayheadBars(1)),
         mkIconBtn('btnGbStop',  'stop',      'Stop',            'emu-gb-btn', () => { if (!clickEl('#btnStop') && typeof HX.stop === 'function') HX.stop(); syncToolbarState(); }),
@@ -2719,7 +2721,7 @@
       ]),
       createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
       createEl('div', { className: 'emu-grp', role: 'group', 'aria-label': 'REAPER Transport' }, [
-        mkIconBtn('btnRprStart',  'rew-start', 'Go to Start of Project (Home)', 'emu-rpr-btn', () => { if (!clickEl('#btnStart') && typeof HX.seek === 'function') HX.seek(0); }),
+        mkIconBtn('btnRprStart',  'rew-start', 'Go to Start of Project (Home)', 'emu-rpr-btn', () => { if (!clickEl('#btnStart') && typeof HX.locate === 'function') HX.locate(0); }),
         mkIconBtn('btnRprRew',    'rew',       'Rewind 1 Measure', 'emu-rpr-btn', () => stepPlayheadBars(-1)),
         mkIconBtn('btnRprPlay',   'play',      'Play / Stop (Space)', 'emu-rpr-btn emu-tr-play', () => { if (!clickEl('#btnPlay') && typeof HX.toggle === 'function') HX.toggle(); syncToolbarState(); }),
         mkIconBtn('btnRprStop',   'stop',      'Stop', 'emu-rpr-btn', () => { if (!clickEl('#btnStop') && typeof HX.stop === 'function') HX.stop(); syncToolbarState(); }),

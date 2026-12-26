@@ -2605,8 +2605,8 @@
         const next = cycle[(cycle.indexOf(cur) + 1) % cycle.length];
         if (typeof HX.looperAudio.setQuantize === 'function') HX.looperAudio.setQuantize(next);
         if (typeof HX.toast === 'function') HX.toast('Looper Quantize: ' + next, 1200);
-      } else if (typeof HX.quantizeSelected === 'function') {
-        HX.quantizeSelected();
+      } else if (typeof HX.quantizeSelectedClip === 'function') {
+        HX.quantizeSelectedClip();
       } else if (typeof HX.toast === 'function') {
         HX.toast('Quantize triggered', 1000);
       }

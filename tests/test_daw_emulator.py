@@ -1102,6 +1102,26 @@ console.log(JSON.stringify({
         self.assertFalse(res["snapAfterF2"])
         self.assertEqual(res["callsAfterF2"], 3)
 
+    def test_rewind_forward_and_end_move_the_playhead_from_where_it_is(self):
+        res = _run_node(_emu_harness() + r"""
+load('util.js');
+load('shortcuts.js');
+load('themes.js');
+load('emulator.js');
+const HX = window.HX;
+HX.S = { ui: { view: 'arrange', zoom: 1, snap: true }, session: { tracks: [] } };
+let at = 16;
+HX.pos = () => at;
+HX.locate = (b) => { at = b; };
+HX.timeOps = { songEndBeats: () => 96 };
+const went = [];
+const press = (id) => { document.querySelector(id).click(); went.push(at); };
+HX.emulator.set('pt', { silent: true });
+press('#btnPtFfw'); press('#btnPtFfw'); press('#btnPtRew'); press('#btnPtEnd');
+console.log(JSON.stringify({ went }));
+""")
+        self.assertEqual(res["went"], [20, 24, 20, 96])
+
     def test_gb_style_hotkeys_smart_controls_scope_quick_help_and_clean_switch(self) -> None:
         script = _emu_harness() + r"""
 load('util.js');

@@ -3478,7 +3478,7 @@
 
   function openTempoEdit() {
     if (!HX.tempo.canEditTempo()) { HX.toast('Tempo editing is not yet available in Studio.', 3600); return; }
-    startInlineEdit(tempoField, tempoEl, S.session.tempo.toFixed(2), (v) => HX.tempo.setBpm(v));
+    startInlineEdit(tempoField, tempoEl, HX.tempo.here().toFixed(2), (v) => HX.tempo.setBpm(v));
   }
   function openMeterEdit() {
     if (!HX.tempo.canEditMeter()) { HX.toast('Time signature editing is not yet available in Studio.', 3600); return; }
@@ -3487,18 +3487,18 @@
   }
 
   HX.dragY(tempoField, () => {
-    tempoBefore = S.session.tempo; tempoMoved = 0;
+    tempoBefore = HX.tempo.here(); tempoMoved = 0;
     if (!HX.tempo.canEditTempo()) HX.toast('Tempo editing is not yet available in Studio.', 3600);
   }, (dy, fine) => {
     if (!HX.tempo.canEditTempo() || tempoField.classList.contains('editing')) return;
     tempoMoved += Math.abs(dy);
     if (tempoMoved < 2) return;
-    const next = HX.clamp(Math.round((S.session.tempo + dy * (fine ? 0.01 : 0.25)) * 100) / 100, HX.tempo.MIN_BPM, HX.tempo.MAX_BPM);
+    const next = HX.clamp(Math.round((HX.tempo.here() + dy * (fine ? 0.01 : 0.25)) * 100) / 100, HX.tempo.MIN_BPM, HX.tempo.MAX_BPM);
     HX.tempo.previewBpm(next);
   }, () => {
     if (tempoField.classList.contains('editing') || !HX.tempo.canEditTempo()) return;   // a locked field said why on the press
     if (tempoMoved < 2) { openTempoEdit(); return; }
-    if (S.session.tempo !== tempoBefore) HX.tempo.setBpm(S.session.tempo);
+    if (HX.tempo.here() !== tempoBefore) HX.tempo.setBpm(HX.tempo.here());
     else HX.tempo.endPreview();                                                        // dragged back to where it was: nothing to send
   });
   tempoField.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTempoEdit(); } });
@@ -3508,13 +3508,15 @@
 
   const bbtEl = HX.$('#posBBT'), timeEl = HX.$('#posTime');
   if (HX.cpuMeter) HX.cpuMeter.init();
-  let _lastClockBeat = NaN, _lastClockTempo = NaN, _lastClockMeter = '';
+  let _lastClockBeat = NaN, _lastClockTempo = NaN, _lastClockMeter = '', _lastClockMap = null;
   HX.onFrame((beat) => {
     if (typeof document !== 'undefined' && document.hidden) return;
     const tempo = S.session ? S.session.tempo : 120;
     const meter = S.session && S.session.meter ? (S.session.meter[0] + '/' + S.session.meter[1]) : '4/4';
-    if (beat === _lastClockBeat && tempo === _lastClockTempo && meter === _lastClockMeter) return;
-    _lastClockBeat = beat; _lastClockTempo = tempo; _lastClockMeter = meter;
+    const map = HX.grid ? HX.grid.map : null;
+    if (beat === _lastClockBeat && tempo === _lastClockTempo && meter === _lastClockMeter && map === _lastClockMap) return;
+    _lastClockBeat = beat; _lastClockTempo = tempo; _lastClockMeter = meter; _lastClockMap = map;
+    if (map && map.tempos.length > 1) HX.tempo.showHere();      // more than one tempo: the one at the playhead
     const b = HX.bbtStr(beat); if (bbtEl.textContent !== b) bbtEl.textContent = b;
     const t = HX.timeStr(HX.beatsToSec(beat)); if (timeEl.textContent !== t) timeEl.textContent = t;
   });

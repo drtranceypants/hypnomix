@@ -699,6 +699,16 @@
     return singleFlight(key, () => runWorkflowNow(action, mode, srcTrack, clip, labelSuffix));
   }
 
+  /* a long clip has more hits than a sampler has pads: say where the slices end, and what to do about the rest */
+  function slicedUpTo(made, clip) {
+    const notes = (made && made.notes) || [];
+    if (notes.length < MOST_SLICES) return '';
+    const end = Math.max(...notes.map((n) => (Number(n.t) || 0) + (Number(n.len) || 0)));
+    const at = (made.start || 0) + (HX.noteToView ? HX.noteToView(made.start || 0, end) : end);
+    if (at > (clip.start || 0) + (clip.len || 0) - 1) return '';
+    return '. These are the first ' + MOST_SLICES + ' hits, up to bar ' + Math.floor(HX.barOf ? HX.barOf(at) : at / 4 + 1) + '. To slice the rest, split the clip there and slice the second half too.';
+  }
+
   async function runWorkflowNow(action, mode, srcTrack, clip, labelSuffix) {
     let result = null;
     try {
@@ -728,7 +738,8 @@
       after: trackSpec,
     }]);
     const engineLabel = engine === 'basic_pitch' ? 'Basic Pitch' : engine === 'muscriptor' ? 'MuScriptor' : (engine === 'builtin' ? 'built-in' : 'demo');
-    if (HX.toast) HX.toast(commitLabel + ' (' + events.length + ' notes · ' + engineLabel + ')');
+    const rest = action === 'convert' ? '' : slicedUpTo(trackSpec.clips && trackSpec.clips[0], clip);
+    if (HX.toast) HX.toast(commitLabel + ' (' + events.length + ' notes · ' + engineLabel + ')' + rest, rest ? 7000 : undefined);
     return trackSpec;
   }
 

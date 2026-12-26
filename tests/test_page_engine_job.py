@@ -56,6 +56,34 @@ run(async () => {
         self.assertEqual(r["redone"], {"history": 1, "future": 0, "tracks": 1, "regions": 1, "markers": 1, "undoSteps": 2, "again": 1})
         self.assertEqual(r["last"], {"tracks": 0, "regions": 0, "undoSteps": 0})
 
+    def test_a_loop_moved_after_an_edit_does_not_stand_in_the_way_of_undo(self):
+        """'Not undone: the engine's last step is "set auto loop range", not this edit', for the edit and all before it."""
+        r = _pagejs.run(self, SETUP + """
+HX.opHandlers = HX.opHandlers || {};
+P.load(['regions.js']);
+run(async () => {
+  HX.reloadKeepingHistory = async () => {}; HX.refreshRegions = async () => {}; HX.liveEngine = null;
+  const said = []; HX.toast = (t) => said.push(String(t));
+  const loop = (n) => HX.mcp.call('transport_loop_location_samples', { startSample: 0, endSample: n });
+  const state = () => [Object.keys(E.regions).length, E.tracks.length, HX.S.history.length, HX.S.future.length];
+  const t = await HX.mcp.call('track_add_midi', { name: 'Old', instrument: 'x' });
+  HX.opHandlers.testClip = { undo: 'add region', get: () => null, apply() {}, send: () => addNotes({ call: HX.mcp.call }, t.trackId) };
+  await HX.commit('Clip', [{ trackId: t.trackId, param: 'testClip', key: 'k', before: null, after: 1 }]);
+  await loop(48000); await loop(96000);
+  const seen = [state()];
+  await HX.undo(); seen.push(state());
+  await HX.redo(); seen.push(state());
+  const { job } = await makeJob();
+  await job.finish('Remix #2', { redo: async () => {} });
+  await loop(24000);
+  await HX.undo(); seen.push(state());
+  await HX.undo(); seen.push(state());
+  out({ seen, bad: said.filter((x) => /^Not |failed/.test(x)) });
+});
+""")
+        self.assertEqual(r["bad"], [])
+        self.assertEqual(r["seen"], [[1, 1, 1, 0], [0, 1, 0, 1], [1, 1, 1, 0], [1, 1, 1, 1], [0, 1, 0, 2]])
+
     def test_a_step_that_fails_leaves_nothing_behind(self):
         r = _pagejs.run(self, SETUP + """
 run(async () => {

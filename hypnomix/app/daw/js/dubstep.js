@@ -1151,6 +1151,69 @@
     ];
   }
 
+  /* The way back: what a plug-in in the song is set to -> settings. onMaster: Apply to is only read there,
+     on a bass track the plug-in works on the whole track. */
+  function cfgFromPorts(v, onMaster) {
+    const pick = (list, i, k) => (list[Math.round(v[i])] == null ? DEFAULTS[k] : list[Math.round(v[i])]);
+    const ids = (list) => list.map(x => x.id);
+    const c = {
+      wobble_div: pick(WOBBLE_DIVS, 1, 'wobble_div'), wobble_shape: pick(ids(WOBBLE_SHAPES), 18, 'wobble_shape'),
+      grit_mode: pick(ids(GRIT_MODES), 19, 'grit_mode'), pump_rate: pick(PUMP_RATES, 21, 'pump_rate'),
+      chop_div: pick(CHOP_DIVS, 22, 'chop_div'), delay_div: pick(DELAY_DIVS, 23, 'delay_div'), auto_pump: v[26] > 0.5,
+      feel: pick(FEELS, 29, 'feel'), pattern: pick(PATTERN_NAMES, 30, 'pattern'), b_filter: pick(B_FILTERS, 34, 'b_filter'),
+      filter: pick(FILTERS, 35, 'filter'), answer: pick(ANSWERS, 40, 'answer'),
+      apply_to: onMaster ? (APPLY_TARGETS.find(t => t.idx === Math.round(v[17])) || { id: 'bass_only' }).id : 'bass_only',
+    };
+    ['wobble', null, 'wobble_res', 'formant', 'vowel', 'grit', 'comb', 'disperser', 'ott', 'pump', 'chop', 'dub_delay', 'cavern', 'width',
+      'sub_weight', 'mix', 'sub_split_hz', null, null, null, 'comb_hz', null, null, null, 'delay_fb', null, null, 'fill_push', 'gate_depth',
+      null, null, 'harmonics', 'b_vowel', 'b_tone', null, null, 'replace', 'level', 'bite', 'room'].forEach((k, i) => { if (k && Number.isFinite(+v[i])) c[k] = +v[i]; });
+    return c;
+  }
+  /* the preset whose settings lie nearest to these */
+  function nearestPreset(v) {
+    let best = null, least = Infinity;
+    PRESETS.forEach(p => {
+      const w = portsFromCfg(Object.assign({}, DEFAULTS, p.cfg), 0, v[17]);
+      const n = w.reduce((sum, x, i) => sum + (i !== 25 && Math.abs(x - v[i]) > 0.006 ? 1 : 0), 0);
+      if (n < least) { least = n; best = p.id; }
+    });
+    return best;
+  }
+
+  /* A song that was saved with Dubstep on opens with the effect playing: show it as on, with the settings it has,
+     so it can be changed and turned off. Asked once per opened song, and never while the switch was already used. */
+  async function adoptFromSong() {
+    const s = sess();
+    if (link.asked || state.enabled || link.syncing || !mcpAlive() || !s || !Array.isArray(s.tracks) || !s.tracks.length) return;
+    link.asked = true;
+    const found = [];
+    for (const tr of s.tracks.concat(s.master ? [s.master] : [])) {
+      if (!tr) continue;
+      if (!tr.isMaster && Array.isArray(tr.devices) && !tr.devices.some(d => d && /hypnomix\s+dubstep/i.test(String(d.name || '')))) continue;
+      try {
+        const info = await HX.mcp.call('track_get_info', { id: tr.id });
+        const here = ((info && info.plugins) || []).find(x => x && x.active && (x.displayName || x.name) === PLUGIN_NAME);
+        if (here) found.push({ trackId: tr.id, trackName: tr.name, pluginIndex: here.index, track: tr, sent: {} });
+      } catch (_) {}
+    }
+    if (!found.length) return;
+    let v = [];
+    try {
+      const d = await HX.mcp.call('plugin_get_description', { id: found[0].trackId, pluginIndex: found[0].pluginIndex });
+      ((d && d.parameters) || []).forEach(x => { if (x && x.isInput !== false) v[x.index] = +x.currentValue; });
+    } catch (_) {}
+    if (v.length < 41 || state.enabled || sess() !== s) { if (sess() !== s) link.asked = false; return; }
+    const master = found[0].track === s.master;
+    Object.assign(state, DEFAULTS, cfgFromPorts(v, master), { preset: nearestPreset(v) || state.preset, enabledKnobs: {}, knobWet: {}, enabled: true, connected: true });
+    state.bus = master ? 'master' : (['drums', 'music'].find(b => busTracks(b).some(t => t.id === found[0].trackId)) || 'bass');
+    normalizeState(state);
+    link._freshIds = {};
+    found.forEach(t => { link._freshIds[t.trackId] = true; v.forEach((x, i) => { t.sent[i] = x; }); });
+    Object.assign(link, { targets: found, trackId: found[0].trackId, pluginIndex: found[0].pluginIndex, sent: found[0].sent,
+      trackName: found.length > 1 ? `${found.length} tracks` : found[0].trackName });
+    render();
+  }
+
   function buildPortValues(targetTrack) {
     const c = Object.assign({}, state);
     KNOBS.forEach(k => { c[k.id] = effectiveVal(k.id); });
@@ -1568,6 +1631,7 @@
   async function setEnabled(on) {
     const next = on == null ? !state.enabled : !!on;
     state.enabled = next;
+    link.asked = true;
     if (next) {
       await disableAllDubstepPlugins();
       await attachToEngine();
@@ -1894,6 +1958,7 @@
     startBeatLoop();
     render();
     if (state.enabled && !state.connected && mcpAlive()) attachToEngine();
+    adoptFromSong();
   }
 
   if (typeof HX.on === 'function') {
@@ -1914,9 +1979,11 @@
         link.sent = null;
         link.bypassedOthers = [];
         link._freshIds = null;
+        link.asked = false;
         if (sessionTimer) { clearTimeout(sessionTimer); sessionTimer = null; }
       }
       if (sid) _lastSessionId = sid;
+      if (isDubstepVisible()) adoptFromSong();
       /* every edit sends a session event: re-link once the edits settle, not once per edit */
       if (HX.djRackMode === 'dubstep' && state.enabled && mcpAlive() && !sessionTimer) {
         sessionTimer = setTimeout(() => {
@@ -1938,6 +2005,8 @@
     attachToEngine,
     setEnabled,
     portsFromCfg,
+    cfgFromPorts,
+    adoptFromSong,
     buildPortValues,
     normalizeState,
     openKnobAdv,

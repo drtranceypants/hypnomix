@@ -3833,6 +3833,19 @@
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(doFocus);
     else doFocus();
   };
+  /* Puts words into the chat's own box for the person to finish and send: nothing is sent from here. False: there is no box. */
+  HX.assistantDraft = (text) => {
+    HX.focusAssistant();
+    const host = guidedChat();
+    const box = (host && host.querySelector && host.querySelector('.hx-chat-input')) || input;
+    if (!box) return false;
+    box.value = String(text || '');
+    if (box === input) setTab('chat');
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    const caret = () => { box.focus(); if (box.setSelectionRange) box.setSelectionRange(box.value.length, box.value.length); };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(caret); else caret();   /* after focusAssistant's own focus, which selects the words */
+    return true;
+  };
   /* Esc cancels the newest pending card when focus is not in a text field. Enter approves nothing from here: a card is
      approved by clicking its Approve button, or by Enter while that button has the focus (the button's own behaviour,
      with a held key ignored): never by an Enter that was meant for something else. */
