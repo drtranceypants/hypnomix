@@ -70,7 +70,7 @@ jobs:
             echo "To set it up: 1. Settings -> General -> Features: tick Wikis. 2. Open the Wiki tab of this repository, click 'Create the first page' and save it as it is. 3. Run this workflow again (Actions -> wiki -> Run workflow)."
             exit 1
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # The footer names the date of the last commit that changed the sources; a shallow clone would name today's.
@@ -81,7 +81,7 @@ jobs:
       # nothing is pushed while a page links to a page or a heading the build does not have (standard library only)
       - name: Check the built pages' internal links and anchors
         run: python3 tests/test_wiki_links_integrity.py --check-dir "$RUNNER_TEMP/wiki-build"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository }}.wiki
           path: wiki
