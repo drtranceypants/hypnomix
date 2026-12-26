@@ -1,12 +1,14 @@
 // The Listening Zone: hear every song you mixed, mastered or remixed, rate it, write a note at a second, and send a fix.
 // Its data is /api/remix/ (listening_api.py), the same notes, stars and orders a paired phone has.
 //
-//   Listening.mount(el, {mode: 'browser' | 'radio', compact})   draw the zone into el (again with another el: it moves, the music goes on)
+//   Listening.mount(el, {mode: 'browser' | 'radio', compact, advanced})   draw the zone into el (again: it moves or changes, the music goes on)
 //   Listening.unmount()                                          take the zone away; the music and the bar stay
 //   Listening.mountBar(el)                                       the player bar that stays on every page
 //   Listening.now()                                              null, or {slug, letter, version, song, remix, t, duration, rating, playing}
 //   Listening.playing()   Listening.play(slug, letter, version, t)   Listening.pause()   Listening.refresh()
 //   Listening.openSendJob({kind: 'fix' | 'next', note, t})       the order box; the music goes on
+//   Listening.addSong()                                          pick files on this computer and add them
+//   Listening.orders()   Listening.playOrder(id)   Listening.hideOrder(id)   the orders the zone shows, for the chat's own strip
 //
 // Events on document: 'listening:now' (detail: now()) and 'listening:jobs' (detail: {jobs}).
 (() => {
@@ -28,6 +30,9 @@ const store = {
   get() { try { const v = JSON.parse(localStorage.getItem(KEEP) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } },
   set(v) { try { localStorage.setItem(KEEP, JSON.stringify(Object.assign(store.get(), v))); } catch (e) { /* a private window: nothing is remembered */ } },
 };
+// A song with one take is often called like the song itself: then its name is said once.
+const takeName = (s, r) => (r.name === s.title && s.remixes.length === 1 ? '' : r.name);
+const sub = (s, r, version) => [takeName(s, r), 'v' + version].filter(Boolean).join(' · ');
 const day = s => {
   const d = s ? new Date(/^\d{4}-\d\d-\d\d$/.test(s) ? s + 'T12:00:00' : s) : null;
   if (!d || isNaN(d)) return '';
@@ -60,7 +65,7 @@ const I = {
 const kept = store.get();
 const Z = {
   songs: [], folder: null, agent: null, canChoose: false, jobs: [], loaded: false, trouble: '', raw: '', rawJobs: '',
-  mode: kept.mode === 'radio' ? 'radio' : 'browser', compact: false, q: '', filter: FILTERS.some(f => f[0] === kept.filter) ? kept.filter : 'all',
+  mode: kept.mode === 'radio' ? 'radio' : 'browser', compact: false, advanced: false, q: '', filter: FILTERS.some(f => f[0] === kept.filter) ? kept.filter : 'all',
   open: {}, takes: {}, cur: null, at: 0, dur: 0, playing: false, busy: false, seen: false,
   shuffle: kept.shuffle === true, loop: LOOPS.includes(kept.loop) ? kept.loop : 'off', volume: typeof kept.volume === 'number' && kept.volume >= 0 && kept.volume <= 1 ? kept.volume : 0.9, muted: false,
   order: [], back: [], cmp: null, notes: {}, draft: '', draftAt: null, timed: true, more: false, asking: '', spoken: null, folderBox: false,
@@ -101,10 +106,10 @@ function take(o) {
 function takeJobs(list) {
   const raw = JSON.stringify(list);
   if (raw === Z.rawJobs) return false;
-  Z.rawJobs = raw; Z.jobs = list;
-  document.dispatchEvent(new CustomEvent('listening:jobs', {detail: {jobs: list}}));
+  Z.rawJobs = raw; Z.jobs = list; tellJobs();
   return true;
 }
+const tellJobs = () => document.dispatchEvent(new CustomEvent('listening:jobs', {detail: {jobs: Z.jobs}}));
 let asking = null, timer = null;
 function refresh() {
   if (asking) return asking;
@@ -113,7 +118,8 @@ function refresh() {
       const [o, j] = await Promise.all([ask('GET', 'overview'), ask('GET', 'jobs')]);
       const a = take(o), b = takeJobs(j.jobs || []);
       if (a || b || !Z.seen) { Z.seen = true; draw(); emit(true); }
-      if (Z.cur && !Z.notes[place(Z.cur)]) loadNotes();
+      const v = versionOf(Z.cur), had = v && Z.notes[place(Z.cur)];
+      if (v && (!had || had.length !== v.commentCount)) loadNotes(true);           // a note written elsewhere: on a phone, in another window
     } catch (e) {
       Z.trouble = e.message; draw();
     } finally { asking = null; plan(); }
@@ -271,6 +277,7 @@ async function start(c, t, keepBack) {
   if (!versionOf(c)) { say('That version is not here any more.', 'bad'); refresh(); return false; }
   sound();
   if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
+  share('playing');
   const mine = ++seq, was = Z.cur, song = !!was && was.slug === c.slug;
   if (coming) { drop(coming); coming = null; }
   if (deck && same(deck.c, c) && !deck.audio.error) {
@@ -387,6 +394,11 @@ function media() {                                                    // the key
   } catch (e) { /* a browser without it */ }
 }
 
+// ---------------------------------------------------------------- a second window or tab: one plays at a time, and both show the same stars and notes
+let line2 = null;
+try { line2 = new BroadcastChannel('hx.listening'); line2.onmessage = e => { if (e.data === 'playing') { if (Z.playing) pause(); } else if (Z.loaded) { Z.raw = ''; refresh(); } }; } catch (e) { /* an older browser: each window for itself */ }
+function share(what) { if (line2) try { line2.postMessage(what); } catch (e) { /* closed */ } }
+
 // ---------------------------------------------------------------- hearing it against the original
 function other() {
   if (Z.cmp) return {c: Z.cmp, label: 'Back to ' + short(Z.cmp)};
@@ -404,7 +416,7 @@ async function rate(c, n) {
   const v = versionOf(c); if (!v) return;
   const was = v.rating, to = was === n || !n ? null : n;
   v.rating = to; draw(); emit(true);
-  try { await ask('POST', 'rating/' + place(c), {stars: to}); Z.raw = ''; tell(to ? to + (to === 1 ? ' star' : ' stars') : 'No stars'); }
+  try { await ask('POST', 'rating/' + place(c), {stars: to}); Z.raw = ''; share('changed'); tell(to ? to + (to === 1 ? ' star' : ' stars') : 'No stars'); }
   catch (e) { v.rating = was; draw(); emit(true); say(e.message, 'bad'); }
 }
 async function decide(c, what) {
@@ -413,7 +425,7 @@ async function decide(c, what) {
     if (what === 'default') await ask('POST', 'remix/' + key(c) + '/default', {version: c.version});
     else await ask('POST', 'review/' + place(c), {approve: what === 'approve'});
   } catch (e) { return say(e.message, 'bad'); }
-  Z.raw = ''; await refresh();
+  Z.raw = ''; share('changed'); await refresh();
   if (what === 'approve') say('Version ' + c.version + ' is approved' + ((versionOf(c) || {}).isDefault ? ' and plays first from now on.' : '.'), '', ['Undo', () => decide(c, 'unapprove')]);
   else if (what === 'default') say('Version ' + c.version + ' plays first from now on.', '', had && had !== c.version ? ['Undo', () => decide({slug: c.slug, letter: c.letter, version: had}, 'default')] : null);
   else say('Version ' + c.version + ' waits for your OK again.');
@@ -428,7 +440,7 @@ async function addNote() {
     (Z.notes[place(c)] = Z.notes[place(c)] || []).push(got.comment);
     const v = versionOf(c); if (v) v.commentCount++;
     if (same(c, Z.cur)) { Z.draft = ''; Z.draftAt = null; }
-    Z.raw = ''; draw(); tell('Note saved');
+    Z.raw = ''; share('changed'); draw(); tell('Note saved');
     const f = Z.el && Z.el.querySelector('.ls-draft'); if (f) f.focus({preventScroll: true});
   } catch (e) { say(e.message, 'bad'); }
 }
@@ -438,7 +450,7 @@ async function dropNote(id) {
     await ask('DELETE', 'comments/' + place(c) + '/' + id);
     Z.notes[place(c)] = (Z.notes[place(c)] || []).filter(n => n.id !== id);
     const v = versionOf(c); if (v) v.commentCount = Math.max(0, v.commentCount - 1);
-    Z.raw = ''; draw(); tell('Note deleted');
+    Z.raw = ''; share('changed'); draw(); tell('Note deleted');
   } catch (e) { draw(); say(e.message, 'bad'); }
 }
 const canSpeak = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
@@ -497,7 +509,7 @@ async function send() {
   try {
     const note = said && b.timed && b.t != null ? 'At ' + clock(b.t) + ': ' + said : said;
     await ask('POST', 'jobs', {kind: b.kind, slug: b.c.slug, letter: b.c.letter, version: b.c.version, note, commentIds: ids}, {'Idempotency-Key': b.key});
-    closeBox(); await refresh();
+    closeBox(); share('changed'); await refresh();
     say(Z.agent && Z.agent.ready ? 'Sent. You can keep listening.' : Z.agent && Z.agent.found === false ? 'Your order is kept.' : 'Your order is kept. It starts once the AI agent is switched on.');
   } catch (e) { b.busy = false; b.error = e.message; b.key += '1'; drawBox(); }
 }
@@ -509,7 +521,7 @@ async function agent(on, how) {
   drawBox(); draw();
 }
 async function takeBack(id) { try { await ask('DELETE', 'jobs/' + id); } catch (e) { say(e.message, 'bad'); } refresh(); }
-function hide(id) { Z.hidden = Z.hidden.concat(id).slice(-200); store.set({hidden: Z.hidden}); draw(); }
+function hide(id) { Z.hidden = Z.hidden.concat(id).slice(-200); store.set({hidden: Z.hidden}); draw(); tellJobs(); }
 async function playResult(j) { await refresh(); hide(j.id); return play(j.slug, j.resultLetter || j.letter, j.resultVersion); }
 
 // ---------------------------------------------------------------- the folder that is shown, and songs dropped here
@@ -529,6 +541,7 @@ async function add(files) {
   Z.q = ''; Z.filter = 'all'; await refresh();
   if (last) { Z.open[last.slug] = true; draw(); say(songs.length > 1 ? songs.length + ' songs are in.' : last.song + ' is in.', '', ['Play', () => play(last.slug, last.letter, last.version, 0)]); }
 }
+function addSong() { const f = document.createElement('input'); f.type = 'file'; f.multiple = true; f.accept = '.wav,.aif,.aiff,.flac,.mp3,.m4a,audio/*'; f.onchange = () => add(f.files); f.click(); }
 
 // ---------------------------------------------------------------- how it looks: the page's own colours, sizes by the page's text size
 const CSS = `
@@ -684,15 +697,22 @@ function drawFolder() {
     (Z.canChoose ? '' : pathForm('typed', 'Show this folder')) +
     '<div class="ls-line">' + (Z.canChoose ? btn('choose', 'Choose another folder', {cls: 'ls-main1'}) : '') + (f.standard ? '' : btn('standard', 'Back to the usual folder')) + btn('addfile', 'Add a song') + btn('folders', 'Close', {k: 'closefolder', cls: 'ls-bare'}) + '</div></div>';
 }
-function drawOrders() {
+/** The orders to show, the newest five: what is open, and what ended in the last three days and was not put away. */
+function orders() {
   const a = Z.agent || {}, why = a.ready ? 'It starts in a moment.' : a.found === false ? 'It waits: ' + (a.program || 'T3 Code') + ' was not found on this computer.' : 'It waits: starting an AI agent is off.';
   const recent = Date.now() - 3 * 86400000;
   return Z.jobs.filter(j => isOpen(j) || (!Z.hidden.includes(j.id) && Date.parse(j.doneAt || j.createdAt) > recent)).slice(0, 5).map(j => {
     const what = j.kind === 'next' ? 'a new remix' : 'next version of ' + j.remixName, made = 'v' + j.resultVersion;
     const how = j.status === 'done' ? (j.resultNote || 'It is ready.') : j.status === 'failed' ? (j.error || 'It could not be done.')
       : j.status === 'claimed' ? (j.progress || 'The AI agent is at work.') : j.error || why;
+    return {j, id: j.id, status: j.status, song: j.song, what, how, open: isOpen(j), made: j.status === 'done' && j.resultVersion ? made : ''};
+  });
+}
+function drawOrders() {
+  const a = Z.agent || {};
+  return orders().map(({j, what, how, made}) => {
     return `<div data-job="${esc(j.id)}" data-status="${esc(j.status)}">${j.status === 'claimed' ? '<span class="ls-spin"></span>' : ''}<div class="ls-t"><b>${esc(j.song)}</b>: ${esc(what)}<br><span class="${j.status === 'failed' ? 'ls-bad' : 'ls-soft'}">${esc(how)}</span></div>` +
-      (j.status === 'done' && j.resultVersion ? btn('result', I.play + 'Play new ' + esc(made), {c: j.id, cls: 'ls-main1'}) : '') +
+      (made ? btn('result', I.play + 'Play new ' + esc(made), {c: j.id, cls: 'ls-main1'}) : '') +
       (j.status === 'pending' ? (a.ready || a.found === false ? '' : btn('agentbox', 'Switch it on…', {c: j.id})) + btn('takeback', 'Take it back', {c: j.id, cls: 'ls-bare'}) : '') +
       (isOpen(j) ? '' : btn('hide', I.x, {c: j.id, cls: 'ls-bare ls-ic', name: 'Hide this order'})) + '</div>';
   }).join('');
@@ -710,12 +730,12 @@ function drawSongs() {
       btn('song', going ? I.pause : I.play, {c: s.slug, cls: 'ls-ic', name: (going ? 'Pause ' : 'Play ') + s.title}) +
       btn('open', `<span class="ls-name"><b>${esc(s.title)}</b><small>${s.remixes.length > 1 ? many(s.remixes.length, 'take') + ' · ' : ''}${many(vs, 'version')}${best ? ' · ' + best + '★' : ''}</small></span>${todo ? '<span class="ls-chip ls-w">New</span>' : ''}${I.open}`,
         {c: s.slug, cls: 'ls-openb ls-step', more: ` aria-expanded="${!!open}"`}) + '</div>' +
-      (open ? takes.map(r => `<div class="ls-take" style="--c:${esc(r.color)}"><h4>${s.remixes.length > 1 ? esc(r.letter) + ' · ' : ''}${esc(r.name)}</h4>${r.blurb ? `<p class="ls-soft">${esc(r.blurb)}</p>` : ''}<ul>` + r.versions.map(v => {
+      (open ? takes.map(r => `<div class="ls-take" style="--c:${esc(r.color)}">${takeName(s, r) ? `<h4>${s.remixes.length > 1 ? esc(r.letter) + ' · ' : ''}${esc(r.name)}</h4>` : ''}${r.blurb ? `<p class="ls-soft">${esc(r.blurb)}</p>` : ''}<ul>` + r.versions.map(v => {
         Object.assign(c, {letter: r.letter, version: v.version});
         const on = same(Z.cur, c), p = place(c), run = on && Z.playing;
         if (v.removed) return `<li class="ls-v"><span class="ls-soft">v${esc(v.version)}</span><p class="ls-soft">The file is not there any more.</p></li>`;
         return `<li class="ls-v${on ? ' ls-cur' : ''}"${on ? ' aria-current="true"' : ''} data-v="${esc(p)}">` + btn('version', (run ? I.pause : I.play) + 'v' + esc(v.version), {c: p, cls: 'ls-step', name: (run ? 'Pause ' : 'Play ') + s.title + ', ' + r.name + ', version ' + v.version}) +
-          `<p>${state(v, r)} <span class="ls-soft">${esc([day(v.created), v.note].filter(Boolean).join(' · '))}</span></p><div class="ls-tools">` +
+          `<p>${state(v, r)} <span class="ls-soft">${esc([day(v.created), v.note].filter(Boolean).join(' · '))}</span>${Z.advanced && v.name ? `<br><span class="ls-soft" data-file>${esc(v.name)}</span>` : ''}</p><div class="ls-tools">` +
           (v.commentCount ? btn('shownotes', I.note + v.commentCount, {c: p, cls: 'ls-bare', name: many(v.commentCount, 'note') + ' on version ' + v.version}) : '') + stars(c, v.rating, 'list') + '</div></li>';
       }).join('') + '</ul></div>').join('') : '') + '</div>';
   }).join('');
@@ -725,14 +745,14 @@ function drawQueue() {
   const at = Z.cur ? Z.order.findIndex(c => key(c) === key(Z.cur)) : -1, rest = Z.order.slice(at + 1).concat(Z.loop === 'all' && at >= 0 ? Z.order.slice(0, at) : []);
   return '<h4>Up next</h4>' + (rest.length ? rest.slice(0, 25).map(c => {
     const s = songOf(c.slug), r = takeOf(c.slug, c.letter), v = versionOf(c); if (!v) return '';
-    return `<div class="ls-song"><div class="ls-row">${btn('version', I.play, {c: place(c), cls: 'ls-ic ls-step', name: 'Play ' + s.title + ', ' + r.name})}<div class="ls-openb" style="flex:1 1 0;min-width:0;padding:.2em .3em"><span class="ls-name"><b>${esc(s.title)}</b><small>${esc(r.name)} · v${esc(c.version)}${v.rating ? ' · ' + v.rating + '★' : ''}</small></span></div></div></div>`;
+    return `<div class="ls-song"><div class="ls-row">${btn('version', I.play, {c: place(c), cls: 'ls-ic ls-step', name: 'Play ' + s.title + ', ' + r.name})}<div class="ls-openb" style="flex:1 1 0;min-width:0;padding:.2em .3em"><span class="ls-name"><b>${esc(s.title)}</b><small>${esc(sub(s, r, c.version))}${v.rating ? ' · ' + v.rating + '★' : ''}</small></span></div></div></div>`;
   }).join('') + (rest.length > 25 ? `<p class="ls-soft">and ${rest.length - 25} more</p>` : '') : '<p class="ls-soft">This is the last song.</p>');
 }
 function drawNow() {
   const c = Z.cur, v = versionOf(c), radio = Z.mode === 'radio';
   if (!v) return `<div class="ls-now"><div class="ls-tile" style="--c:var(--ls-3);--ci:var(--ls-soft)">${I.play}</div><div><h3>Nothing is playing</h3><p class="ls-soft">Pick a song, or press Play.</p></div>${radio || !Z.bar ? '<div class="ls-all ls-big">' + transport() + '</div>' : ''}</div>`;
   const s = songOf(c.slug), r = takeOf(c.slug, c.letter), o = other(), p = place(c);
-  return `<div class="ls-now"><div class="ls-tile" style="--c:${esc(r.color)};--ci:${ink(r.color)}" aria-hidden="true">${esc(r.letter)}</div><div><h3>${esc(s.title)}</h3><p class="ls-sub">${esc(r.name)} · v${esc(c.version)}${state(v, r)}</p></div>` +
+  return `<div class="ls-now"><div class="ls-tile" style="--c:${esc(r.color)};--ci:${ink(r.color)}" aria-hidden="true">${esc(r.letter)}</div><div><h3>${esc(s.title)}</h3><p class="ls-sub">${esc(sub(s, r, c.version))}${state(v, r)}</p></div>` +
     (radio || !Z.bar ? `<div class="ls-all">${scrub('nowseek')}</div><div class="ls-all ls-line ls-big" style="justify-content:center">` +
       (radio ? btn('shuffle', I.shuffle, {cls: 'ls-ic ls-tog', on: Z.shuffle, name: 'Shuffle'}) : '') + transport() + btn('loop', I.loop + (Z.loop === 'one' ? '1' : ''), {cls: 'ls-ic ls-tog', on: Z.loop !== 'off', name: LOOP_WORD[Z.loop]}) + '</div>' : '') +
     (radio && !reduced() ? '<canvas class="ls-meter ls-all" width="600" height="28" role="img" aria-label="Level, left and right"></canvas>' : '') +
@@ -767,7 +787,7 @@ function drawEmpty() {
 function drawBar() {
   const c = Z.cur, v = versionOf(c), s = v && songOf(c.slug), r = v && takeOf(c.slug, c.letter), none = !Z.order.length && !v;
   return transport().replace(/data-k="/g, 'data-k="b').replace(/<button /g, none ? '<button disabled ' : '<button ') +
-    (v ? btn('show', `<b>${esc(s.title)}</b><span>${esc(r.name)} · v${esc(c.version)}</span>`, {cls: 'ls-what', name: 'Now: ' + s.title + ', ' + r.name + ', version ' + c.version}) : `<div class="ls-what"><b>${none ? 'No song yet' : 'Nothing is playing'}</b><span>${none ? 'Add one to start' : 'Press Play to start'}</span></div>`) +
+    (v ? btn('show', `<b>${esc(s.title)}</b><span>${esc(sub(s, r, c.version))}</span>`, {cls: 'ls-what', name: 'Now: ' + s.title + ', ' + r.name + ', version ' + c.version}) : `<div class="ls-what"><b>${none ? 'No song yet' : 'Nothing is playing'}</b><span>${none ? 'Add one to start' : 'Press Play to start'}</span></div>`) +
     (v ? scrub('barseek') + stars(c, v.rating, 'bar') : '<span></span><span></span>') +
     `<div class="ls-vol">${btn('mute', Z.muted || !Z.volume ? I.mute : I.loud, {cls: 'ls-bare ls-ic', on: Z.muted, name: Z.muted ? 'Sound on' : 'Sound off'})}<input type="range" data-vol data-k="vol" min="0" max="1" step="0.02" value="0" aria-label="Volume"></div>` +
     (v ? btn('box', I.send + 'Send to fix', {k: 'barbox', cls: 'ls-fix', tip: 'Ask an AI agent for a better version while you listen'}) : '<span></span>');
@@ -814,7 +834,7 @@ function drawBox(first) {
   if (!n) { n = document.createElement('div'); n.id = 'ls-box'; n.setAttribute('role', 'dialog'); n.setAttribute('aria-labelledby', 'ls-boxt'); document.body.appendChild(n); listen(n); }
   const s = songOf(b.c.slug), r = takeOf(b.c.slug, b.c.letter), v = versionOf(b.c); if (!v) { Z.box = null; n.remove(); return; }
   const notes = Z.notes[place(b.c)] || [], a = Z.agent || {}, off = b.busy ? ' disabled' : '';
-  set(n, `<h3 id="ls-boxt">Send to fix</h3><p class="ls-soft">${esc(s.title)} · ${esc(r.name)} · v${esc(b.c.version)}${v.rating ? ' · ' + v.rating + '★' : ''}</p>
+  set(n, `<h3 id="ls-boxt">Send to fix</h3><p class="ls-soft">${esc(s.title)} · ${esc(sub(s, r, b.c.version))}${v.rating ? ' · ' + v.rating + '★' : ''}</p>
 <fieldset><legend>What do you want?</legend><label><input type="radio" name="ls-kind" value="fix" data-k="kfix"${b.kind === 'fix' ? ' checked' : ''}>Fix this version</label><label><input type="radio" name="ls-kind" value="next" data-k="knext"${b.kind === 'next' ? ' checked' : ''}>Make a new remix of this song</label></fieldset>
 <textarea data-k="boxnote" data-box rows="3" maxlength="3900" aria-label="What should change?" placeholder="${b.kind === 'fix' ? 'For example: the voice is too quiet in the chorus' : 'For example: slower, with a warm bass (you can leave this empty)'}"></textarea>` +
     (b.t != null ? `<label><input type="checkbox" data-boxt data-k="boxt"${b.timed ? ' checked' : ''}>This is about ${clock(b.t)}</label>` : '') +
@@ -837,8 +857,11 @@ function say(text, kind, act) {
   let n = document.getElementById('ls-toast');
   if (!n) { n = document.createElement('div'); n.id = 'ls-toast'; n.setAttribute('role', 'status'); n.setAttribute('aria-live', 'polite'); document.body.appendChild(n); listen(n); }
   clearTimeout(toastTimer); toastDo = act ? act[1] : null;
-  n.classList.toggle('ls-err', kind === 'bad'); n.style.bottom = above() + 'px';
+  n.classList.toggle('ls-err', kind === 'bad'); 
   n.innerHTML = text ? `<span>${esc(text)}</span>${act ? btn('toast', esc(act[0]), {cls: 'ls-main1'}) : ''}${btn('toastx', I.x, {cls: 'ls-bare ls-ic', name: 'Close this message'})}` : '';
+  const z = Z.root && Z.root.getClientRects().length ? Z.root.getBoundingClientRect() : null, foot = z ? null : document.getElementById('ws-foot');      // over the zone when it is there; never over the chat's message box
+  n.style.left = z ? z.left + z.width / 2 + 'px' : '50%'; n.style.maxWidth = z ? Math.min(z.width, 640) + 'px' : '';
+  n.style.bottom = (foot && foot.getClientRects().length ? innerHeight - foot.getBoundingClientRect().top + 8 : above()) + 'px';
   if (text && kind !== 'stay') toastTimer = setTimeout(() => say(''), kind === 'bad' ? 12000 : act ? 9000 : 5000);
 }
 function tell(text) {                                                 // for a screen reader only: the eye has seen it change
@@ -884,14 +907,14 @@ const ACTS = {
   loop: () => { Z.loop = LOOPS[(LOOPS.indexOf(Z.loop) + 1) % 3]; store.set({loop: Z.loop}); draw(); tell(LOOP_WORD[Z.loop]); },
   mute: () => { Z.muted = !Z.muted; volume(); draw(); },
   folders: () => { Z.folderBox = !Z.folderBox; draw(); }, choose: () => folder({choose: true}), standard: () => folder({standard: true}), typed: (c, b) => folder({folder: path(b)}),
-  addfile: () => { const f = document.createElement('input'); f.type = 'file'; f.multiple = true; f.accept = '.wav,.aif,.aiff,.flac,.mp3,.m4a,audio/*'; f.onchange = () => add(f.files); f.click(); },
+  addfile: addSong,
   again: () => refresh(), more: () => { Z.more = true; draw(); const f = Z.root.querySelector('.ls-draft'); if (f) f.focus(); },
   timed: () => { Z.timed = !Z.timed; if (Z.timed) Z.draftAt = Z.draft ? Z.at : null; draw(); }, note: addNote,
   jump: c => { seek(+c); if (!Z.playing) play(); }, voice: hearVoice, del: c => { Z.asking = c; draw(); setTimeout(() => { if (Z.asking === c) { Z.asking = ''; draw(); } }, 4000); }, really: dropNote,
   box: () => openSendJob(), boxclose: closeBox, agenton: () => agent(true), agentoff: () => agent(false), agentpick: () => agent(true, {choose: true}), agenttyped: (c, b) => agent(true, {folder: path(b)}),
   agentbox: c => { const j = Z.jobs.find(x => x.id === c); if (Z.agent && Z.agent.folder) return agent(true); if (Z.canChoose) return agent(true, {choose: true}); openSendJob(j); },
   takeback: takeBack, hide, result: c => { const j = Z.jobs.find(x => x.id === c); if (j) playResult(j); },
-  show: () => document.dispatchEvent(new CustomEvent('listening:show', {detail: now()})),
+  show: () => { document.dispatchEvent(new CustomEvent('listening:show', {detail: now()})); setTimeout(reveal, 0); },
   toast: () => { const f = toastDo; say(''); if (f) f(); }, toastx: () => say(''),
 };
 function listen(root) {
@@ -919,6 +942,13 @@ function listen(root) {
     if (e.key === 'Escape' && root.id === 'ls-box') { e.preventDefault(); e.stopPropagation(); return closeBox(); }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { if (e.target.matches('.ls-draft')) { e.preventDefault(); addNote(); } else if (e.target.matches('[data-box]')) { e.preventDefault(); send(); } }
   });
+}
+/** The song that plays, opened in the list and brought into view. */
+function reveal() {
+  if (!Z.cur || !Z.root || !seen(Z.root)) return;
+  if (Z.mode !== 'radio' && !takesShown(songOf(Z.cur.slug) || {remixes: [], title: ''}).some(r => r.letter === Z.cur.letter)) { Z.q = ''; Z.filter = 'all'; arrange(); }
+  Z.open[Z.cur.slug] = true; draw();
+  const n = Z.root.querySelector(Z.mode === 'radio' ? '.ls-card' : '.ls-v.ls-cur'); if (n && n.scrollIntoView) n.scrollIntoView({block: 'center', behavior: reduced() ? 'auto' : 'smooth'});
 }
 const typing = t => !!(t && t.closest && t.closest('textarea,select,[contenteditable=""],[contenteditable=true],input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button])'));
 const seen = n => !!(n && n.isConnected && n.getClientRects().length);
@@ -965,6 +995,7 @@ function mount(el, o) {
   }
   if (o.mode === 'browser' || o.mode === 'radio') Z.mode = o.mode;
   if (o.compact != null) Z.compact = !!o.compact;
+  if (o.advanced != null) Z.advanced = !!o.advanced;
   Z.el = el;
   if (Z.root.parentNode !== el) el.appendChild(Z.root);
   fit(Z.root); draw(); refresh();
@@ -984,5 +1015,6 @@ document.addEventListener('listening:jobs', e => {                    // an orde
   else say(j.song + ': ' + (j.error || 'the order could not be done.'), 'bad');
 });
 
-window.Listening = {mount, unmount, mountBar, now, playing: () => Z.playing, play, pause, openSendJob, refresh};
+window.Listening = {mount, unmount, mountBar, now, playing: () => Z.playing, play, pause, openSendJob, refresh, addSong, orders,
+  playOrder: id => { const j = Z.jobs.find(x => x.id === id); return j ? playResult(j) : false; }, hideOrder: hide};
 })();

@@ -181,6 +181,34 @@ def overview(desk):
     return dict(desk.answer("GET", "api/owner/overview", {}, {}, phone=False)[1], folder=folder(desk), agent=agent(desk), canChoose=can)
 
 
+# ---------------------------------------------------------------- the chat: which file a message is about
+_HEARD = re.compile(r'^\[Listening: ("[^\n]*) at ((?:\d+:)?\d+:\d\d)(?:, rated [1-5] of 5)?\][ \t]*$', re.M)
+
+
+def heard(text, songs=None):
+    """The files a message's last line means ('[Listening: "Song", Take, v2 at 1:24]', as the page writes it), and the second:
+    ([path, ...], 84.0). Two songs may have the same name: then it is every file that fits, three at most."""
+    lines = _HEARD.findall(str(text or ""))
+    if not lines:
+        return [], 0.0
+    if songs is None:
+        songs = RD.Desk().library()
+    said, clock = lines[-1]
+    at = 0.0
+    for part in clock.split(":"):
+        at = at * 60 + int(part)
+
+    def plain(name):
+        return re.sub(r"[\[\]\n]", " ", name).strip()
+    out = []
+    for s in songs:
+        for r in s["remixes"]:
+            song, take = plain(s["title"]), plain(r["name"] or r["letter"])
+            start = f'"{song}"' + (f", {take}" if take and take != song else "")
+            out += [v["path"] for v in r["versions"] if v["path"] and said == f"{start}, v{v['version']}" and v["path"] not in out]
+    return out[:3], at
+
+
 # ---------------------------------------------------------------- the folder that is shown, and the agent's switch
 def _asked_folder(body, prompt, start):
     """The folder the person named, or picked in a window; None when they closed it."""

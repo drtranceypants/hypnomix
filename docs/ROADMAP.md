@@ -42,7 +42,7 @@ until their engine builds ship).
 4. **Export dialog, Templates and Collect All and Save.** Dedicated Export dialog for bouncing mixes/stems, reusable
    session templates, and Collect All and Save to gather external audio into the session folder.
 5. **Live CPU and Disk meter.** Real-time engine CPU and disk usage indicators in the Studio top bar.
-6. **CLI assistant provider.** The Assistant tab can now use a local CLI assistant provider alongside API-key
+6. **CLI assistant provider.** The app's chat can now use a local CLI assistant provider alongside API-key
    providers.
 7. **Per-platform engine manifest.** Setup reads a per-platform engine manifest so each OS/architecture resolves its
    own verified engine build cleanly.

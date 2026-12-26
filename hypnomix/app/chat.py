@@ -2248,7 +2248,7 @@ def listen_tool(inp):
     c = load_conf()
     lp = (c.get("listen") or {}).get("provider") or ""
     if lp not in L.LISTENERS:
-        return ("Listening is off. Tell the person they can set up a Listener in the Assistant tab (Set up a listener: "
+        return ("Listening is off. Tell the person they can set up a Listener in the chat's settings (Set up a listener: "
                 "Google Gemini or OpenRouter, with that service's key); until then, work from HypnoMix's measurements.")
     f = Path(str(inp.get("audio") or "").strip().strip("\"'")).expanduser()
     if not f.is_file() and inp.get("dir"):
@@ -3841,6 +3841,24 @@ class NoAI(ValueError):
     """Nothing can answer yet: no program, key or model is chosen. The person sets one up and asks again."""
 
 
+def _heard_note(text):
+    """For the AI only: which file the page's "[Listening: ...]" line means, so it can measure what the person hears."""
+    if "[Listening: " not in str(text or ""):
+        return ""
+    from hypnomix.app import daw_assist as DA, listening_api as LA
+    try:
+        found, at = LA.heard(text)
+    except Exception:                          # a folder that cannot be read: the message goes out as it was typed
+        return ""
+    if not found:
+        return ""
+    many = "" if len(found) == 1 else " (several files have that name; ask which one if it matters)"
+    return ("\n\n[app note: the Listening line is written by the app: it says what the person has in the player and at which "
+            f"second ({at:g} s). The file{many}:\n" + data(DA.home_short("\n".join(map(str, found)))) +
+            "\nTo speak about its sound, measure around that second first (daw_render_and_measure with this wav_path, "
+            f"start_sec {max(0, at - 5):g}, end_sec {at + 10:g}). You cannot hear it: say what was measured.]")
+
+
 def send(text, view=None, taken=None):
     """Start one message. taken: it comes out of the queue (chat_queue.deliver). view: the DAW view the person is looking at ('arrange', 'session', 'mixer', 'review'): it
     decides which engine tools this request carries (see daw_assist.offered); None keeps the core."""
@@ -3855,6 +3873,7 @@ def send(text, view=None, taken=None):
         if not model:
             raise NoAI("choose a model in the settings (List models shows what your key can use)")
     session_map = _session_map_dynamic_note()             # read from the engine before the lock: it is I/O
+    heard = _heard_note(text)                             # and so is this: it looks into the song folders
     with LOCK:
         if CHAT["busy"] or CHAT.get("next") is not taken:
             raise RuntimeError("the assistant is still working on the last message")
@@ -3878,7 +3897,7 @@ def send(text, view=None, taken=None):
             model_text = ""
         if deltas:
             model_text += "[Manual session edits since last message:\n- " + "\n- ".join(deltas) + "]\n\n"
-        model_text += text
+        model_text += text + scrub(heard)
         model_text = with_session_map(model_text, session_map, model, p)
         CHAT["history"].append({"role": "user", "content": model_text})
         say("user", text, **({"deltas": deltas} if deltas else {}))      # kept, so the message can be sent again as it was

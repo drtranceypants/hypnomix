@@ -2,6 +2,7 @@
 page's own access; sound in parts; no path in any answer; what HypnoMix made is in the list; an order waits while no agent may start."""
 import json
 import os
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -10,11 +11,15 @@ from unittest import mock
 import soundfile as sf
 
 from hypnomix.app import access as AC
+from hypnomix.app import chat as CH
 from hypnomix.app import diskcare as DC
+from hypnomix.app import listening_api as LA
 from hypnomix.app import listening_places as LP
 from hypnomix.app import picker
 from hypnomix.app import remix_desk as RD
 from hypnomix.app import server as SV
+from tests import _chatfake as F
+from tests import _isolate
 from tests._listening import Library, tone
 
 
@@ -193,6 +198,55 @@ class WhatHypnoMixMade(Made):
         self.assertNotIn("skyline.wav", DC.listened_to())
         self.ok("POST", f"rating/{song['slug']}/A/1", {"stars": 5})
         self.assertIn("skyline.wav", DC.listened_to())
+
+
+class WhatTheChatHears(Made):
+    """The line the page puts under a message ("[Listening: ...]") says for the AI which file is meant."""
+
+    def test_the_file_and_the_second(self):
+        tone(self.night / "Slow burn v2.wav")
+        for line, files, at in (('"Night Drive", Slow burn, v2 at 0:01, rated 3 of 5', [self.night / "Slow burn v2.wav"], 1),
+                                ('"Night Drive", Bright, v1 at 1:02:03', [self.night / "Bright.wav"], 3723),
+                                ('"Harbor", Master, v1 at 0:00', [LP.roots()["out"] / "master" / "Harbor (master).wav"], 0),
+                                ('"Skyline", Main version, v1 at 0:07', [LP.roots()["exports"] / "Skyline.wav"], 7)):
+            with self.subTest(line):
+                found, second = LA.heard(f"Is this too loud?\n\n[Listening: {line}]")
+                self.assertEqual(([Path(f).resolve() for f in found], second), ([f.resolve() for f in files], at))
+
+    def test_what_is_not_there_gives_nothing(self):
+        for text in ("", None, "Hello", '[Listening: "Night Drive", Bright, v9 at 0:01]', '[Listening: "Nobody", v1 at 0:01]', "[Listening: ../../etc/passwd at 0:01]",
+                     'I typed [Listening: "Night Drive", Bright, v1 at 0:01] in the middle'):
+            self.assertEqual(LA.heard(text)[0], [], text)
+            self.assertEqual(CH._heard_note(text), "", text)
+
+    def test_only_the_ai_reads_the_path(self):
+        text = 'Is this too loud?\n\n[Listening: "Night Drive", Bright, v1 at 0:01]'
+        note = CH._heard_note(text)
+        self.assertIn("Bright.wav", note)
+        self.assertIn("start_sec 0, end_sec 11", note)
+        with mock.patch.object(LA, "heard", side_effect=OSError("gone")):      # a folder that cannot be read stops no message
+            self.assertEqual(CH._heard_note(text), "")
+        with tempfile.TemporaryDirectory(prefix="hypnomix-heard-") as td, mock.patch.object(CH, "CONF", Path(td) / "ai.json"):
+            _isolate.fresh_chat()
+            self.addCleanup(_isolate.fresh_chat)
+            CH.update_settings(F.SETTINGS["openai"])
+            script = F.Script(["Let me look."])
+            for p in script.patches():
+                p.start()
+                self.addCleanup(p.stop)
+            CH.send(text)
+            end = time.time() + 20
+            while CH.CHAT["busy"] and time.time() < end:
+                time.sleep(0.02)
+            self.assertIn("Bright.wav", json.dumps(script.seen[0]["messages"]))
+            self.assertEqual(next(i["text"] for i in CH.CHAT["items"] if i["kind"] == "user"), text)
+            self.assertNotIn("Bright.wav", json.dumps(CH.CHAT["items"]))
+
+    def test_a_file_name_is_shown_on_this_computer_and_not_on_a_phone(self):
+        here = self.songs()["Night Drive"]["remixes"][0]["versions"][0]
+        self.assertEqual(here["name"], "Bright.wav")
+        phone = self.desk.answer("GET", "api/owner/overview", {}, {})[1]["songs"][0]["remixes"][0]["versions"][0]
+        self.assertNotIn("name", phone)
 
 
 class Folder(Base):

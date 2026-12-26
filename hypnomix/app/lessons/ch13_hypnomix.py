@@ -229,7 +229,7 @@ CHAPTER = dict(id="hypnomix", levels=("tour", "101", "az"), title="HypnoMix in y
                        "Switch to the second version while it plays, and give both their stars.",
                        "Stop where something bothers you and write one note there: what you hear, and what you want instead."]}),
   dict(id="hm-ai", title="Working with an AI (optional)", daws=ALL,
-       say=["Everything above works with no AI. If you'd like one: the **Assistant** tab runs the same loop by chat with your "
+       say=["Everything above works with no AI. If you'd like one: the app's **chat** runs the same loop with your "
             "own key from an AI service (some have a free tier) or a model on your computer, and asks before anything "
             "writes. A desktop AI coding assistant works through whole songs from the AI agent folder, with the "
             "first-pass, mix, mastering and tracking skills. Setup → How you work switches between them."],

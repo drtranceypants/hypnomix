@@ -59,6 +59,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   at a second, stars and recordings, and order a fix or a new remix. A second switch lets an order start an AI agent (T3 Code)
   in a project folder you choose on this computer. The agent reports with the new `hypnomix remix-desk` command, and its
   version waits for your approval. No sound file is changed or deleted. See docs/APP.md.
+- **Chat and listen side by side:** HypnoMix without HypnoDAW opens on the new Workspace: a chat with your AI beside your songs,
+  with one player for the whole app. Answers appear while they are written, with the thinking and each step to open. You can
+  write the next message meanwhile. Beginner shows a little, Advanced shows more, and a reload loses nothing.
+- **The Listening Zone:** play your songs, and what you mixed, mastered or exported. Switch versions at the same second, give
+  stars, and write or speak a note at a moment. Ask the chat about what you are hearing: the AI is told which file and which
+  second to measure. **Send to fix** orders a better version. If you allow it, that starts an AI agent (T3 Code), and the new
+  version waits for your approval. No sound file is changed.
+- **A first start that talks to you:** a short guide in the chat finds the AI programs on your computer, connects one or takes a
+  key, asks for your music program and adds a first song. It needs no AI itself, and every step can be skipped. HypnoDAW keeps
+  its own setup.
 - **Human-first starting taste:** before the app knows your preferences, every feature starts from six plain defaults — your
   song's own parts stay and are heard, separated stems are for measuring only (never sound in the result unless you ask),
   natural and organic sounds with few effects, your players' timing as the grid (nothing you played is quantized), added parts
@@ -69,15 +79,6 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   beside yours with `hypnomix levels`, and states what it will do in three plain lines. Moving a fader afterwards keeps it
   yours and teaches Taste Memory. Bold choices (replace, flip, rearrange, club) stay one click away; existing users keep their
   chosen settings and see one line about the new start once.
-- **HypnoMix without the DAW opens as one workspace:** a chat at full height, and beside it the **Listening Zone**. The chat shows
-  the answer while it is written, what the AI is thinking and each step it takes, and you can stop it, queue the next message,
-  or edit the last one and send it again. **Beginner** keeps it calm and is the start; **Advanced** shows the tools, models and
-  times. The first start is a guided setup in the chat that needs no AI: it looks at what is on your computer, connects an AI
-  if you want one, sets up Ableton Live or REAPER, and shows you around. Every step can be skipped.
-- **The Listening Zone:** every version of your songs in one place, those HypnoMix made and a folder you choose. Play them as a
-  list or as a radio, jump between two versions at the same spot, give stars, and write or speak a note at the second you mean.
-  **Send to fix** turns your notes into an order for an AI agent on this computer (T3 Code). Starting the agent is off until you
-  turn it on and choose its folder; until then the order is kept. The result is a new version, and nothing is overwritten.
 - **"What can it do?":** a new page in the Help menu and in setup shows what you can do here, from recording and remixing to
   mixing, mastering and sharing. Every entry has a button that opens the tool. Setup's welcome and first messages now tell
   the whole story too, not only how to find problems in a mix.
