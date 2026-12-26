@@ -1,6 +1,6 @@
 <!--
 title: AI Arranger
-sub: Remix a clip or redo a section with a free music model on your computer, or add a part with Google Lyria 4 · HypnoDAW
+sub: Remix a clip with a free music model on your computer, or add a part and redo a section with Google Lyria 4 · HypnoDAW
 group: DAW: HypnoDAW
 teaser: The AI Arranger plays a clip again in another style, rewrites a section of one track, or writes a new part for the tracks you choose, such as a bass line, drums or strings. Every result lands on a new track, so your own recordings are never changed.
 -->
@@ -11,7 +11,7 @@ teaser: The AI Arranger plays a clip again in another style, rewrites a section 
 <h3>Two engines</h3>
 <p>At the top of the panel, under <b>Engine</b>, pick which music model does the work:</p>
 <ul>
-<li><b>On this computer (free)</b> uses <b>ACE-Step 1.5</b>, a free, open-source music model that runs on your Mac or Windows computer. After the download it works without the internet, and your music is not sent anywhere. It does <b>Remix</b> and <b>Redo a section</b>.</li>
+<li><b>On this computer (free)</b> uses <b>ACE-Step 1.5</b>, a free, open-source music model that runs on your Mac or Windows computer. After the download it works without the internet, and your music is not sent anywhere. It does <b>Remix</b>.</li>
 <li><b>Google Lyria 4 (your key)</b> uses Google's newest music model on Google's servers. You need your own Gemini API key with billing turned on, and Google charges your account about $0.10 per request. There is no free tier. Get a key at aistudio.google.com/apikey and paste it into the panel. It is saved only on this computer. It does <b>Add a part</b> and <b>Redo a section</b>.</li>
 </ul>
 <p>Before you press <b>Generate</b> with Lyria 4, the button shows what the run will cost. Adding a part takes two requests per variant (one to add the part, one to separate it onto its own track). Redoing a section takes one request per variant, so 3 variants cost about $0.30. The finished run shows what it actually cost.</p>
@@ -24,8 +24,8 @@ teaser: The AI Arranger plays a clip again in another style, rewrites a section 
 </ol>
 <p>Your computer needs 8 GB of memory or more. With less than 12 GB, only the smaller files are offered and a result can be up to 2 minutes long. With less than 20 GB the limit is 5 minutes, and with more it is 10 minutes.</p>
 <p>To delete the model again, press <b>Remove</b> at the bottom of the panel. Your parts and songs stay.</p>
-<p><b>The Python version.</b> Earlier versions of HypnoDAW installed the same model with its makers' own Python programs (about 15 GB). If you have that, <b>Add a part</b> keeps working with it. <b>Remix</b> needs the new download.</p>
-<p><b>Why the new download has no Add a part.</b> We tested new bass, drum, keyboard and guitar parts on it with 80 requests. About 8 in 10 came out right, and we want at least 9 in 10 before we offer it.</p>
+<p><b>The Python version.</b> Earlier versions of HypnoDAW installed the same model with its makers' own Python programs (about 15 GB). If you have that, <b>Add a part</b> and <b>Redo a section</b> keep working with it. <b>Remix</b> needs the new download.</p>
+<p><b>Why the new download has no Add a part.</b> We tested new bass, drum, keyboard and guitar parts on it with 80 requests. About 8 in 10 came out right, and we want at least 9 in 10 before we offer it. <b>Redo a section</b> waits too, until we have judged its takes.</p>
 
 <h3>Add a part</h3>
 <p>This needs Google Lyria 4 or the Python version of the free engine.</p>
@@ -49,6 +49,7 @@ teaser: The AI Arranger plays a clip again in another style, rewrites a section 
 <p>The remix is one finished sound, not separate tracks. It is as long as the original and starts at the same place, on a new track.</p>
 
 <h3>Redo a section</h3>
+<p>This needs Google Lyria 4 or the Python version of the free engine.</p>
 <p>Choose <b>Redo a section</b>, pick the track under <b>Track to redo</b>, set a loop range around the part you want rewritten, describe what you want, and press <b>Generate</b>. The model hears a few seconds on each side of the range, so the new take joins smoothly. The original track stays as it is.</p>
 
 <h3>Choose the best take</h3>

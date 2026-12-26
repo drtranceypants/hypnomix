@@ -32,12 +32,12 @@ def wait_for(fn, timeout=30, step=0.05):
     return fn()
 
 
-SHIPPED = N.PARTS
+SHIPPED = N.PARTS, N.REDO
 
 
 class Base(unittest.TestCase):
     ram = 32.0
-    parts = True                                        # the way it works when it is switched on
+    parts = redo = True                                 # the way it works when it is switched on
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -57,7 +57,7 @@ class Base(unittest.TestCase):
                   mock.patch.object(M, "REGISTRY", {N.MODEL_ID: native, "ace-step-1.5": python}),
                   mock.patch.object(M, "KILL_AFTER_S", 3.0), mock.patch.object(M, "WATCHDOG_S", 0.2),
                   mock.patch.object(N, "find_program", lambda: sys.executable), mock.patch.object(N, "POLL_S", 0.02),
-                  mock.patch.object(N, "installed_set", lambda folder: "full"), mock.patch.object(N, "PARTS", self.parts),
+                  mock.patch.object(N, "installed_set", lambda folder: "full"), mock.patch.object(N, "PARTS", self.parts), mock.patch.object(N, "REDO", self.redo),
                   mock.patch.object(N, "total_ram_gb", lambda: self.ram)):
             p.start()
             self.addCleanup(p.stop)
@@ -323,26 +323,29 @@ class JobTests(Base):
 
 class PartsOffTests(Base):
     """As it ships: the checked parts of this engine stay off until nine in ten requests end well."""
-    parts = False
+    parts = redo = False
 
     def test_no_new_parts_from_this_engine(self):
-        self.assertFalse(SHIPPED)
-        self.assertFalse(N.offer(self.home)["parts"])
+        self.assertEqual(SHIPPED, (False, False))
+        self.assertEqual([N.offer(self.home)[k] for k in ("parts", "redo")], [False, False])
         for kind in ("make_part", "add_part"):
             for part in ("bass", "vocals")[:1 if kind == "make_part" else 2]:
                 j = self.run_job(kind, part=part, count=2, sources=[self.source()])
                 self.assertEqual((j["state"], j["error"]), ("failed", N.NO_PARTS))
+        j = self.run_job("redo_section", count=2, source=self.source(), track_name="Bass")
+        self.assertEqual((j["state"], j["error"]), ("failed", N.NO_REDO))
         self.assertIsNone(M._rt(N.MODEL_ID).get("proc"))                       # refused before a model is started
         self.assertFalse(list(self.song.rglob("*.wav")))
 
-    def test_the_python_engine_still_adds_parts(self):
+    def test_the_python_engine_still_adds_parts_and_redoes_sections(self):
         self.have.update(python=True)
-        self.assertEqual(A._part_engine(M, "bass").id, "ace-step-1.5")
-        self.assertEqual(A._ace(M).id, N.MODEL_ID)                              # remix and redo stay with the native one
+        self.assertEqual((A._part_engine(M, "bass").id, A._redo_engine(M).id), ("ace-step-1.5", "ace-step-1.5"))
+        self.assertEqual(A._ace(M).id, N.MODEL_ID)                              # remix stays with the native one
+        with mock.patch.object(N, "REDO", True):
+            self.assertEqual(A._redo_engine(M).id, N.MODEL_ID)
 
-    def test_remix_and_redo_work(self):
+    def test_remix_works(self):
         self.assertEqual(self.run_job("remix_clip", sources=[self.source()])["state"], "done")
-        self.assertEqual(self.run_job("redo_section", count=2, source=self.source(), track_name="Bass")["state"], "done")
 
 
 class ChoiceTests(Base):

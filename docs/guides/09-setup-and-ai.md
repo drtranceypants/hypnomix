@@ -324,8 +324,8 @@ Assistant and the Listener are already included. In a source install the same bu
 
 ## The music model of the AI Arranger
 
-HypnoDAW's AI Arranger (**Tools → AI Arranger**) can remix a clip and redo a section with ACE-Step 1.5, a free music model that runs on
-your own computer. It is a separate download, and nothing is fetched until you ask:
+HypnoDAW's AI Arranger (**Tools → AI Arranger**) can remix a clip with ACE-Step 1.5, a free music model that runs on your own
+computer. It is a separate download, and nothing is fetched until you ask:
 
 1. Open **Tools → AI Arranger** and choose a size: **Full quality** (3.7 GB) or **Smaller files** (2.6 GB). It needs 8 GB of
    memory or more; the panel says so when your computer has less.

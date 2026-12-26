@@ -4,7 +4,7 @@
    Shown only when the app says the model on this computer is good enough at it (offer.parts, ace_native.PARTS); it is not yet.
    "Remix": the selected clip, or the mix of the ticked tracks, played again in another style.
    "Redo a section": the model rewrites the loop range of one track; the variants land under it and the original is never
-   edited. Nothing runs until the person presses Generate. The app (hypnomix/app/ai_models.py, ai_arranger.py) does the
+   edited. With Lyria 4 or the Python engine; with the model on this computer once offer.redo says so (ace_native.REDO). Nothing runs until the person presses Generate. The app (hypnomix/app/ai_models.py, ai_arranger.py) does the
    work; this file collects the clips, submits the job, polls it, and lands the variants in ONE undo step through HX.commit.
    Keep / Delete / Discard all are one undo step each. A status chip in the top bar shows the running model. In REAPER
    the app answers 403, so the menu entry is hidden. */
@@ -676,13 +676,16 @@
   const NATIVE = 'ace-step-native', PYTHON = 'ace-step-1.5';
   const NATIVE_MODES = { make: 1, remix: 1 };
   function nativeModel() { return models().find((m) => m.id === NATIVE) || null; }
-  const partsOn = () => { const m = nativeModel(); return !!(m && m.offer && m.offer.parts); };
+  const offered = (what) => { const m = nativeModel(); return !!(m && m.offer && m.offer[what]); };
+  const partsOn = () => offered('parts');
   const pythonReady = () => models().some((m) => m.id === PYTHON && m.installed);
-  /* What the chosen engine can do. A new part on this computer needs the Python engine, or a native one with parts on. */
+  /* What the chosen engine can do. A new part and Redo on this computer need the Python engine, or a native one that
+     offers them. */
   function modes() {
     if (isLyria()) return ['add', 'redo'];
     const add = !nativeModel() || pythonReady() || (partsOn() && nativeReady());
-    return (add ? ['add'] : []).concat(partsOn() ? ['make'] : [], ['redo', 'remix']);
+    const redo = !nativeModel() || pythonReady() || offered('redo');
+    return (add ? ['add'] : []).concat(partsOn() ? ['make'] : [], redo ? ['redo'] : [], ['remix']);
   }
   function fixMode() { const m = modes(); if (m.indexOf(st.mode) < 0) st.mode = !isLyria() ? 'remix' : m[0]; }
   const nativeReady = () => { const m = nativeModel(); return !!(m && m.installed); };
@@ -776,7 +779,7 @@
     const pick = sizes.find((x) => x.id === st.size) || sizes.find((x) => x.recommended) || sizes[0] || { bytes: 0, left: 0 };
     const begun = pick.left > 0 && pick.left < pick.bytes;
     return h('div.aia-card', { 'data-role': 'native-card' }, head,
-      h('p', { text: 'ACE-Step 1.5 makes parts and remixes on this computer. It needs the internet for this download only; your music is not sent anywhere.' }),
+      h('p', { text: 'ACE-Step 1.5 ' + (partsOn() ? 'makes parts and remixes' : 'plays your music again in another style,') + ' on this computer. It needs the internet for this download only; your music is not sent anywhere.' }),
       sizes.length > 1 ? h('div.aia-row', { role: 'group', 'aria-label': 'Download size' }, sizes.map((x) => h('button.aia-chip' + (x.id === pick.id ? '.on' : ''),
         { type: 'button', 'data-act': 'size-' + x.id, onclick: () => { st.size = x.id; render(); } }, x.label + ' · ' + gbytes(x.bytes)))) : null,
       h('p.aia-dim', { 'data-role': 'size', text: gbytes(pick.bytes) + ' in 4 files from ' + (o.from || 'huggingface.co') + (free != null ? '. You have ' + free.toFixed(0) + ' GB free.' : '.') }),
@@ -899,7 +902,8 @@
     f.append(h('p.aia-dim', { 'data-role': 'mode-help', text: { add: 'A new instrument for the loop range or the whole song, made to fit the tracks you tick.',
       make: 'One instrument, as many bars long as you choose, from your own words.', redo: 'One stretch of one track, played again.',
       remix: 'A clip or a mix of tracks, played again in another style.' }[st.mode] }));
-    if (can.indexOf('add') < 0) f.append(h('p.aia-dim', { 'data-role': 'no-parts', text: 'For a new instrument part, choose Google Lyria 4 above. The model on this computer is not good enough at that yet.' }));
+    if (can.indexOf('add') < 0) f.append(h('p.aia-dim', { 'data-role': 'no-parts', text: (can.indexOf('redo') < 0 ? 'For a new instrument part, or to redo a section, choose' : 'For a new instrument part, choose') +
+      ' Google Lyria 4 above. The model on this computer does not do that yet.' }));
     if (NATIVE_MODES[st.mode] && !nativeReady()) {
       f.append(h('p.aia-dim', { 'data-role': 'needs-native', text: 'This works with the music model above. Download it first.' }));
       if (st.error) f.append(h('p.aia-warn', { 'data-role': 'error', text: st.error }));

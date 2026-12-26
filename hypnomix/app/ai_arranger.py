@@ -493,11 +493,22 @@ def _part_engine(ai, part):
     """Who plays a new part. The native engine only while its parts are switched on (ace_native.PARTS), and never singing:
     that takes the makers' base model, which only the Python install has."""
     from hypnomix.app import ace_native
+    return _native_if(ai, ace_native.PARTS and part in MAKE_CLASSES, ace_native.NO_PARTS)
+
+
+def _redo_engine(ai):
+    """Who redoes a section: the native engine only while that is switched on (ace_native.REDO)."""
+    from hypnomix.app import ace_native
+    return _native_if(ai, ace_native.REDO, ace_native.NO_REDO)
+
+
+def _native_if(ai, ok, why):
+    """The installed engine, but the native one only when it may do this; otherwise the Python one, or "why" as the answer."""
     eng = _ace(ai)
-    if eng.id != NATIVE_ID or (ace_native.PARTS and part in MAKE_CLASSES):
+    if eng.id != NATIVE_ID or ok:
         return eng
     if not ai.REGISTRY[MODEL_ID].is_installed():
-        _fail(ace_native.NO_PARTS)
+        _fail(why)
     return _PythonServer(ai)
 
 
@@ -750,7 +761,7 @@ def _redo_section(job, progress):
         _fail("Pick the track to redo.")
     job_id = job.get("id", "job")
     ai = _models()
-    eng = _ace(ai)
+    eng = _redo_engine(ai)
     t_begin = time.time()
     length_s = end_s - start_s
     _check_length(eng, length_s)

@@ -229,6 +229,9 @@ registry, `ace-step-native`, offered first. `ai_arranger._ace()` picks the insta
   written basses, which are on the grid) and gave 43 of 80. It was replaced by one chosen only on sound with known timing: exact
   notes score .78 or more, a tempo 7 % off at most .59, notes 60 ms loose at most .45; the limit is .60.
 - **To switch it on again:** reach 72 of 80 with new songs, then set `PARTS = True`. The tests of the switched-on state still run.
+- **Redo a section is off on this engine too** (`ace_native.REDO = False`). It works (`repaint` on the turbo model) but its takes
+  were never judged, and 2.3.0 offers only what was. The Python engine and Lyria 4 keep it. After judging, set
+  `REDO = True`; the help page, the release notes and the two setup texts say what it does today.
 - **`remix_clip`** `{caption, strength, start_s, end_s, count 1-4, sources, lyrics, track_name}`: `cover-nofsq` or `cover` on the
   turbo model. `REMIX_STRENGTHS` maps the three words to the model's settings. The result gets the loudness of the original.
   Measured on six clips from synthesis (likeness to the original's notes / its hits / difference in band balance):

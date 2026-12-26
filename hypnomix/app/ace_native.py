@@ -50,9 +50,13 @@ BASE_URL = "https://huggingface.co/%s/resolve/%s/" % (HF_REPO, HF_PIN)
 
 # New instrument parts ("Make a part", "Add a part") on this engine. Off: of 80 requests over four songs only 81 % ended with
 # the right instrument in time, in key and at a normal level, and the bar is 90 % (docs/plans/ai-arranger.md has the table).
-# The panel and the routes read this one switch. Remix and Redo a section do not depend on it.
+# The panel and the routes read this one switch. Remix does not depend on it.
 PARTS = False
-NO_PARTS = "The music model on this computer can't make new instrument parts well enough yet. Remix and Redo a section work."
+NO_PARTS = "The music model on this computer can't make new instrument parts well enough yet. Remix works. Google Lyria 4 can add a part."
+# "Redo a section" on this engine. Off: it works, but nobody has judged the takes yet, and this release offers only what was
+# judged. The Python engine and Lyria 4 keep it.
+REDO = False
+NO_REDO = "The music model on this computer can't redo a section yet. Remix works. Google Lyria 4 can redo a section."
 
 # name -> (bytes, SHA-256), as published for the pinned revision
 FILES = {
@@ -254,7 +258,7 @@ def offer(folder) -> dict:
     for s in (("full", "small") if t["set"] == "full" else ("small",)) if t["ok"] else ():
         sizes.append({"id": s, "label": SETS[s]["label"], "bytes": bytes_of(s), "left": bytes_left(folder, s),
                       "recommended": s == t["set"]})
-    return {"supported": t["ok"], "why": t["why"], "ram_gb": t["ram_gb"], "max_s": t["max_s"], "sizes": sizes, "parts": PARTS,
+    return {"supported": t["ok"], "why": t["why"], "ram_gb": t["ram_gb"], "max_s": t["max_s"], "sizes": sizes, "parts": PARTS, "redo": REDO,
             "set": installed_set(folder), "program": bool(prog), "program_help": None if prog else program_missing_text(),
             "licences": [dict(x) for x in LICENCES], "from": "huggingface.co/" + HF_REPO, "revision": HF_PIN}
 

@@ -13,10 +13,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   own new track.
 - **Remix a clip on your own computer:** the AI Arranger has a new free engine that needs no Python setup. **Remix** plays a
   clip, or a mix of tracks, again in another style and puts it on a new track. Choose Close, Free or Freest; Close keeps
-  your notes and your beat. Remix mode has a button for it. **Redo a section** works with it too. The download is 2.6 or
-  3.7 GB, can be stopped and continued, and works without the internet afterwards. It needs 8 GB of memory. It does not add
-  new instrument parts yet. The Python engine still does, for people who have it, and it no longer hands over a part that
-  is mostly another instrument.
+  your notes and your beat. Remix mode has a button for it. The download is 2.6 or 3.7 GB, can be stopped and continued,
+  and works without the internet afterwards. It needs 8 GB of memory. It does not add new instrument parts or redo a
+  section yet. The Python engine still does both, for people who have it, and it no longer hands over a part that is mostly
+  another instrument.
 - **Deep Stem Splits:** split drums into kick, snare, toms, hi-hat, crash and ride, split a vocal into lead and backing,
   or take the room sound off a vocal. Your original stays in the song, muted, and one Undo puts everything back. The
   splitting models are an optional extra (Setup → Extras).

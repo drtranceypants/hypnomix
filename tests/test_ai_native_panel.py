@@ -14,7 +14,7 @@ const offer = (o) => Object.assign({ supported: true, why: null, ram_gb: 32, max
 const native = (o, m) => Object.assign({ id: 'ace-step-native', name: 'ACE-Step 1.5 (native)', state: 'not_installed', installed: false, rss_mb: 0, offer: offer(o) }, m || {});
 const python = (on) => ({ id: 'ace-step-1.5', name: 'ACE-Step 1.5', state: on ? 'stopped' : 'not_installed', installed: !!on, rss_mb: 0 });
 const ready = () => ({ models: [native({ set: 'full' }, { state: 'stopped', installed: true }), python(false)], free_disk_gb: 80 });
-const parts = () => { const m = ready(); m.models[0].offer.parts = true; return m; };       /* the switch in ace_native.py */
+const parts = () => { const m = ready(); Object.assign(m.models[0].offer, { parts: true, redo: true }); return m; };       /* the switches in ace_native.py */
 const role = (n, r) => all(n).filter((e) => e.attrs && e.attrs['data-role'] === r);
 const show = async (models, mode) => { apiState = { models: Array.isArray(models) ? { models, free_disk_gb: 80 } : models, jobs: apiState.jobs || [] };
   HX.openAiArranger(mode); await HX.aiArranger.refresh(); return document.body.children[0]; };
@@ -103,10 +103,10 @@ await click(byAct(p, 'tab-add')[0]);
 await click(byAct(p, 'engine-ace')[0]);
 console.log(JSON.stringify({ here, asked, lyria, back: HX.aiArranger.state.mode, on: tabs(await show(parts())) }));
 """)
-        self.assertEqual(out["here"]["tabs"], ["tab-redo", "tab-remix"])
+        self.assertEqual(out["here"]["tabs"], ["tab-remix"])
         self.assertEqual((out["here"]["mode"], out["asked"], out["back"]), ("remix", "remix", "remix"))
         self.assertNotIn("Make a part", out["here"]["text"])
-        self.assertIn("choose Google Lyria 4", out["here"]["text"])
+        self.assertIn("For a new instrument part, or to redo a section, choose Google Lyria 4", out["here"]["text"])
         self.assertEqual((out["lyria"]["tabs"], out["lyria"]["no"]), (["tab-add", "tab-redo"], 0))
         self.assertEqual(out["on"], ["tab-add", "tab-make", "tab-redo", "tab-remix"])
 
