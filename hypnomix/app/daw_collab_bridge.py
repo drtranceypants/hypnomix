@@ -1072,6 +1072,7 @@ class CollabBridgeManager:
                         id=s["id"], updatedAt=s.get("updatedAt", ""), takeCount=len(s["takes"]),
                         pendingTakes=sum(1 for t in s["takes"] if not t.get("imported")),
                         commentCount=len(s["comments"]), activeCount=len(self._active_peers(s["id"])),
+                        opens=(bool(s.get("remotePublished")) if s.get("mode") == "remote" else s["id"] in self._lan_ids),
                     )
                 out.append(item)
             return out

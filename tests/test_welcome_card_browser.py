@@ -218,7 +218,7 @@ class WelcomeCardLeavesTheAssistantFree(unittest.TestCase):
     OPENS = {
         "record": "HX.S.ui.view === 'record'", "loops": "HX.S.ui.view === 'session'", "remix": "HX.S.ui.view === 'remix'",
         "review": "HX.S.ui.view === 'review'", "beat": "seen('.gd-modal')", "part": "seen('#hxAskAiRegenerateBtn')",
-        "jam": "seen('#btnCloseHypnoJam')", "feel": "seen('#hxHumanFeelTitle')", "amp": "seen('#hxAmpModeler')",
+        "feel": "seen('#hxHumanFeelTitle')", "amp": "seen('#hxAmpModeler')",
         "automix": "seen('#hxAmxSearch')", "time": "seen('#hxMixSnaps') && /Time Travel/.test(document.querySelector('.hx-ms-heading').textContent)", "share": "seen('#hxCollabTitle')",
         "store": "seen('#appOverlay')", "teach": "seen('#appOverlay')",
         "stems": "said() || seen('[role=dialog]')", "notes": "said() || seen('[role=dialog]')",

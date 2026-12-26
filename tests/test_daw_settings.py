@@ -762,6 +762,7 @@ class TestDawSettings(unittest.TestCase):
         self.assertIn("Which DAW do you work in?", res["text"])
         self.assertIn("Open Studio Link", res["text"])
         self.assertNotIn("`", res["text"])
+        self.assertNotRegex(res["text"], r"any (whole )?number", "here one picks from a list, a number can't be typed")
         daw, lufs = res["words"][0], res["words"][2]
         self.assertIn({"value": "ardour", "label": "HypnoDAW"}, daw["options"])
         self.assertEqual(lufs["now"], "-12")

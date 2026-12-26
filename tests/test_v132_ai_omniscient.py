@@ -658,6 +658,35 @@ console.log(JSON.stringify({
         for forbidden_call in (["undo"], ["toggleRec"], ["play"], ["stemSeparate", "4stem"], ["autoScenesRun"]):
             self.assertNotIn(forbidden_call, c)
 
+    def test_a_real_song_with_no_ai_gets_no_demo_answers(self):
+        """A new person's own song, no AI connected yet: the page answered "This is the scripted demo" and "written for the
+        mock session's tracks", and "the drums are too loud" was "nothing to change"."""
+        out = self._run_assistant_node(r"""
+const A = HX._assistant;
+const trk = (id, name) => ({ id, name, faderDb: 0, pan: 0, mute: false, solo: false, sends: [], devices: [], clips: [] });
+const T4 = [trk('1', 'Drums'), trk('2', 'Bass'), trk('3', 'Lead Vocal'), trk('4', 'Rear Room')];
+HX.S.session = { name: 'Mine', tracks: T4, returns: [], master: trk('m', 'Master') };
+HX.allTracks = () => T4; HX.track = (id) => T4.find((t) => t.id === id); HX.fmtDb = String; HX.clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+HX.S.findings = []; HX.mcp.connected = true;
+const ask = (q) => { const r = A.brain(q), op = r.card && r.card.ops[0]; return { say: r.say, chips: r.chips || [], op: op ? [op.trackId, op.param, op.after] : null }; };
+const out = {};
+['less reverb', 'add width', 'make a beat', 'the bass is too boomy', 'the drums are too loud', 'more bass', 'less bass please', 'make the vocal quieter',
+ 'the vocal is too quiet', 'less reverb on the vocal', 'set the bass to -6', 'connect an ai'].forEach((q) => { out[q] = ask(q); });
+console.log(JSON.stringify(out));
+""")
+        for q, r in out.items():
+            self.assertNotRegex(r["say"], "(?i)scripted|mock|demo", q)
+        for q in ("less reverb", "add width", "make a beat", "the bass is too boomy", "less reverb on the vocal"):
+            self.assertIn("No AI is connected yet", out[q]["say"], q)
+            self.assertIn("Connect an AI", out[q]["chips"], q)
+            self.assertIsNone(out[q]["op"], q)
+        self.assertEqual(out["the drums are too loud"]["op"], ["1", "fader", -1.5])
+        self.assertEqual(out["more bass"]["op"], ["2", "fader", 1.5])
+        self.assertEqual(out["less bass please"]["op"], ["2", "fader", -1.5])
+        self.assertEqual(out["make the vocal quieter"]["op"], ["3", "fader", -1.5])
+        self.assertEqual(out["the vocal is too quiet"]["op"], ["3", "fader", 1.5])
+        self.assertEqual(out["set the bass to -6"]["op"], ["2", "fader", -6])
+
     def test_offline_help_and_action_router_and_simple_mode_voice_ux(self):
         out = self._run_assistant_node(r"""
 const A = HX._assistant;

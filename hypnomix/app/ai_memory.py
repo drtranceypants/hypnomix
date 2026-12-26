@@ -721,6 +721,10 @@ def tab_post(act: str, body: dict, home: Path | None = None) -> dict | None:
         from hypnomix.app import guidance as GD
         GD.told(home)
         return {"ok": True}
+    if act == "said":                                    # typed to HypnoDAW's Assistant with no AI connected: their own words, like in the chat
+        from hypnomix.app import chat as CH, taste_signals as SIG
+        SIG.said(str(body.get("text") or "")[:MAX_MEMORY_CHARS], CH.CHAT.get("id"), CH._current_project_name())
+        return {"ok": True}
     if act == "fader_moved":
         from hypnomix.app import taste_signals as SIG
         SIG.fader_moved(body.get("role") or "", body.get("delta_db"), body.get("track_name") or "",
@@ -756,7 +760,7 @@ def export_text(home: Path | None = None) -> str:
     """Everything the memory holds, as one file a person can read."""
     view = taste_view(home)
     out = [_render_memory_md(load_memory(home)).rstrip(), "", "## What I learned"]
-    out += [f"- {x['text']} ({x['state']}, {TM.times(x['count'])}" + (", used" if x["used"] else "") + ")" for x in view["lessons"]]
+    out += [f"- {x['text']} ({x['state']}, {TM.times(x['count'])}" + (", undone" if x["undone"] else ", used" if x["used"] else "") + ")" for x in view["lessons"]]
     out += ([] if view["lessons"] else ["- _(nothing yet)_"]) + ["", "## What you said and did"]
     for e in TM.events(home):
         what = " ".join(str(x) for x in (e["kind"].replace("_", " "), e["subject"], e["value"]) if x != "")

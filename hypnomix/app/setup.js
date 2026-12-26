@@ -460,12 +460,12 @@ const CAN = HAS_DAW ? [
   ['Record and play', 'Record your voice and your instruments, play software instruments, and build beats and loops.',
     [['record', 'Record'], ['beat', 'Make a beat'], ['loops', 'Play with loops']]],
   ['New parts that follow your playing', 'Ask for drums, bass, guitar or keys for the bars you choose. Each take comes on its own new track and follows your timing. Human Feel sets how closely.',
-    [['part', 'Add a part'], ['jam', 'Jam along'], ['feel', 'Human Feel']]],
+    [['part', 'Add a part'], ['feel', 'Human Feel']]],
   ['Remix and sample', 'Turn a song into a remix, split it into voice, drums, bass and the rest, turn audio into notes, or chop it onto pads. Splitting needs a free extra.',
     [['remix', 'Remix Mode'], ['stems', 'Split a song'], ['notes', 'Audio to notes']]],
   ['Sounds and effects', 'Our own instruments and effects, an amp studio for guitar and bass, and a Store full of free plug-ins.',
     [['amp', 'Amp & Tone Studio'], ['store', 'Store'], ['sounds', 'Browse sounds']]],
-  ['Mix and master', 'Review finds clicks, late hits, flat notes and sounds that clash. You hear each fix, then say yes or no. Auto-Mix balances the song and masters it.',
+  ['Mix and master', 'Review finds clicks, late hits, flat notes and sounds that clash. You hear each fix, then say yes or no. Auto-Mix adds gentle tone and compression for your style to Main.',
     [['review', 'Review'], ['automix', 'Auto-Mix & Master'], ['time', 'Earlier versions']]],
   ['Ask, learn and share', 'Tell the Assistant what you want in plain words, take a course in the Teacher, or let your band listen and leave notes on their phones. AI is optional.',
     [['assistant', 'Assistant'], ['teach', 'Teacher'], ['share', 'Share']]],
@@ -488,7 +488,7 @@ const canLinks = go => `<div class="pills">${go.map(([k, label]) => `<button typ
 const canCards = links => `<div class="can">${CAN.map(([t, what, go]) => `<section><h3>${_esc(t)}</h3><p>${_esc(what)}</p>${links ? canLinks(go) : ''}</section>`).join('')}</div>`;
 
 // Opens a place of the list. In HypnoDAW it is the menu entry of the same thing, so it behaves the same from here and from the menu.
-const GO_DAW = {record: '[data-view-menu="record"]', beat: '#btnToolGrooveDrummer', loops: '[data-view-menu="session"]', jam: '#btnToolHypnoJam', feel: '#btnToolHumanFeel',
+const GO_DAW = {record: '[data-view-menu="record"]', beat: '#btnToolGrooveDrummer', loops: '[data-view-menu="session"]', feel: '#btnToolHumanFeel',
   remix: '[data-view-menu="remix"]', stems: '#btnToolStemSeparate', notes: '#btnToolSliceMidi', amp: '#btnToolAmpStudio', store: '#btnToolStore', sounds: '#btnCreateBrowse',
   review: '[data-view-menu="review"]', automix: '#btnToolAutomixGenres', teach: '#btnHelpTeacher', share: '#btnToolCollab'};
 function runGo(k) {
@@ -714,9 +714,9 @@ function live() {
 
 function extras() {
   const X = U.extras = tidyExtras(U.extras), rows = X.extras.filter(e => !e.included), inc = X.extras.filter(e => e.included), minOs = engineMinOs();
-  return `${pluginsPanel(false)}<h2>Optional extras</h2><p class="sub">HypnoDAW is its own download from the project's release page, and only when you click Add. The extras below it each add a few commands: install any of them now or later (the Setup button brings you back here). They download from PyPI${X.bundled ? ` into <code>${_esc(X.where)}</code>, outside the app, so updating the app keeps them` : ` into this Python (<code>${_esc(X.where)}</code>)`}.</p>
-  <div class="cost" style="padding:10px 12px"><b>HypnoDAW</b>${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px">beta</span>' : ''}${U.engine.supported === false ? '' : ` <span class="small">· ${_esc(U.engine.size_text)}${minOs ? ` · ${_esc(minOs)}` : ''} · GNU GPL</span>`}
-    ${U.engine.supported === false ? engineAct(false) : `<p style="margin:4px 0">${_esc(engineWhat())}</p>${engineAct(false)}
+  return `${pluginsPanel(false)}<h2>Optional extras</h2><p class="sub">${U.engine.bundled ? 'HypnoDAW is built into this app.' : "HypnoDAW is its own download from the project's release page, and only when you click Add."} The extras below it each add a few commands: install any of them now or later (the Setup button brings you back here). They download from PyPI, some from their author's own page${X.bundled ? ` into <code>${_esc(X.where)}</code>, outside the app, so updating the app keeps them` : ` into this Python (<code>${_esc(X.where)}</code>)`}.</p>
+  <div class="cost" style="padding:10px 12px"><b>HypnoDAW</b>${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px">beta</span>' : ''}${U.engine.supported === false || U.engine.bundled ? '' : ` <span class="small">· ${_esc(U.engine.size_text)}${minOs ? ` · ${_esc(minOs)}` : ''} · GNU GPL</span>`}
+    ${U.engine.supported === false ? engineAct(false) : `${U.engine.bundled ? '' : `<p style="margin:4px 0">${_esc(engineWhat())}</p>`}${engineAct(false)}
     <p class="small" style="margin:4px 0">${_esc(U.engine.licence)}</p>`}</div>
   ${rows.map(e => `<div class="cost" style="padding:10px 12px">
     <b>${_esc(e.title)}</b> <span class="small">· ${_esc(e.size)} · ${_esc(e.license)}</span>

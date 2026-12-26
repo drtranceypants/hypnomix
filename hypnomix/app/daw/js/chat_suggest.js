@@ -77,6 +77,8 @@
     nextStepsProvider = typeof fn === 'function' ? fn : null;
   }
 
+  const jamReady = () => !!(HX.hypnoJam && HX.hypnoJam.canPlay && HX.hypnoJam.canPlay());      // HypnoJam's engine is on few computers
+
   function normalizeChip(raw) {
     if (!raw || !raw.id || !raw.label) return null;
     if (raw.tool && !hasTool(raw.tool)) return null;
@@ -215,7 +217,7 @@
         why: 'Check loop boundaries for clicks and smooth crossfades',
         run: clip ? ('Check the loop edges on "' + clip.name + '" and suggest clean crossfades.') : 'Check my active loops for clicks or uneven edges.',
       },
-      {
+      jamReady() && {
         id: 'ses_jam',
         label: 'Jam with HypnoJam bandmate',
         why: 'Open local live accompaniment that follows your tempo',
@@ -401,6 +403,12 @@
       run: HX.studioTools && HX.studioTools.ampStudio ? callTool('ampStudio') : 'Open Amp & Tone Studio.',
     },
     {
+      id: 'cr_beat',
+      label: 'Make a beat',
+      why: 'Open Groove Drummer: pick a style, hear it, then add it as a drum track',
+      run: () => (typeof HX.openGrooveDrummer === 'function') ? HX.openGrooveDrummer() : (HX.assistantAsk && HX.assistantAsk('Open Groove Drummer')),
+    },
+    jamReady() && {
       id: 'cr_jam',
       label: 'Jam with HypnoJam',
       why: 'Listen and follow your live playing locally',

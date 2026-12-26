@@ -643,22 +643,30 @@ def merge(sd, path):
     `conflicts` on that entry for the owner to settle (review --settle ID=mine|theirs, or fix --decide)."""
     sd = Path(sd)
     data = load_findings_doc(sd)
-    by_fp = {tuple(fingerprint(f)): f["id"] for f in data["findings"]}
+    by_fp = {}                       # one part can have several findings that look the same here (two masking spots)
+    for f in data["findings"]:
+        by_fp.setdefault(tuple(fingerprint(f)), []).append(f["id"])
     ids = {f["id"] for f in data["findings"]}
     try:
         doc = json.loads(Path(path).expanduser().read_text(encoding="utf-8", errors="replace"))
+    except OSError as e:
+        raise ValueError(f"can't read {path} ({(e.strerror or 'no such file').lower()}): nothing merged")
     except ValueError as e:         # cut off in a download or a copy: said plainly, nothing merged
         raise ValueError(f"{Path(path).name} is not a complete review export ({e.__class__.__name__}): ask for it again")
     if not isinstance(doc, dict) or doc.get("format") != "hypnomix-review":
         raise ValueError("not a HypnoMix review export (review DIR --export FILE makes one)")
     their_fp = {k: tuple(v) for k, v in (doc.get("findings") or {}).items()}
+    their_ids = {}
+    for k, fp in their_fp.items():
+        their_ids.setdefault(fp, []).append(k)
     dec = load_decisions(sd)
     res = dict(adopted=[], same=[], conflicts=[], notes=0, unknown=[])
 
     def local_id(fid):
         fp = their_fp.get(fid)
-        if fp and fp in by_fp:
-            return by_fp[fp]
+        if fp and fp in by_fp:       # look-alikes are taken in their order; when their number differs nobody can tell which is meant
+            mine, theirs = by_fp[fp], their_ids[fp]
+            return mine[theirs.index(fid)] if len(mine) == len(theirs) else None
         return fid if fid in ids and not fp else None
 
     for fid, d in (doc.get("decisions") or {}).items():

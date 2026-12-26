@@ -591,6 +591,8 @@ def import_file(sd, path):
     sd = Path(sd)
     try:
         incoming = json.loads(Path(path).expanduser().read_text(encoding="utf-8", errors="replace"))
+    except OSError as e:
+        raise SystemExit(f"can't read {path} ({(e.strerror or 'no such file').lower()}): nothing imported")
     except ValueError as e:         # cut off in a download or a copy: said plainly, nothing changed
         raise SystemExit(f"{Path(path).name} is not a complete decisions file ({e.__class__.__name__}): nothing imported")
     notes_in = {}

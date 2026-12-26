@@ -327,6 +327,28 @@ class HypnoJamBackendTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     DHJ.daemon_base_url()
 
+    def test_without_an_engine_nothing_is_added_and_the_words_are_plain(self):
+        eng = _FakeEngine()
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(DHJ, "_probe_daemon", return_value=None), \
+                mock.patch.object(DHJ, "find_daemon_binary", return_value=None), mock.patch.object(DHJ, "find_weights_dir", return_value=None), \
+                mock.patch.object(DHJ, "is_apple_silicon", return_value=True), mock.patch.object(Path, "home", return_value=Path(td)):
+            before = json.dumps(DHJ.list_tracks(engine=eng))
+            code, res = DHJ.handle_post("/api/daw/hypnojam/setup", {"source_track": "all_music", "arm_record": True}, engine=eng)
+            self.assertEqual((code, res["ok"]), (409, False))
+            self.assertIn("Nothing was added to your song", res["error"])
+            self.assertEqual(json.dumps(DHJ.list_tracks(engine=eng)), before)
+            st = DHJ.get_status()
+            self.assertIn("not released", st["reason"])
+            self.assertIn("Groove Drummer", st["setup_hint"])
+            self.assertNotIn("HYPNOMIX_", st["reason"] + st["setup_hint"])
+
+    def test_a_jam_is_only_suggested_where_it_can_play(self):
+        root = Path(DHJ.__file__).parent
+        self.assertIn("HX.hypnoJam.canPlay()) add('jam'", (root / "daw/js/assistant.js").read_text(encoding="utf-8"))
+        suggest = (root / "daw/js/chat_suggest.js").read_text(encoding="utf-8")
+        self.assertEqual(suggest.count("jamReady() && {"), suggest.count("_jam'"))
+        self.assertNotIn("btnToolHypnoJam", (root / "setup.js").read_text(encoding="utf-8"), "the page of what it can do promises a jam")
+
     def test_managed_start_stop_and_external_daemon_preservation(self):
         with tempfile.TemporaryDirectory() as td, _MockDaemonServer() as srv:
             td_path = Path(td)
@@ -491,7 +513,7 @@ class HypnoJamBackendTests(unittest.TestCase):
              mock.patch.object(DHJ, "is_apple_silicon", return_value=False):
             code_s, res_s = DHJ.handle_post(
                 "/api/daw/hypnojam/setup",
-                {"source_track": "all_music", "arm_record": True, "role": 2, "prompt": "tight organic acoustic drums following my groove"},
+                {"source_track": "all_music", "arm_record": True, "role": 2, "prompt": "tight organic acoustic drums following my groove", "auto_start": False},
                 engine=fake_eng,
             )
 
@@ -806,6 +828,9 @@ eval(src);
 
 (async () => {
   const api = window.HX.hypnoJam;
+  const kept = {};
+  global.localStorage = { getItem: (k) => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = String(v); }, removeItem: (k) => { delete kept[k]; } };
+  const canBeforeAsked = api.canPlay();
   const apiKeys = Object.keys(api).sort();
 
   // Trigger click opens drawer
@@ -856,6 +881,7 @@ eval(src);
     closedByEsc,
     reopened,
     closedByApi,
+    can: [canBeforeAsked, api.canPlay()],
     cfgOk: cfgOk.ok,
     cfgBadNanOk: cfgBadNan.ok,
     cfgBadRoleOk: cfgBadRole.ok,
@@ -896,8 +922,9 @@ eval(src);
 
         self.assertEqual(
             data["apiKeys"],
-            ["addJamTrack", "close", "getState", "open", "refresh", "setConfig", "toggle"],
+            ["addJamTrack", "canPlay", "close", "getState", "open", "refresh", "setConfig", "toggle"],
         )
+        self.assertEqual(data["can"], [False, True])        # a jam is suggested only after an engine was found, not before anybody asked
         self.assertTrue(data["opened"])
         self.assertTrue(data["drawerVisibleAfterOpen"])
         self.assertTrue(data["closedByEsc"])

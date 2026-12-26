@@ -50,6 +50,12 @@ class Extras(unittest.TestCase):
             self.assertIn("NVIDIA CUDA", row["unsupported_reason"])
             with self.assertRaises(ValueError):
                 X.install("hypnojam_ggml")
+        # the download holds the model but not the program that plays with it: without that program 2 GB would be for nothing
+        with mock.patch.object(DHJ, "has_cuda_gpu", return_value=True), mock.patch.object(DHJ, "find_daemon_binary", return_value=None), \
+                mock.patch.object(X, "_platform_key", return_value=("windows", "x86_64")):
+            row = next(r for r in X.status()["extras"] if r["id"] == "hypnojam_ggml")
+            self.assertFalse(row["supported"])
+            self.assertIn("Not in this version yet", row["unsupported_reason"])
 
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
@@ -74,6 +80,7 @@ class Extras(unittest.TestCase):
             fake_assets = {("windows", "x86_64"): (("https://example.test/mrt-cuda.zip", zip_sha),)}
             with mock.patch.dict("os.environ", {"HYPNOMIX_HOME": str(td_p)}, clear=False), \
                     mock.patch.object(DHJ, "has_cuda_gpu", return_value=True), \
+                    mock.patch.object(DHJ, "find_daemon_binary", return_value="hypnomix-mrt3d-ggml.exe"), \
                     mock.patch.object(X, "_platform_key", return_value=("windows", "x86_64")), \
                     mock.patch.object(X, "MRT_CPP_RUNTIME_ASSETS", fake_assets), \
                     mock.patch.object(X, "MODEL_SHA256", _fake_model_sums(X.MRT_CPP_MODELS)), \

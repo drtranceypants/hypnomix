@@ -2593,7 +2593,7 @@
           HX.h('div.hx-ov-card', null,
             HX.h('div.hx-ov-card-h', null,
               HX.h('b', null, 'HypnoDAW Engine'),
-              HX.h('span.hx-ov-badge', null, eng.installed ? ('v' + eng.installed) : 'Ready')),
+              HX.h('span.hx-ov-badge', null, eng.installed ? ('v' + eng.installed) : eng.bundled ? 'Ready' : HX.mcp && HX.mcp.connected ? 'Running' : 'Not added')),
             HX.h('p', null, (eng.message || 'Built-in multi-track audio engine.') + ' App v' + (window.HX_VERSION || '1.0.0') + ' · ' + (st.platform || 'macOS') + '.'),
             HX.h('div.hx-ov-card-acts', null,
               HX.h('button.btn.sm.primary', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.settings) HX.settings.open('audio'); } }, '⚙ Audio & Buffer Settings'),

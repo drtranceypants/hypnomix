@@ -563,6 +563,7 @@ class TheOrders(Base):
         self.assertEqual(self.cli("add", j["id"], new)[0], 2)       # it is there already
         for bad in (self.root / "none.mp3", self.project, self.night / "notes.txt"):
             self.assertEqual(self.cli("add", j["id"], bad)[0], 2)
+        self.assertIn("There is no file", self.cli("add", j["id"], self.root / "none.mp3")[1])
         self.assertEqual(self.cli("add", j["id"], sound(self.root / "old A2.mp3", b"three"))[1][:20], "added as C version 3")
         self.assertEqual(new.read_bytes(), b"two")
         self.assertEqual(self.song("old")["remixes"][0]["versions"][0]["version"], "3")

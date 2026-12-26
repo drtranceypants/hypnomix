@@ -2775,7 +2775,8 @@
       .replace(' (they see it in `hypnomix prefs`)', ' (they can read your answers)')
       .replace(" (the review page's own explanations are switched with review.teach)", ' (the review page has its own on / off for its explanations)')
       .replace('`fix` refuses them by default', 'fixing refuses them by default')
-      .replace('; `hypnomix plugins --save` fills it in', '');
+      .replace('; `hypnomix plugins --save` fills it in', '')
+      .replace(/ \(any (whole )?number from -?\d+ to -?\d+\)/, '');      // here one picks from the list
     const word = (o) => (item.key === 'tools.daw' && DAW_WORDS[o]) || String(o);
     const val = item.value != null && item.value !== '' ? item.value : item.default;
     const now = Array.isArray(val) ? val.join(', ') : String(val != null ? val : '');
