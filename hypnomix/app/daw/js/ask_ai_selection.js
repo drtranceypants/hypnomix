@@ -238,6 +238,18 @@
     return { root: sess.key || 'A', scale: sess.scale || 'Minor' };
   }
 
+  /* The chords and the drum hits of the selected bars, so the takes are written to them. A drum part needs only the hits. */
+  async function hearSelection(p) {
+    if (!HX.songParts || typeof HX.songParts.hear !== 'function') return {};
+    const got = (await HX.songParts.hear(p.start_bar, p.end_bar, { beatsPerBar: p.beats_per_bar, root: p.root, scale: p.scale })) || {};
+    return { bar_chords: got.bar_chords, drum_groove: got.drum_groove };
+  }
+  function followedNote(data) {
+    const f = (data && data.followed) || {};
+    const what = [f.chords ? 'the chords of these bars' : '', f.groove ? 'the timing of your drums' : ''].filter(Boolean);
+    return what.length ? ' They follow ' + what.join(' and ') + '.' : '';
+  }
+
   let takeLaneSeq = 0;
 
   /* A generated take as a track of the same shape every other HypnoDAW track has, so the mixer, session
@@ -320,6 +332,8 @@
   const logErr = (what, e) => { if (HX.log) HX.log('err', 'take lane · ' + what + ' · ' + errText(e)); };
   const firstId = (...ids) => { const id = ids.find((x) => x != null && x !== ''); return id == null ? null : String(id); };
 
+  /* which of the song's own parts a take is set beside (hypnomix/session/part_levels.py) */
+  const LEVEL_ROLE = { guitar: 'guitar', drums: 'drums', percussion: 'drums', bass: 'bass', synth: 'pad' };
   const LANE_SYNTHS = [/surge\s*xt/i, /vital/i, /ob-?xd/i, /dexed/i, /hypnomix\s*synth/i, /reasonable\s*synth/i, /fluid\s*synth/i];
   const LANE_DRUMS = [/roli\s*studio\s*drums/i, /fluid\s*synth/i, /bloom\s*drum/i];
 
@@ -483,12 +497,29 @@
       redraw(false);
     };
 
+    let measured = false;       /* the fader is set beside the song's own parts once, not again by Redo */
+    const setLevel = async (id) => {
+      const P = HX.songParts;
+      if (measured || !P || typeof P.levels !== 'function' || !engineHas('track_set_fader_db') || typeof HX.beatsToSec !== 'function') return;
+      const sess = S.session, others = sessionTracks().filter((t) => t !== track && String(t.id) !== String(id));
+      const host_mix = await P.clips(others, { sr: Number(sess.sampleRate) || 48000, bpm: Number(sess.tempo) || 120 });
+      if (!host_mix.length) return;
+      const secOf = (b) => HX.beatsToSec(clip.start + (HX.noteToView ? HX.noteToView(clip.start, b) : b));
+      const part = { id, role: LEVEL_ROLE[track.role] || 'keys', notes: clip.notes.map((n) => ({ start: n.t })) };
+      const got = await P.levels(HX.mcp, [part], { secOf, bars: Math.ceil(HX.noteToView && HX.viewToNote ? HX.viewToNote(clip.start, clip.len) / 4 : clip.len / 4), host_mix });
+      const db = got && got[id] && Number(got[id].fader_db);
+      if (!Number.isFinite(db)) return;
+      measured = true;
+      track.faderDb = db;
+      await HX.mcp.call('track_set_fader_db', { id, db }, { quiet: true });
+    };
     const make = async () => {
       if (!sameSong()) return;   /* another song was opened while this waited its turn */
       try {
         const got = await makeEngineLane(lane, track, clip);
         if (!sameSong()) return;
         engineId = got.id;
+        try { await setLevel(got.id); } catch (e) { logErr('its level', e); }
         track.id = got.id;
         track.real = true;
         if (got.regionId) { clip.id = got.regionId; clip.real = true; }
@@ -795,6 +826,7 @@
         };
         try {
           if (typeof fetch !== 'function') throw new Error('fetch unavailable');
+          Object.assign(payload, await hearSelection(payload));
           const resp = await fetch('/api/daw/generate/selection', {
             method: 'POST',
             headers: authHeaders(),
@@ -807,7 +839,7 @@
             h('div.hx-aai-regen-meta', null,
               'Generated ' + lanes.length + ' non-destructive take lane(s) for Bars '
               + data.selection.start_bar + '–' + data.selection.end_bar
-              + ' (human tracks untouched).'),
+              + ' (human tracks untouched).' + followedNote(data)),
             ...lanes.map((lane) => h('div.hx-aai-lane-row', null,
               h('div.hx-aai-lane-info', null,
                 h('strong', null, lane.label || lane.lane_name),
@@ -922,7 +954,7 @@
   HX.askAIForSelection = openAskAiSelection;
   HX.closeAskAISelection = closeModal;
   HX.addAiTakeLane = addTakeLaneNonDestructive;
-  HX.aiPrompt = { buildMoodPills, grooveLine };
+  HX.aiPrompt = { buildMoodPills, grooveLine, hearSelection, followedNote };
 
   function bindGlobalControlContextMenus() {
     const bind = (sel, buildItems, ariaLbl) => {

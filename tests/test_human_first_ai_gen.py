@@ -815,6 +815,86 @@ class MeterAndPrompt(FixtureCase):
         assert _lane_notes("syncopated funk", tmp_path) != _lane_notes("", tmp_path)
 
 
+def _bar(root: int, *tones: int, **more: object) -> dict:
+    return {"root_pc": root, "quality": "sus4" if (tones[0] - root) % 12 == 5 else "maj", "tones": [root, *tones], "label": f"c{root}", **more}
+
+
+# E minor, then F with G from beat 3, then C with a fourth, then a bar in which nothing sounds: no style has this progression
+_SONG_CHORDS = [_bar(4, 7, 11), _bar(5, 9, 0, second_half=_bar(7, 11, 2)), _bar(0, 5, 7),
+                {"root_pc": 0, "quality": "rest", "tones": [], "label": "-"}]
+
+
+class FollowsTheSong(FixtureCase):
+    def takes(self, role: str, **more: object) -> dict:
+        return DG.generate_selection_part({"start_bar": 5, "end_bar": 8, "role": role, "root": "A", "scale": "Minor", "bpm": 120,
+                                           "num_takes": 3, "seed": "song", **more}, base_dir=self.tmp_path)
+
+    @cases("role", ["bass", "guitar", "keys", "synth", "sample_loop", "one_shot"])
+    def test_takes_are_written_to_the_chords_of_the_selected_bars(self, role: str) -> None:
+        res = self.takes(role, bar_chords=_SONG_CHORDS, follow_human_groove=False)
+        assert res["followed"] == {"chords": True, "groove": False}
+        for lane in res["take_lanes"]:
+            assert lane["chords"] == ["c4", "c5", "c0", "c0"]
+            for n in lane["track"]["notes"]:
+                at = n["local_start"] + 0.05
+                here = {4, 7, 11} if at < 4 else {5, 9, 0} if at < 6 else {7, 11, 2} if at < 8 else {0, 5, 7}
+                assert n["pitch"] % 12 in here, (role, lane["label"], n)
+                if role != "one_shot" and at < 6:      # a held note does not run on into the next chord
+                    assert n["local_start"] + n["dur"] < (4.3 if at < 4 else 6.3), n
+            starts = [(round(n["local_start"], 1), n["pitch"]) for n in lane["track"]["notes"]]
+            assert len(starts) == len(set(starts)), "no note twice at one time"
+        # without anything heard the style's own progression stays
+        plain = self.takes(role, follow_human_groove=False)
+        assert plain["followed"]["chords"] is False and plain["take_lanes"][0]["chords"][0] == "Am"
+
+    def test_bad_or_empty_chords_change_nothing(self) -> None:
+        plain = self.takes("keys", follow_human_groove=False)["take_lanes"][0]["track"]["notes"]
+        for bad in (None, [], "x", [1, None], [{"quality": "rest", "tones": []}]):
+            got = self.takes("keys", follow_human_groove=False, bar_chords=bad, drum_groove=bad)
+            assert got["take_lanes"][0]["track"]["notes"] == plain, bad
+
+    def test_a_bass_line_is_played_where_a_bass_plays(self) -> None:
+        for style in DG.STYLES:
+            for root in ("C", "E", "A", "B"):
+                for lane in self.takes("bass", genre_preset=style, root=root)["take_lanes"]:
+                    pitches = [n["pitch"] for n in lane["track"]["notes"]]
+                    assert 28 <= min(pitches) <= 39 and max(pitches) <= 51, (style, root, pitches)
+                for lane in self.takes("guitar", genre_preset=style, root=root)["take_lanes"]:
+                    assert 52 <= min(n["pitch"] for n in lane["track"]["notes"]) and max(n["pitch"] for n in lane["track"]["notes"]) <= 76
+
+    def test_takes_sit_on_the_hits_of_the_songs_drummer(self) -> None:
+        # this drummer is a little late, later on beats 2 and 4, and swings the eighths
+        late = {0.0: 0.03, 1.0: 0.07, 2.0: 0.03, 3.0: 0.07}
+        row = {"kicks": [0.03, 2.03], "snares": [1.07, 3.07], "hats": [x + 0.05 for x in (0.5, 1.5, 2.5, 3.5)]}
+        groove = {"has_user_drums": True, "bars": [row] * 4}
+        self.takes("drums")    # makes the profile
+        HumanFeelProfile(artist_id="default", project_id="default", base_dir=self.tmp_path).update_preferences(human_feel_preserve=1.0)
+        res = self.takes("drums", drum_groove=groove)
+        assert res["followed"]["groove"] is True
+        off = []
+        for n in res["take_lanes"][0]["track"]["notes"]:
+            slot = round(n["local_start"] * 4) / 4
+            if slot * 2 == round(slot * 2):
+                off.append(abs(n["local_start"] - slot - late.get(slot % 4, 0.05)))
+            else:      # a sixteenth the drummer does not play lies between his hits
+                assert 0.0 < n["local_start"] - slot < 0.12, n
+        assert len(off) > 20 and max(off) < 0.025, "every hit lies where the drummer plays that beat"
+        grid = self.takes("drums", drum_groove=groove, follow_human_groove=False)
+        assert grid["followed"]["groove"] is False
+        assert all(abs(n["local_start"] * 4 - round(n["local_start"] * 4)) < 0.1 for n in grid["take_lanes"][0]["track"]["notes"])
+
+    def test_too_busy_always_leaves_fewer_notes(self) -> None:
+        for role in ("drums", "keys", "bass"):      # (each its own song: what one part taught counts for the whole song)
+            profile = HumanFeelProfile(artist_id="default", project_id=role, base_dir=self.tmp_path)
+            counts = [[len(t["track"]["notes"]) for t in self.takes(role, project_id=role)["take_lanes"]]]
+            for _ in range(3):
+                profile.record_feedback("selection_generate", "a", -1, ["too_busy", "more_space"], {"role": role})
+                counts.append([len(t["track"]["notes"]) for t in self.takes(role, project_id=role)["take_lanes"]])
+            for a, b in zip(counts, counts[1:]):
+                assert all(y <= x for x, y in zip(a, b)), (role, counts)
+            assert sum(counts[-1]) < sum(counts[0]), (role, counts)
+
+
 # ---------------------------------------------------------------------------
 # 7. Voice Conversion Regressions: Overwrites, Commands, Real Execution, Honesty
 # ---------------------------------------------------------------------------

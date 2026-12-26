@@ -10,7 +10,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   arrive on new tracks or as new files, so your recordings are never written over. **Human Feel Profile** (Tools menu) sets
   how closely new parts follow your timing, and buttons such as Too Busy, Too Robotic and Keep My Timing shape the next ones.
 - **New parts for just the bars you select:** ask for drums, bass, guitar, keys and more, up to three takes, each on its
-  own new track.
+  own new track. They follow the chords of those bars and the timing of your drums, at about the level of your own parts.
 - **Remix a clip on your own computer:** the AI Arranger has a new free engine that needs no Python setup. **Remix** plays a
   clip, or a mix of tracks, again in another style and puts it on a new track. Choose Close, Free or Freest; Close keeps
   your notes and your beat. Remix mode has a button for it. The download is 2.6 or 3.7 GB, can be stopped and continued,
