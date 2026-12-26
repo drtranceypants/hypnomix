@@ -89,7 +89,7 @@
 }
 .ly-row {
   display: grid;
-  grid-template-columns: 98px 56px 56px 1fr auto;
+  grid-template-columns: 130px 56px 56px 1fr auto;
   gap: 6px;
   align-items: center;
   padding: 5px 6px;

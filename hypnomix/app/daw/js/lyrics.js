@@ -487,7 +487,7 @@
       body.replaceChildren(h('div.ly-empty', null,
         LY.lines.length
           ? 'No lyric lines match "' + LY.query + '".'
-          : 'No lyrics scanned yet. Click "Scan Audio" to transcribe your vocal track, or switch to "Edit Raw Text" to paste lyrics and align them.'));
+          : 'No lyrics yet. Click "Scan Audio for Lyrics" to transcribe your vocal track, or switch to "Edit Raw Text" to paste lyrics and align them.'));
       return;
     }
 

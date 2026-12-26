@@ -84,6 +84,17 @@ class LyricsScannerBrowserTest(unittest.TestCase):
                 first_input.fill("Edited opening lyric line")
                 assert "Edited opening lyric line" in page.evaluate("() => window.HX.lyrics.getText(false)")
 
+                # The bar and time of a line far into a song fit on their button
+                cut = page.evaluate("""() => {
+                    const b = document.querySelector('.ly-row .ly-time-btn');
+                    const was = b.textContent;
+                    b.textContent = 'Bar 128 · 10:30.0';
+                    const over = b.scrollWidth - b.clientWidth;
+                    b.textContent = was;
+                    return over;
+                }""")
+                assert cut <= 0, f"bar and time are cut by {cut} px"
+
                 # Switch to Raw Text tab and verify edited text is present
                 page.click("#lyTabRaw")
                 page.wait_for_selector("#lyRawTextarea")
