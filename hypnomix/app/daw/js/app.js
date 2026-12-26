@@ -3270,6 +3270,8 @@
             const csFocus = typeof getComputedStyle === 'function' ? getComputedStyle(prevFocus) : null;
             if (!inHidden && (!csFocus || (csFocus.display !== 'none' && csFocus.visibility !== 'hidden'))) {
               try { prevFocus.focus({ preventScroll: true }); } catch (_) { prevFocus.focus(); }
+            } else if (popEl.hidden && !menuWrap.hidden && popEl.contains(prevFocus)) {
+              moreBtn.focus({ preventScroll: true });   /* it is in the closed More folder now: the focus waits at its button */
             }
           }
         }
