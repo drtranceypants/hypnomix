@@ -87,7 +87,7 @@ int main(void) {
   float *rr  = (float *)calloc(48000, sizeof(float));
   gen_harmonic(voc, 48000, sr, 220.0f);
   int arp[8] = {57, 60, 64, 67, 69, 67, 64, 60};
-  for (int off = 0; off + 256 <= 48000; off += 256) { /* 48000 is no multiple of 256: a last whole block would run past the buffers */
+  for (int off = 0; off < 48000; off += 256) {
     int step = off / 3000;
     if (off % 3000 < 256) {
       hh_all_notes_off(d);
@@ -95,7 +95,7 @@ int main(void) {
       hh_note_on(d, arp[(step + 2) % 8], 0.85f);
       hh_note_on(d, arp[(step + 4) % 8], 0.85f);
     }
-    hh_process_block(d, voc + off, voc + off, NULL, NULL, rl + off, rr + off, 256);
+    hh_process_block(d, voc + off, voc + off, NULL, NULL, rl + off, rr + off, off + 256 <= 48000 ? 256 : 48000 - off); /* the last one is shorter */
   }
   float max_d2 = 0.0f, peak = 0.0f;
   for (int i = 2; i < 48000; i++) {
