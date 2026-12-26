@@ -51,8 +51,10 @@
   };
   const secToBeat = (sec) => Math.round(Math.max(0, Number(sec) || 0) * (tempo() / 60) * 1000) / 1000;
   const beatToSec = (beat) => Math.round(Math.max(0, Number(beat) || 0) * (60 / tempo()) * 1000) / 1000;
-  const beatToBar = (beat) => Math.floor(Math.max(0, Number(beat) || 0) / bpb()) + 1;
-  const barToBeat = (bar) => Math.max(0, (Number(bar) || 1) - 1) * bpb();
+  /* bars as the ruler counts them (js/tempogrid.js): with a tempo map they are not all equally long */
+  const barPos = (beat) => { const b = Math.max(0, Number(beat) || 0); return HX.barOf ? HX.barOf(b) : b / bpb() + 1; };
+  const beatToBar = (beat) => Math.floor(barPos(beat));
+  const barToBeat = (bar) => (HX.barStart ? HX.barStart(bar) : Math.max(0, (Number(bar) || 1) - 1) * bpb());
   const fmtTs = (sec) => {
     const s = Math.max(0, Number(sec) || 0);
     const m = Math.floor(s / 60);
@@ -201,21 +203,26 @@
     return normalizeClientLines(out);
   }
 
-  function findSelectedAudioClipPath() {
-    const sel = (HX.S && HX.S.ui && HX.S.ui.clipId && HX.clipById) ? HX.clipById(HX.S.ui.clipId) : null;
-    if (sel && sel.file) return sel.file;
-    if (sel && sel.sourcePath) return sel.sourcePath;
-    const tracks = HX.allTracks ? HX.allTracks() : ((HX.S && HX.S.tracks) || []);
-    const voxRe = /\b(vox|vocal|lead|sing|rap|voice|lyric)\b/i;
-    for (let i = 0; i < tracks.length; i++) {
-      const tr = tracks[i];
-      if (!tr || !voxRe.test(String(tr.name || ''))) continue;
-      const clips = tr.clips || [];
-      for (let j = 0; j < clips.length; j++) {
-        if (clips[j] && (clips[j].file || clips[j].sourcePath)) return clips[j].file || clips[j].sourcePath;
-      }
-    }
-    return '';
+  /* the clip that is sung: the selected audio clip, else the first one on a vocal track, else the only audio clip there is */
+  function vocalClip() {
+    const id = HX.S && HX.S.ui && HX.S.ui.clipId;
+    const hit = id && HX.findClip ? HX.findClip(id) : null;
+    if (hit && hit.clip && hit.clip.kind === 'audio') return hit.clip;
+    const tracks = ((HX.S && HX.S.session && HX.S.session.tracks) || []).filter((t) => t && !t.isMaster && !t.isReturn);
+    const audio = (t) => (t.clips || []).filter((c) => c && c.kind === 'audio');
+    const voxRe = /\b(vox|vocals?|lead|sing(?:er|ing)?|rap|voice|lyrics?)\b/i;
+    const sung = tracks.find((t) => voxRe.test(String(t.name || '')) && audio(t).length);
+    if (sung) return audio(sung).slice().sort((a, b) => (Number(a.start) || 0) - (Number(b.start) || 0))[0];
+    const all = tracks.reduce((o, t) => o.concat(audio(t)), []);
+    return all.length === 1 ? all[0] : null;
+  }
+  /* → { path, atS }: the file with exactly what that clip plays, and where in the song it starts (seconds) */
+  async function vocalAudio() {
+    const c = vocalClip();
+    if (!c) return { path: '', atS: 0 };
+    const atS = beatToSec(Number(c.start) || 0);
+    if (isLive() && HX.stemSeparate && HX.stemSeparate.clipFile) return { path: (await HX.stemSeparate.clipFile(c)).path, atS };
+    return { path: String(c.path || c.sourcePath || ''), atS };
   }
 
   function emitChanged() {
@@ -276,7 +283,8 @@
     setStatus('Scanning song audio for lyrics…', '');
     try {
       const dir = sessionDirSync();
-      const clipPath = o.path || findSelectedAudioClipPath();
+      const heard = o.path ? { path: o.path, atS: 0 } : await vocalAudio();
+      const clipPath = heard.path;
       if (!isLive() || (!dir && !clipPath)) {
         LY.lines = normalizeClientLines(DEMO_LINES);
         LY.source = 'demo';
@@ -295,7 +303,7 @@
         save: true,
       };
       if (dir) payload.session = dir;
-      if (clipPath) payload.path = clipPath;
+      if (clipPath) { payload.path = clipPath; payload.at_s = heard.atS; }
       if (o.lyricsText) payload.lyrics_text = o.lyricsText;
       const res = await apiPost('/api/daw/lyrics/scan', payload);
       LY.lines = normalizeClientLines((res && res.lines) || []);
@@ -326,7 +334,8 @@
     setStatus('Aligning lyrics to vocal audio…', '');
     try {
       const dir = sessionDirSync();
-      const clipPath = findSelectedAudioClipPath();
+      const heard = await vocalAudio();
+      const clipPath = heard.path;
       if (!isLive() || (!dir && !clipPath)) {
         LY.lines = parseRawText(rawText);
         LY.source = 'manual';
@@ -342,7 +351,7 @@
         save: true,
       };
       if (dir) payload.session = dir;
-      if (clipPath) payload.path = clipPath;
+      if (clipPath) { payload.path = clipPath; payload.at_s = heard.atS; }
       const res = await apiPost('/api/daw/lyrics/align', payload);
       LY.lines = normalizeClientLines((res && res.lines) || []);
       LY.source = (res && res.source) || 'aligned';
@@ -492,7 +501,7 @@
         type: 'number',
         step: '0.25',
         min: '1',
-        value: String(Math.round(((ln.start_beat / bpb()) + 1) * 100) / 100),
+        value: String(Math.round(barPos(ln.start_beat) * 100) / 100),
         'aria-label': 'Start bar',
         title: 'Start bar',
         onchange: (e) => {
@@ -510,7 +519,7 @@
         type: 'number',
         step: '0.25',
         min: '1',
-        value: String(Math.round(((ln.end_beat / bpb()) + 1) * 100) / 100),
+        value: String(Math.round(barPos(ln.end_beat) * 100) / 100),
         'aria-label': 'End bar',
         title: 'End bar',
         onchange: (e) => {

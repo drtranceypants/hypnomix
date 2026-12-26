@@ -474,6 +474,7 @@ def align_lyrics_text(path: str | Path, lyrics_text: str, bpm: float = 120.0,
             "source": "aligned",
             "bpm": bpm_f,
             "duration_sec": round(dur, 3),
+            "song_times": any(_TS_LINE_RE.match(ln.strip()) for ln in str(lyrics_text or "").splitlines()),
         }
 
     return {
@@ -1054,6 +1055,21 @@ def _route_save(body: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def lines_in_song(res: dict[str, Any], at_s: Any, bpm: float = 120.0, beats_per_bar: int = 4) -> list[dict[str, Any]]:
+    """The lines of a scan at their place in the song. A scan counts from the start of the audio it heard; the clip that
+    plays this audio starts at `at_s` seconds. Times the person typed themselves are already times of the song."""
+    at = max(0.0, _real(at_s, "at_s", 0.0))
+    lines = res.get("lines") or []
+    if at <= 0.0 or res.get("song_times"):
+        return lines
+    moved = []
+    for ln in lines:
+        words = [{"word": w["word"], "start_sec": w["start_sec"] + at, "end_sec": w["end_sec"] + at} for w in ln.get("words") or []]
+        moved.append({**{k: v for k, v in ln.items() if k not in ("start_beat", "end_beat", "bar")},
+                      "start_sec": ln["start_sec"] + at, "end_sec": ln["end_sec"] + at, "words": words})
+    return normalize_lines(moved, bpm=bpm, beats_per_bar=beats_per_bar)
+
+
 def _route_scan(body: dict[str, Any]) -> dict[str, Any]:
     path = body.get("path")
     sess = body.get("session")
@@ -1074,6 +1090,7 @@ def _route_scan(body: dict[str, Any]) -> dict[str, Any]:
         lyrics_text=body.get("lyrics_text"),
         allow_asr=bool(body.get("allow_asr", True)),
     )
+    res["lines"] = lines_in_song(res, body.get("at_s"), bpm, bpb)
     if sess and Path(str(sess)).is_dir() and body.get("save", True):
         saved = save(
             sess,
@@ -1101,6 +1118,7 @@ def _route_align(body: dict[str, Any]) -> dict[str, Any]:
             path = str(found)
     if path and Path(str(path)).is_file():
         res = align_lyrics_text(path, text, bpm=bpm, beats_per_bar=bpb)
+        res["lines"] = lines_in_song(res, body.get("at_s"), bpm, bpb)
     else:
         res = {
             "lines": parse_lyrics_text(text, bpm=bpm, beats_per_bar=bpb, duration_sec=body.get("duration_sec")),

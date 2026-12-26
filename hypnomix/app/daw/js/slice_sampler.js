@@ -493,8 +493,22 @@
       ],
     };
 
-    const start = Number(srcClip && srcClip.start) || 0;
-    const len = Math.max(4, Number(srcClip && srcClip.len) || 4);
+    /* the card knows where in the song its audio begins: the new clip lies there and plays the slices as they were
+       recorded, ready to be moved around. Without that (the page outside the app) the clip is empty */
+    const slices = Array.isArray(manifest && manifest.slices) ? manifest.slices : [];
+    const atSec = manifest && manifest.at_sec != null ? Number(manifest.at_sec) : NaN;
+    const placed = slices.length > 0 && Number.isFinite(atSec) && typeof HX.secToBeats === 'function'
+      && !!(HX.sliceMidi && HX.sliceMidi.toClipNotes);
+    const start = placed ? HX.secToBeats(Math.max(0, atSec)) : (Number(srcClip && srcClip.start) || 0);
+    const whole = placed ? Math.max(0, ...slices.map((s) => Number(s && s.end) || 0)) : 0;
+    const len = placed ? Math.max(0.25, HX.secToBeats(whole)) : Math.max(4, Number(srcClip && srcClip.len) || 4);
+    const padNote = (i, s) => (manifest.pads && manifest.pads[i] && manifest.pads[i].note != null ? manifest.pads[i].note : s.note);
+    const notes = placed ? HX.sliceMidi.toClipNotes(slices.map((s, i) => ({
+      startBeats: HX.secToBeats(Number(s.start) || 0),
+      lengthBeats: HX.secToBeats(Math.max(0.01, (Number(s.end) || 0) - (Number(s.start) || 0))),
+      note: padNote(i, s),
+      velocity: 127,                   /* a slice already is as loud as it was played */
+    })), start) : [];
     const starterClip = {
       id: clipId,
       name: baseName + ' (Slices)',
@@ -506,7 +520,7 @@
       gainDb: 0,
       muted: false,
       real: false,
-      notes: [],
+      notes,
       notesLoaded: true,
       sourceTrackId: srcTrack ? srcTrack.id : null,
       sourceClipId: srcClip ? srcClip.id : null,
@@ -657,14 +671,40 @@
     }
 
     const bpm = Number((HX.S && HX.S.session && (HX.S.session.tempo || HX.S.session.bpm)) || o.bpm || 120) || 120;
-    const clipPath = String(o.path || (clip && (clip.path || clip.sourcePath || clip.source)) || '');
-    const trackClips = (!clipPath && track && Array.isArray(track.clips))
+    const stems = HX.stemSeparate || {};
+    let atSec = null;
+    const asksApp = !!(HX.api && HX.api.inApp && typeof HX.api.post === 'function' && typeof stems.clipFile === 'function');
+    let clipPath = String(o.path || (clip && (clip.path || clip.sourcePath || clip.source)) || '');
+    let trackClips = (!clipPath && track && Array.isArray(track.clips))
       ? track.clips.filter((c) => c && (c.path || c.sourcePath || c.source)).map((c) => ({
           path: c.path || c.sourcePath || c.source,
           start_sec: Number(c.start || 0) * (60 / bpm),
           gain_db: Number(c.gainDb || 0),
         }))
       : [];
+    if (asksApp && !o.path) {
+      /* in the app each clip gives the file with exactly what it plays: a cut clip is not sliced as its whole recording */
+      const wanted = clip && clip.kind === 'audio' ? [clip]
+        : ((track && Array.isArray(track.clips)) ? track.clips.filter((c) => c && c.kind === 'audio' && !c.muted) : []);
+      const got = [];
+      try {
+        for (const c of wanted) {
+          const f = await stems.clipFile(c);
+          if (!f.path) throw new Error(stems.NO_CLIP_FILE);
+          if (f.separated && !o.allowSeparatedStems) throw new Error('This audio ' + (/^it /.test(f.separated) ? f.separated.replace(/^it /, '') : 'is a separated stem') + '. Build sampler instruments from your own recorded clips or tracks.');
+          got.push({ path: f.path, start_sec: Number(c.start || 0) * (60 / bpm), gain_db: Number(f.gainDb || 0) });
+        }
+        if (!got.length) throw new Error('There is no audio clip here to slice.');
+      } catch (e) {
+        const errText = (e && e.message) || String(e);
+        if (HX.toast) HX.toast(errText, 5500);
+        return { ok: false, error: errText };
+      }
+      /* where the audio begins in the song; a track's clips are placed from its first one, not from the song's start */
+      atSec = Math.min(...got.map((g) => g.start_sec));
+      clipPath = clip && clip.kind === 'audio' ? got[0].path : '';
+      trackClips = clipPath ? [] : got.map((g) => Object.assign({}, g, { start_sec: g.start_sec - atSec }));
+    }
 
     const canPost = !!(HX.api && HX.api.inApp !== false && typeof HX.api.post === 'function' && (clipPath || trackClips.length));
     if (canPost) {
@@ -680,6 +720,7 @@
       if (o.allowSeparatedStems) payload.allow_separated_stems = true;
       if (clipPath) payload.path = clipPath;
       else payload.clips = trackClips;
+      if (atSec != null) payload.at_sec = atSec;
 
       try {
         const res = await HX.api.post('/api/daw/slice-sampler/preview', payload);

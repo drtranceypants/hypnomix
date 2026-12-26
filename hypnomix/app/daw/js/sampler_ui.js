@@ -79,7 +79,7 @@
     const pan = clamp(Number(o.pan != null ? o.pan : 0) || 0, -1, 1);
     const tuneCents = clamp(Number(o.tuneCents != null ? o.tuneCents : (o.tune_cents != null ? o.tune_cents : 0)) || 0, -4800, 4800);
     const start = clamp(Number(o.start != null ? o.start : 0) || 0, 0, 1);
-    const end = clamp(Number(o.end != null ? o.end : 1) || 1, Math.min(1, start + 0.001), 1);
+    const end = clamp(Number(o.end != null ? o.end : 1) || 1, Math.min(1, start + 1e-5), 1);
     let loop = o.loop != null ? Number(o.loop) : 0;
     if (typeof o.loop === 'boolean') loop = o.loop ? 1 : 0;
     loop = loop < 0 ? -1 : (loop > 0 ? 1 : 0);
@@ -95,8 +95,8 @@
       gainDb: Math.round(gainDb * 100) / 100,
       pan: Math.round(pan * 1000) / 1000,
       tuneCents: Math.round(tuneCents * 10) / 10,
-      start: Math.round(start * 10000) / 10000,
-      end: Math.round(end * 10000) / 10000,
+      start: Math.round(start * 1e6) / 1e6,
+      end: Math.round(end * 1e6) / 1e6,
       loop,
       muted: !!o.muted,
       chokeGroup: clamp(Math.round(Number(o.chokeGroup || 0)), 0, 16),

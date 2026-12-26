@@ -268,6 +268,136 @@ def _classify_drum(segment: np.ndarray, sr: int) -> int:
     return DRUM_SNARE
 
 
+def drum_hits(y: Any, sr: int, levels: dict[str, list[float]] | None = None) -> dict[str, list[float]]:
+    """The kicks, snares and hats of a drum recording, in seconds. Every hit is judged by how loud it is beside the
+    other hits of its band, so a quiet kick after a loud first one still counts and the little of a hi-hat that
+    leaks into the snare's band does not. A kick's click is only a snare too when it is much louder than other kicks'.
+    `levels`, when a dict is given, gets how loud each of those hits is in its own band (same keys, same order)."""
+    from scipy.signal import butter, sosfiltfilt
+
+    out: dict[str, list[float]] = {"kicks": [], "snares": [], "hats": []}
+    pad = int(0.1 * sr)                       # silence in front, so a hit right at 0 has something to rise from
+    y = np.pad(np.asarray(y, dtype=np.float64), (pad, max(pad, 2048)))
+    top = float(np.max(np.abs(y)))
+    if top < 1e-4:
+        return out
+    nyq = 0.5 * sr
+    band = {
+        "low": sosfiltfilt(butter(4, 150.0 / nyq, btype="lowpass", output="sos"), y),
+        "mid": sosfiltfilt(butter(4, [200.0 / nyq, min(5000.0 / nyq, 0.95)], btype="bandpass", output="sos"), y),
+        "wires": sosfiltfilt(butter(4, [800.0 / nyq, min(5000.0 / nyq, 0.95)], btype="bandpass", output="sos"), y),
+        "high": sosfiltfilt(butter(4, min(6000.0 / nyq, 0.95), btype="highpass", output="sos"), y),
+    }
+    total = {k: np.concatenate(([0.0], np.cumsum(v * v))) for k, v in band.items()}
+
+    def level(name: str, start: Any, length: int) -> Any:
+        i = np.clip(np.asarray(start, dtype=np.int64), 0, y.size)
+        j = np.clip(i + length, 0, y.size)
+        return np.sqrt(np.maximum(0.0, total[name][j] - total[name][i]) / max(1, length))
+
+    hop = max(1, int(0.003 * sr))
+    at = np.arange(0, y.size, hop)
+
+    def hits(name: str, window: float, gap: float, share: float, floor: float) -> list[int]:
+        """Where the band's level jumps: by at least `share` of its loud jumps, and clearly over what still rings."""
+        if float(np.max(np.abs(band[name]))) < floor * top:
+            return []
+        w = int(window * sr)
+        now, before = level(name, at, w), level(name, at - w, w)
+        before[at < w] = 0.0
+        jump = np.where(now > 1.5 * before, now - before, 0.0)
+        peaks = [i for i in range(1, jump.size - 1) if jump[i] > 0 and jump[i] >= jump[i - 1] and jump[i] > jump[i + 1]]
+        if not peaks:
+            return []
+        loud = np.sort(jump[peaks])
+        loud = loud[loud > 0.05 * loud[-1]]
+        ref = float(np.percentile(loud, 90)) if loud.size >= 10 else float(np.median(loud[-3:]))
+        kept: list[int] = []
+        for i in sorted((i for i in peaks if jump[i] >= share * ref), key=lambda i: -jump[i]):
+            if all(abs(i - k) * hop >= gap * sr for k in kept):
+                kept.append(i)
+        found = []
+        for i in sorted(kept):
+            a = max(0, int(at[i]) - w // 2)
+            piece = np.abs(band[name][a:int(at[i]) + w + int(0.01 * sr)])
+            found.append(a + int(np.argmax(piece >= 0.3 * float(piece.max()))))
+        return found
+
+    kicks = hits("low", 0.020, 0.09, 0.30, 0.03)
+    # The click any sound starts with has a little of everything, and so have a snare's body and a hi-hat's rattle:
+    # a clip of snares alone, or of hi-hats alone, must not come out with kicks or snares nobody played.
+    total["all"] = np.concatenate(([0.0], np.cumsum(y * y)))
+    deep = sosfiltfilt(butter(4, 110.0 / nyq, btype="lowpass", output="sos"), y)
+    total["deep"] = np.concatenate(([0.0], np.cumsum(deep * deep)))
+    body = int(0.08 * sr)
+    kicks = [k for k in kicks if float(level("low", k, body)) >= 0.1 * float(level("all", k, body))
+             and float(level("deep", k, body)) >= 0.4 * float(level("low", k, body))]
+    # A snare's body can reach as low as a kick, but its rattle is then as loud as its body, a kick's click never is.
+    # Such a hit is a kick too only when it is as deep as the kicks that are plainly kicks.
+    lows = {k: float(level("low", k, body)) for k in kicks}
+    rattle = [k for k in kicks if float(level("wires", k, int(0.05 * sr))) >= 0.8 * lows[k]]
+    plainly = [lows[k] for k in kicks if k not in rattle]
+    kicks = [k for k in kicks if k not in rattle or (plainly and lows[k] >= 0.6 * float(np.median(plainly)))]
+    mids = hits("mid", 0.010, 0.07, 0.50, 0.03)          # (not the ghost notes: a new part puts a snare on each of these)
+    hats = hits("high", 0.008, 0.055, 0.07, 0.02)
+    hats = [x for x in hats if float(level("high", x, body)) >= 0.01 * float(level("all", x, body))]
+
+    near = int(0.035 * sr)
+    long = int(0.05 * sr)
+    snares: list[int] = []
+    if mids:
+        k_low = level("low", kicks, long) if kicks else np.zeros(0)
+        k_wires = level("wires", kicks, long) if kicks else np.zeros(0)
+        alone = [m for m in mids if not any(abs(m - k) <= near for k in kicks)]
+        alone = [m for m in alone if float(level("low", m, long)) <= 2.0 * float(level("mid", m, long))]
+        if sum(not any(abs(m - x) <= near for m in mids) for x in hats) < 0.25 * len(hats):
+            # nothing to tell snares from hi-hats by: every hit has both, so they are all the one or all the other
+            alone = [m for m in alone if float(level("mid", m, long)) >= 0.5 * float(level("high", m, long))]
+        snares = list(alone)
+        if kicks:
+            plain = float(np.percentile(k_wires, 25))
+            need = max(1.8 * plain, 0.1 * float(np.median(k_low)))
+            if alone:
+                need = max(need, 0.5 * float(np.median(level("wires", alone, long))))
+            snares += [k for k, w in zip(kicks, k_wires) if float(w) >= need and any(abs(m - k) <= near for m in mids)]
+    for key, found, name in (("kicks", kicks, "low"), ("snares", snares, "wires"), ("hats", hats, "high")):
+        real = [i for i in sorted(found) if i >= pad - int(0.05 * sr)]
+        out[key] = [max(0.0, (i - pad) / sr) for i in real]
+        if levels is not None:
+            levels[key] = [float(v) for v in level(name, real, near)] if real else []
+    return out
+
+
+_DRUM_VOICES = (("kicks", DRUM_KICK), ("snares", DRUM_SNARE), ("hats", DRUM_HAT))
+_DRUM_RANGE_DB = 26.0       # how much quieter than a voice's loud hits its softest touch is written
+
+
+def _drum_notes(mono: np.ndarray, sr: int, bpm: float) -> list[dict[str, Any]]:
+    """The notes of a drum recording: a kick, a snare and a hat that sound together are three notes, and each is as
+    hard as it is loud beside the others of its own drum."""
+    levels: dict[str, list[float]] = {}
+    heard = drum_hits(mono, sr, levels)
+    beats = float(bpm) / 60.0
+    events: list[dict[str, Any]] = []
+    for key, note in _DRUM_VOICES:
+        at, loud = heard[key], levels.get(key) or []
+        if not at:
+            continue
+        full = max(1e-9, float(np.percentile(loud, 90)))
+        for k, t in enumerate(at):
+            under = min(0.0, 20.0 * math.log10(max(1e-9, loud[k]) / full))
+            velocity = int(round(max(20.0, min(127.0, 112.0 + 127.0 * under / _DRUM_RANGE_DB))))
+            until = at[k + 1] - t if k + 1 < len(at) else 1.0
+            events.append({
+                "note": note,
+                "startBeats": round(t * beats, 6),
+                "lengthBeats": round(max(0.0625, min(0.25, until * beats)), 6),
+                "velocity": velocity,
+            })
+    events.sort(key=lambda e: (e["startBeats"], e["note"]))
+    return events
+
+
 def slice_audio_to_midi(
     samples: Any,
     sr: int,
@@ -568,7 +698,11 @@ def _convert_builtin(
     mode: str,
     bpm: float,
 ) -> list[dict[str, Any]]:
-    """Pure-NumPy onset + pitch/chord/drum Audio-to-MIDI fallback extractor."""
+    """The app's own extractor: drums by drum_hits(), pitch and chords per onset."""
+    if mode == "drums":
+        heard = _drum_notes(mono, int(sr), float(bpm))
+        if heard:
+            return heard
     duration = float(mono.size) / float(sr)
     global_peak = float(np.max(np.abs(mono)))
     onsets = _detect_onsets(mono, int(sr))
