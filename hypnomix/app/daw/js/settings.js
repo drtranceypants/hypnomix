@@ -139,7 +139,7 @@
   const DEFAULT_SAMPLE_RATES = [44100, 48000, 88200, 96000];
   const DEFAULT_BUFFER_SIZES = [32, 64, 128, 256, 512, 1024, 2048];
   const CUE_OUT_PAIRS = [
-    { value: '1-2', label: '1-2 Main' },
+    { value: '1-2', label: '1-2 Master' },
     { value: '3-4', label: '3-4 Headphones' },
     { value: '5-6', label: '5-6' },
     { value: '7-8', label: '7-8' },
