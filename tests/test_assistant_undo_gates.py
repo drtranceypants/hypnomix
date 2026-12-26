@@ -148,7 +148,9 @@ class GateTests(unittest.TestCase):
         for t in ("session_open", "session_new", "session_load_snapshot", "remix_paste_track", "audio_set_device",
                   "session_undo", "session_redo", "plugin_add", "plugin_load_preset", "totally_made_up_tool"):
             self.assertTrue(chat.should_ask_daw_approval(t, mode="ask_destructive"), t)
-        for t in ("studio_control:session_open", "studio_control:audio_set_device"):
+        # the setting says it "still asks before deleting, removing, saving, or exporting": the Studio's own actions too
+        for t in ("studio_control:session_open", "studio_control:audio_set_device", "studio_control:lyrics_export",
+                  "studio_control:lyrics_save", "studio_control:custom_device_wtscript"):
             self.assertTrue(chat.should_ask_daw_approval(t, mode="ask_destructive"), t)
         self.assertFalse(chat.should_ask_daw_approval("track_set_pan", mode="ask_destructive"))
         self.assertFalse(chat.should_ask_daw_approval("session_open", mode="never_ask"))
@@ -192,6 +194,10 @@ class CardTests(unittest.TestCase):
                                    {"ok": True, "completed": 2, "failed": 0, "results": [], "undo_entries": []},
                                    act="run_batch")
         self.assertEqual(len(asked), 1)
+
+    def test_writing_lyrics_to_a_file_asks_first(self):
+        _, asked, _ = self._studio({"folder": "~/Documents", "name": "notes.txt", "text": "gone"}, {"ok": True}, act="lyrics_export")
+        self.assertEqual([a["tool"] for a in asked], ["studio_control:lyrics_export"])
 
     def test_unknown_tool_asks(self):
         _, asked, _ = self._studio({"tool": "totally_made_up_tool", "arguments": {}},

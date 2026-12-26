@@ -6216,7 +6216,7 @@
     const start24 = h('button.btn.primary', { type: 'button', onclick: () => callSupport('open', { mode: '24h' }) }, 'Start 24-Hr Live Help');
     const startBox = h('div.hx-support-start', { hidden: true, style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
       h('div', { style: { fontSize: '12px', color: 'var(--tx1)', lineHeight: '1.45' } },
-        'Share a support code so Dr. Trance can livestream secret-scrubbed logs, import progress & bug reports and optionally send an Ed25519-signed hotfix that only applies when you click Approve.'),
+        'Share a support code so Dr. Trance can livestream secret-scrubbed logs, import progress & bug reports and optionally send an Ed25519-signed hotfix that only applies when you click Apply Hotfix. Keys, e-mail addresses and your account name are taken out; the names of your songs, files and audio devices can be in it.'),
       h('div.row', null,
         start24,
         h('button.btn', { type: 'button', onclick: () => callSupport('open', { mode: '15m' }) }, 'Start 15-Min Session')));

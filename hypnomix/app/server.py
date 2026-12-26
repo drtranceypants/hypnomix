@@ -2803,6 +2803,8 @@ def make_handler(port):
                     r = DSS.handle_get(u.path, q)
                     if r:
                         return self.send(*r)
+                if u.path == "/api/daw/separate-stems/batch" and not AC.is_authorized(self.headers, TOKEN):   # names files and songs
+                    return self.send(403, {"error": "open the app's own page to do this"})
                 if u.path == "/api/daw/fx-chains":          # the FX chain / plug-in preset library (always the page's token)
                     if not AC.is_authorized(self.headers, TOKEN):
                         return self.send(403, {"error": "open the app's own page to do this"})

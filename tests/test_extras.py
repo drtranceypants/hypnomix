@@ -7,6 +7,11 @@ from hypnomix import extras as X
 from hypnomix.app import setup as SU
 
 
+def _fake_model_sums(models):
+    """The checksums of the stand-in bytes the fake downloads below give for every model."""
+    return {fname: hashlib.sha256(b"GGUF-MODEL-BYTES").hexdigest() for fname, _ in models}
+
+
 class Extras(unittest.TestCase):
     def test_requirements_follow_pyproject(self):
         with mock.patch.object(X.metadata, "requires", return_value=[
@@ -64,13 +69,14 @@ class Extras(unittest.TestCase):
 
             def fake_urlopen(req, timeout=120):
                 url = req.full_url if hasattr(req, "full_url") else str(req)
-                return _FakeResp(zip_bytes if url.endswith(".zip") else b"GGUF-MRT3")
+                return _FakeResp(zip_bytes if url.endswith(".zip") else b"GGUF-MODEL-BYTES")
 
             fake_assets = {("windows", "x86_64"): (("https://example.test/mrt-cuda.zip", zip_sha),)}
             with mock.patch.dict("os.environ", {"HYPNOMIX_HOME": str(td_p)}, clear=False), \
                     mock.patch.object(DHJ, "has_cuda_gpu", return_value=True), \
                     mock.patch.object(X, "_platform_key", return_value=("windows", "x86_64")), \
                     mock.patch.object(X, "MRT_CPP_RUNTIME_ASSETS", fake_assets), \
+                    mock.patch.object(X, "MODEL_SHA256", _fake_model_sums(X.MRT_CPP_MODELS)), \
                     mock.patch.object(X.urllib.request, "urlopen", side_effect=fake_urlopen):
                 X._jobs.pop("hypnojam_ggml", None)
                 X.install("hypnojam_ggml")
@@ -120,6 +126,7 @@ class Extras(unittest.TestCase):
             with mock.patch.dict("os.environ", {"HYPNOMIX_HOME": str(td_p), "HYPNOMIX_STEMS_BIN": "", "HYPNOMIX_STEMS_MODELS_DIR": ""}, clear=False), \
                     mock.patch.object(X, "_platform_key", return_value=("darwin", "arm64")), \
                     mock.patch.object(X, "STEMS_CPP_BIN_ASSETS", fake_assets), \
+                    mock.patch.object(X, "MODEL_SHA256", _fake_model_sums(X.STEMS_CPP_MODELS)), \
                     mock.patch.object(X, "can_install", return_value=False), \
                     mock.patch.object(X.urllib.request, "urlopen", side_effect=fake_urlopen):
                 self.assertFalse(X.installed("stems_native"))
@@ -136,6 +143,28 @@ class Extras(unittest.TestCase):
                 self.assertTrue((td_p / "bin" / "stems-split").is_file())
                 for fname, _ in X.STEMS_CPP_MODELS:
                     self.assertTrue((td_p / "models" / "stems" / fname).is_file())
+
+    def test_a_model_file_that_is_not_the_known_one_is_never_kept(self):
+        """A model comes from another website and a native program reads it: a changed or cut-short file is refused."""
+        class _Resp(io.BytesIO):
+            headers = {"Content-Length": "5"}
+        for fname, url in X.STEMS_CPP_MODELS + X.MRT_CPP_MODELS:
+            self.assertRegex(X.MODEL_SHA256[fname], r"\A[0-9a-f]{64}\Z")
+            self.assertRegex(url, r"\Ahttps://huggingface\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}/")     # one revision, never "main"
+        bins = {("darwin", "arm64"): ("https://example.test/none.zip", "0" * 64)}
+        with tempfile.TemporaryDirectory(prefix="hypnomix-extras-") as td:
+            env = {"HYPNOMIX_HOME": td, "HYPNOMIX_STEMS_BIN": "", "HYPNOMIX_STEMS_MODELS_DIR": ""}
+            job = {"log": "", "running": True}
+            (Path(td) / "bin").mkdir()
+            from hypnomix.ears import separate
+            with mock.patch.dict("os.environ", env, clear=False), mock.patch.object(X, "STEMS_CPP_BIN_ASSETS", bins), \
+                    mock.patch.object(separate, "find_native_binary", return_value=Path(td) / "bin" / "stems-split"), \
+                    mock.patch.dict(X._jobs, {"stems_native": job}), \
+                    mock.patch.object(X.urllib.request, "urlopen", side_effect=lambda *a, **k: _Resp(b"other")):
+                X._run_stems_native("stems_native")
+            self.assertFalse(job["ok"])
+            self.assertIn("SHA-256 mismatch", str(job["log"]))
+            self.assertEqual([p.name for p in Path(td).rglob("*.gguf*")], [])
 
     def test_qa103_the_python_folder_is_shown_from_home(self):
         home = Path(tempfile.mkdtemp())

@@ -40,9 +40,9 @@ STEMS_CPP_BIN_ASSETS = {
 }
 
 STEMS_CPP_MODELS = (
-    ("htdemucs-42M-v1.0-F16.gguf", "https://huggingface.co/thepatch/htdemucs-GGUF/resolve/main/htdemucs-42M-v1.0-F16.gguf"),
-    ("htdemucs_6s-27M-v1.0-F16.gguf", "https://huggingface.co/thepatch/htdemucs-GGUF/resolve/main/htdemucs_6s-27M-v1.0-F16.gguf"),
-    ("mel_band_roformer_kim-0.2B-v1.0-F16.gguf", "https://huggingface.co/thepatch/mel-band-roformer-kim-GGUF/resolve/main/mel_band_roformer_kim-0.2B-v1.0-F16.gguf"),
+    ("htdemucs-42M-v1.0-F16.gguf", "https://huggingface.co/thepatch/htdemucs-GGUF/resolve/2108da44a1102a16b96046977fd4c079435a072c/htdemucs-42M-v1.0-F16.gguf"),
+    ("htdemucs_6s-27M-v1.0-F16.gguf", "https://huggingface.co/thepatch/htdemucs-GGUF/resolve/2108da44a1102a16b96046977fd4c079435a072c/htdemucs_6s-27M-v1.0-F16.gguf"),
+    ("mel_band_roformer_kim-0.2B-v1.0-F16.gguf", "https://huggingface.co/thepatch/mel-band-roformer-kim-GGUF/resolve/c94578e0fc8b280270cdb47e7e4822d6c76e1331/mel_band_roformer_kim-0.2B-v1.0-F16.gguf"),
 )
 
 MRT_CPP_VERSION = "v0.4.0"
@@ -65,9 +65,19 @@ MRT_CPP_RUNTIME_ASSETS = {
     ),
 }
 MRT_CPP_MODELS = (
-    ("magenta-realtime-3-base-Q4_K_M.gguf", "https://huggingface.co/thepatch/Magenta-RealTime-3-GGUF/resolve/main/magenta-realtime-3-base-Q4_K_M.gguf"),
-    ("spectrostream-mrt3-F32.gguf", "https://huggingface.co/thepatch/Magenta-RealTime-3-GGUF/resolve/main/spectrostream-mrt3-F32.gguf"),
+    ("magenta-realtime-3-base-Q4_K_M.gguf", "https://huggingface.co/thepatch/Magenta-RealTime-3-GGUF/resolve/c9924b9df4d30ead750c178499b590736fa69891/magenta-realtime-3-base-Q4_K_M.gguf"),
+    ("spectrostream-mrt3-F32.gguf", "https://huggingface.co/thepatch/Magenta-RealTime-3-GGUF/resolve/c9924b9df4d30ead750c178499b590736fa69891/spectrostream-mrt3-F32.gguf"),
 )
+
+# The SHA-256 each model file must have. A native program reads these files, so a file that was changed at its source,
+# or that arrived cut short, is never kept.
+MODEL_SHA256 = {
+    "htdemucs-42M-v1.0-F16.gguf": "0531c009533f69d292f71263815d447ce23224062fbf6335db19d3577efb87c7",
+    "htdemucs_6s-27M-v1.0-F16.gguf": "37f766646feb272ab022d83f054f0d395f7326915b3edd72535adb7c432aba13",
+    "mel_band_roformer_kim-0.2B-v1.0-F16.gguf": "096e097b66367654c9b909979a55cf873a7a4d784f4599d4754ff420492ee139",
+    "magenta-realtime-3-base-Q4_K_M.gguf": "9763ff83cb0dc56fe204fa95ffa0cc9207cb6edff71490ac45d664abb52a32c0",
+    "spectrostream-mrt3-F32.gguf": "0b50429710294f3340f9e97c4322e1a750d3dc779fc15ecf0154227fe85aa088",
+}
 
 EXTRAS = {
     "stems_native": dict(
@@ -362,9 +372,11 @@ def _platform_key():
     return (sysname, arch)
 
 
-def _download_file(url, dest, job, expected_sha256=None, timeout=120):
+def _download_file(url, dest, job, expected_sha256, timeout=120):
     if not str(url).startswith("https://"):
         raise ValueError(f"refusing non-HTTPS download URL: {url}")
+    if not expected_sha256:
+        raise ValueError(f"refusing a download without a known SHA-256: {url}")
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
@@ -388,7 +400,7 @@ def _download_file(url, dest, job, expected_sha256=None, timeout=120):
                     pct = f" ({100 * written // total}%)" if total > 0 else ""
                     _log(job, f"  {dest.name}: {written / (1024 * 1024):.1f} MB{pct}\n")
         digest = h.hexdigest().lower()
-        if expected_sha256 and digest != expected_sha256.lower():
+        if digest != expected_sha256.lower():
             raise ValueError(f"SHA-256 mismatch for {dest.name}: got {digest}, expected {expected_sha256}")
         part.replace(dest)
         _log(job, f"  saved {dest.name} ({written / (1024 * 1024):.1f} MB)\n")
@@ -456,7 +468,7 @@ def _run_stems_native(name):
                 _log(job, f"Model already present: {fname}\n")
                 continue
             _log(job, f"Downloading {fname}...\n")
-            _download_file(url, dest, job)
+            _download_file(url, dest, job, expected_sha256=MODEL_SHA256[fname])
 
         ok = installed(name)
         if ok:
@@ -517,7 +529,7 @@ def _run_hypnojam_ggml(name):
                 _log(job, f"Model already present: {fname}\n")
                 continue
             _log(job, f"Downloading {fname}...\n")
-            _download_file(url, dest, job)
+            _download_file(url, dest, job, expected_sha256=MODEL_SHA256[fname])
 
         ok = installed(name)
         if ok:

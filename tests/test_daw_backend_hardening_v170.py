@@ -615,6 +615,12 @@ class FxChainServerTests(unittest.TestCase):
             code, _ = self.req(method, path, body, token=False)
             self.assertEqual(code, 403, f"{method} {path}")
 
+    def test_the_list_of_stem_batches_asks_for_the_token(self):
+        """It names files and song folders, so another program of this computer does not get it for the asking."""
+        path = "/api/daw/separate-stems/batch"
+        self.assertEqual(self.req("GET", path, token=False)[0], 403)
+        self.assertEqual(self.req("GET", path)[0], 200)
+
     def test_delete_other_paths_not_allowed(self):
         code, _ = self.req("DELETE", "/api/daw/status")
         self.assertIn(code, (404, 405, 501))

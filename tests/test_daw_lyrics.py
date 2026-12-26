@@ -1,6 +1,7 @@
 """Tests for HypnoDAW Lyric Scanner, Editor, AI lookup, HTTP routes & .txt export."""
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 import tempfile
@@ -187,6 +188,22 @@ def _studio_control_lyric_actions(tmp_path: Path):
     assert "[0:04.0 | Bar 3] Falling through the neon rain" in txt
 
 
+def _a_scan_never_replaces_lyrics_that_are_there(tmp_path: Path):
+    """A scan runs without the person's yes, so it may fill an empty song, never overwrite the words of one that has them."""
+    sess = tmp_path / "SongSess"
+    sess.mkdir()
+    wav = _make_vocal_wav(tmp_path / "vocal.wav")
+    engine = SimpleNamespace(session=str(sess))
+    scan = {"audio_path": str(wav), "lyrics_text": "first words", "allow_asr": False}
+    res = DAT.execute("lyrics_scan", scan, engine=engine)
+    assert res["ok"] is True
+    assert "first words" in json.dumps(DLY.load(sess)["lines"])                       # an empty song is filled
+    before = (sess / "hypnomix" / "lyrics.json").read_bytes()
+    res = DAT.execute("lyrics_scan", dict(scan, lyrics_text="planted words"), engine=engine)
+    assert res["ok"] is True and res["saved"] is False
+    assert (sess / "hypnomix" / "lyrics.json").read_bytes() == before
+
+
 class DawLyrics(unittest.TestCase):
     """The checks above as unittest cases (the repo runs unittest; tmp_path is a fresh temporary folder)."""
 
@@ -206,6 +223,9 @@ class DawLyrics(unittest.TestCase):
 
     def test_studio_control_lyric_actions(self):
         _studio_control_lyric_actions(self._tmp())
+
+    def test_a_scan_never_replaces_lyrics_that_are_there(self):
+        _a_scan_never_replaces_lyrics_that_are_there(self._tmp())
 
 
 if __name__ == "__main__":
