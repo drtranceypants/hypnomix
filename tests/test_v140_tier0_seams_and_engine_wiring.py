@@ -696,12 +696,13 @@ console.log(JSON.stringify({{ mp, sp }}));
         res = _run_node(js)
         # 4 beats = 2.0 s @ 48 kHz session SR -> 96000 samples (NOT 192000 from target 96 kHz!)
         self.assertEqual(res["mp"]["args"]["start_samples"], 96000)
-        self.assertEqual(res["mp"]["args"]["end_samples"], 288000)
+        # to beat 12 (6.0 s) and the tail of 2.5 s: the engine's mix export knows no "tail_seconds"
+        self.assertEqual(res["mp"]["args"]["end_samples"], 288000 + 120000)
+        self.assertNotIn("tail_seconds", res["mp"]["args"])
         self.assertEqual(res["mp"]["args"]["sample_rate"], 96000)
         self.assertEqual(res["mp"]["args"]["dither"], "rectangular")
         self.assertTrue(res["mp"]["args"]["mono"])
         self.assertTrue(res["mp"]["args"]["realtime"])
-        self.assertEqual(res["mp"]["args"]["tail_seconds"], 2.5)
         self.assertTrue(res["sp"]["args"]["include_master_chain"])
         self.assertEqual(res["sp"]["args"]["tail_seconds"], 1.5)
 
