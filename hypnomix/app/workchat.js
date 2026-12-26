@@ -150,7 +150,7 @@
     d.className = 'ws-tool st-' + st;
     const label = String(it.label || it.text || it.name || 'Working'), prog = run && it.progress ? ` <span class="ws-dim">${esc(it.progress)}</span>` : '';
     const time = run ? `<span class="ws-ms" data-since="${esc(Number(it.t) || 0)}">${esc(secs(Date.now() - (Number(it.t) || 0) * 1000))}</span>`
-      : it.ms ? `<span class="ws-ms">${esc(HX.chat.fmtMs(it.ms))}</span>` : '';
+      : it.ms != null ? `<span class="ws-ms">${esc(HX.chat.fmtMs(it.ms))}</span>` : '';
     d.firstElementChild.innerHTML = `<span class="ws-ic" title="${WORD[st]}">${ICON[st]}</span><span class="ws-line">${esc(run ? label : past(label))}${prog}<span class="sr"> (${WORD[st]})</span></span>${st === 'fail' ? '<span class="ws-tag bad">did not work</span>' : ''}${time}`;
     const parts = [];
     if (it.detail) parts.push(`<p>${esc(it.detail)}</p>`);
@@ -394,7 +394,7 @@
     if (el.ctxT.textContent !== t) el.ctxT.textContent = t;
     el.ctxS.textContent = n.stars ? '★'.repeat(n.stars) + '☆'.repeat(5 - n.stars) : ''; el.ctxS.setAttribute('aria-label', n.stars ? `rated ${n.stars} of 5` : ''); el.ctxS.hidden = !n.stars;
     el.ctxB.setAttribute('aria-pressed', String(on)); el.ctxB.title = on ? 'Goes along with your message. Click to leave it out.' : 'Not sent. Click to send it along with your message.';
-    el.ctxX.textContent = on ? 'sent along' : 'left out';
+    el.ctxX.textContent = on ? '✓' : 'left out'; el.ctxB.setAttribute('aria-label', `${t}. ${on ? 'Goes along with your message' : 'Left out of your message'}`);
   }
   async function send(raw, o) {
     const text = String(raw || '').trim(); if (!text || R.sending) return false;

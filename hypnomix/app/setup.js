@@ -284,17 +284,19 @@ function clearDawPending(action) {
   if (typeof HX.emit === 'function') HX.emit('setup:closed', { daw: daw || (U && U.daw) || '', action: action || 'close' });
 }
 
-let opening = null;
+let opening = null, asked = false;
 function openOnce(force, atStep) {    // one open at a time: a double-click on Setup asks once
+  if (opening && force && !asked) return track(opening.then(() => open(true, atStep)), true);      // the page's own look at its start is still under way: a click (or /#setup) is not lost in it
   return opening || track(open(force, atStep), force);
 }
 function track(p, force) {            // the open in progress, its failure said (when asked for) and never left unhandled
-  opening = p.catch(err => {
+  asked = !!force;
+  const mine = opening = p.catch(err => {
     clearDawPending('error');
     if (force) (typeof showMsg === 'function' ? showMsg : alert)((err && err.message) || 'Setup could not open.');
   });
-  opening.then(() => { opening = null; });
-  return opening;
+  mine.then(() => { if (opening === mine) opening = null; });
+  return mine;
 }
 async function open(force, atStep) {
   if (IN_DAW && window.HX) {
