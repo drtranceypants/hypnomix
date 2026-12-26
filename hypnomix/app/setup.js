@@ -3,6 +3,7 @@
 (() => {
 const IN_DAW = !!(window.HX && typeof location !== 'undefined' && location.pathname.startsWith('/daw'));
 const HAS_DAW = IN_DAW || (typeof DAW_MODE !== 'undefined' && DAW_MODE === true);     // HypnoDAW's own pages, and its app tabs (Songs, Store, …) opened on their own
+const CHAT_GUIDE = !IN_DAW && typeof DAW_MODE !== 'undefined' && !DAW_MODE;      // the app without HypnoDAW: its first run is the guide in the chat
 const APP_NAME = HAS_DAW ? 'HypnoDAW' : 'HypnoMix';   // the app this setup is opened in
 const _$ = s => (typeof $ === 'function' ? $(s) : document.querySelector(s));
 const _esc = s => (typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])));
@@ -317,17 +318,19 @@ function clearDawPending(action) {
   if (typeof HX.emit === 'function') HX.emit('setup:closed', { daw: daw || (U && U.daw) || '', action: action || 'close' });
 }
 
-let opening = null;
+let opening = null, asked = false;
 function openOnce(force, atStep) {    // one open at a time: a double-click on Setup asks once
+  if (opening && force && !asked) return track(opening.then(() => open(true, atStep)), true);      // the page's own look at its start is still under way: a click (or /#setup) is not lost in it
   return opening || track(open(force, atStep), force);
 }
 function track(p, force) {            // the open in progress, its failure said (when asked for) and never left unhandled
-  opening = p.catch(err => {
+  asked = !!force;
+  const mine = opening = p.catch(err => {
     clearDawPending('error');
     if (force) (typeof showMsg === 'function' ? showMsg : alert)((err && err.message) || 'Setup could not open.');
   });
-  opening.then(() => { opening = null; });
-  return opening;
+  mine.then(() => { if (opening === mine) opening = null; });
+  return mine;
 }
 async function open(force, atStep) {
   if (IN_DAW && window.HX) {
@@ -337,6 +340,7 @@ async function open(force, atStep) {
   try { U = tidyState(await _get('/api/setup/state')); } catch (e) { clearDawPending('error'); if (force) throw e; return; }
   const plLoad = _get('/api/setup/plugins').then(tidyPlugins, () => tidyPlugins(null));        // an older server has none: nothing is shown
   if (U.done && !force) { clearDawPending('already-done'); PL.data = await plLoad; pluginPrompt(); return; }
+  if (CHAT_GUIDE && !force) return;      // the first run is guided in the chat (onboarding.js): one guide, not two
   plLoad.then(d => { PL.data = d; if (document.getElementById('su') && steps()[step] === 'Extras') draw(); });                 // never holds up the first screen
   // 'ardour' was saved by 0.3.0's Setup: the same DAW as 'hypnomix'
   mode = U.mode || ''; daw = U.daw === 'ardour' ? 'hypnomix' : (U.daw || '');
@@ -809,7 +813,7 @@ function done() {
   const quick = !IN_DAW ? (HAS_DAW ? '' : `<div class="pills" style="margin-top:12px">${pill('scan', 'Scan a song')}${pill('listen', 'Listening Zone')}${pill('workshop', 'Make a part')}${all}</div>`)
     : `<div class="pills" style="margin-top:12px">${pill('record', 'Record something')}${pill('beat', 'Make a beat')}<button type="button" data-su="scan">${daw === 'hypnomix' || !daw ? 'Open Review &amp; Scan' : 'Scan a song'}</button><button type="button" data-su="demo">Load demo song</button>${teach ? '<button type="button" data-su="teach">Open Teacher</button>' : ''}${all}</div>`;
   return `<h2>${ai ? 'Setup saved' : "You're set"}</h2>${aiNote}<p class="sub">${m ? _esc(m.title) : 'Setup'}${daw ? ' · ' + _esc((U.daws.find(d => d.id === daw) || {}).title || DAWNAME[daw] || '') : ''}${daw === 'hypnomix' && !(IN_DAW && HX.mode === 'engine') ? (E.versions.length || E.bundled ? ' (added)' : ' (not added yet)') : ''}${daw === 'live' && U.live.installed ? ' · Live connected' : ''}${teach === 'tour' ? ' · teacher mode: the tour' : teach === '101' ? ' · teacher mode: the 101 course' : teach === 'az' ? ' · teacher mode: the complete course' : ''}</p>
-    <p>${next}</p>${quick}<p class="small">Change any of this later: ${IN_DAW ? '<b>Help</b>, then <b>Guided Setup Wizard</b>' : 'the <b>Setup</b> button at the top'}, or the Assistant's settings. The Wiki's "Choosing how to work with AI" compares the options in more detail.</p>`;
+    <p>${next}</p>${quick}<p class="small">Change any of this later: ${IN_DAW ? '<b>Help</b>, then <b>Guided Setup Wizard</b>, or the Assistant\'s settings' : CHAT_GUIDE ? '<b>Setup</b> under <b>More</b>, or the button with the AI\'s name above the chat' : 'the <b>Setup</b> button at the top, or the Assistant\'s settings'}. The Wiki's "Choosing how to work with AI" compares the options in more detail.</p>`;
 }
 
 // a step the person still has to do (paste the key first) is not a bug to report: only a real failure offers Report this
@@ -985,6 +989,7 @@ async function plRefresh() { try { PL.data = tidyPlugins(await _get('/api/setup/
 function plClose() { const p = document.getElementById('su-plug'); if (p) p.remove(); }
 function pluginPrompt() {
   const d = PL.data;
+  if (CHAT_GUIDE && typeof WS !== 'undefined' && WS && WS.guiding()) return;      // the guide in the chat asks this itself
   if (!d || !d.prompt_due || PL.dismissed || document.getElementById('su-plug') || document.getElementById('su')) return;
   if (IN_DAW && typeof activeStudioDialog === 'function' && activeStudioDialog()) return;
   const p = document.createElement('div'); p.id = 'su-plug'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-modal', 'true');

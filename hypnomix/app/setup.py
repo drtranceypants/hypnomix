@@ -229,6 +229,41 @@ def reaper_status():
     return dict(found=bool(reaper_executable()), running=alive)
 
 
+OLLAMA_URL = "http://127.0.0.1:11434/api/tags"
+FOUND_SECONDS = 0.8                                  # the guided setup waits for this answer: a slow Ollama is "not running"
+
+
+def ollama_status(timeout=None):
+    """Is Ollama on this computer, does it answer, and which chat models does it hold? Asks only this computer."""
+    import http.client
+    from hypnomix.core import loopback
+    found = bool(shutil.which("ollama")) or (sys.platform == "darwin" and Path("/Applications/Ollama.app").exists())
+    try:
+        with loopback.urlopen(OLLAMA_URL, timeout=FOUND_SECONDS if timeout is None else timeout) as r:
+            got = json.loads(r.read(2_000_000).decode("utf-8", "replace"))
+        rows = got.get("models") if isinstance(got, dict) else None
+        names = [str(m.get("name")) for m in rows or [] if isinstance(m, dict) and m.get("name")]
+    except (OSError, ValueError, http.client.HTTPException):
+        return dict(found=found, running=False, models=[])
+    return dict(found=True, running=True, models=[n for n in names if "embed" not in n.lower()][:50])
+
+
+def found_view():
+    """What the guided setup in the chat says it found on this computer. Names and yes/no only: no key and no path."""
+    from hypnomix.app import chat as CH
+    sv = CH.settings_view()
+    mac = sys.platform == "darwin"
+    app = lambda name: mac and any(next(d.glob(name), None) for d in (Path("/Applications"), Path.home() / "Applications"))
+    live, reaper = live_status(), reaper_status()
+    return dict(
+        clis=[dict(id=c["id"], name=c.get("name", c["id"]), available=bool(c.get("available")),
+                   login=str(c.get("login_cmd") or "")) for c in sv["clis"]],
+        ollama=ollama_status(),
+        keys=[dict(id=p["id"], label=p["label"]) for p in sv["providers"] if p.get("key_hint") and not p.get("no_key")],
+        daws=dict(live=bool(live["ableton"]), live_ready=bool(live["installed"]), reaper=bool(reaper["found"]),
+                  reaper_running=bool(reaper["running"]), logic=app("Logic P*.app")))
+
+
 def setup_reaper():
     from hypnomix.reaper.client import Reaper
     Reaper().start()
@@ -458,6 +493,8 @@ def engine_post(what, body):
 def handle_get(path, q):
     if path == "/api/setup/state":
         return 200, state_view()
+    if path == "/api/setup/found":                    # the guided setup in the chat: AI programs, Ollama, keys, DAWs on this computer
+        return 200, found_view()
     if path == "/api/setup/extras":
         from hypnomix import extras as X
         return 200, X.status()

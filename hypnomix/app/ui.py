@@ -158,7 +158,7 @@ details.recslist{background:var(--card);border:1px solid var(--line);border-radi
 .scheme-chip{display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg0,var(--bg));color:var(--ink);font-size:.84rem;cursor:pointer;box-shadow:none}
 .scheme-chip.on{background:var(--acc-bg);border-color:var(--acc);font-weight:600}
 .scheme-dot{width:10px;height:10px;border-radius:50%;flex:none;border:1px solid rgba(0,0,0,.22)}
-</style></head><body>
+</style><link rel="stylesheet" href="/workspace.css"></head><body>
 <a class="skiplink" href="#main">Skip to the page</a>
 <header><span class="brand"><svg viewBox="0 0 32 32" class="brand-mark" aria-hidden="true"><path d="M16.0 10.2L16.9 10.2L17.9 10.4L18.8 10.6L19.7 11.0L20.4 11.8L21.1 12.4L21.9 13.2L22.2 14.1L22.2 15.2L22.7 16.2L22.8 17.3L22.2 18.2L21.8 19.2L21.6 20.4" fill="none" stroke="#8e3f3f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M21.6 20.4L20.8 21.2L19.7 21.6L18.9 22.5L18.0 23.3L16.7 23.1L15.6 23.1L14.4 23.5L13.2 23.2L12.3 22.3L11.1 21.8L9.9 21.3L9.4 20.1L9.0 18.9L8.1 17.9" fill="none" stroke="#d0837d" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.1 17.9L7.7 16.6L8.2 15.3L8.2 14.1L8.1 12.6L8.9 11.5L9.9 10.6L10.5 9.3L11.5 8.3L13.0 8.1L14.2 7.7L15.6 6.9L17.0 7.0L18.3 7.7L19.8 7.8" fill="none" stroke="#c99a3a" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M19.8 7.8L21.3 8.1L22.2 9.4L23.1 10.5L24.4 11.4L25.1 12.8L25.1 14.4L25.5 15.8L25.9 17.4L25.3 18.9L24.5 20.2L24.2 21.9L23.3 23.2L21.8 23.9L20.5 24.9" fill="none" stroke="#5f8f92" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M20.5 24.9L19.2 26.0L17.6 26.2L15.9 26.0L14.2 26.4L12.5 26.3L11.1 25.2L9.7 24.3L8.0 23.6L7.0 22.2L6.4 20.5L5.4 19.1L4.7 17.4L5.0 15.6L5.3 13.9" fill="none" stroke="#6f93ab" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.3 13.9L5.2 12.0L5.9 10.3L7.3 9.0L8.3 7.5L9.5 6.0L11.3 5.3L13.1 4.9L14.9 4.0L16.8 3.8L18.6 4.5L20.5 4.9L22.5 5.3L24.0 6.6L25.1 8.2" fill="none" stroke="#b07aa1" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M25.1 8.2L26.7 9.5L27.8 11.2L28.0 13.2L28.4 15.2L28.9 17.2L28.5 19.2L27.5 21.0L26.9 23.0L25.9 24.9L24.1 26.1L22.4 27.2L20.7 28.6L18.7 29.3L16.5 29.1" fill="none" stroke="#8e3f3f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 29.1L14.4 29.3L12.2 29.3L10.2 28.3L8.4 27.1L6.4 26.1L4.8 24.5L3.8 22.5L2.8 20.5L2.0 18.4L1.8 16.2L2.0 13.9L2.3 11.6L3.1 9.5L4.3 7.5" fill="none" stroke="#d0837d" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="16" cy="16" r="4.6" fill="#3b2f2b"/><circle cx="16" cy="16" r="3.5" fill="#433733" stroke="#5c504b" stroke-width="0.9"/><circle cx="16" cy="16" r="1.7" fill="#2b221f"/><path d="M15.1 15.6A1.0 1.0 0 0 1 15.8 15.0" fill="none" stroke="#f2eee6" stroke-width="0.8" stroke-linecap="round"/></svg>HypnoMix</span>
 <nav aria-label="Main"><button class="tab" data-daw hidden title="DAW: HypnoDAW (Arrangement, Session, Mixer, Review) on the HypnoDAW engine">Studio</button><button class="tab" data-view="home">Songs</button><button class="tab" data-view="create" title="Workshop: make new parts, textures and effects from your own song">Workshop</button><button class="tab" data-view="prefs">Preferences</button>
@@ -281,10 +281,11 @@ __OVJS__
 function go(view, extra) {
   Object.assign(S, extra || {}); S.view = view; saveNav(); showMsg('');
   // Each tab has its own address (#prefs, #store …), so a reload stays on it and Back returns to the tab before. A tool's
-  // or an article's own address (#tools/<cmd>, #wiki/<id>) stays while that tab is open. Home has none outside the
-  // DAW-first mode (where an address with no tab goes to the DAW view), so teacher mode may still open on it.
+  // or an article's own address (#tools/<cmd>, #wiki/<id>) stays while that tab is open.
   const h = location.hash, deep = (h.startsWith('#tools/') && view === 'tools' && S.tool) || (h.startsWith('#wiki/') && view === 'wiki');
-  const want = !['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools', 'store', 'create'].includes(view) || (view === 'home' && !DAW_MODE) ? '' : '#' + view;
+  // Without the DAW the address with no tab is the workspace (the chat), so Songs carries its own.
+  const want = !['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools', 'store', 'create'].includes(view) && !(view === 'listening' && !DAW_MODE)
+    || (view === 'chat' && !DAW_MODE && h !== '#chat') ? '' : '#' + view;
   if (!deep && h !== want) { try { history.pushState(null, '', location.pathname + location.search + want); } catch (e) {} }
   render(); window.scrollTo(0, 0);
 }      // a notice belongs to the screen that raised it
@@ -360,11 +361,15 @@ function fromHash() {
     const b = document.querySelector('button.tab[data-setup]'); if (b) b.click();
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* the address stays */ }
   }
-  else if (['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools', 'store', 'create'].includes(v)) go(v, v === 'tools' ? {tool: null} : undefined);   // go() keeps the tab's address
+  else if (['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools', 'store', 'create'].includes(v) || (v === 'listening' && !DAW_MODE)) go(v, v === 'tools' ? {tool: null} : undefined);   // go() keeps the tab's address
 }
 window.addEventListener('hashchange', fromHash);
-// Back to the page's first address (no tab named): Home, as a click on it would show
-window.addEventListener('popstate', () => { if (!location.hash && S.view !== 'home' && ['prefs', 'chat', 'wiki', 'teach', 'live', 'tools', 'store'].includes(S.view)) go('home'); });
+// Back to the page's first address (no tab named): Home, or the workspace in the app without the DAW
+window.addEventListener('popstate', () => {
+  if (location.hash) return;
+  if (!DAW_MODE) { if (['home', 'listening', 'prefs', 'wiki', 'teach', 'live', 'tools', 'store', 'create'].includes(S.view)) go('chat'); return; }
+  if (S.view !== 'home' && ['prefs', 'chat', 'wiki', 'teach', 'live', 'tools', 'store'].includes(S.view)) go('home');
+});
 
 // The state is asked again every second or so. It says its `rev`; asked with it, an unchanged state costs a few bytes (no song rows again), and the asking slows down while nothing happens.
 const POLL_MS = 20000;                                       // the longest a background poll waits for its answer
@@ -799,7 +804,9 @@ function toolsView() {
 
 // ---------------------------------------------------------------- render + events
 async function render() {
+  const inWs = typeof WS !== 'undefined' && WS && WS.show(S.view);      // the workspace (chat and listening) draws itself: workspace.js
   const gen = S.rgen = (S.rgen || 0) + 1;      // a view that is slow to build is dropped if the person has moved on (or drawn again) meanwhile
+  if (inWs) { refresh(); return; }
   if (!S.state) {
     try { await refresh(); } catch (e) { return; }
   }
@@ -978,6 +985,7 @@ if (!window.HX.onNativeFileDrop) {
   window.HX.onNativeFileDrop = function (paths) {
     const raw = Array.isArray(paths) ? paths[0] : paths;
     const p = barePath(raw);
+    if (p && S.view === 'chat' && typeof WS !== 'undefined' && WS) { WS.dropPaths(Array.isArray(paths) ? paths : [paths]); return; }
     if (!p || S.view !== 'home') return;
     S.form.source = p; saveForm(); render();
     showMsg('Selected: ' + p.split(/[\\/]/).pop(), 'ok');
@@ -1014,10 +1022,12 @@ window.addEventListener('resize', headerHeight);
 if (window.ResizeObserver) new ResizeObserver(headerHeight).observe(document.querySelector('header'));      // the disk and update notices make it taller later
 function start() {
   headerHeight();
-  if (['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools', 'store', 'create'].includes(location.hash.slice(1)) || location.hash.slice(1).startsWith('tools/') || location.hash.slice(1).startsWith('wiki/')) { fromHash(); return; }   // a link to a tab, tool or wiki article wins over where the person last was
+  if (['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools', 'store', 'create'].includes(location.hash.slice(1)) || (location.hash === '#listening' && !DAW_MODE) || location.hash.slice(1).startsWith('tools/') || location.hash.slice(1).startsWith('wiki/')) { fromHash(); return; }   // a link to a tab, tool or wiki article wins over where the person last was
   const nav = LS.get('hx.nav', {});
+  if (!DAW_MODE && NAV_TYPE !== 'reload' && NAV_TYPE !== 'back_forward') { S.view = 'chat'; render(); fromHash(); return; }      // the app without the DAW opens on its workspace
   if (nav.view === 'review' && typeof nav.dir === 'string' && nav.dir) { openReview(nav.dir).catch(() => go('home')); return; }
-  if (['home', 'prefs', 'tools', 'chat', 'wiki', 'live', 'teach', 'store', 'create'].includes(nav.view)) S.view = nav.view;
+  if (!DAW_MODE) S.view = 'chat';                       // no tab in the address: the workspace
+  else if (['home', 'prefs', 'tools', 'chat', 'wiki', 'live', 'teach', 'store', 'create'].includes(nav.view)) S.view = nav.view;
   render();
   fromHash();                                           // /#setup opens Setup on top of that tab
 }
@@ -1039,7 +1049,7 @@ const tick = () => {
 };
 setInterval(() => { if (!document.hidden) tick(); }, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { quiet = 0; tick(); } });
-</script><script src="/review.js"></script><script src="/voice.js"></script><script src="/chat.js"></script><script src="/wiki.js"></script><script src="/teacher.js"></script><script src="/create.js"></script><script src="/setup.js"></script><script src="/update.js"></script><script src="/diskcare.js"></script><script src="/report.js"></script><script src="/store.js"></script></body></html>
+</script><script src="/review.js"></script><script src="/voice.js"></script><script src="/chat.js"></script><script src="/wiki.js"></script><script src="/teacher.js"></script><script src="/create.js"></script><script src="/setup.js"></script><script src="/update.js"></script><script src="/diskcare.js"></script><script src="/report.js"></script><script src="/store.js"></script><script src="/workspace.js"></script></body></html>
 """
 
 from hypnomix.workflow.review import OVERSIGHT_CSS as _OC, OVERSIGHT_JS as _OJ   # noqa: E402

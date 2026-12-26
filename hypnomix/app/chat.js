@@ -6,6 +6,10 @@ const C = {
   showThinking: (() => { try { return localStorage.getItem('hx.chat.showThinking') === '1'; } catch (_) { return false; } })(),
 };
 
+// The app without HypnoDAW shows the chat in its workspace (workspace.js, workchat.js). This file keeps what both use there: the
+// settings, the questions and what their buttons do. Reading, streaming, the message box and dropped files are the workspace's.
+const CHAT_WS = typeof DAW_MODE !== 'undefined' && !DAW_MODE;
+
 (function () {   // the tab's own look, on top of the page's styles (calm hierarchy, single accent, no moving backgrounds)
   const st = document.createElement('style');
   st.textContent = `#chatlog{display:flex;flex-direction:column;gap:8px;margin:14px 0;max-height:60vh;overflow:auto}
@@ -48,7 +52,7 @@ function chatCloseStream() {
 }
 
 function chatOpenStream() {
-  if (C.es || C.esBroken || typeof EventSource !== 'function') return;
+  if (CHAT_WS || C.es || C.esBroken || typeof EventSource !== 'function') return;
   try {
     const es = new EventSource('/api/chat/stream?since=' + C.total + '&rev=' + C.rev);
     C.es = es;
@@ -112,6 +116,7 @@ function chatApplyDelta(r, full) {
 // waits for it, then asks again with the count that request left behind.
 C.polls = 0; C.pollChain = Promise.resolve();
 function chatPoll(full) {
+  if (CHAT_WS) return typeof WS !== 'undefined' && WS ? WS.sync(!!full) : Promise.resolve();
   C.polls++;
   const done = () => { C.polls--; };
   const run = C.pollChain.then(() => chatPollOnce(full));
@@ -409,6 +414,7 @@ function chatView() {
 
 function chatDraw() {
   if (S.view !== 'chat') return;      // a late reply must not draw over another tab
+  if (CHAT_WS) { if (typeof WS !== 'undefined' && WS) WS.redraw(); return; }
   const keep = arguments[0] === true;   // a redraw the page made on its own (new reply, status change), not one the person asked for
   const t = $('#ctext'); if (t) C.draft = t.value;
   const focus = document.activeElement && document.activeElement.id;
@@ -470,6 +476,7 @@ async function chatHandleSlash(text) {
 document.addEventListener('click', async e => {
   if (S.view !== 'chat') return;
   const b = e.target.closest('button'); if (!b) return;
+  if (CHAT_WS && ['csend', 'cstop', 'creset'].includes(b.id)) return;      // the workspace's own buttons (workchat.js)
   try {
     if (b.id === 'clsave' || b.id === 'cllist') { await chatSaveListener();
       if (b.id === 'clsave') { C.lopen = false; chatDraw(); }
@@ -636,7 +643,7 @@ document.addEventListener('change', e => { if (S.view === 'chat' && e.target.id 
 document.addEventListener('change', e => { if (S.view === 'chat' && e.target.id === 'cprov') {
   C.draftProv = e.target.value; C.models = []; C.open = true; chatDraw(); } });
 document.addEventListener('keydown', e => {
-  if (S.view !== 'chat' || e.target.id !== 'ctext') return;
+  if (CHAT_WS || S.view !== 'chat' || e.target.id !== 'ctext') return;
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
     e.preventDefault(); const s = $('#csend'); if (s && !s.disabled) s.click();
   } else if ((e.key === 'Escape' || e.key === 'ArrowUp') && !e.target.value.trim() && Array.isArray(C.queue) && C.queue.length) {
@@ -656,7 +663,7 @@ document.addEventListener('keydown', e => {
     }
   }
 });
-setInterval(() => { if (!document.hidden && !C.polls && (S.view === 'chat' || C.busy || C.jobs.length)) chatPoll().catch(() => {}); }, 1000);   // a hidden tab asks nothing (the page's own poll does the same)
+if (!CHAT_WS) setInterval(() => { if (!document.hidden && !C.polls && (S.view === 'chat' || C.busy || C.jobs.length)) chatPoll().catch(() => {}); }, 1000);   // a hidden tab asks nothing (the page's own poll does the same)
 
 /* Drag-and-drop & paste audio files in the standalone Assistant tab */
 let _chatDragDepth = 0;
@@ -687,12 +694,12 @@ async function chatUploadDropped(files) {
   await chatPoll();
 }
 document.addEventListener('dragenter', e => {
-  if (S.view !== 'chat' || !e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+  if (CHAT_WS || S.view !== 'chat' || !e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
   e.preventDefault(); _chatDragDepth++;
   const ov = $('#cdropOverlay'); if (ov) ov.hidden = false;
 });
 document.addEventListener('dragover', e => {
-  if (S.view !== 'chat' || !e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+  if (CHAT_WS || S.view !== 'chat' || !e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
   e.preventDefault();
 });
 document.addEventListener('dragleave', () => {
@@ -701,13 +708,13 @@ document.addEventListener('dragleave', () => {
   if (_chatDragDepth === 0) { const ov = $('#cdropOverlay'); if (ov) ov.hidden = true; }
 });
 document.addEventListener('drop', e => {
-  if (S.view !== 'chat' || !e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+  if (CHAT_WS || S.view !== 'chat' || !e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
   e.preventDefault(); _chatDragDepth = 0;
   const ov = $('#cdropOverlay'); if (ov) ov.hidden = true;
   chatUploadDropped(e.dataTransfer.files);
 });
 document.addEventListener('paste', e => {
-  if (S.view !== 'chat' || !e.clipboardData || !e.clipboardData.files || !e.clipboardData.files.length) return;
+  if (CHAT_WS || S.view !== 'chat' || !e.clipboardData || !e.clipboardData.files || !e.clipboardData.files.length) return;
   e.preventDefault();
   chatUploadDropped(e.clipboardData.files);
 });

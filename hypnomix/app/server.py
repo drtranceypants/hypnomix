@@ -2198,6 +2198,9 @@ _STATIC_FILE_LOCK = threading.Lock()
 _STATIC_FILE_CACHE = {}   # str(path) -> (mtime_ns, size, raw_bytes)
 
 
+WORKSPACE_FILES = ("/workspace.js", "/workspace.css", "/workchat.js", "/onboarding.js")
+
+
 def _read_static_file_cached(path):
     """Mtime+size validated file read so repeated GET /review.js (etc.) skip disk reads and trigger O(1) ETag/gzip cache hits."""
     key = str(path)
@@ -2700,6 +2703,8 @@ def make_handler(port):
             self._disarm()                                       # a GET has no body: the request has arrived
             if not self.local(page=u.path == "/"):
                 return self.send(403, {"error": "this computer only"}, close=True)
+            if u.path.startswith("/api/remix/"):                 # the Listening Zone (listening_api.py)
+                return self.listening(u)
             try:
                 from hypnomix.app import access as AC
                 if u.path == "/":
@@ -2926,7 +2931,7 @@ def make_handler(port):
                     r = NP.handle_get(u.path, q)
                     if r:
                         return self.send(*r)
-                if u.path in ("/setup.js", "/api/setup/state", "/api/setup/extras", "/api/setup/engine", "/api/setup/agent"):    # the guided setup (first run, the Setup button)
+                if u.path in ("/setup.js", "/api/setup/state", "/api/setup/found", "/api/setup/extras", "/api/setup/engine", "/api/setup/agent"):    # the guided setup (first run, the Setup button)
                     from hypnomix.app import setup as SU
                     r = SU.handle_get(u.path, q)
                     if r:
@@ -2941,8 +2946,13 @@ def make_handler(port):
                     r = TE.handle_get(u.path, q)
                     if r:
                         return self.send(*r)
+                if u.path in WORKSPACE_FILES:             # the page of the app without HypnoDAW: workspace, chat, guided setup
+                    return self.send(200, _read_static_file_cached(Path(__file__).with_name(u.path[1:])),
+                                     "text/css; charset=utf-8" if u.path.endswith(".css") else "text/javascript; charset=utf-8")
                 if u.path == "/review.js":                # the review screen's own script (keyboard, one player per card, batches)
                     return self.send(200, _read_static_file_cached(Path(__file__).with_name("review.js")), "text/javascript; charset=utf-8")
+                if u.path == "/listening.js":                # the Listening Zone (its data: /api/remix/, listening_api.py)
+                    return self.send(200, _read_static_file_cached(Path(__file__).with_name("listening.js")), "text/javascript; charset=utf-8")
                 if u.path == "/api/chat/stream":          # the chat while it is being written, as Server-Sent Events
                     from hypnomix.app import chat_stream as CST
                     return CST.serve(self, q)
@@ -3118,11 +3128,33 @@ def make_handler(port):
             finally:
                 self.close_connection = True
 
+        def listening(self, u):
+            """The Listening Zone: every method below /api/remix/, with its own checks and bodies (listening_api.py)."""
+            from hypnomix.app import listening_api as LA
+            try:
+                return LA.serve(self, u.path, u.query, TOKEN, port, _READ_WATCHDOG)
+            except (ConnectionError, TimeoutError, socket.timeout):
+                raise
+            except Exception as e:
+                return self.crashed(self.command, e)
+
+        def do_HEAD(self):
+            """HEAD is taken for the Listening Zone's sounds only."""
+            u = urlparse(self.path)
+            self._disarm()
+            if not self.local() or not u.path.startswith("/api/remix/"):
+                self.send_response(403 if u.path.startswith("/api/remix/") else 501)
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
+            return self.listening(u)
+
         def do_DELETE(self):
-            """DELETE is taken for one thing only: removing a saved user FX chain (/api/daw/fx-chains/<id>)."""
+            """DELETE is taken for two things only: a saved user FX chain (/api/daw/fx-chains/<id>), and a note or a waiting order (/api/remix/)."""
             u = urlparse(self.path)
             if not self.local():
                 return self.send(403, {"error": "this computer only"}, close=True)
+            if u.path.startswith("/api/remix/"):
+                return self.listening(u)
             from hypnomix.app import access as AC
             cl = (self.headers.get("Content-Length") or "0").strip()
             if self.headers.get("Transfer-Encoding") or not (cl.isascii() and cl.isdigit()) or int(cl[:12] or 0) > 64 * 1024:
@@ -3147,6 +3179,8 @@ def make_handler(port):
             u = urlparse(self.path)
             if not self.local():
                 return self.send(403, {"error": "this computer only"}, close=True)
+            if u.path.startswith("/api/remix/"):
+                return self.listening(u)
             from hypnomix.app import access as AC
             if u.path in ("/mcp", "/api/daw/upload", "/api/daw/push/frame-raw", "/api/chat/attachments/upload"):       # DAW mode & chat uploads: bodies of their own
                 if self.headers.get("Transfer-Encoding"):
