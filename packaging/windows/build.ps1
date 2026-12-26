@@ -41,13 +41,14 @@ if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
 New-Item -ItemType Directory -Force -Path $App, $Dist, "$App\bin" | Out-Null
 
 Write-Host "-- Python $PyVer (python-build-standalone, through uv)"
-$env:UV_PYTHON_INSTALL_DIR = "$Work\pythons"
+$PyCache = "$Repo\packaging\build\.pythons"
+New-Item -ItemType Directory -Force -Path $PyCache | Out-Null
+$env:UV_PYTHON_INSTALL_DIR = $PyCache
 uv python install --no-bin "cpython-$PyVer-windows-x86_64-none" | Out-Null
 if ($LASTEXITCODE) { throw "uv python install failed" }
-$Src = Get-ChildItem "$Work\pythons" -Directory | Where-Object Name -like "cpython-$PyVer*-windows-x86_64-none" | Select-Object -First 1
+$Src = Get-ChildItem $PyCache -Directory | Where-Object Name -like "cpython-$PyVer*-windows-x86_64-none" | Select-Object -First 1
 if (-not $Src) { throw "uv did not install Python $PyVer" }
 Copy-Item -Recurse $Src.FullName "$App\python"
-Remove-Item -Recurse -Force "$Work\pythons"
 Remove-Item Env:UV_PYTHON_INSTALL_DIR
 $Py = "$App\python\python.exe"
 Remove-Item -Force -ErrorAction SilentlyContinue "$App\python\Lib\EXTERNALLY-MANAGED"
@@ -59,7 +60,7 @@ foreach ($d in "test", "idlelib", "tkinter", "turtledemo", "ensurepip") {
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$App\python\tcl"
 
 Write-Host "-- HypnoMix and its packages"
-uv pip install --quiet --python $Py --no-cache --only-binary llvmlite --only-binary numba "$Repo[$Extras]" imageio-ffmpeg pip   # pip: Setup -> Extras installs the other extras with it
+uv pip install --quiet --python $Py --only-binary llvmlite --only-binary numba "$Repo[$Extras]" imageio-ffmpeg pip   # pip: Setup -> Extras installs the other extras with it
 if ($LASTEXITCODE) { throw "uv pip install failed" }
 
 Write-Host "-- ffmpeg"
@@ -70,16 +71,23 @@ uv pip uninstall --quiet --python $Py imageio-ffmpeg
 
 Write-Host "-- Rubber Band $RbVer (the official GPL command-line program, run as a separate program)"
 # Pinned and checked; the launcher and hypnomix (core/tools.py add_bundled_bin) put <app>\bin first on PATH.
-$RbZip = "$Work\rubberband-$RbVer-gpl-executable-windows.zip"
-Invoke-WebRequest -UseBasicParsing -Uri "https://breakfastquay.com/files/releases/rubberband-$RbVer-gpl-executable-windows.zip" -OutFile $RbZip
-if ((Get-FileHash -Algorithm SHA256 $RbZip).Hash.ToLower() -ne $RbWinSha256) { throw "Rubber Band download does not match its checksum" }
+$RbCache = "$Repo\packaging\build\.rubberband"
+New-Item -ItemType Directory -Force -Path $RbCache | Out-Null
+$RbZip = "$RbCache\rubberband-$RbVer-gpl-executable-windows.zip"
+if (-not (Test-Path $RbZip)) {
+  Invoke-WebRequest -UseBasicParsing -Uri "https://breakfastquay.com/files/releases/rubberband-$RbVer-gpl-executable-windows.zip" -OutFile $RbZip
+}
+if ((Get-FileHash -Algorithm SHA256 $RbZip).Hash.ToLower() -ne $RbWinSha256) {
+  Remove-Item -Force -ErrorAction SilentlyContinue $RbZip
+  throw "Rubber Band download does not match its checksum"
+}
 Expand-Archive -Force $RbZip "$Work\rubberband-x"
 $RbDir = "$Work\rubberband-x\rubberband-$RbVer-gpl-executable-windows"
 Copy-Item "$RbDir\rubberband.exe", "$RbDir\sndfile.dll" "$App\bin\"
 New-Item -ItemType Directory -Force -Path "$App\licenses\rubberband" | Out-Null
 Copy-Item "$RbDir\COPYING.txt" "$App\licenses\rubberband\COPYING.txt"
 (Get-Content -Raw "$Repo\packaging\rubberband-SOURCE.txt").Replace("@RB_VER@", $RbVer) | Set-Content -Encoding utf8 "$App\licenses\rubberband\SOURCE.txt"
-Remove-Item -Recurse -Force "$Work\rubberband-x", $RbZip
+Remove-Item -Recurse -Force "$Work\rubberband-x"
 & "$App\bin\rubberband.exe" --version
 if ($LASTEXITCODE) { throw "bundled rubberband does not run" }
 Remove-Item -Force -ErrorAction SilentlyContinue "$App\python\Scripts\hypnomix.exe"   # points at this build folder
