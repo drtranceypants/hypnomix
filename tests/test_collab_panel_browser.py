@@ -190,7 +190,9 @@ class CollabPanelBrowser(unittest.TestCase):
             self.assertTrue(made["mobileUrl"], made["lastError"])
 
             phone = ctx.new_page()
-            self._open_guest(phone, made["mobileUrl"], "**/mobile.js")
+            # AppServer binds 127.0.0.1, whereas LAN mode advertises the host's LAN IP (blocked by macOS Firewall on self-hosted runners).
+            guest_url = self.srv.base + "/" + made["mobileUrl"].split("://", 1)[1].split("/", 1)[1]
+            self._open_guest(phone, guest_url, "**/mobile.js")
             self.assertEqual(phone.locator("#mInfoBpm").text_content(), "about 94 BPM")
             self.assertEqual(phone.locator("#mInfoSig").text_content(), "4/4")
             self._on_the_ruler(phone, ruler, "() => document.getElementById('mBar').textContent.replace('Bar ', '')")

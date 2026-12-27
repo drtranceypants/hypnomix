@@ -65,12 +65,13 @@ def line_in(session_file: Path, region_id: str) -> dict[str, Any] | None:
     """The gain line of a region in a session file, or None when the file does not hold the region."""
     rate = 48000.0
     found: ET.Element | None = None
-    for ev, el in ET.iterparse(str(session_file), events=("start", "end")):
-        if ev == "start" and el.tag == "Session":
-            rate = float(el.get("sample-rate") or 48000)
-        elif ev == "end" and el.tag == "Region" and el.get("id") == region_id:
-            if found is None or el.find("Envelope") is not None:
-                found = el                       # the file lists the region twice: the one in the playlist carries its line
+    with open(session_file, "rb") as fh:
+        for ev, el in ET.iterparse(fh, events=("start", "end")):
+            if ev == "start" and el.tag == "Session":
+                rate = float(el.get("sample-rate") or 48000)
+            elif ev == "end" and el.tag == "Region" and el.get("id") == region_id:
+                if found is None or el.find("Envelope") is not None:
+                    found = el                       # the file lists the region twice: the one in the playlist carries its line
     if found is None:
         return None
     active = found.get("envelope-active") == "1"
@@ -80,24 +81,25 @@ def line_in(session_file: Path, region_id: str) -> dict[str, Any] | None:
 
 def chain_in(session_file: Path, track_id: str) -> dict[str, Any] | None:
     """What stands in a track, in its order, and how many sides reach its pan; None when the file has no such track."""
-    for _, el in ET.iterparse(str(session_file)):
-        if el.tag != "Route" or el.get("id") != track_id:
-            continue
-        chain: list[list[Any]] = []
-        count = {"plugin": 0, "send": 0}
-        sides = len([p for io in el.findall("IO") if io.get("direction") == "Input" for p in io.findall("Port") if p.get("type") == "audio"])
-        for p in el.findall("Processor"):
-            kind = p.get("type") or ""
-            if kind == "amp":
-                chain.append(["fader", 0])
-            elif kind in ("send", "intsend"):
-                chain.append(["send", count["send"]])
-                count["send"] += 1
-            elif p.find("ConfiguredOutput") is not None:
-                chain.append(["plugin", count["plugin"]])
-                count["plugin"] += 1
-                sides = sum(int(c.get("count") or 0) for c in p.findall("ConfiguredOutput/Channels") if c.get("type") == "audio") or sides
-        return {"chain": chain, "sides": sides}
+    with open(session_file, "rb") as fh:
+        for _, el in ET.iterparse(fh):
+            if el.tag != "Route" or el.get("id") != track_id:
+                continue
+            chain: list[list[Any]] = []
+            count = {"plugin": 0, "send": 0}
+            sides = len([p for io in el.findall("IO") if io.get("direction") == "Input" for p in io.findall("Port") if p.get("type") == "audio"])
+            for p in el.findall("Processor"):
+                kind = p.get("type") or ""
+                if kind == "amp":
+                    chain.append(["fader", 0])
+                elif kind in ("send", "intsend"):
+                    chain.append(["send", count["send"]])
+                    count["send"] += 1
+                elif p.find("ConfiguredOutput") is not None:
+                    chain.append(["plugin", count["plugin"]])
+                    count["plugin"] += 1
+                    sides = sum(int(c.get("count") or 0) for c in p.findall("ConfiguredOutput/Channels") if c.get("type") == "audio") or sides
+            return {"chain": chain, "sides": sides}
     return None
 
 
