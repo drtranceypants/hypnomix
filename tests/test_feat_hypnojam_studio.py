@@ -330,12 +330,14 @@ class HypnoJamBackendTests(unittest.TestCase):
                     DHJ.daemon_base_url()
 
     def test_without_an_engine_nothing_is_added_and_the_words_are_plain(self):
+        from hypnomix import extras as X
         eng = _FakeEngine()
         with tempfile.TemporaryDirectory() as td, mock.patch.object(DHJ, "_probe_daemon", return_value=None), \
                 mock.patch.object(DHJ, "find_daemon_binary", return_value=None), \
                 mock.patch.object(DHJ, "find_mrt_generate_binary", return_value=None), \
                 mock.patch.object(DHJ, "find_weights_dir", return_value=None), \
                 mock.patch.object(DHJ, "is_apple_silicon", return_value=True), \
+                mock.patch.object(X, "_platform_key", return_value=("darwin", "arm64")), \
                 mock.patch.object(Path, "home", return_value=Path(td)):
             before = json.dumps(DHJ.list_tracks(engine=eng))
             code, res = DHJ.handle_post("/api/daw/hypnojam/setup", {"source_track": "all_music", "arm_record": True}, engine=eng)
