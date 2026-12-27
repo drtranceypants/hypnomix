@@ -133,21 +133,38 @@ def has_cuda_gpu(min_vram_mb: int = 7500) -> bool:
 
 
 def has_vulkan_gpu() -> bool:
-    """True on Windows/Linux machines with a hardware Vulkan ICD/runtime available."""
+    """True on Windows/Linux machines with a hardware Vulkan GPU (never loader-only or software CPU ICDs)."""
     if sys.platform == "darwin":
         return False
-    if sys.platform == "win32":
-        sysroot = Path(os.environ.get("SystemRoot") or r"C:\Windows")
-        return (sysroot / "System32" / "vulkan-1.dll").is_file()
-    for icd_dir in (Path("/usr/share/vulkan/icd.d"), Path("/etc/vulkan/icd.d")):
+    vkinfo = shutil.which("vulkaninfo")
+    if vkinfo:
         try:
-            if icd_dir.is_dir():
-                for child in icd_dir.iterdir():
-                    nm = child.name.lower()
-                    if child.suffix.lower() == ".json" and "lvp" not in nm and "swiftshader" not in nm:
-                        return True
-        except OSError:
-            continue
+            r = subprocess.run(
+                [vkinfo, "--summary"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=3, stdin=subprocess.DEVNULL, **tools.no_window_kwargs(),
+            )
+            if r.returncode == 0:
+                out = (r.stdout or "").upper()
+                if "PHYSICAL_DEVICE_TYPE_DISCRETE_GPU" in out or "PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU" in out:
+                    return True
+                if "DEVICE_TYPE" in out or "DEVICETYPE" in out:
+                    return False
+        except Exception:
+            pass
+    if sys.platform != "win32":
+        has_dri = any(Path("/dev/dri").glob("renderD*")) if Path("/dev/dri").is_dir() else False
+        if not has_dri:
+            return False
+        for icd_dir in (Path("/usr/share/vulkan/icd.d"), Path("/etc/vulkan/icd.d")):
+            try:
+                if icd_dir.is_dir():
+                    for child in icd_dir.iterdir():
+                        nm = child.name.lower()
+                        if child.suffix.lower() == ".json" and "lvp" not in nm and "swiftshader" not in nm:
+                            return True
+            except OSError:
+                continue
     return False
 
 

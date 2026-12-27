@@ -281,12 +281,14 @@ class HypnoJamBackendTests(unittest.TestCase):
             (valid_weights / "models" / "mrt3_base").mkdir(parents=True)
             (valid_weights / "models" / "mrt3_base" / "mrt3_base.mlxfn").write_bytes(b"weights")
 
-            # Non-Apple-Silicon -> structured unavailable status without crashing
+            # Non-Apple-Silicon without CUDA/Vulkan GPU -> structured unavailable status without crashing
             with mock.patch.dict(os.environ, {
                 "HYPNOMIX_MRT3D_BIN": str(fake_bin),
                 "HYPNOMIX_MRT3_WEIGHTS": str(valid_weights),
                 "HYPNOMIX_MRT3D_URL": "http://127.0.0.1:19991",
-            }, clear=False), mock.patch.object(DHJ, "is_apple_silicon", return_value=False):
+            }, clear=False), mock.patch.object(DHJ, "is_apple_silicon", return_value=False), \
+                 mock.patch.object(DHJ, "has_cuda_gpu", return_value=False), \
+                 mock.patch.object(DHJ, "has_vulkan_gpu", return_value=False):
                 code, st = DHJ.handle_get("/api/daw/hypnojam/status")
                 self.assertEqual(code, 200)
                 self.assertTrue(st["ok"])
