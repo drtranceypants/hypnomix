@@ -1,6 +1,8 @@
 """HypnoDAW · Embedded Zero-Daemon HypnoJam (Magenta RealTime 3) Backend.
 
-Supervises the local Apple Silicon `hypnomix-mrt3d` accompaniment sidecar daemon
+Supervises the local `hypnomix-mrt3d` / `hypnomix-mrt3d-ggml` accompaniment
+sidecar daemon (Apple Silicon Metal/MLX, Windows CUDA/Vulkan, Linux Vulkan),
+runs offline bar-aligned accompaniment via `mrt-generate` (`mrt.cpp v0.5.0`),
 and exposes the Studio HTTP routes:
 
   GET  /api/daw/hypnojam/status  -> daemon status, availability, config, telemetry
@@ -9,7 +11,8 @@ and exposes the Studio HTTP routes:
   POST /api/daw/hypnojam/stop    -> cleanly stop Studio-managed daemon
   POST /api/daw/hypnojam/config  -> validate & forward prompt/role/sliders
   POST /api/daw/hypnojam/reset   -> reset live accompaniment groove context
-  POST /api/daw/hypnojam/setup   -> 1-click zero-feedback DAW jam & record setup
+  POST /api/daw/hypnojam/setup   -> 1-click zero-feedback DAW jam & record setup (with Silent Guide Track)
+  POST /api/daw/hypnojam/render  -> offline bar-aligned MRT3 accompaniment via mrt-generate
 """
 from __future__ import annotations
 
@@ -128,14 +131,125 @@ def has_cuda_gpu(min_vram_mb: int = 7500) -> bool:
     return False
 
 
+def has_vulkan_gpu() -> bool:
+    """True on Windows/Linux machines with a hardware Vulkan ICD/runtime available."""
+    if sys.platform == "darwin":
+        return False
+    if sys.platform == "win32":
+        sysroot = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+        return (sysroot / "System32" / "vulkan-1.dll").is_file()
+    for icd_dir in (Path("/usr/share/vulkan/icd.d"), Path("/etc/vulkan/icd.d")):
+        try:
+            if icd_dir.is_dir():
+                for child in icd_dir.iterdir():
+                    nm = child.name.lower()
+                    if child.suffix.lower() == ".json" and "lvp" not in nm and "swiftshader" not in nm:
+                        return True
+        except OSError:
+            continue
+    return False
+
+
+def compute_backend() -> str:
+    """Hardware compute backend for mrt.cpp: 'metal', 'cuda', 'vulkan', or 'cpu'."""
+    override = os.environ.get("HYPNOMIX_MRT3_COMPUTE", "").strip().lower()
+    if override in ("metal", "cuda", "vulkan", "cpu"):
+        return override
+    if is_apple_silicon():
+        return "metal"
+    if has_cuda_gpu():
+        return "cuda"
+    if has_vulkan_gpu():
+        return "vulkan"
+    return "cpu"
+
+
+def _has_mlx_weights(weights_dir: str | None) -> bool:
+    if not weights_dir:
+        return False
+    p = Path(weights_dir)
+    return (p / "models" / "mrt3_base" / "mrt3_base.mlxfn").is_file() or (p / "mrt3_base.mlxfn").is_file()
+
+
+def find_gguf_models(weights_dir: str | None = None) -> tuple[str, str] | None:
+    """Return (model_gguf, codec_gguf) paths when MRT3 GGUF weights are present."""
+    candidates: list[Path] = []
+    if weights_dir:
+        candidates.append(Path(weights_dir))
+    env_weights = os.environ.get("HYPNOMIX_MRT3_WEIGHTS", "").strip()
+    if env_weights:
+        candidates.append(_env_path(env_weights))
+    candidates.append(_hypnomix_home() / "models" / "mrt3")
+    candidates.append(_hypnomix_home() / "models" / "magenta-rt-v3")
+
+    model_names = (
+        "magenta-realtime-3-base-Q4_K_M.gguf",
+        "magenta-realtime-3-base-Q8_0.gguf",
+        "magenta-realtime-3-base-F16.gguf",
+        "magenta-realtime-3-base-F32.gguf",
+    )
+    codec_names = (
+        "spectrostream-mrt3-F32.gguf",
+        "spectrostream-mrt3-F16.gguf",
+    )
+    for d in candidates:
+        try:
+            if not d.is_dir():
+                continue
+            m = next((d / nm for nm in model_names if (d / nm).is_file()), None)
+            c = next((d / nm for nm in codec_names if (d / nm).is_file()), None)
+            if m and c:
+                return str(m), str(c)
+        except OSError:
+            continue
+    return None
+
+
+def find_mrt_generate_binary() -> str | None:
+    """Locate the `mrt-generate` offline/streaming CLI from mrt.cpp v0.5.0."""
+    candidates: list[Path] = []
+    env_bin = os.environ.get("HYPNOMIX_MRT_GENERATE_BIN", "").strip()
+    if env_bin:
+        candidates.append(_env_path(env_bin))
+    bn = "mrt-generate.exe" if sys.platform == "win32" else "mrt-generate"
+    try:
+        exe_parent = Path(sys.executable).resolve().parent
+        candidates.extend([
+            exe_parent / bn,
+            exe_parent / "bin" / bn,
+            exe_parent.parent / "Resources" / "bin" / bn,
+        ])
+    except OSError:
+        pass
+    try:
+        candidates.append(Path(__file__).resolve().parents[2] / "bin" / bn)
+    except (IndexError, OSError):
+        pass
+    which_bin = shutil.which(bn)
+    if which_bin:
+        candidates.append(Path(which_bin))
+    candidates.append(_hypnomix_home() / "bin" / bn)
+    candidates.append(Path.home() / "Library" / "Application Support" / "HypnoMix" / "bin" / bn)
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                return str(cand)
+        except OSError:
+            continue
+    return None
+
+
 def preferred_backend() -> str:
-    """Select the local HypnoJam inference backend: 'mlx' (Apple Silicon), 'ggml' (CUDA/mrt.cpp), or 'unsupported'."""
+    """Select the local HypnoJam inference backend: 'ggml' (mrt.cpp Metal/CUDA/Vulkan), 'mlx', or 'unsupported'."""
     override = os.environ.get("HYPNOMIX_MRT3_BACKEND", "").strip().lower()
     if override in ("mlx", "ggml"):
         return override
     if is_apple_silicon():
+        wdir = find_weights_dir()
+        if find_gguf_models(wdir) is not None and not _has_mlx_weights(wdir):
+            return "ggml"
         return "mlx"
-    if has_cuda_gpu():
+    if has_cuda_gpu() or has_vulkan_gpu():
         return "ggml"
     return "unsupported"
 
@@ -281,9 +395,10 @@ def find_weights_dir() -> str | None:
 def _engine_offer(backend: str) -> str:
     """Where a person gets the missing engine: the exact place in Setup, or "" when this version has none for this computer."""
     try:
-        if backend == "ggml":
+        if backend in ("ggml", "mlx"):
             from hypnomix import extras
-            return f"Setup > Extras > {extras.EXTRAS['hypnojam_ggml']['title']}" if extras._extra_support("hypnojam_ggml")[0] else ""
+            if extras._extra_support("hypnojam_ggml")[0]:
+                return f"Setup > Extras > {extras.EXTRAS['hypnojam_ggml']['title']}"
         from hypnomix.app import native_plugins
         for o in native_plugins.manifest()["optional"]:
             view = native_plugins._optional_view(o)
@@ -303,7 +418,7 @@ def _unavailable_details(
     eff_backend = backend if backend is not None else ("mlx" if apple_silicon else "unsupported")
     if eff_backend == "unsupported":
         return (
-            "HypnoJam real-time accompaniment requires an Apple Silicon Mac (M1/M2/M3/M4) or a Windows/Linux PC with an NVIDIA CUDA GPU (8 GB+ VRAM).",
+            "HypnoJam accompaniment requires an Apple Silicon Mac (Metal) or a Windows/Linux PC with an NVIDIA CUDA or Vulkan GPU.",
             _INSTEAD,
         )
     if not binary or not weights_dir:
@@ -652,9 +767,12 @@ def get_status(
     """
     apple_silicon = is_apple_silicon()
     backend = preferred_backend()
+    comp_backend = compute_backend()
     platform_ok = apple_silicon or (backend == "ggml")
     binary = find_daemon_binary()
+    mrt_gen_binary = find_mrt_generate_binary()
     weights_dir = find_weights_dir()
+    gguf_models = find_gguf_models(weights_dir)
     base_url = daemon_base_url()
     port = _effective_port(base_url)
 
@@ -665,11 +783,13 @@ def get_status(
 
     remote = _probe_daemon(timeout=0.8)
     running = remote is not None
-    available = bool(running or (platform_ok and binary and weights_dir))
+    live_available = bool(running or (platform_ok and binary and weights_dir))
+    offline_available = bool(platform_ok and mrt_gen_binary and gguf_models is not None)
+    available = bool(live_available or offline_available)
     reason = ""
     setup_hint = ""
     if not available:
-        reason, setup_hint = _unavailable_details(apple_silicon, binary, weights_dir, backend=backend)
+        reason, setup_hint = _unavailable_details(apple_silicon, binary or mrt_gen_binary, weights_dir, backend=backend)
 
     busy_ms: float | None = None
     frame_ms: float | None = None
@@ -737,13 +857,17 @@ def get_status(
     return {
         "ok": True,
         "available": available,
+        "live_available": live_available,
+        "offline_available": offline_available,
         "running": running,
         "starting": starting,
         "managed": bool(managed),
         "state": state,
         "backend": backend,
+        "compute_backend": comp_backend,
         "apple_silicon": apple_silicon,
         "binary": binary,
+        "mrt_generate_binary": mrt_gen_binary,
         "weights_dir": weights_dir,
         "url": base_url,
         "port": port,
@@ -863,10 +987,13 @@ def ensure_started(
         "--role", str(daemon_role),
     ]
     wpath = Path(weights_dir)
-    if (wpath / "models" / "mrt3_base").is_dir():
-        cmd.extend(["--model-dir", str(wpath / "models" / "mrt3_base")])
-    if (wpath / "resources").is_dir():
-        cmd.extend(["--resources-dir", str(wpath / "resources")])
+    if "ggml" in Path(binary).name.lower():
+        cmd.extend(["--weights", str(wpath), "--backend", compute_backend()])
+    else:
+        if (wpath / "models" / "mrt3_base").is_dir():
+            cmd.extend(["--model-dir", str(wpath / "models" / "mrt3_base")])
+        if (wpath / "resources").is_dir():
+            cmd.extend(["--resources-dir", str(wpath / "resources")])
 
     with _LOCK:
         # Double-check inside lock so concurrent callers do not double-spawn
@@ -1165,6 +1292,7 @@ def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
         return 400, {"ok": False, "error": str(exc)}
 
     source_track = str(body.get("source_track") or "all_music").strip() or "all_music"
+    silent_guide = bool(body.get("silent_guide", False))
     if "arm_record" in body:
         arm_record = bool(body.get("arm_record"))
     elif "record_jam" in body:
@@ -1199,10 +1327,13 @@ def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
             "Studio engine is offline (Demo mode): previewing zero-feedback HypnoJam routing locally.",
             "Prepared 'HypnoJam AI' stereo bus (HypnoJam plugin: Input=Sidechain, Dry=0%, Wet=100%).",
         ]
-        if source_track == "new":
-            steps.insert(1, "Prepared stereo 'Jam Input' track feeding 'HypnoJam AI' post-fader at 0 dB.")
+        if source_track in ("new", "guide"):
+            tname = "HypnoJam Guide" if silent_guide else "Jam Input"
+            send_kind = "pre-fader (muted at Master)" if silent_guide else "post-fader at 0 dB"
+            steps.insert(1, f"Prepared stereo '{tname}' track feeding 'HypnoJam AI' {send_kind}.")
         else:
-            steps.insert(1, "Routed music tracks to 'HypnoJam AI' (excluding Master, AI bus, and Rec track).")
+            send_kind = "pre-fader (Silent Guide muted at Master)" if silent_guide else "post-fader"
+            steps.insert(1, f"Routed music tracks to 'HypnoJam AI' {send_kind} (excluding Master, AI bus, and Rec track).")
         if arm_record:
             steps.append("Prepared armed 'HypnoJam Rec' track recording from 'HypnoJam AI' (monitoring=disk).")
         return 200, {
@@ -1210,6 +1341,7 @@ def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
             "connected": False,
             "demo": True,
             "source_track": source_track,
+            "silent_guide": silent_guide,
             "arm_record": arm_record,
             "ai_bus_id": "hypnojam_ai",
             "rec_track_id": "hypnojam_rec" if arm_record else None,
@@ -1231,22 +1363,23 @@ def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
 
         # 1. Resolve source track(s) that feed HypnoJam (strictly zero feedback)
         source_ids: list[str] = []
-        if source_track == "new":
-            if "Jam Input" in by_name:
-                src_id = str(by_name["Jam Input"]["id"])
-                steps.append(f"Reused existing 'Jam Input' track (id {src_id})")
+        if source_track in ("new", "guide"):
+            want_name = "HypnoJam Guide" if (silent_guide or source_track == "guide") else "Jam Input"
+            if want_name in by_name:
+                src_id = str(by_name[want_name]["id"])
+                steps.append(f"Reused existing '{want_name}' track (id {src_id})")
             else:
                 created = _engine_mcp_call(
                     eng,
                     "tracks_add",
-                    {"type": "audio", "count": 1, "name": "Jam Input", "inputChannels": 2, "outputChannels": 2},
+                    {"type": "audio", "count": 1, "name": want_name, "inputChannels": 2, "outputChannels": 2},
                 )
-                src_id = _extract_created_id(created, eng, "Jam Input")
+                src_id = _extract_created_id(created, eng, want_name)
                 try:
                     _engine_mcp_call(eng, "track_set_monitoring", {"track_id": src_id, "mode": "in"})
                 except Exception:
                     pass
-                steps.append(f"Created stereo audio track 'Jam Input' (id {src_id})")
+                steps.append(f"Created stereo audio track '{want_name}' (id {src_id})")
             source_ids = [src_id]
         elif source_track == "all_music":
             for tr in tracks:
@@ -1375,8 +1508,9 @@ def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
                 rec_id = _extract_created_id(created_rec, eng, "HypnoJam Rec")
                 steps.append(f"Created stereo audio track 'HypnoJam Rec' (id {rec_id})")
 
-        # 5. Add post-fader 0 dB sends from source track(s) -> 'HypnoJam AI' (strictly excluding AI bus & Rec)
+        # 5. Add 0 dB sends from source track(s) -> 'HypnoJam AI' (pre-fader when silent_guide=True, strictly excluding AI bus & Rec)
         sends_added = 0
+        silenced_guides = 0
         for sid in source_ids:
             if sid == ai_bus_id or (rec_id is not None and sid == rec_id):
                 continue
@@ -1384,13 +1518,34 @@ def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
                 _engine_mcp_call(
                     eng,
                     "track_add_send",
-                    {"id": sid, "targetId": ai_bus_id, "db": 0.0, "enabled": True, "postFader": True},
+                    {"id": sid, "targetId": ai_bus_id, "db": 0.0, "enabled": True, "postFader": not silent_guide},
                 )
                 sends_added += 1
             except Exception:
                 pass
+            if silent_guide:
+                silenced = False
+                for tool_name, tool_args in (
+                    ("track_set_fader_db", {"id": sid, "db": -193.0}),
+                    ("track_set_gain", {"id": sid, "db": -193.0}),
+                    ("track_set_mute", {"id": sid, "value": True}),
+                ):
+                    try:
+                        _engine_mcp_call(eng, tool_name, tool_args)
+                        silenced = True
+                        break
+                    except Exception:
+                        continue
+                if silenced:
+                    silenced_guides += 1
         if sends_added:
-            steps.append(f"Routed {sends_added} post-fader 0 dB send(s) -> 'HypnoJam AI'")
+            if silent_guide:
+                steps.append(
+                    f"Routed {sends_added} pre-fader 0 dB Silent Guide send(s) -> 'HypnoJam AI' "
+                    f"(silenced {silenced_guides} guide track(s) at Master so only HypnoJam is heard)"
+                )
+            else:
+                steps.append(f"Routed {sends_added} post-fader 0 dB send(s) -> 'HypnoJam AI'")
 
         # 6. Wire 'HypnoJam AI' stereo output -> 'HypnoJam Rec' input, disk monitoring, arm record
         if arm_record and rec_id is not None:
@@ -1428,18 +1583,165 @@ def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
             "connected": True,
             "demo": False,
             "source_track": source_track,
+            "silent_guide": silent_guide,
             "arm_record": arm_record,
             "ai_bus_id": ai_bus_id,
             "rec_track_id": rec_id,
             "source_ids": source_ids,
             "plugin_inserted": plugin_inserted,
             "sends_added": sends_added,
+            "silenced_guides": silenced_guides,
             "armed": bool(arm_record and rec_id is not None),
             "daemon": daemon_st,
             "steps": steps,
         }
     except Exception as exc:
         return 500, {"ok": False, "connected": True, "error": str(exc), "steps": steps, "daemon": daemon_st}
+
+
+_MRT_CLI_ROLES: dict[int, str] = {
+    0: "all",
+    1: "bass",
+    2: "drums",
+    3: "other",
+    4: "bass+drums",
+    5: "bass+other",
+    6: "drums+other",
+    7: "all",
+}
+
+
+def render_accompaniment(body: Any) -> tuple[int, dict[str, Any]]:
+    """Render offline bar-aligned MRT3 accompaniment via `mrt-generate` (mrt.cpp v0.5.0).
+
+    Non-destructive: reads `input_path` and writes a new stereo 48 kHz WAV into
+    `<HYPNOMIX_HOME>/hypnojam-renders/`. Supports `silent_guide=True` so a muted
+    chord/click/bass stem can steer HypnoJam's tempo and harmony cleanly.
+    """
+    if body is None or not isinstance(body, dict):
+        return 400, {"ok": False, "error": "request body must be a JSON object"}
+
+    raw_in = str(body.get("input_path") or "").strip()
+    if not raw_in:
+        return 400, {"ok": False, "error": "input_path is required"}
+    in_path = _env_path(raw_in)
+    if not in_path.is_file():
+        return 404, {"ok": False, "error": f"input audio file not found: {raw_in}"}
+
+    try:
+        cfg_patch = _validate_config_patch(body)
+    except ValueError as exc:
+        return 400, {"ok": False, "error": str(exc)}
+
+    with _LOCK:
+        merged = {**_CONFIG, **cfg_patch}
+
+    role_id = int(merged["role"])
+    cli_role = _MRT_CLI_ROLES.get(role_id, "drums")
+    silent_guide = bool(body.get("silent_guide", False))
+
+    prime_bars = 0
+    if "prime_bars" in body and body["prime_bars"] is not None:
+        pb = body["prime_bars"]
+        if isinstance(pb, bool) or not isinstance(pb, int) or pb < 0 or pb > 16:
+            return 400, {"ok": False, "error": "prime_bars must be an integer between 0 and 16"}
+        prime_bars = pb
+
+    prime_bpm: float | None = None
+    if "prime_bpm" in body and body["prime_bpm"] is not None:
+        bv = _safe_float_or_none(body["prime_bpm"])
+        if bv is None or bv < 30.0 or bv > 300.0:
+            return 400, {"ok": False, "error": "prime_bpm must be between 30 and 300"}
+        prime_bpm = bv
+
+    beats_per_bar = 4
+    if "beats_per_bar" in body and body["beats_per_bar"] is not None:
+        bpb = body["beats_per_bar"]
+        if isinstance(bpb, bool) or not isinstance(bpb, int) or bpb < 1 or bpb > 16:
+            return 400, {"ok": False, "error": "beats_per_bar must be an integer between 1 and 16"}
+        beats_per_bar = bpb
+
+    seed = 42
+    if "seed" in body and body["seed"] is not None:
+        sd = body["seed"]
+        if isinstance(sd, bool) or not isinstance(sd, int) or sd < 0 or sd > 2**31 - 1:
+            return 400, {"ok": False, "error": "seed must be a non-negative integer"}
+        seed = sd
+
+    mrt_bin = find_mrt_generate_binary()
+    models = find_gguf_models()
+    if not mrt_bin or models is None:
+        offer = _engine_offer("ggml")
+        hint = f" Install it from {offer}." if offer else ""
+        return 409, {
+            "ok": False,
+            "error": f"HypnoJam offline engine (mrt-generate + MRT3 GGUF models) is not installed.{hint}",
+        }
+
+    model_gguf, codec_gguf = models
+    out_dir = _hypnomix_home() / "hypnojam-renders"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    safe_stem = "".join(ch if (ch.isalnum() or ch in "-_") else "_" for ch in in_path.stem)[:48] or "clip"
+    safe_role = cli_role.replace("+", "_")
+    out_path = out_dir / f"{safe_stem}_hypnojam_{safe_role}_{int(time.time() * 1000)}.wav"
+
+    comp = compute_backend()
+    style_g = max(-1.0, min(4.0, float(merged["style_strength"])))
+    audio_g = max(0.0, min(2.0, float(merged["audio_follow"])))
+    role_g = max(-1.0, min(4.0, float(merged["role_strength"])))
+    temp = float(merged["temperature"])
+
+    cmd = [
+        mrt_bin,
+        "--wav", model_gguf, codec_gguf, str(in_path), str(out_path),
+        "--backend", comp,
+        "--role", cli_role,
+        "--temperature", f"{temp:.3f}",
+        "--guidance", f"{style_g:.2f},{audio_g:.2f},{role_g:.2f}",
+        "--seed", str(seed),
+    ]
+    if prime_bars > 0:
+        cmd.extend(["--prime-bars", str(prime_bars), "--beats-per-bar", str(beats_per_bar)])
+        if prime_bpm is not None:
+            cmd.extend(["--prime-bpm", f"{prime_bpm:.2f}"])
+
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
+            stdin=subprocess.DEVNULL,
+            **tools.no_window_kwargs(),
+        )
+    except subprocess.TimeoutExpired:
+        return 504, {"ok": False, "error": "HypnoJam offline render timed out."}
+    except OSError as exc:
+        return 500, {"ok": False, "error": f"Failed to run mrt-generate: {exc}"}
+
+    elapsed_s = round(time.monotonic() - t0, 3)
+    if proc.returncode != 0 or not out_path.is_file():
+        tail = (proc.stderr or proc.stdout or "").strip()[-400:]
+        return 500, {
+            "ok": False,
+            "error": f"mrt-generate failed (exit {proc.returncode}): {tail or 'no output WAV produced'}",
+            "elapsed_s": elapsed_s,
+        }
+
+    return 200, {
+        "ok": True,
+        "output_path": str(out_path),
+        "input_path": str(in_path),
+        "role": role_id,
+        "role_cli": cli_role,
+        "backend": "ggml",
+        "compute_backend": comp,
+        "silent_guide": silent_guide,
+        "elapsed_s": elapsed_s,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1506,6 +1808,9 @@ def handle_post(
 
     if path == "/api/daw/hypnojam/setup":
         return run_setup(body, engine=engine)
+
+    if path == "/api/daw/hypnojam/render":
+        return render_accompaniment(body)
 
     if path == "/api/daw/hypnojam/human-feel-sync":
         artist_id = str(body.get("artist_id") or "default")

@@ -45,25 +45,49 @@ STEMS_CPP_MODELS = (
     ("mel_band_roformer_kim-0.2B-v1.0-F16.gguf", "https://huggingface.co/thepatch/mel-band-roformer-kim-GGUF/resolve/c94578e0fc8b280270cdb47e7e4822d6c76e1331/mel_band_roformer_kim-0.2B-v1.0-F16.gguf"),
 )
 
-MRT_CPP_VERSION = "v0.4.0"
+MRT_CPP_VERSION = "v0.5.0"
 MRT_CPP_RUNTIME_ASSETS = {
+    ("darwin", "arm64"): (
+        (
+            f"https://github.com/betweentwomidnights/mrt.cpp/releases/download/{MRT_CPP_VERSION}/darius-{MRT_CPP_VERSION}-macos-arm64.zip",
+            "7539866c8aa65ddcc2a4cddf5f1dfa28d8151c65ad6fc00b08e1f36dc4fea6ef",
+        ),
+    ),
     ("windows", "x86_64"): (
         (
             f"https://github.com/betweentwomidnights/mrt.cpp/releases/download/{MRT_CPP_VERSION}/darius-{MRT_CPP_VERSION}-windows-x64-core.zip",
-            "27b77fc2bbb97818e274f8a97029710299aaa07448726c3d91938b5659224e5e",
+            "e54d1bcc5e364f791f8591152b5fb1189d94b2042e3846e71db4600c0c86813c",
         ),
         (
             f"https://github.com/betweentwomidnights/mrt.cpp/releases/download/{MRT_CPP_VERSION}/darius-{MRT_CPP_VERSION}-windows-x64-cuda.zip",
-            "66b25574066f101183d194db8171bff6862366b6172902a154b952d1e3bd8dd0",
+            "b83ad95b1ee0a7b28fc0bed2adcd3709d8804be4cfc6830ac3801494f899b22c",
         ),
     ),
     ("linux", "x86_64"): (
         (
             f"https://github.com/betweentwomidnights/mrt.cpp/releases/download/{MRT_CPP_VERSION}/darius-{MRT_CPP_VERSION}-linux-x64-core.zip",
-            "7cb8b32f91b04800dc1f7412246a0fac459a753d13c0261bf237ff707b3c5e88",
+            "56a8494fb0ab562c4e2d563367a162da88179fb362ee2bfb948eb2c43e1d909f",
+        ),
+        (
+            f"https://github.com/betweentwomidnights/mrt.cpp/releases/download/{MRT_CPP_VERSION}/darius-{MRT_CPP_VERSION}-linux-x64-vulkan.zip",
+            "b16faf4fd2a17ec1eb4048b02a0f958e7e2d24c18fb79ee58962ca8d90481434",
+        ),
+    ),
+    ("linux", "arm64"): (
+        (
+            f"https://github.com/betweentwomidnights/mrt.cpp/releases/download/{MRT_CPP_VERSION}/darius-{MRT_CPP_VERSION}-linux-arm64-core.zip",
+            "88f3753039ea252c80c0530edbe32044d4b6557b86994ff7289aa36228b6f196",
+        ),
+        (
+            f"https://github.com/betweentwomidnights/mrt.cpp/releases/download/{MRT_CPP_VERSION}/darius-{MRT_CPP_VERSION}-linux-arm64-vulkan.zip",
+            "c89ca30e7d8c83db9402778b5b011185fdd3dad237b4884a460a02aaa2893294",
         ),
     ),
 }
+MRT_CPP_WINDOWS_VULKAN_ASSET = (
+    f"https://github.com/betweentwomidnights/mrt.cpp/releases/download/{MRT_CPP_VERSION}/darius-{MRT_CPP_VERSION}-windows-x64-vulkan.zip",
+    "57fe21a3d695a672f0e73ea32e261d6699707aa3ebe26e4d9866ebc1af063913",
+)
 MRT_CPP_MODELS = (
     ("magenta-realtime-3-base-Q4_K_M.gguf", "https://huggingface.co/thepatch/Magenta-RealTime-3-GGUF/resolve/c9924b9df4d30ead750c178499b590736fa69891/magenta-realtime-3-base-Q4_K_M.gguf"),
     ("spectrostream-mrt3-F32.gguf", "https://huggingface.co/thepatch/Magenta-RealTime-3-GGUF/resolve/c9924b9df4d30ead750c178499b590736fa69891/spectrostream-mrt3-F32.gguf"),
@@ -91,14 +115,15 @@ EXTRAS = {
         no_pip=True,
     ),
     "hypnojam_ggml": dict(
-        title="HypnoJam Live Accompaniment (NVIDIA CUDA)",
+        title="HypnoJam AI Bandmate (MRT3 via mrt.cpp)",
         modules=[],
-        license="MIT (mrt.cpp) + CC-BY-4.0 (Google DeepMind MRT3 weights)",
-        size="about 2.1 GB (CUDA runtime + quantized MRT3 GGUF models)",
+        license="MIT (mrt.cpp v0.5.0) + CC-BY-4.0 (Google DeepMind MRT3 weights)",
+        size="about 1.9 GB (mrt.cpp v0.5.0 runtime + quantized MRT3 GGUF models)",
         commands=[],
-        what="Real-time Magenta RealTime 3 live accompaniment on Windows/Linux PCs with an NVIDIA CUDA GPU (8 GB+ VRAM).",
+        what="Magenta RealTime 3 accompaniment on Apple Silicon (Metal), Windows (CUDA/Vulkan), and Linux (Vulkan). "
+             "Renders offline bar-aligned accompaniment faster than real time and supports live jamming on Pro/Max Macs and desktop GPUs.",
         no_pip=True,
-        requires_cuda=True,
+        requires_mrt_gpu=True,
     ),
     "reference": dict(title="Reference matching", modules=["matchering"], license="GPL-3.0 (matchering)",
                       size="about 150 MB", commands=["reference"],
@@ -186,16 +211,19 @@ def requirements(name):
 
 def _extra_support(name):
     """Return (supported, reason) for hardware-gated extras so unsupported machines never install silent plugins."""
-    if EXTRAS[name].get("requires_cuda"):
+    if EXTRAS[name].get("requires_mrt_gpu") or EXTRAS[name].get("requires_cuda"):
         try:
             from hypnomix.app import daw_hypnojam as DHJ
-            if DHJ.has_cuda_gpu() and _platform_key() in MRT_CPP_RUNTIME_ASSETS:
-                if DHJ.find_daemon_binary() is None:        # the download holds the runtime and the model, not the program that plays with them
-                    return False, "Not in this version yet: the program that plays with this model is not released."
+            pkey = _platform_key()
+            if pkey not in MRT_CPP_RUNTIME_ASSETS:
+                return False, "Needs an Apple Silicon Mac (Metal) or a Windows/Linux PC with an NVIDIA CUDA or Vulkan GPU"
+            if pkey == ("darwin", "arm64"):
+                return True, ""
+            if DHJ.has_cuda_gpu() or DHJ.has_vulkan_gpu():
                 return True, ""
         except Exception:
             pass
-        return False, "Needs a Windows or Linux PC with an NVIDIA CUDA GPU (8 GB+ VRAM)"
+        return False, "Needs an Apple Silicon Mac (Metal) or a Windows/Linux PC with an NVIDIA CUDA or Vulkan GPU"
     return True, ""
 
 
@@ -487,7 +515,8 @@ def _run_stems_native(name):
 def _extract_runtime_libs(zip_path, bin_dir, job):
     bin_dir = Path(bin_dir)
     bin_dir.mkdir(parents=True, exist_ok=True)
-    lib_exts = (".dylib", ".dll", ".so")
+    lib_exts = (".dylib", ".dll", ".so", ".metallib")
+    exe_names = {"mrt-generate", "mrt-generate.exe", "darius-server", "darius-server.exe"}
     extracted = []
     with zipfile.ZipFile(str(zip_path), "r") as zf:
         for info in zf.infolist():
@@ -497,12 +526,31 @@ def _extract_runtime_libs(zip_path, bin_dir, job):
             if any(p in ("..", "") or p.startswith("/") or ":" in p for p in parts):
                 raise ValueError(f"unsafe path in archive: {info.filename}")
             base = Path(info.filename).name
-            if any(base.endswith(ext) or f"{ext}." in base for ext in lib_exts):
+            is_lib = any(base.endswith(ext) or f"{ext}." in base for ext in lib_exts)
+            is_exe = base.lower() in exe_names
+            if is_lib or is_exe:
                 target = bin_dir / base
                 with zf.open(info, "r") as src, open(target, "wb") as dst:
                     shutil.copyfileobj(src, dst)
+                if is_exe and os.name != "nt":
+                    target.chmod(0o755)
                 extracted.append(base)
-    _log(job, f"  installed {len(extracted)} runtime libraries -> {bin_dir}\n")
+    _log(job, f"  installed {len(extracted)} runtime files -> {bin_dir}\n")
+
+
+def _select_mrt_runtime_assets(pkey):
+    """Select the prebuilt mrt.cpp v0.5.0 archive list for the host platform & GPU backend."""
+    assets = MRT_CPP_RUNTIME_ASSETS.get(pkey)
+    if not assets:
+        return None
+    if pkey == ("windows", "x86_64") and len(assets) >= 2:
+        try:
+            from hypnomix.app import daw_hypnojam as DHJ
+            if not DHJ.has_cuda_gpu() and DHJ.has_vulkan_gpu():
+                return (assets[0], MRT_CPP_WINDOWS_VULKAN_ASSET)
+        except Exception:
+            pass
+    return assets
 
 
 def _run_hypnojam_ggml(name):
@@ -515,9 +563,9 @@ def _run_hypnojam_ggml(name):
         models_dir.mkdir(parents=True, exist_ok=True)
 
         pkey = _platform_key()
-        assets = MRT_CPP_RUNTIME_ASSETS.get(pkey)
+        assets = _select_mrt_runtime_assets(pkey)
         if not assets:
-            raise RuntimeError(f"no prebuilt mrt.cpp CUDA runtime for {pkey[0]}/{pkey[1]}")
+            raise RuntimeError(f"no prebuilt mrt.cpp runtime for {pkey[0]}/{pkey[1]}")
 
         with tempfile.TemporaryDirectory(prefix="hypnomix-mrt3-dl-") as td:
             for url, sha in assets:
@@ -535,7 +583,7 @@ def _run_hypnojam_ggml(name):
 
         ok = installed(name)
         if ok:
-            _log(job, "HypnoJam NVIDIA CUDA runtime and MRT3 GGUF models are ready.\n")
+            _log(job, "HypnoJam mrt.cpp v0.5.0 runtime and MRT3 GGUF models are ready.\n")
         else:
             _log(job, "Download finished, but the runtime or one of the MRT3 models could not be verified.\n")
     except Exception as e:
@@ -571,7 +619,7 @@ def install(name):
         threading.Thread(target=_run_stems_native, args=(name,), daemon=True).start()
         return status()
     if is_native and name == "hypnojam_ggml":
-        _log(_jobs[name], f"Installing HypnoJam NVIDIA CUDA runtime (mrt.cpp {MRT_CPP_VERSION})...\n")
+        _log(_jobs[name], f"Installing HypnoJam runtime (mrt.cpp {MRT_CPP_VERSION})...\n")
         threading.Thread(target=_run_hypnojam_ggml, args=(name,), daemon=True).start()
         return status()
     try:

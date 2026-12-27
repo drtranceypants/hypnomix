@@ -42,26 +42,42 @@ class Extras(unittest.TestCase):
         ids = {e["id"] for e in X.status()["extras"]}
         self.assertEqual(ids, {"stems_native", "hypnojam_ggml", "reference", "plugins", "ml", "assistant", "critique"})
 
-    def test_hypnojam_ggml_is_hardware_gated_and_installs_on_cuda(self):
+    def test_hypnojam_ggml_is_hardware_gated_and_installs_cross_platform(self):
         from hypnomix.app import daw_hypnojam as DHJ
-        with mock.patch.object(DHJ, "has_cuda_gpu", return_value=False):
+        # Unsupported Intel Mac and CPU-only Windows are rejected cleanly
+        with mock.patch.object(X, "_platform_key", return_value=("darwin", "x86_64")), \
+                mock.patch.object(DHJ, "has_cuda_gpu", return_value=False), \
+                mock.patch.object(DHJ, "has_vulkan_gpu", return_value=False):
             row = next(r for r in X.status()["extras"] if r["id"] == "hypnojam_ggml")
             self.assertFalse(row["supported"])
-            self.assertIn("NVIDIA CUDA", row["unsupported_reason"])
+            self.assertIn("Apple Silicon", row["unsupported_reason"])
             with self.assertRaises(ValueError):
                 X.install("hypnojam_ggml")
-        # the download holds the model but not the program that plays with it: without that program 2 GB would be for nothing
-        with mock.patch.object(DHJ, "has_cuda_gpu", return_value=True), mock.patch.object(DHJ, "find_daemon_binary", return_value=None), \
-                mock.patch.object(X, "_platform_key", return_value=("windows", "x86_64")):
+
+        with mock.patch.object(X, "_platform_key", return_value=("windows", "x86_64")), \
+                mock.patch.object(DHJ, "has_cuda_gpu", return_value=False), \
+                mock.patch.object(DHJ, "has_vulkan_gpu", return_value=False):
             row = next(r for r in X.status()["extras"] if r["id"] == "hypnojam_ggml")
             self.assertFalse(row["supported"])
-            self.assertIn("Not in this version yet", row["unsupported_reason"])
 
+        # Windows Vulkan fallback selects the Vulkan archive instead of CUDA when CUDA is absent
+        with mock.patch.object(DHJ, "has_cuda_gpu", return_value=False), \
+                mock.patch.object(DHJ, "has_vulkan_gpu", return_value=True):
+            sel = X._select_mrt_runtime_assets(("windows", "x86_64"))
+            self.assertEqual(len(sel), 2)
+            self.assertIn("windows-x64-core.zip", sel[0][0])
+            self.assertIn("windows-x64-vulkan.zip", sel[1][0])
+
+        # Apple Silicon macOS Metal installs .dylib, .metallib, mrt-generate, darius-server & GGUF models
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             zbuf = io.BytesIO()
             with zipfile.ZipFile(zbuf, "w") as zf:
-                zf.writestr("darius/mrt-runtime.dll", b"MZ-FAKE-DLL")
+                zf.writestr("darius/libmrt-runtime.dylib", b"MACHO-DYLIB")
+                zf.writestr("darius/default.metallib", b"MTLB-SHADER")
+                zf.writestr("darius/default-bf16.metallib", b"MTLB-BF16")
+                zf.writestr("darius/mrt-generate", b"#!/bin/sh\n")
+                zf.writestr("darius/darius-server", b"#!/bin/sh\n")
             zip_bytes = zbuf.getvalue()
             zip_sha = hashlib.sha256(zip_bytes).hexdigest()
 
@@ -77,11 +93,9 @@ class Extras(unittest.TestCase):
                 url = req.full_url if hasattr(req, "full_url") else str(req)
                 return _FakeResp(zip_bytes if url.endswith(".zip") else b"GGUF-MODEL-BYTES")
 
-            fake_assets = {("windows", "x86_64"): (("https://example.test/mrt-cuda.zip", zip_sha),)}
+            fake_assets = {("darwin", "arm64"): (("https://example.test/mrt-macos.zip", zip_sha),)}
             with mock.patch.dict("os.environ", {"HYPNOMIX_HOME": str(td_p)}, clear=False), \
-                    mock.patch.object(DHJ, "has_cuda_gpu", return_value=True), \
-                    mock.patch.object(DHJ, "find_daemon_binary", return_value="hypnomix-mrt3d-ggml.exe"), \
-                    mock.patch.object(X, "_platform_key", return_value=("windows", "x86_64")), \
+                    mock.patch.object(X, "_platform_key", return_value=("darwin", "arm64")), \
                     mock.patch.object(X, "MRT_CPP_RUNTIME_ASSETS", fake_assets), \
                     mock.patch.object(X, "MODEL_SHA256", _fake_model_sums(X.MRT_CPP_MODELS)), \
                     mock.patch.object(X.urllib.request, "urlopen", side_effect=fake_urlopen):
@@ -95,7 +109,55 @@ class Extras(unittest.TestCase):
                     time.sleep(0.05)
                 self.assertTrue(row["ok"], row["log"])
                 self.assertTrue(row["installed"])
+                self.assertTrue((td_p / "bin" / "libmrt-runtime.dylib").is_file())
+                self.assertTrue((td_p / "bin" / "default.metallib").is_file())
+                self.assertTrue((td_p / "bin" / "default-bf16.metallib").is_file())
+                self.assertTrue((td_p / "bin" / "mrt-generate").is_file())
+                self.assertTrue((td_p / "bin" / "darius-server").is_file())
+                for fname, _ in X.MRT_CPP_MODELS:
+                    self.assertTrue((td_p / "models" / "mrt3" / fname).is_file())
+
+        # Windows CUDA install path still works identically
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            zbuf = io.BytesIO()
+            with zipfile.ZipFile(zbuf, "w") as zf:
+                zf.writestr("darius/mrt-runtime.dll", b"MZ-FAKE-DLL")
+                zf.writestr("darius/mrt-generate.exe", b"MZ-FAKE-EXE")
+            zip_bytes = zbuf.getvalue()
+            zip_sha = hashlib.sha256(zip_bytes).hexdigest()
+
+            class _FakeResp2:
+                def __init__(self, data: bytes):
+                    self._bio = io.BytesIO(data)
+                    self.headers = {"Content-Length": str(len(data))}
+                def read(self, n=-1): return self._bio.read(n)
+                def __enter__(self): return self
+                def __exit__(self, *args): return False
+
+            def fake_urlopen2(req, timeout=120):
+                url = req.full_url if hasattr(req, "full_url") else str(req)
+                return _FakeResp2(zip_bytes if url.endswith(".zip") else b"GGUF-MODEL-BYTES")
+
+            fake_assets = {("windows", "x86_64"): (("https://example.test/mrt-cuda.zip", zip_sha),)}
+            with mock.patch.dict("os.environ", {"HYPNOMIX_HOME": str(td_p)}, clear=False), \
+                    mock.patch.object(DHJ, "has_cuda_gpu", return_value=True), \
+                    mock.patch.object(X, "_platform_key", return_value=("windows", "x86_64")), \
+                    mock.patch.object(X, "MRT_CPP_RUNTIME_ASSETS", fake_assets), \
+                    mock.patch.object(X, "MODEL_SHA256", _fake_model_sums(X.MRT_CPP_MODELS)), \
+                    mock.patch.object(X.urllib.request, "urlopen", side_effect=fake_urlopen2):
+                X._jobs.pop("hypnojam_ggml", None)
+                X.install("hypnojam_ggml")
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    row = next(r for r in X.status()["extras"] if r["id"] == "hypnojam_ggml")
+                    if not row["running"]:
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(row["ok"], row["log"])
+                self.assertTrue(row["installed"])
                 self.assertTrue((td_p / "bin" / "mrt-runtime.dll").is_file())
+                self.assertTrue((td_p / "bin" / "mrt-generate.exe").is_file())
                 for fname, _ in X.MRT_CPP_MODELS:
                     self.assertTrue((td_p / "models" / "mrt3" / fname).is_file())
 

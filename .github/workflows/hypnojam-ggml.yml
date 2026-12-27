@@ -1,4 +1,4 @@
-name: Build HypnoJam GGML Daemon (mrt.cpp CUDA)
+name: Build HypnoJam GGML Daemon (mrt.cpp Metal/CUDA/Vulkan)
 
 on:
   workflow_dispatch:
@@ -23,12 +23,57 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MRT_CPP_VERSION: v0.4.0
-  MRT_WIN_CORE_SHA256: 27b77fc2bbb97818e274f8a97029710299aaa07448726c3d91938b5659224e5e
-  MRT_WIN_CUDA_SHA256: 66b25574066f101183d194db8171bff6862366b6172902a154b952d1e3bd8dd0
-  MRT_LINUX_CORE_SHA256: 7cb8b32f91b04800dc1f7412246a0fac459a753d13c0261bf237ff707b3c5e88
+  MRT_CPP_VERSION: v0.5.0
+  MRT_MAC_ARM64_SHA256: 7539866c8aa65ddcc2a4cddf5f1dfa28d8151c65ad6fc00b08e1f36dc4fea6ef
+  MRT_WIN_CORE_SHA256: e54d1bcc5e364f791f8591152b5fb1189d94b2042e3846e71db4600c0c86813c
+  MRT_WIN_CUDA_SHA256: b83ad95b1ee0a7b28fc0bed2adcd3709d8804be4cfc6830ac3801494f899b22c
+  MRT_WIN_VULKAN_SHA256: 57fe21a3d695a672f0e73ea32e261d6699707aa3ebe26e4d9866ebc1af063913
+  MRT_LINUX_CORE_SHA256: 56a8494fb0ab562c4e2d563367a162da88179fb362ee2bfb948eb2c43e1d909f
+  MRT_LINUX_VULKAN_SHA256: b16faf4fd2a17ec1eb4048b02a0f958e7e2d24c18fb79ee58962ca8d90481434
 
 jobs:
+  macos-arm64-metal:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Compile hypnomix-mrt3d-ggml (arm64)
+        run: |
+          mkdir -p dist/macos-arm64
+          clang++ -std=c++17 -O2 -Wall -Wextra -Werror \
+            packaging/hypnojam-ggml/hypnomix_mrt3d_ggml.cpp \
+            -o dist/macos-arm64/hypnomix-mrt3d-ggml -lpthread
+
+      - name: Fetch and verify mrt.cpp macOS arm64 Metal runtime
+        run: |
+          mkdir -p _rt/unpacked
+          URL="https://github.com/betweentwomidnights/mrt.cpp/releases/download/${MRT_CPP_VERSION}/darius-${MRT_CPP_VERSION}-macos-arm64.zip"
+          curl -fsSL "$URL" -o _rt/macos.zip
+          echo "${MRT_MAC_ARM64_SHA256}  _rt/macos.zip" | shasum -a 256 -c -
+          unzip -q _rt/macos.zip -d _rt/unpacked
+          find _rt/unpacked -type f \( -name "*.dylib" -o -name "*.metallib" -o -name "mrt-generate" -o -name "darius-server" \) -exec cp -P {} dist/macos-arm64/ \;
+          chmod +x dist/macos-arm64/mrt-generate dist/macos-arm64/darius-server
+
+      - name: Probe libmrt-runtime.dylib C ABI v1
+        run: |
+          RT=$(find dist/macos-arm64 -name "libmrt-runtime*.dylib" | head -n 1)
+          test -n "$RT"
+          DYLD_LIBRARY_PATH="$PWD/dist/macos-arm64" ./dist/macos-arm64/hypnomix-mrt3d-ggml --probe --runtime "$RT"
+
+      - name: Package macOS arm64 Metal artifact
+        run: |
+          (cd dist/macos-arm64 && zip -q -r ../../hypnomix-mrt3d-ggml-macos-arm64-metal.zip .)
+          shasum -a 256 hypnomix-mrt3d-ggml-macos-arm64-metal.zip > SHA256SUMS-macos-arm64-metal.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hypnomix-mrt3d-ggml-macos-arm64-metal
+          if-no-files-found: error
+          path: |
+            hypnomix-mrt3d-ggml-macos-arm64-metal.zip
+            SHA256SUMS-macos-arm64-metal.txt
+
   windows-x64-cuda:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -46,13 +91,14 @@ jobs:
             packaging\hypnojam-ggml\hypnomix_mrt3d_ggml.cpp ^
             /Fe:dist\win-x64-cuda\hypnomix-mrt3d-ggml.exe ws2_32.lib
 
-      - name: Fetch and verify mrt.cpp Windows CUDA runtime
+      - name: Fetch and verify mrt.cpp Windows CUDA/Vulkan runtime
         shell: pwsh
         run: |
           $base = "https://github.com/betweentwomidnights/mrt.cpp/releases/download/$env:MRT_CPP_VERSION"
           $files = @(
             @{ Name = "darius-$env:MRT_CPP_VERSION-windows-x64-core.zip"; Sha = $env:MRT_WIN_CORE_SHA256 },
-            @{ Name = "darius-$env:MRT_CPP_VERSION-windows-x64-cuda.zip"; Sha = $env:MRT_WIN_CUDA_SHA256 }
+            @{ Name = "darius-$env:MRT_CPP_VERSION-windows-x64-cuda.zip"; Sha = $env:MRT_WIN_CUDA_SHA256 },
+            @{ Name = "darius-$env:MRT_CPP_VERSION-windows-x64-vulkan.zip"; Sha = $env:MRT_WIN_VULKAN_SHA256 }
           )
           New-Item -ItemType Directory -Force -Path _rt | Out-Null
           foreach ($f in $files) {
@@ -64,7 +110,7 @@ jobs:
             }
             Expand-Archive -Path $dst -DestinationPath _rt\unpacked -Force
           }
-          Get-ChildItem -Path _rt\unpacked -Recurse -Include *.dll | ForEach-Object {
+          Get-ChildItem -Path _rt\unpacked -Recurse -Include *.dll,mrt-generate.exe,darius-server.exe | ForEach-Object {
             Copy-Item $_.FullName -Destination dist\win-x64-cuda\ -Force
           }
 
@@ -103,14 +149,17 @@ jobs:
             packaging/hypnojam-ggml/hypnomix_mrt3d_ggml.cpp \
             -o dist/linux-x64/hypnomix-mrt3d-ggml -lpthread -ldl
 
-      - name: Fetch and verify mrt.cpp Linux core runtime
+      - name: Fetch and verify mrt.cpp Linux core + Vulkan runtime
         run: |
           mkdir -p _rt/unpacked
-          URL="https://github.com/betweentwomidnights/mrt.cpp/releases/download/${MRT_CPP_VERSION}/darius-${MRT_CPP_VERSION}-linux-x64-core.zip"
-          curl -fsSL "$URL" -o _rt/core.zip
-          echo "${MRT_LINUX_CORE_SHA256}  _rt/core.zip" | sha256sum -c -
-          unzip -q _rt/core.zip -d _rt/unpacked
-          find _rt/unpacked -type f \( -name "*.so" -o -name "*.so.*" \) -exec cp -P {} dist/linux-x64/ \;
+          BASE="https://github.com/betweentwomidnights/mrt.cpp/releases/download/${MRT_CPP_VERSION}"
+          curl -fsSL "${BASE}/darius-${MRT_CPP_VERSION}-linux-x64-core.zip" -o _rt/core.zip
+          curl -fsSL "${BASE}/darius-${MRT_CPP_VERSION}-linux-x64-vulkan.zip" -o _rt/vulkan.zip
+          printf '%s  _rt/core.zip\n%s  _rt/vulkan.zip\n' "${MRT_LINUX_CORE_SHA256}" "${MRT_LINUX_VULKAN_SHA256}" | sha256sum -c -
+          unzip -q -o _rt/core.zip -d _rt/unpacked
+          unzip -q -o _rt/vulkan.zip -d _rt/unpacked
+          find _rt/unpacked -type f \( -name "*.so" -o -name "*.so.*" -o -name "mrt-generate" -o -name "darius-server" \) -exec cp -P {} dist/linux-x64/ \;
+          chmod +x dist/linux-x64/mrt-generate dist/linux-x64/darius-server
 
       - name: Probe libmrt-runtime.so C ABI v1
         run: |

@@ -75,10 +75,14 @@
   var state = {
     open: false,
     available: true,
+    liveAvailable: false,
+    offlineAvailable: false,
     running: false,
     starting: false,
     managed: false,
     state: 'standby',
+    backend: '',
+    computeBackend: '',
     appleSilicon: true,
     reason: '',
     setupHint: '',
@@ -91,6 +95,7 @@
     temperature: 1.0,
     mirror: 0.0,
     sourceTrack: 'all_music',
+    silentGuide: false,
     recordJam: true,
     busyMs: null,
     frameMs: null,
@@ -303,6 +308,7 @@
     }
     if (state.starting) return 'Starting...';
     if (!state.available) return state.reason ? 'Can not play yet' : 'Checking\u2026';
+    if (state.offlineAvailable && !state.liveAvailable) return 'Ready (Offline)';
     if (state.state === 'error') return 'Engine Error';
     return 'Standby';
   }
@@ -323,6 +329,7 @@
     var opts = [
       { value: 'all_music', label: 'All Music Tracks' },
       { value: 'new', label: 'New "Jam Input" Track' },
+      { value: 'guide', label: 'New "HypnoJam Guide" Track (Silent)' },
     ];
     var list = mergedSourceTracks();
     for (var i = 0; i < list.length; i++) {
@@ -434,13 +441,17 @@
     if (refs.recordCheck) {
       refs.recordCheck.checked = !!state.recordJam;
     }
+    if (refs.silentGuideCheck) {
+      refs.silentGuideCheck.checked = !!state.silentGuide;
+    }
 
     renderSourceOptions();
 
     if (refs.telemetryRow) {
       var busyTxt = isFiniteNum(state.busyMs) ? (state.busyMs.toFixed(1) + ' ms / 40 ms') : '-- ms / 40 ms';
       var frameTxt = 'Frames: ' + (state.framesGenerated || 0);
-      refs.telemetryRow.textContent = 'Compute ' + busyTxt + '  ·  ' + frameTxt;
+      var backendTxt = state.computeBackend ? ('  ·  ' + String(state.computeBackend).toUpperCase()) : '';
+      refs.telemetryRow.textContent = 'Compute ' + busyTxt + '  ·  ' + frameTxt + backendTxt;
     }
 
     // In a real song nothing is added for an engine that is not there: the track would stay silent. The demo song shows how it would look.
@@ -467,6 +478,10 @@
       state.available = data.available;
       try { if (data.available) localStorage.setItem(CAN_KEY, '1'); else localStorage.removeItem(CAN_KEY); } catch (_) {}
     }
+    if (typeof data.live_available === 'boolean') state.liveAvailable = data.live_available;
+    if (typeof data.offline_available === 'boolean') state.offlineAvailable = data.offline_available;
+    if (typeof data.backend === 'string') state.backend = data.backend;
+    if (typeof data.compute_backend === 'string') state.computeBackend = data.compute_backend;
     if (typeof data.running === 'boolean') state.running = data.running;
     if (typeof data.starting === 'boolean') state.starting = data.starting;
     if (typeof data.managed === 'boolean') state.managed = data.managed;
@@ -669,8 +684,24 @@
       'aria-label': 'Audio source feeding HypnoJam',
       onchange: function () {
         state.sourceTrack = sourceSelect.value || 'all_music';
+        if (state.sourceTrack === 'guide' && !state.silentGuide) {
+          state.silentGuide = true;
+          if (refs.silentGuideCheck) refs.silentGuideCheck.checked = true;
+        }
       },
     });
+    var silentGuideCheck = makeEl('input', {
+      id: 'hjSilentGuide',
+      type: 'checkbox',
+      checked: state.silentGuide,
+      onchange: function () {
+        state.silentGuide = !!silentGuideCheck.checked;
+      },
+    });
+    var silentGuideLbl = makeEl('label', { className: 'hj-check-label', 'for': 'hjSilentGuide' }, [
+      silentGuideCheck,
+      'Silent Guide Track (mute guide in mix, feed pre-fader to HypnoJam)',
+    ]);
     var recordCheck = makeEl('input', {
       id: 'hjRecordJam',
       type: 'checkbox',
@@ -685,7 +716,7 @@
     ]);
     var routingCard = makeEl('div', { className: 'hj-card' }, [
       makeEl('div', { className: 'hj-card-label', text: 'Zero-Feedback DAW Routing' }),
-      makeEl('div', { className: 'hj-routing-row' }, [sourceSelect, recordLbl]),
+      makeEl('div', { className: 'hj-routing-row' }, [sourceSelect, silentGuideLbl, recordLbl]),
     ]);
 
     var telemetryRow = makeEl('div', {
@@ -776,6 +807,7 @@
     refs.roleBtns = roleBtns;
     refs.vibeBtns = vibeBtns;
     refs.sourceSelect = sourceSelect;
+    refs.silentGuideCheck = silentGuideCheck;
     refs.recordCheck = recordCheck;
     refs.telemetryRow = telemetryRow;
     refs.resultBox = resultBox;
@@ -1062,8 +1094,9 @@
     };
   }
 
-  function applyDemoJamTracks(sourceTrack, recordJam) {
+  function applyDemoJamTracks(sourceTrack, recordJam, silentGuide) {
     var steps = [];
+    var isSilent = !!silentGuide || sourceTrack === 'guide';
     var session = HX.S && HX.S.session;
     if (!session || !Array.isArray(session.tracks)) {
       HX.S = HX.S || {};
@@ -1081,14 +1114,19 @@
     }
 
     var sourceTracks = [];
-    if (sourceTrack === 'new') {
-      var jamIn = findByName('Jam Input');
+    if (sourceTrack === 'new' || sourceTrack === 'guide') {
+      var wantName = isSilent ? 'HypnoJam Guide' : 'Jam Input';
+      var jamIn = findByName(wantName);
       if (!jamIn) {
-        jamIn = makeDemoTrack('hj_jam_input', 'Jam Input', 'guitar', 'audio', '#56b986', { monitor: 'in' });
+        jamIn = makeDemoTrack(isSilent ? 'hj_guide_track' : 'hj_jam_input', wantName, 'guitar', 'audio', '#56b986', {
+          monitor: 'in',
+          mute: isSilent,
+        });
         tracks.push(jamIn);
-        steps.push('Created stereo audio track "Jam Input" (Monitor: In)');
+        steps.push('Created stereo audio track "' + wantName + '"' + (isSilent ? ' (Silent Guide muted at Master)' : ' (Monitor: In)'));
       } else {
-        steps.push('Reused existing "Jam Input" track');
+        if (isSilent) jamIn.mute = true;
+        steps.push('Reused existing "' + wantName + '" track');
       }
       sourceTracks.push(jamIn);
     } else if (sourceTrack === 'all_music') {
@@ -1173,10 +1211,16 @@
           name: 'HypnoJam AI',
           targetId: aiTrack.id,
           db: 0.0,
-          postFader: true,
+          postFader: !isSilent,
           enabled: true,
         });
       }
+      if (isSilent) {
+        src.mute = true;
+      }
+    }
+    if (isSilent && sourceTracks.length) {
+      steps.push('Muted Silent Guide track(s) at Master and routed pre-fader 0 dB -> "HypnoJam AI"');
     }
 
     var recTrack = null;
@@ -1212,6 +1256,7 @@
       ok: true,
       demo: true,
       connected: false,
+      silent_guide: isSilent,
       ai_bus_id: aiTrack.id,
       rec_track_id: recTrack ? recTrack.id : null,
       aiTrack: aiTrack,
@@ -1225,6 +1270,9 @@
   function addJamTrack(opts) {
     var o = opts && typeof opts === 'object' ? opts : {};
     var sourceTrack = o.sourceTrack || o.source_track || state.sourceTrack || 'all_music';
+    var silentGuide = hasKey(o, 'silentGuide')
+      ? !!o.silentGuide
+      : (hasKey(o, 'silent_guide') ? !!o.silent_guide : (!!state.silentGuide || sourceTrack === 'guide'));
     var recordJam = hasKey(o, 'recordJam')
       ? !!o.recordJam
       : (hasKey(o, 'arm_record') ? !!o.arm_record : !!state.recordJam);
@@ -1232,6 +1280,7 @@
     var roleVal = typeof o.role === 'number' && isFinite(o.role) ? Math.round(o.role) : state.role;
 
     state.sourceTrack = sourceTrack;
+    state.silentGuide = silentGuide;
     state.recordJam = recordJam;
     state.prompt = promptVal;
     if (roleVal >= 0 && roleVal <= 7) state.role = roleVal;
@@ -1240,6 +1289,7 @@
 
     var payload = {
       source_track: sourceTrack,
+      silent_guide: silentGuide,
       arm_record: recordJam,
       prompt: state.prompt,
       role: state.role,
@@ -1280,7 +1330,7 @@
       }
 
       // Demo / offline mode: create HypnoJam AI + HypnoJam Rec directly in HX.S.session
-      var demoRes = applyDemoJamTracks(sourceTrack, recordJam);
+      var demoRes = applyDemoJamTracks(sourceTrack, recordJam, silentGuide);
       if (data && data.daemon) demoRes.daemon = data.daemon;
       state.lastSetup = demoRes;
       syncUI();

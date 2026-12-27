@@ -145,7 +145,11 @@ struct DaemonConfig {
   std::string model_path;
   std::string codec_path;
   std::string musiccoca_dir;
+#if defined(__APPLE__) && defined(__aarch64__)
+  std::string backend = "metal";
+#else
   std::string backend = "cuda";
+#endif
   uint32_t seed = 42;
   uint32_t top_k = 40;
   float role_strength = 3.6f;
@@ -340,7 +344,8 @@ void run_http_server(int port, hx_mrt3_shm_t *shm, std::mutex &cfg_mu, DaemonCon
       uint64_t fgen = HX_LOAD_RLX(shm->frames_generated);
       std::lock_guard<std::mutex> lk(cfg_mu);
       std::ostringstream os;
-      os << "{\"ok\":true,\"backend\":\"ggml\",\"runtime_version\":\"" << json_escape(rt_ver)
+      os << "{\"ok\":true,\"backend\":\"ggml\",\"compute_backend\":\"" << json_escape(cfg.backend)
+         << "\",\"runtime_version\":\"" << json_escape(rt_ver)
          << "\",\"state\":\"" << st_name << "\",\"pid\":" << get_pid_int()
          << ",\"prompt\":\"" << json_escape(cfg.prompt) << "\",\"role\":" << cfg.role
          << ",\"role_strength\":" << cfg.role_strength
@@ -411,7 +416,7 @@ int main(int argc, char **argv) {
     if (a == "--port") cfg.port = std::atoi(next().c_str());
     else if (a == "--prompt") cfg.prompt = next();
     else if (a == "--role") cfg.role = std::atoi(next().c_str());
-    else if (a == "--weights") cfg.weights_dir = next();
+    else if (a == "--weights" || a == "--model-dir") cfg.weights_dir = next();
     else if (a == "--runtime") cfg.runtime_path = next();
     else if (a == "--model") cfg.model_path = next();
     else if (a == "--codec") cfg.codec_path = next();
@@ -423,7 +428,18 @@ int main(int argc, char **argv) {
   if (cfg.runtime_path.empty()) {
     fs::path exe_dir = fs::path(argv[0]).parent_path();
     fs::path beside = exe_dir / default_runtime_name();
-    cfg.runtime_path = fs::is_regular_file(beside) ? beside.string() : default_runtime_name();
+    if (fs::is_regular_file(beside)) {
+      cfg.runtime_path = beside.string();
+    } else {
+      const char *hx_home = std::getenv("HYPNOMIX_HOME");
+      const char *home = std::getenv("HOME");
+      fs::path fallback = hx_home && *hx_home
+          ? (fs::path(hx_home) / "bin" / default_runtime_name())
+          : (home && *home ? (fs::path(home) / ".hypnomix" / "bin" / default_runtime_name()) : fs::path());
+      cfg.runtime_path = (!fallback.empty() && fs::is_regular_file(fallback))
+          ? fallback.string()
+          : default_runtime_name();
+    }
   }
 
   RuntimeFns rt;

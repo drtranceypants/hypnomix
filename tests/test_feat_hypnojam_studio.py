@@ -330,17 +330,120 @@ class HypnoJamBackendTests(unittest.TestCase):
     def test_without_an_engine_nothing_is_added_and_the_words_are_plain(self):
         eng = _FakeEngine()
         with tempfile.TemporaryDirectory() as td, mock.patch.object(DHJ, "_probe_daemon", return_value=None), \
-                mock.patch.object(DHJ, "find_daemon_binary", return_value=None), mock.patch.object(DHJ, "find_weights_dir", return_value=None), \
-                mock.patch.object(DHJ, "is_apple_silicon", return_value=True), mock.patch.object(Path, "home", return_value=Path(td)):
+                mock.patch.object(DHJ, "find_daemon_binary", return_value=None), \
+                mock.patch.object(DHJ, "find_mrt_generate_binary", return_value=None), \
+                mock.patch.object(DHJ, "find_weights_dir", return_value=None), \
+                mock.patch.object(DHJ, "is_apple_silicon", return_value=True), \
+                mock.patch.object(Path, "home", return_value=Path(td)):
             before = json.dumps(DHJ.list_tracks(engine=eng))
             code, res = DHJ.handle_post("/api/daw/hypnojam/setup", {"source_track": "all_music", "arm_record": True}, engine=eng)
             self.assertEqual((code, res["ok"]), (409, False))
             self.assertIn("Nothing was added to your song", res["error"])
             self.assertEqual(json.dumps(DHJ.list_tracks(engine=eng)), before)
             st = DHJ.get_status()
-            self.assertIn("not released", st["reason"])
-            self.assertIn("Groove Drummer", st["setup_hint"])
+            self.assertIn("needs a download", st["reason"])
+            self.assertIn("Setup > Extras", st["setup_hint"])
             self.assertNotIn("HYPNOMIX_", st["reason"] + st["setup_hint"])
+
+        # Unsupported hardware points to Groove Drummer instead of a download
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(DHJ, "_probe_daemon", return_value=None), \
+                mock.patch.object(DHJ, "is_apple_silicon", return_value=False), \
+                mock.patch.object(DHJ, "has_cuda_gpu", return_value=False), \
+                mock.patch.object(DHJ, "has_vulkan_gpu", return_value=False), \
+                mock.patch.object(Path, "home", return_value=Path(td)):
+            st = DHJ.get_status()
+            self.assertFalse(st["available"])
+            self.assertIn("Groove Drummer", st["setup_hint"])
+
+    def test_offline_render_accompaniment_and_silent_guide_routing(self):
+        eng = _FakeEngine()
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            mrt_bin = td_path / "bin" / "mrt-generate"
+            mrt_bin.parent.mkdir(parents=True)
+            mrt_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+            mrt_bin.chmod(0o755)
+            mdir = td_path / "models" / "mrt3"
+            mdir.mkdir(parents=True)
+            (mdir / "magenta-realtime-3-base-Q4_K_M.gguf").write_bytes(b"GGUF")
+            (mdir / "spectrostream-mrt3-F32.gguf").write_bytes(b"GGUF")
+            in_wav = td_path / "guide_chords.wav"
+            in_wav.write_bytes(b"RIFF-FAKE-WAV")
+
+            captured_cmd: list[str] = []
+
+            def fake_run(cmd, **kwargs):
+                del kwargs
+                captured_cmd[:] = list(cmd)
+                # Write output WAV at cmd[5] (--wav MODEL CODEC INPUT OUTPUT)
+                Path(cmd[5]).write_bytes(b"RIFF-OUT-WAV")
+                return mock.Mock(returncode=0, stdout="ok", stderr="")
+
+            env = {
+                "HYPNOMIX_HOME": str(td_path),
+                "HYPNOMIX_MRT_GENERATE_BIN": str(mrt_bin),
+                "HYPNOMIX_MRT3_WEIGHTS": str(mdir),
+                "HYPNOMIX_MRT3D_URL": "http://127.0.0.1:19991",
+            }
+            with mock.patch.dict(os.environ, env, clear=False), \
+                    mock.patch.object(DHJ, "is_apple_silicon", return_value=True), \
+                    mock.patch.object(DHJ, "_probe_daemon", return_value=None), \
+                    mock.patch.object(DHJ, "find_daemon_binary", return_value=None), \
+                    mock.patch.object(subprocess, "run", side_effect=fake_run):
+                # Status exposes offline_available=True and compute_backend=metal
+                code, st = DHJ.handle_get("/api/daw/hypnojam/status")
+                self.assertEqual(code, 200)
+                self.assertTrue(st["available"])
+                self.assertTrue(st["offline_available"])
+                self.assertFalse(st["live_available"])
+                self.assertEqual(st["backend"], "ggml")
+                self.assertEqual(st["compute_backend"], "metal")
+
+                # Validation checks
+                c400, _ = DHJ.handle_post("/api/daw/hypnojam/render", {})
+                self.assertEqual(c400, 400)
+                c404, _ = DHJ.handle_post("/api/daw/hypnojam/render", {"input_path": str(td_path / "missing.wav")})
+                self.assertEqual(c404, 404)
+                c400b, _ = DHJ.handle_post("/api/daw/hypnojam/render", {"input_path": str(in_wav), "prime_bars": 99})
+                self.assertEqual(c400b, 400)
+
+                # Valid offline render with silent_guide + bar-aligned priming
+                code, r = DHJ.handle_post("/api/daw/hypnojam/render", {
+                    "input_path": str(in_wav),
+                    "role": 2,
+                    "silent_guide": True,
+                    "prime_bars": 2,
+                    "prime_bpm": 124.0,
+                    "beats_per_bar": 4,
+                    "seed": 7,
+                })
+                self.assertEqual(code, 200, r)
+                self.assertTrue(r["ok"])
+                self.assertTrue(r["silent_guide"])
+                self.assertEqual(r["compute_backend"], "metal")
+                self.assertEqual(r["role_cli"], "drums")
+                self.assertTrue(Path(r["output_path"]).is_file())
+                self.assertNotEqual(Path(r["output_path"]).resolve(), in_wav.resolve())
+                self.assertIn("--backend", captured_cmd)
+                self.assertEqual(captured_cmd[captured_cmd.index("--backend") + 1], "metal")
+                self.assertEqual(captured_cmd[captured_cmd.index("--prime-bars") + 1], "2")
+                self.assertEqual(captured_cmd[captured_cmd.index("--prime-bpm") + 1], "124.00")
+
+                # Silent Guide Track routing in live MCP setup sends pre-fader (postFader=False) & silences guide track
+                code, setup_res = DHJ.handle_post("/api/daw/hypnojam/setup", {
+                    "source_track": "guide",
+                    "silent_guide": True,
+                    "arm_record": True,
+                    "auto_start": False,
+                }, engine=eng)
+                self.assertEqual(code, 200, setup_res)
+                self.assertTrue(setup_res["ok"])
+                self.assertTrue(setup_res["silent_guide"])
+                send_calls = [c for c in eng.calls if c[0] == "track_add_send"]
+                self.assertTrue(send_calls)
+                self.assertFalse(send_calls[-1][1]["postFader"])
+                self.assertTrue(any("HypnoJam Guide" in s for s in setup_res["steps"]))
+                self.assertTrue(any("Silent Guide" in s for s in setup_res["steps"]))
 
     def test_a_jam_is_only_suggested_where_it_can_play(self):
         root = Path(DHJ.__file__).parent
@@ -975,13 +1078,14 @@ eval(src);
                 self.assertTrue(st["available"])
                 self.assertEqual(st["weights_dir"], str(gguf_dir))
 
-            # Without Apple Silicon or CUDA GPU, stays cleanly unavailable
+            # Without Apple Silicon or CUDA/Vulkan GPU, stays cleanly unavailable
             with mock.patch.dict(os.environ, {
                 "HYPNOMIX_HOME": str(td_path),
                 "HYPNOMIX_MRT3D_BIN": str(ggml_bin),
                 "HYPNOMIX_MRT3D_URL": "http://127.0.0.1:19991",
             }, clear=False), mock.patch.object(DHJ, "is_apple_silicon", return_value=False), \
-                 mock.patch.object(DHJ, "has_cuda_gpu", return_value=False):
+                 mock.patch.object(DHJ, "has_cuda_gpu", return_value=False), \
+                 mock.patch.object(DHJ, "has_vulkan_gpu", return_value=False):
                 code, st = DHJ.handle_get("/api/daw/hypnojam/status")
                 self.assertEqual(code, 200)
                 self.assertEqual(st["backend"], "unsupported")
