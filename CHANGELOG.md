@@ -3,6 +3,40 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [2.3.1] - 2026-12-27
+
+### Added
+- **HypnoJam engine via `mrt.cpp` v0.5.0 (MIT) + Magenta RealTime 3 (CC-BY-4.0 weights):** HypnoJam now has a working
+  optional 1.9 GB download in **Setup → Extras** (**HypnoJam AI Bandmate**) for Apple Silicon Macs (Metal), Windows PCs
+  with an NVIDIA CUDA or Vulkan GPU, and Linux PCs with a Vulkan GPU. Every archive and quantized GGUF model is verified
+  against pinned SHA-256 checksums before unpacking, including Metal `.metallib` shaders and `mrt-generate` / `darius-server`.
+- **Offline bar-aligned MRT3 accompaniment (`POST /api/daw/hypnojam/render` + HypnoJam drawer):** render drums, bass,
+  keys/pads, rhythm section, or full-band accompaniment that follows your human-played audio clip or guide WAV onto a new
+  non-destructive stereo 48 kHz WAV in `hypnojam-renders/`, with optional `--prime-bars` and `--prime-bpm`. Benchmarked on
+  an Apple M1 Max (Metal): 10 s offline render runs faster than real time (`0.71×` audio length, `~2.1 GB` RAM); live 40 ms
+  streaming sits near the 40 ms budget on M1 Max (`39.2 ms` median / `42.2 ms` p95) and is best suited to Pro/Max Macs or
+  desktop CUDA/Vulkan GPUs.
+- **MRT2 MIDI-to-Audio (`POST /api/daw/hypnojam/generate` + HypnoJam drawer):** render audio directly from MIDI notes (or
+  continue from a clip) when an optional Magenta RealTime 2 GGUF checkpoint is placed in `models/mrt3/`.
+- **Silent Guide Track routing:** tick **Silent Guide Track** (or choose **New "HypnoJam Guide" Track (Silent)**) in the
+  HypnoJam drawer to feed a muted chord, bass, or click guide track pre-fader (`postFader=false`) into `HypnoJam AI` while
+  keeping the guide silent at the Master bus so only HypnoJam is heard in your mix.
+- **Native `hypnomix-mrt3d-ggml` Metal/CUDA/Vulkan daemon builds:** defaults to `--backend metal` on Apple Silicon and
+  builds/probes `libmrt-runtime` C ABI v1 on macOS arm64, Windows x64, and Linux x64 in CI.
+
+### Fixed
+- **Windows Vulkan detection (`has_vulkan_gpu`):** checks for an actual hardware discrete or integrated Vulkan GPU instead
+  of treating Windows' `vulkan-1.dll` loader alone as a supported GPU.
+- **Windows file-handle leak in `daw_clip_line.py`:** wraps `ET.iterparse()` in `with open(session_file, "rb")` so reading
+  a track's effect chain never leaves the session file open on Windows.
+- **Self-hosted runner collab browser test:** routes Playwright's local guest page to `AppServer`'s `127.0.0.1` address
+  rather than the host LAN IP.
+
+### Tested / Not yet tried
+- Verified end-to-end on Apple Silicon (M1 Max Metal): real `Setup → Extras` download, SHA-256 verification, offline MRT3
+  render, and `hypnomix-mrt3d-ggml --probe`, plus 48/48 macOS & Windows CI tests and macOS/Windows/Linux C ABI probes.
+- Not yet tried by hand on a real Windows CUDA/Vulkan GPU or with an MRT2 checkpoint on disk.
+
 ## [2.3.0] - 2026-12-25
 
 ### Added

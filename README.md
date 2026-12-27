@@ -37,6 +37,15 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
+## What's new in v2.3.1
+
+`v2.3.1` ships the working local **HypnoJam** AI bandmate engine via `mrt.cpp` v0.5.0 (MIT) + Magenta RealTime 3 (CC-BY-4.0 weights) plus Silent Guide Track routing and MRT2 MIDI-to-audio support (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **HypnoJam 1.9 GB local engine (`Setup → Extras`):** pre-built `mrt.cpp` v0.5.0 runtime + quantized MRT3 GGUF models with pinned SHA-256 verification for Apple Silicon Macs (Metal), Windows (CUDA/Vulkan), and Linux (Vulkan).
+- **Offline bar-aligned MRT3 accompaniment & MRT2 MIDI-to-audio:** render accompaniment that follows your human-played audio clip (faster than real time on M1 Max Metal) or generate audio from MIDI notes right from the HypnoJam drawer, always writing to new non-destructive WAV files.
+- **Silent Guide Track:** feed a muted chord, click, or bass guide track pre-fader into HypnoJam so it locks onto your harmony and feel without the guide leaking into your mix.
+- **Windows reliability fixes:** hardware-only Vulkan GPU detection and closed XML file handles in `daw_clip_line.py`.
+
 ## What's new in v2.3.0
 
 `v2.3.0` is the Human-First AI Studio: you play and decide, and the AI backs you up without recording over you (see [CHANGELOG.md](CHANGELOG.md)):
