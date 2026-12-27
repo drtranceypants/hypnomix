@@ -536,6 +536,29 @@
   text-align: center;
 }
 
+.hj-inline-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hj-inline-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--hj-tx-muted);
+}
+
+.hj-input-narrow {
+  width: 60px;
+  flex: 0 0 auto;
+}
+
+.hj-select-narrow {
+  width: auto;
+  flex: 0 1 auto;
+}
+
 .hj-drawer button:focus-visible,
 .hj-drawer input:focus-visible,
 .hj-drawer select:focus-visible {

@@ -13,6 +13,7 @@ and exposes the Studio HTTP routes:
   POST /api/daw/hypnojam/reset   -> reset live accompaniment groove context
   POST /api/daw/hypnojam/setup   -> 1-click zero-feedback DAW jam & record setup (with Silent Guide Track)
   POST /api/daw/hypnojam/render  -> offline bar-aligned MRT3 accompaniment via mrt-generate
+  POST /api/daw/hypnojam/generate -> offline MRT2 MIDI-to-audio / continuation render via mrt-generate
 """
 from __future__ import annotations
 
@@ -197,6 +198,40 @@ def find_gguf_models(weights_dir: str | None = None) -> tuple[str, str] | None:
             if not d.is_dir():
                 continue
             m = next((d / nm for nm in model_names if (d / nm).is_file()), None)
+            c = next((d / nm for nm in codec_names if (d / nm).is_file()), None)
+            if m and c:
+                return str(m), str(c)
+        except OSError:
+            continue
+    return None
+
+
+def find_mrt2_model(weights_dir: str | None = None) -> tuple[str, str] | None:
+    """Return (mrt2_gguf, codec_gguf) paths when an MRT2 GGUF checkpoint & SpectroStream codec are present."""
+    candidates: list[Path] = []
+    if weights_dir:
+        candidates.append(Path(weights_dir))
+    env_weights = os.environ.get("HYPNOMIX_MRT3_WEIGHTS", "").strip()
+    if env_weights:
+        candidates.append(_env_path(env_weights))
+    candidates.append(_hypnomix_home() / "models" / "mrt3")
+    candidates.append(_hypnomix_home() / "models" / "magenta-rt-v3")
+
+    mrt2_names = (
+        "magenta-realtime-2-base-Q8_0.gguf",
+        "magenta-realtime-2-base-Q4_K_M.gguf",
+        "magenta-realtime-2-small-Q8_0.gguf",
+        "magenta-realtime-2-small-Q4_K_M.gguf",
+    )
+    codec_names = (
+        "spectrostream-mrt3-F32.gguf",
+        "spectrostream-mrt3-F16.gguf",
+    )
+    for d in candidates:
+        try:
+            if not d.is_dir():
+                continue
+            m = next((d / nm for nm in mrt2_names if (d / nm).is_file()), None)
             c = next((d / nm for nm in codec_names if (d / nm).is_file()), None)
             if m and c:
                 return str(m), str(c)
@@ -773,6 +808,7 @@ def get_status(
     mrt_gen_binary = find_mrt_generate_binary()
     weights_dir = find_weights_dir()
     gguf_models = find_gguf_models(weights_dir)
+    mrt2_models = find_mrt2_model(weights_dir)
     base_url = daemon_base_url()
     port = _effective_port(base_url)
 
@@ -785,7 +821,8 @@ def get_status(
     running = remote is not None
     live_available = bool(running or (platform_ok and binary and weights_dir))
     offline_available = bool(platform_ok and mrt_gen_binary and gguf_models is not None)
-    available = bool(live_available or offline_available)
+    mrt2_available = bool(platform_ok and mrt_gen_binary and mrt2_models is not None)
+    available = bool(live_available or offline_available or mrt2_available)
     reason = ""
     setup_hint = ""
     if not available:
@@ -859,6 +896,8 @@ def get_status(
         "available": available,
         "live_available": live_available,
         "offline_available": offline_available,
+        "mrt2_available": mrt2_available,
+        "mrt2_model": mrt2_models[0] if mrt2_models else None,
         "running": running,
         "starting": starting,
         "managed": bool(managed),
@@ -1744,6 +1783,171 @@ def render_accompaniment(body: Any) -> tuple[int, dict[str, Any]]:
     }
 
 
+def generate_from_midi(body: Any) -> tuple[int, dict[str, Any]]:
+    """Render offline Magenta RealTime 2 (MRT2) audio from MIDI notes, length, or continuation via `mrt-generate --generate`."""
+    if body is None or not isinstance(body, dict):
+        return 400, {"ok": False, "error": "request body must be a JSON object"}
+
+    seconds = 8.0
+    if "seconds" in body and body["seconds"] is not None:
+        sv = _safe_float_or_none(body["seconds"])
+        if sv is None or sv < 1.0 or sv > 120.0:
+            return 400, {"ok": False, "error": "seconds must be between 1.0 and 120.0"}
+        seconds = sv
+
+    drums = str(body.get("drums") or "auto").strip().lower()
+    if drums not in ("auto", "on", "off"):
+        return 400, {"ok": False, "error": "drums must be 'auto', 'on', or 'off'"}
+
+    notes_only = bool(body.get("notes_only", False))
+    note_onsets = bool(body.get("note_onsets", False))
+
+    temp = 1.3
+    if "temperature" in body and body["temperature"] is not None:
+        tv = _safe_float_or_none(body["temperature"])
+        if tv is None or tv < 0.05 or tv > 2.0:
+            return 400, {"ok": False, "error": "temperature must be between 0.05 and 2.0"}
+        temp = tv
+
+    style_g = 3.0
+    if "style_guidance" in body and body["style_guidance"] is not None:
+        sg = _safe_float_or_none(body["style_guidance"])
+        if sg is None or sg < -1.0 or sg > 7.0:
+            return 400, {"ok": False, "error": "style_guidance must be between -1.0 and 7.0"}
+        style_g = sg
+
+    note_g = 1.0
+    if "note_guidance" in body and body["note_guidance"] is not None:
+        ng = _safe_float_or_none(body["note_guidance"])
+        if ng is None or ng < -1.0 or ng > 7.0:
+            return 400, {"ok": False, "error": "note_guidance must be between -1.0 and 7.0"}
+        note_g = ng
+
+    drum_g = 1.0
+    if "drum_guidance" in body and body["drum_guidance"] is not None:
+        dg = _safe_float_or_none(body["drum_guidance"])
+        if dg is None or dg < -1.0 or dg > 7.0:
+            return 400, {"ok": False, "error": "drum_guidance must be between -1.0 and 7.0"}
+        drum_g = dg
+
+    seed = 42
+    if "seed" in body and body["seed"] is not None:
+        sd = body["seed"]
+        if isinstance(sd, bool) or not isinstance(sd, int) or sd < 0 or sd > 2**31 - 1:
+            return 400, {"ok": False, "error": "seed must be a non-negative integer"}
+        seed = sd
+
+    continue_path: Path | None = None
+    raw_cont = str(body.get("continue_path") or "").strip()
+    if raw_cont:
+        continue_path = _env_path(raw_cont)
+        if not continue_path.is_file():
+            return 404, {"ok": False, "error": f"continue audio file not found: {raw_cont}"}
+
+    notes_lines: list[str] = []
+    raw_notes = body.get("notes")
+    if raw_notes is not None:
+        if not isinstance(raw_notes, list) or len(raw_notes) > 4096:
+            return 400, {"ok": False, "error": "notes must be a list of up to 4096 note objects"}
+        for idx, item in enumerate(raw_notes):
+            if not isinstance(item, dict):
+                return 400, {"ok": False, "error": f"notes[{idx}] must be an object with start, duration, pitch"}
+            st = _safe_float_or_none(item.get("start"))
+            dur = _safe_float_or_none(item.get("duration"))
+            pitch = item.get("pitch")
+            if st is None or st < 0.0:
+                return 400, {"ok": False, "error": f"notes[{idx}].start must be >= 0"}
+            if dur is None or dur <= 0.0:
+                return 400, {"ok": False, "error": f"notes[{idx}].duration must be > 0"}
+            if isinstance(pitch, bool) or not isinstance(pitch, int) or pitch < 0 or pitch > 127:
+                return 400, {"ok": False, "error": f"notes[{idx}].pitch must be an integer 0..127"}
+            notes_lines.append(f"{st:.4f} {dur:.4f} {pitch}")
+
+    mrt_bin = find_mrt_generate_binary()
+    mrt2 = find_mrt2_model()
+    if not mrt_bin or mrt2 is None:
+        return 409, {
+            "ok": False,
+            "error": (
+                "MRT2 MIDI-to-audio requires mrt-generate (mrt.cpp v0.5.0) and an MRT2 GGUF checkpoint "
+                "(magenta-realtime-2-base-Q8_0.gguf or small-Q8_0.gguf) in ~/.hypnomix/models/mrt3/."
+            ),
+        }
+
+    mrt2_gguf, codec_gguf = mrt2
+    out_dir = _hypnomix_home() / "hypnojam-renders"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ts = int(time.time() * 1000)
+    out_path = out_dir / f"mrt2_generate_{ts}.wav"
+    notes_tmp: Path | None = None
+
+    comp = compute_backend()
+    cmd = [
+        mrt_bin,
+        "--generate", mrt2_gguf, codec_gguf, str(out_path),
+        "--seconds", f"{seconds:.2f}",
+        "--backend", comp,
+        "--temperature", f"{temp:.3f}",
+        "--guidance", f"{style_g:.2f},{note_g:.2f},{drum_g:.2f}",
+        "--seed", str(seed),
+    ]
+    if drums in ("on", "off"):
+        cmd.extend(["--drums", drums])
+    if notes_only:
+        cmd.append("--notes-only")
+    if note_onsets:
+        cmd.append("--note-onsets")
+    if continue_path is not None:
+        cmd.extend(["--continue", str(continue_path)])
+
+    t0 = time.monotonic()
+    try:
+        if notes_lines:
+            notes_tmp = out_dir / f".mrt2_notes_{ts}.txt"
+            notes_tmp.write_text("\n".join(notes_lines) + "\n", encoding="utf-8")
+            cmd.extend(["--notes", str(notes_tmp)])
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
+            stdin=subprocess.DEVNULL,
+            **tools.no_window_kwargs(),
+        )
+    except subprocess.TimeoutExpired:
+        return 504, {"ok": False, "error": "HypnoJam MRT2 MIDI render timed out."}
+    except OSError as exc:
+        return 500, {"ok": False, "error": f"Failed to run mrt-generate --generate: {exc}"}
+    finally:
+        if notes_tmp is not None:
+            try:
+                notes_tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    elapsed_s = round(time.monotonic() - t0, 3)
+    if proc.returncode != 0 or not out_path.is_file():
+        tail = (proc.stderr or proc.stdout or "").strip()[-400:]
+        return 500, {
+            "ok": False,
+            "error": f"mrt-generate --generate failed (exit {proc.returncode}): {tail or 'no output WAV produced'}",
+            "elapsed_s": elapsed_s,
+        }
+
+    return 200, {
+        "ok": True,
+        "output_path": str(out_path),
+        "seconds": seconds,
+        "drums": drums,
+        "note_count": len(notes_lines),
+        "backend": "ggml",
+        "compute_backend": comp,
+        "elapsed_s": elapsed_s,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Studio HTTP Route Dispatchers
 # ---------------------------------------------------------------------------
@@ -1811,6 +2015,9 @@ def handle_post(
 
     if path == "/api/daw/hypnojam/render":
         return render_accompaniment(body)
+
+    if path == "/api/daw/hypnojam/generate":
+        return generate_from_midi(body)
 
     if path == "/api/daw/hypnojam/human-feel-sync":
         artist_id = str(body.get("artist_id") or "default")

@@ -445,6 +445,65 @@ class HypnoJamBackendTests(unittest.TestCase):
                 self.assertTrue(any("HypnoJam Guide" in s for s in setup_res["steps"]))
                 self.assertTrue(any("Silent Guide" in s for s in setup_res["steps"]))
 
+                # MRT2 MIDI-to-audio: 409 before MRT2 checkpoint is present
+                c409, r409 = DHJ.handle_post("/api/daw/hypnojam/generate", {"seconds": 6.0})
+                self.assertEqual(c409, 409)
+                self.assertIn("MRT2", r409["error"])
+
+                # Place MRT2 checkpoint -> mrt2_available=True and POST /api/daw/hypnojam/generate succeeds
+                (mdir / "magenta-realtime-2-base-Q8_0.gguf").write_bytes(b"GGUF-MRT2")
+                code_st2, st2 = DHJ.handle_get("/api/daw/hypnojam/status")
+                self.assertEqual(code_st2, 200)
+                self.assertTrue(st2["mrt2_available"])
+
+                # Validation checks for /generate
+                self.assertEqual(DHJ.handle_post("/api/daw/hypnojam/generate", {"seconds": 999})[0], 400)
+                self.assertEqual(DHJ.handle_post("/api/daw/hypnojam/generate", {"drums": "loud"})[0], 400)
+                self.assertEqual(
+                    DHJ.handle_post("/api/daw/hypnojam/generate", {"notes": [{"start": 0, "duration": 0.5, "pitch": 200}]})[0],
+                    400,
+                )
+
+                mrt2_cmd: list[str] = []
+                notes_seen: list[str] = []
+
+                def fake_run_mrt2(cmd, **kwargs):
+                    del kwargs
+                    mrt2_cmd[:] = list(cmd)
+                    # --generate MRT2 CODEC OUTPUT ...
+                    Path(cmd[4]).write_bytes(b"RIFF-MRT2-WAV")
+                    if "--notes" in cmd:
+                        nf = Path(cmd[cmd.index("--notes") + 1])
+                        notes_seen.append(nf.read_text(encoding="utf-8"))
+                    return mock.Mock(returncode=0, stdout="ok", stderr="")
+
+                with mock.patch.object(subprocess, "run", side_effect=fake_run_mrt2):
+                    g_code, g_res = DHJ.handle_post("/api/daw/hypnojam/generate", {
+                        "seconds": 8.0,
+                        "drums": "on",
+                        "notes_only": True,
+                        "note_onsets": True,
+                        "notes": [
+                            {"start": 0.0, "duration": 0.5, "pitch": 60},
+                            {"start": 0.5, "duration": 0.5, "pitch": 64},
+                        ],
+                        "continue_path": str(in_wav),
+                        "seed": 11,
+                    })
+                self.assertEqual(g_code, 200, g_res)
+                self.assertTrue(g_res["ok"])
+                self.assertEqual(g_res["note_count"], 2)
+                self.assertEqual(g_res["drums"], "on")
+                self.assertTrue(Path(g_res["output_path"]).is_file())
+                self.assertIn("--generate", mrt2_cmd)
+                self.assertIn("--notes-only", mrt2_cmd)
+                self.assertIn("--note-onsets", mrt2_cmd)
+                self.assertIn("--continue", mrt2_cmd)
+                self.assertEqual(len(notes_seen), 1)
+                self.assertIn("0.0000 0.5000 60", notes_seen[0])
+                # Temp notes file cleaned up after run
+                self.assertFalse(Path(mrt2_cmd[mrt2_cmd.index("--notes") + 1]).exists())
+
     def test_a_jam_is_only_suggested_where_it_can_play(self):
         root = Path(DHJ.__file__).parent
         self.assertIn("HX.hypnoJam.canPlay()) add('jam'", (root / "daw/js/assistant.js").read_text(encoding="utf-8"))

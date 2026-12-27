@@ -77,6 +77,7 @@
     available: true,
     liveAvailable: false,
     offlineAvailable: false,
+    mrt2Available: false,
     running: false,
     starting: false,
     managed: false,
@@ -97,6 +98,12 @@
     sourceTrack: 'all_music',
     silentGuide: false,
     recordJam: true,
+    renderInputPath: '',
+    primeBars: 0,
+    primeBpm: '',
+    mrt2Seconds: 8,
+    mrt2Drums: 'auto',
+    rendering: false,
     busyMs: null,
     frameMs: null,
     latencyMs: null,
@@ -468,6 +475,16 @@
       refs.stopBtn.setAttribute('data-action', state.running ? 'stop' : 'start');
     }
 
+    if (refs.renderOfflineBtn) {
+      refs.renderOfflineBtn.disabled = !!state.rendering || (!state.offlineAvailable && inRealSong());
+      refs.renderOfflineBtn.textContent = state.rendering ? 'Rendering...' : 'Render Accompaniment (MRT3)';
+    }
+
+    if (refs.renderMrt2Btn) {
+      refs.renderMrt2Btn.disabled = !!state.rendering || (!state.mrt2Available && inRealSong());
+      refs.renderMrt2Btn.textContent = state.rendering ? 'Rendering...' : 'Render from MIDI (MRT2)';
+    }
+
     renderSetupResult(state.lastSetup);
   }
 
@@ -480,6 +497,7 @@
     }
     if (typeof data.live_available === 'boolean') state.liveAvailable = data.live_available;
     if (typeof data.offline_available === 'boolean') state.offlineAvailable = data.offline_available;
+    if (typeof data.mrt2_available === 'boolean') state.mrt2Available = data.mrt2_available;
     if (typeof data.backend === 'string') state.backend = data.backend;
     if (typeof data.compute_backend === 'string') state.computeBackend = data.compute_backend;
     if (typeof data.running === 'boolean') state.running = data.running;
@@ -719,6 +737,100 @@
       makeEl('div', { className: 'hj-routing-row' }, [sourceSelect, silentGuideLbl, recordLbl]),
     ]);
 
+    // Offline Accompaniment (MRT3) & MRT2 MIDI-to-Audio card
+    var renderInput = makeEl('input', {
+      id: 'hjRenderInput',
+      type: 'text',
+      className: 'hj-input',
+      value: state.renderInputPath,
+      placeholder: 'Path to clip or guide WAV (for offline MRT3 accompaniment)...',
+      'aria-label': 'Input WAV path for offline HypnoJam accompaniment',
+      oninput: function () { state.renderInputPath = renderInput.value; },
+    });
+    var primeBarsInput = makeEl('input', {
+      id: 'hjPrimeBars',
+      type: 'number',
+      className: 'hj-input hj-input-narrow',
+      min: '0',
+      max: '16',
+      step: '1',
+      value: String(state.primeBars),
+      'aria-label': 'Prime bars',
+      oninput: function () {
+        var v = parseInt(primeBarsInput.value, 10);
+        state.primeBars = isFinite(v) && v >= 0 && v <= 16 ? v : 0;
+      },
+    });
+    var primeBpmInput = makeEl('input', {
+      id: 'hjPrimeBpm',
+      type: 'number',
+      className: 'hj-input hj-input-narrow',
+      min: '30',
+      max: '300',
+      step: '1',
+      value: String(state.primeBpm),
+      placeholder: 'BPM',
+      'aria-label': 'Prime BPM',
+      oninput: function () { state.primeBpm = primeBpmInput.value; },
+    });
+    var renderOfflineBtn = makeEl('button', {
+      type: 'button',
+      id: 'hjBtnRenderOffline',
+      className: 'hj-btn-sm',
+      text: 'Render Accompaniment (MRT3)',
+      onclick: function () { renderOfflineAccompaniment(); },
+    });
+
+    var mrt2SecInput = makeEl('input', {
+      id: 'hjMrt2Seconds',
+      type: 'number',
+      className: 'hj-input hj-input-narrow',
+      min: '1',
+      max: '120',
+      step: '1',
+      value: String(state.mrt2Seconds),
+      'aria-label': 'MRT2 render length in seconds',
+      oninput: function () {
+        var v = parseFloat(mrt2SecInput.value);
+        state.mrt2Seconds = isFinite(v) && v >= 1 && v <= 120 ? v : 8;
+      },
+    });
+    var mrt2DrumsSelect = makeEl('select', {
+      id: 'hjMrt2Drums',
+      className: 'hj-select hj-select-narrow',
+      'aria-label': 'MRT2 drums mode',
+      onchange: function () { state.mrt2Drums = mrt2DrumsSelect.value || 'auto'; },
+    }, [
+      makeEl('option', { value: 'auto', text: 'Drums: Auto' }),
+      makeEl('option', { value: 'on', text: 'Drums: On' }),
+      makeEl('option', { value: 'off', text: 'Drums: Off' }),
+    ]);
+    var renderMrt2Btn = makeEl('button', {
+      type: 'button',
+      id: 'hjBtnRenderMrt2',
+      className: 'hj-btn-sm',
+      text: 'Render from MIDI (MRT2)',
+      onclick: function () { renderMrt2FromMidi(); },
+    });
+
+    var offlineCard = makeEl('div', { className: 'hj-card' }, [
+      makeEl('div', { className: 'hj-card-label', text: 'Offline Render (MRT3) & MIDI-to-Audio (MRT2)' }),
+      renderInput,
+      makeEl('div', { className: 'hj-inline-row' }, [
+        makeEl('span', { className: 'hj-inline-lbl', text: 'Prime Bars' }),
+        primeBarsInput,
+        makeEl('span', { className: 'hj-inline-lbl', text: 'BPM' }),
+        primeBpmInput,
+        renderOfflineBtn,
+      ]),
+      makeEl('div', { className: 'hj-inline-row' }, [
+        makeEl('span', { className: 'hj-inline-lbl', text: 'Sec' }),
+        mrt2SecInput,
+        mrt2DrumsSelect,
+        renderMrt2Btn,
+      ]),
+    ]);
+
     var telemetryRow = makeEl('div', {
       id: 'hjTelemetry',
       className: 'hj-telemetry',
@@ -746,6 +858,7 @@
       promptCard,
       slidersCard,
       routingCard,
+      offlineCard,
       telemetryRow,
       feedbackHost,
       resultBox,
@@ -809,6 +922,9 @@
     refs.sourceSelect = sourceSelect;
     refs.silentGuideCheck = silentGuideCheck;
     refs.recordCheck = recordCheck;
+    refs.renderInput = renderInput;
+    refs.renderOfflineBtn = renderOfflineBtn;
+    refs.renderMrt2Btn = renderMrt2Btn;
     refs.telemetryRow = telemetryRow;
     refs.resultBox = resultBox;
     refs.ctaBtn = ctaBtn;
@@ -1055,6 +1171,107 @@
         return res.data;
       }
       return { ok: false, error: (res && res.data && res.data.error) || 'Human Feel sync unavailable' };
+    });
+  }
+
+  function renderOfflineAccompaniment() {
+    var inputPath = String((refs.renderInput ? refs.renderInput.value : state.renderInputPath) || '').trim();
+    if (!inputPath) {
+      state.lastSetup = { ok: false, error: 'Enter a WAV file path first to render offline MRT3 accompaniment.' };
+      syncUI();
+      return Promise.resolve(state.lastSetup);
+    }
+    state.renderInputPath = inputPath;
+    state.rendering = true;
+    syncUI();
+    var payload = {
+      input_path: inputPath,
+      role: state.role,
+      silent_guide: !!state.silentGuide,
+      audio_follow: state.audio_follow,
+      role_strength: state.role_strength,
+      style_strength: state.style_strength,
+      temperature: state.temperature,
+      prime_bars: state.primeBars || 0,
+    };
+    var bpmNum = parseFloat(String(state.primeBpm || ''));
+    if (isFinite(bpmNum) && bpmNum >= 30 && bpmNum <= 300) {
+      payload.prime_bpm = bpmNum;
+    }
+    return apiPost('/api/daw/hypnojam/render', payload).then(function (res) {
+      state.rendering = false;
+      var data = res && res.data ? res.data : null;
+      if (res && res.ok && data && data.ok) {
+        state.lastSetup = {
+          ok: true,
+          steps: [
+            'Rendered MRT3 accompaniment (' + (data.role_cli || 'drums') + ', ' + (data.compute_backend || 'ggml') + ') in ' + (data.elapsed_s || 0) + 's.',
+            'Output WAV: ' + data.output_path,
+          ],
+        };
+        if (HX.toast) HX.toast('HypnoJam MRT3 accompaniment rendered');
+      } else {
+        state.lastSetup = { ok: false, error: (data && data.error) || 'Offline MRT3 render failed.' };
+      }
+      syncUI();
+      return state.lastSetup;
+    });
+  }
+
+  function collectSelectedMidiNotes() {
+    var out = [];
+    var tracks = HX.S && HX.S.session && Array.isArray(HX.S.session.tracks) ? HX.S.session.tracks : [];
+    var bpm = (HX.S && HX.S.session && isFiniteNum(HX.S.session.bpm) && HX.S.session.bpm > 0) ? HX.S.session.bpm : 120;
+    var secPerBeat = 60.0 / bpm;
+    for (var i = 0; i < tracks.length; i++) {
+      var tr = tracks[i];
+      if (!tr || tr.kind !== 'midi' || !Array.isArray(tr.clips)) continue;
+      for (var c = 0; c < tr.clips.length; c++) {
+        var cl = tr.clips[c];
+        if (!cl || !Array.isArray(cl.notes)) continue;
+        for (var n = 0; n < cl.notes.length; n++) {
+          var nt = cl.notes[n];
+          if (!nt || typeof nt.pitch !== 'number') continue;
+          var start = isFiniteNum(nt.start) ? nt.start * secPerBeat : 0;
+          var dur = isFiniteNum(nt.dur) ? nt.dur * secPerBeat : (isFiniteNum(nt.duration) ? nt.duration * secPerBeat : 0.25);
+          if (dur > 0 && nt.pitch >= 0 && nt.pitch <= 127) {
+            out.push({ start: Math.max(0, start), duration: dur, pitch: Math.round(nt.pitch) });
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  function renderMrt2FromMidi() {
+    state.rendering = true;
+    syncUI();
+    var notes = collectSelectedMidiNotes();
+    var payload = {
+      seconds: state.mrt2Seconds || 8,
+      drums: state.mrt2Drums || 'auto',
+      temperature: Math.max(0.05, Math.min(2.0, state.temperature || 1.3)),
+    };
+    if (notes.length) {
+      payload.notes = notes;
+    }
+    return apiPost('/api/daw/hypnojam/generate', payload).then(function (res) {
+      state.rendering = false;
+      var data = res && res.data ? res.data : null;
+      if (res && res.ok && data && data.ok) {
+        state.lastSetup = {
+          ok: true,
+          steps: [
+            'Rendered MRT2 audio (' + (data.seconds || 8) + 's, ' + (data.note_count || 0) + ' MIDI note(s), ' + (data.compute_backend || 'ggml') + ') in ' + (data.elapsed_s || 0) + 's.',
+            'Output WAV: ' + data.output_path,
+          ],
+        };
+        if (HX.toast) HX.toast('HypnoJam MRT2 audio rendered');
+      } else {
+        state.lastSetup = { ok: false, error: (data && data.error) || 'MRT2 MIDI render failed.' };
+      }
+      syncUI();
+      return state.lastSetup;
     });
   }
 
