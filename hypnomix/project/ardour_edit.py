@@ -641,10 +641,28 @@ def _stripped(root, automation=False, tempo=False, timing=False, backups=False, 
                 if pi is not None:
                     pi.attrib.pop("order", None)
         pls = r.find("Playlists")
+        removed_sids = set()
+        kept_sids = set()
         if pls is not None:
             for pl in list(pls):
                 if pl.tag == "Playlist" and pl.get("name") in added:
+                    for rg in pl.findall("Region"):
+                        for k, v in rg.attrib.items():
+                            if k.startswith("source-") or k.startswith("master-source-"):
+                                removed_sids.add(v)
                     pls.remove(pl)
+                elif pl.tag == "Playlist":
+                    for rg in pl.findall("Region"):
+                        for k, v in rg.attrib.items():
+                            if k.startswith("source-") or k.startswith("master-source-"):
+                                kept_sids.add(v)
+        added_only_sids = removed_sids - kept_sids
+        if added_only_sids:
+            srcs = r.find("Sources")
+            if srcs is not None:
+                for s in list(srcs.findall("Source")):
+                    if s.get("id") in added_only_sids:
+                        srcs.remove(s)
     if timing:
         for rg in r.iter("Region"):
             rg.attrib.pop("position", None)

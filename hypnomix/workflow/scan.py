@@ -1513,6 +1513,33 @@ def stem_findings(stems, sr, paths=None, top=8, writable=None):
                          "you approve it; the amount can be set smaller. Listen for the part that should lead getting "
                          "clearer, not for the cut itself.")
         out.append(f)
+    buried = [b for b in M.buried_parts(stems, sr, role_of=role_of)
+              if not (pair_base(b["quiet"]) is not None and pair_base(b["quiet"]) == pair_base(b["loud"]))]
+    for k, b in enumerate(buried[:4], 1):
+        q_name = writable.get(b["quiet"], b["quiet"]) if writable is not None else b["quiet"]
+        l_name = writable.get(b["loud"], b["loud"]) if writable is not None else b["loud"]
+        out.append(dict(
+            id=f"buried-{k}", tool="masking", kind="buried",
+            severity="medium" if b["frac"] >= 0.5 else "low",
+            track=q_name, where=f"{b['center']:.0f} Hz",
+            problem=f"buried under '{l_name}' in {b['band_name']}: sits {b['median_gap_db']:.1f} dB quieter "
+                    f"{int(b['frac'] * 100)}% of the time both play ({b['seconds']:.0f} s)",
+            fix=f"cut '{l_name}' 2–3 dB around {b['center']:.0f} Hz (or lift '{q_name}') so '{q_name}' clears "
+                f"{b['band_name']}. Listen in context to make sure the lead sits forward without harshness.",
+            applies="manual",
+        ))
+    deficit = M.sum_deficit_db(stems, sr)
+    for k, b in enumerate(deficit.get("cancelled") or (), 1):
+        out.append(dict(
+            id=f"phase-sum-{k}", tool="align", kind="phase",
+            severity="medium" if b["deficit_db"] <= -6.0 else "low",
+            track="Mix", where=f"{b['center']:.0f} Hz",
+            problem=f"summed mix loses {abs(b['deficit_db']):.1f} dB in {b['band_name']} relative to the individual stems "
+                    "(cross-track phase cancellation)",
+            fix=f"solo overlapping tracks in {b['band_name']} (e.g. kick and bass or layered mics) and test flipping polarity "
+                "or nudging timing until the summed low end gets fuller, not thinner.",
+            applies="manual",
+        ))
     notes = [f"stems: {len(stems)} parts compared; roles by name then sound: "
              + ", ".join(f"{n}={r}" for n, r in list(role_of.items())[:12])]
     if len(collisions) > top:

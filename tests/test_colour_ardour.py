@@ -90,7 +90,7 @@ class StudioColourRecipes(unittest.TestCase):
     def test_every_family_has_studio_plugins(self):
         tr = dict(bands=[-12, -10, -8, -12, -18, -24], centroid=900, density=1.5, level_db=-18.0, active=0.9)
         y = np.sin(2 * np.pi * 220 * np.arange(SR) / SR).astype(np.float32) * 0.3
-        for fam in ("width", "grit", "space", "movement", "octave"):
+        for fam in ("width", "grit", "space", "movement", "octave", "double"):
             steps = CA.studio_recipe(fam, tr, "tonal", 0.5)
             self.assertTrue(steps, fam)
             for st in steps:
@@ -255,6 +255,43 @@ class StudioColourSession(unittest.TestCase):
                        "--apply", other, "--ids", "colour-1")
         self.assertNotEqual(rc2, 0)
         self.assertIn("session's own folder", out2.lower())
+
+    def test_double_family_writes_midi_track_and_smf_in_session(self):
+        from unittest import mock
+        from hypnomix.ears import midi as EM
+        from hypnomix.project import ardour_edit as AE
+        from hypnomix.session import colour as CO
+
+        orig_bytes = self.snap.read_bytes()
+        p = PJ.load(self.snap)
+        parts, _warn, _tempo, spb, N = CA.render_parts(p, CO.SR)
+        mix = np.sum([y[:N] for y in parts.values()], axis=0)
+        args = type("A", (), dict(block=8, static=2.0, family=["double"], max=1, per_part=1, part=["Pad"],
+                                  amount=0.5, octave="auto", daw="ardour"))()
+        props, *_ = CO.propose(parts, mix, spb, N, args)
+        self.assertEqual(len(props), 1)
+        self.assertEqual(props[0]["family"], "double")
+
+        fake_notes = [(0.12, 0.55, 60, 0.8), (0.63, 1.10, 64, 0.75), (1.15, 1.65, 67, 0.85)]
+        with mock.patch.object(EM, "transcribe_array", return_value=fake_notes):
+            added, notes = CA.apply_to_session(p, props, {props[0]["id"]}, parts=parts)
+        self.assertEqual(len(added), 1, notes)
+        self.assertIn("MIDI region", notes[0])
+
+        new_snap = self.session_dir / "Demo (double).ardour"
+        AE.save(p, new_snap)
+        self.assertEqual(AE.check(self.snap, new_snap, added_tracks=added), [])
+        self.assertEqual(self.snap.read_bytes(), orig_bytes)
+
+        midi_files = list((self.session_dir / "interchange" / "Demo" / "midifiles").glob("*.mid"))
+        self.assertEqual(len(midi_files), 1)
+        parsed = EM._parse_smf_notes(midi_files[0], default_bpm=TEMPO)
+        self.assertEqual([n[2] for n in parsed], [60, 64, 67])
+
+        p2 = PJ.load(new_snap)
+        tr = next(t for t in p2.tracks if t.name == added[0])
+        self.assertTrue(tr.muted)
+        self.assertEqual(tr.kind, "midi")
 
     def test_broken_session_refused_with_exit_2(self):
         bad = Path(self.td.name) / "broken.ardour"

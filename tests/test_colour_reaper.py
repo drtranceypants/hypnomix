@@ -151,10 +151,38 @@ class ColourReaper(unittest.TestCase):
         lines = [l for l in txt.strip().splitlines() if l.strip()]
         self.assertEqual(len(lines), 1, txt)
 
-    def test_double_family_is_live_only(self):
-        code, txt = self.run_colour("--block", "8", "--no-clips", "--family", "double")
-        self.assertEqual(code, 1, txt)
-        self.assertIn("Live sets only", txt)
+    def test_double_family_writes_muted_midi_track_in_reaper(self):
+        from unittest import mock
+        from hypnomix.ears import midi as EM
+        from hypnomix.project import rpp as RPP, rpp_edit as RE, rpp_midi as RM
+        from hypnomix.session import colour as CO
+
+        proj = RP.read(self.rpp)
+        parts, _warn, spb, N = CO.render_parts_rpp(proj)
+        mix = np.sum([y[:N] for y in parts.values()], axis=0)
+        args = type("A", (), dict(block=8, static=2.0, family=["double"], max=1, per_part=1, part=["Pad"],
+                                  amount=0.5, octave="auto", daw="reaper"))()
+        props, *_ = CO.propose(parts, mix, spb, N, args)
+        self.assertEqual(len(props), 1)
+        self.assertEqual(props[0]["family"], "double")
+
+        fake_notes = [(0.12, 0.55, 60, 0.8), (0.63, 1.10, 64, 0.75), (1.15, 1.65, 67, 0.85)]
+        with mock.patch.object(EM, "transcribe_array", return_value=fake_notes):
+            added, notes = CO.apply_to_rpp(proj, props, {props[0]["id"]}, heard=parts.tracks, parts=parts)
+        self.assertEqual(len(added), 1, notes)
+        self.assertIn("MIDI item", notes[0])
+        out = self.dir / "Song (double).rpp"
+        RPP.save(proj.native, out)
+        self.assertEqual(RE.check(self.rpp, out, added=added), [])
+        self.assertEqual(self.rpp.read_bytes(), self.orig_bytes)
+
+        proj2 = RP.read(out)
+        tr = next(t for t in proj2.tracks if t.name == added[0])
+        self.assertTrue(tr.muted)
+        self.assertLess(tr.volume, next(t for t in proj2.tracks if t.name == "Pad").volume)
+        midi_src = next(ch for it in tr.native.chunks("ITEM") for ch in it.chunks("SOURCE") if len(ch.tokens) > 1 and ch.tokens[1] == "MIDI")
+        read_notes, _end_qn, _ppq = RM.read_midi_source(midi_src)
+        self.assertEqual([n[2] for n in read_notes], [60, 64, 67])
 
     def test_apply_refuses_a_non_rpp_output_name(self):
         out = self.dir / "Song (colour).als"

@@ -90,6 +90,11 @@ def studio_recipe(family, tr, role, amount, octave="auto"):
                      values={"Threshold": -18.0, "Ratio": round(3.0 + 3.0 * a, 1), "Attack": 15.0,
                              "Release": 120.0, "Knee": 1.0, "Mix": mix, "Enable": 1},
                      say=f"parallel movement, {int(round(mix))}% wet")]
+    if family == "double":
+        db_under = round(10.0 - 4.0 * a, 1)
+        return [dict(plugin=None, label="MIDI double", kind="instrument", values={}, db_under=db_under,
+                     say=f"transcribed MIDI track (load a HypnoDAW instrument), {db_under:g} dB under the part "
+                         "(transcribed by machine; check by ear)")]
     # octave: harmonic lift with Saturator + EQ (HypnoDAW has no built-in pitch shifter)
     drive = round(6.0 + 10.0 * a, 1)
     mix = round((0.2 + 0.3 * a) * 100.0, 1)
@@ -344,6 +349,10 @@ def studio_preview_model(y, family, steps, tr, sr=22050):
         comp = shaped * gr_s * (1.0 + 0.35 * (1.0 - np.mean(gr_s)))
         return C._stereo((1.0 - w) * shaped + w * comp)
 
+    if family == "double":
+        db_under = float(steps[0].get("db_under", 8.0)) if steps else 8.0
+        return C.preview_model(y, "double", [dict(set={}, db_under=db_under)], tr, sr=sr)
+
     # octave: Hypnomix Saturator (Soft Sine harmonic lift) + ACE EQ (250 Hz high-pass + 3 kHz upper-mid lift)
     drive = float(vals.get("Drive", 11.0))
     out_db = float(vals.get("Output", -5.5))
@@ -389,31 +398,148 @@ def finding(p, prefs):
     alt = C.alternatives(p["family"], prefs)
     mixtxt = (f"; the whole mix there is also within {mn['total']:.1f} dB of bars {p['like_bars'][0]}-{p['like_bars'][1]}"
               if mn and mn["like"] is not None else "")
+    track_desc = (f"on a new switched-off MIDI track '{p['part']} (colour: {p['family']})' holding the transcribed notes for those bars "
+                  "(transcribed by machine: check by ear)"
+                  if p["family"] == "double" else
+                  f"on a new switched-off track '{p['part']} (colour: {p['family']})' holding only those bars")
     return dict(
         id=p["id"], tool="colour", kind=f"colour-{p['family']}", severity="info", track=p["part"],
         where=f"bars {p['bar0']}-{p['bar1']}", applies="set",
         problem=(f"{p['part']} in bars {p['bar0']}-{p['bar1']} sounds like it did in bars {p['like_bars'][0]}-{p['like_bars'][1]}: "
                  f"tone {nr['tone']:.1f} dB apart, texture {nr['texture']:.2f} octaves apart (measured){mixtxt}"),
         fix=(f"{p['family']}: " + "; ".join(f"{c['label']} ({c['say']})" for c in chain) +
-             f", on a new switched-off track '{p['part']} (colour: {p['family']})' holding only those bars. "
+             f", {track_desc}. "
              f"Why this family: {C.why(p['family'], p['part'], p['traits'], p['role'])}. An option, not a fix: turn it on and "
              f"listen" + (f". Free plug-ins you have that suit this: {', '.join(alt)} (add by hand; HypnoMix does not write a "
                           "third-party plug-in into a session)" if alt else "")),
         colour=dict(id=p["id"], part=p["part"], family=p["family"], bar0=p["bar0"], bar1=p["bar1"],
                     amount=p["amount"], octave=p["octave"], role=p["role"], traits=p["traits"],
-                    chain=[{k: c[k] for k in ("plugin", "label", "values", "say")} for c in chain]),
+                    chain=[{k: c[k] for k in ("plugin", "label", "values", "say") if k in c} for c in chain]),
         writable=True,
     )
 
 
-def apply_to_session(p, props, ids_want, tweaks=None):
-    """Add each chosen proposal as a new switched-off track with its colour plug-ins and trimmed regions.
+def _write_double_midi_track(p, root, ctx, routes, pls, src_rt, pr, steps, t0, t1, tempo, next_id, parts):
+    """Build a switched-off MIDI track in HypnoDAW (.ardour) holding transcribed notes for [t0, t1)."""
+    import re
+    from hypnomix.ears import midi as M
+    from hypnomix.project import als2ardour as A2A
+    from hypnomix.session import colour as C
+
+    y = (parts or {}).get(pr["part"])
+    if y is None:
+        src_tr = next((t for t in p.audio_tracks() if t.name == pr["part"]), None)
+        if src_tr is not None:
+            y = p.render(src_tr, sr=C.SR, length=t1 + 60.0 / tempo)
+    if y is None or len(y) == 0:
+        return None, f"{pr['id']}: no audio for {pr['part']} to transcribe: skipped"
+    seg = np.asarray(y, dtype=np.float32)[int(t0 * C.SR):int(t1 * C.SR)]
+    if len(seg) < int(0.1 * C.SR):
+        return None, f"{pr['id']}: too little audio in bars {pr['bar0']}-{pr['bar1']} to transcribe: skipped"
+    try:
+        midi_notes = M.transcribe_array(seg, C.SR, bpm=tempo)
+    except ImportError as e:
+        return None, f"{pr['id']}: not written: {e}"
+    if not midi_notes:
+        return None, f"{pr['id']}: no notes transcribed in bars {pr['bar0']}-{pr['bar1']}: skipped"
+
+    bpb = p.beats_per_bar or 4
+    clip_beats = float((pr["bar1"] - pr["bar0"] + 1) * bpb)
+    smf_notes = []
+    for s_sec, e_sec, pitch, amp, *_ in midi_notes:
+        sb = float(s_sec) * float(tempo) / 60.0
+        if sb < 0.0 or sb >= clip_beats:
+            continue
+        db = min(clip_beats - sb, max(1.0 / 32.0, (float(e_sec) - float(s_sec)) * float(tempo) / 60.0))
+        vel = int(np.clip(round(float(amp) * 127.0), 1, 127))
+        smf_notes.append((sb, db, int(round(pitch)), vel))
+    if not smf_notes:
+        return None, f"{pr['id']}: no notes fell inside bars {pr['bar0']}-{pr['bar1']}: skipped"
+
+    name = C.track_name(pr)
+    sess_dir = Path(p.path).parent if p.path else Path.cwd()
+    sess_name = root.get("name") or (Path(p.path).stem if p.path else "Session")
+    midi_dir = sess_dir / "interchange" / sess_name / "midifiles"
+    midi_dir.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r"[^\w ().-]", "-", name).strip() or "MIDI-double"
+    fn, idx_n = f"{safe}.mid", 2
+    while (midi_dir / fn).exists():
+        fn, idx_n = f"{safe} {idx_n}.mid", idx_n + 1
+    A2A.write_smf(midi_dir / fn, smf_notes, clip_beats)
+
+    sources = root.find("Sources")
+    if sources is None:
+        sources = ET.SubElement(root, "Sources")
+    sid = str(next_id())
+    ET.SubElement(sources, "Source", {
+        "name": fn, "take-id": "", "type": "midi", "flags": "Writable,CanRename", "id": sid, "origin": "",
+    })
+
+    new_pl_id = str(next_id())
+    new_pl = ET.Element("Playlist", {
+        "id": new_pl_id, "name": name, "type": "midi", "frozen": "0", "combine-ops": "0",
+        "pgroup-id": "", "shared-with-ids": "",
+    })
+    ticks = A2A.TICKS
+    start_b = int(round(((pr["bar0"] - 1) * bpb) * ticks))
+    len_b = int(round(clip_beats * ticks))
+    rg_attrs = {
+        "id": str(next_id()), "name": f"{pr['part']} double", "muted": "0", "opaque": "0",
+        "start": "b0", "type": "midi", "source-0": sid, "master-source-0": sid,
+        "layering-index": "0", "first-edit": "nothing",
+    }
+    if ctx.version >= 7000:
+        rg_attrs["length"] = f"b{len_b}@b{start_b}"
+    else:
+        rg_attrs["length"] = ctx.fmt(t1 - t0)
+        rg_attrs["position"] = ctx.fmt(t0)
+    ET.SubElement(new_pl, "Region", rg_attrs)
+    pls.append(new_pl)
+
+    db_under = float(steps[0].get("db_under", 8.0)) if steps else 8.0
+    new_rt = copy.deepcopy(src_rt)
+    _reassign_ids(new_rt, next_id)
+    new_rt.set("name", name)
+    new_rt.set("default-type", "midi")
+    new_rt.attrib.pop("audio-playlist", None)
+    new_rt.set("midi-playlist", new_pl_id)
+    ds = new_rt.find("Diskstream")
+    if ds is not None:
+        ds.set("playlist", new_pl_id)
+    pi = new_rt.find("PresentationInfo")
+    if pi is not None:
+        flags = (pi.get("flags") or "").replace("AudioTrack", "MidiTrack")
+        pi.set("flags", flags or "MidiTrack,OrderSet")
+    _rename_io(new_rt, pr["part"], name)
+    new_pl.set("orig-track-id", new_rt.get("id"))
+    _set_muted(new_rt, True)
+    for proc in new_rt.findall("Processor"):
+        if proc.get("type") == "amp":
+            gc = AR.controllable(proc, "gaincontrol")
+            if gc is not None:
+                try:
+                    p_vol = float(gc.get("value") or "1")
+                except ValueError:
+                    p_vol = 1.0
+                gc.set("value", f"{max(1e-4, p_vol * (10.0 ** (-db_under / 20.0))):.6g}")
+
+    idx = list(routes).index(src_rt)
+    routes.insert(idx + 1, new_rt)
+    _order_after(routes, src_rt, new_rt)
+    return name, (f"{pr['id']}: {name!r}: MIDI region ({len(smf_notes)} notes in {fn}, transcribed by machine: check by ear), "
+                  f"{db_under:g} dB under {pr['part']}; load a HypnoDAW instrument; switched off")
+
+
+def apply_to_session(p, props, ids_want, tweaks=None, parts=None):
+    """Add each chosen proposal as a new switched-off track with its colour plug-ins (or transcribed MIDI for
+    ``double``) and trimmed regions.
     Mutates `p.native` in place (caller writes to a NEW snapshot). Returns (added_names, notes)."""
     from hypnomix.session import colour as C
     root = p.native
     ctx = AE.Ctx(p)
     bpb = p.beats_per_bar or 4
-    spb = 60.0 / _tempo_of(p)
+    tempo = _tempo_of(p)
+    spb = 60.0 / tempo
     routes = root.find("Routes")
     pls = root.find("Playlists")
     if routes is None or pls is None:
@@ -433,17 +559,23 @@ def apply_to_session(p, props, ids_want, tweaks=None):
         if src_rt is None:
             notes.append(f"{pr['id']}: track {pr['part']!r} not found: skipped")
             continue
+        t0, t1 = (pr["bar0"] - 1) * bpb * spb, pr["bar1"] * bpb * spb
+        amount = (tweaks or {}).get(pr["id"], {}).get("amount", pr["amount"])
+        steps = studio_recipe(pr["family"], pr["traits"], pr["role"], amount, pr["octave"])
+        if pr["family"] == "double":
+            nm, msg = _write_double_midi_track(p, root, ctx, routes, pls, src_rt, pr, steps, t0, t1, tempo, next_id, parts)
+            if nm:
+                added.append(nm)
+            notes.append(msg)
+            continue
         src_pl = _playlist_of(root, src_rt)
         if src_pl is None:
             notes.append(f"{pr['id']}: no playlist for {pr['part']!r}: skipped")
             continue
-        t0, t1 = (pr["bar0"] - 1) * bpb * spb, pr["bar1"] * bpb * spb
         rgs = _trimmed_regions(src_pl, ctx, t0, t1, next_id)
         if not rgs:
             notes.append(f"{pr['id']}: no region of {pr['part']} plays in bars {pr['bar0']}-{pr['bar1']}: skipped")
             continue
-        amount = (tweaks or {}).get(pr["id"], {}).get("amount", pr["amount"])
-        steps = studio_recipe(pr["family"], pr["traits"], pr["role"], amount, pr["octave"])
         name = C.track_name(pr)
 
         new_pl_id = str(next_id())
@@ -589,7 +721,7 @@ def run(src, a):
         unknown = want - {pr["id"] for pr in props}
         if unknown:
             sys.exit(f"no such proposal: {', '.join(sorted(unknown))} (this run's are {', '.join(pr['id'] for pr in props) or 'none'})")
-        added, notes = apply_to_session(p, props, want, tw)
+        added, notes = apply_to_session(p, props, want, tw, parts=parts)
         for n in notes:
             print("  " + n)
         if not added:

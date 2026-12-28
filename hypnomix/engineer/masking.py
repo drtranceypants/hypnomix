@@ -343,7 +343,7 @@ def advice(c):
             f"{lo}–{hi} Hz; {extra}")
 
 
-def report(collisions, role_of, top=12):
+def report(collisions, role_of, top=12, buried=None, deficit=None):
     lines = ["# Masking report", "", "Stems and the role each was given (name first, then sound):", ""]
     lines += [f"- {n}: {r}" for n, r in role_of.items()]
     lines += ["", f"## Top {min(top, len(collisions))} frequency fights", "",
@@ -352,6 +352,23 @@ def report(collisions, role_of, top=12):
         lines.append(f"| {i} | {c['a']} ↔ {c['b']} | {c['band_name']} | {int(100 * c['frac'])}% ({c['seconds']} s) | {advice(c)} |")
     if not collisions:
         lines.append("| – | no significant collisions | | | |")
+    if buried:
+        lines += ["", f"## Buried leads / parts ({len(buried)})", "",
+                  "| # | buried part | under | band | gap | buried while playing | fix |",
+                  "|---|---|---|---|---|---|---|"]
+        for i, b in enumerate(buried[:top], 1):
+            lines.append(
+                f"| {i} | {b['quiet']} | {b['loud']} | {b['band_name']} | {b['median_gap_db']:.1f} dB | "
+                f"{int(100 * b['frac'])}% ({b['seconds']} s) | cut **{b['loud']}** 2–3 dB at {b['center']:.0f} Hz or lift **{b['quiet']}** |"
+            )
+    cancelled = (deficit or {}).get("cancelled") or []
+    if cancelled:
+        lines += ["", f"## Sum-deficit phase cancellation ({len(cancelled)} band(s))", "",
+                  "| band | deficit vs mix median | check |", "|---|---|---|"]
+        for b in cancelled:
+            lines.append(
+                f"| {b['band_name']} | {b['deficit_db']:+.1f} dB | check polarity and phase alignment between parts sharing {b['band_name']} |"
+            )
     lines += ["", "Read it like an engineer: fix the top two or three, then listen again. Small cuts (2–3 dB) on the "
               "less important part usually beat boosting the important one."]
     return "\n".join(lines) + "\n"
@@ -500,7 +517,9 @@ def main():
     if len(stems) < 2:
         sys.exit("need at least two non-silent stems")
     col, role_of = analyse(stems, sr)
-    text = report(col, role_of, a.top)
+    buried = buried_parts(stems, sr, role_of=role_of)
+    deficit = sum_deficit_db(stems, sr)
+    text = report(col, role_of, a.top, buried=buried, deficit=deficit)
     if a.out:
         Path(a.out).write_text(text, encoding="utf-8")
     print(text)

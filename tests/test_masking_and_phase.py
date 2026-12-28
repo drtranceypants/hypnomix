@@ -64,6 +64,33 @@ class TestMaskingAndSumDeficit(unittest.TestCase):
         res_ok = M.sum_deficit_db([("Kick", kick), ("Bass", _stereo(sub + 0.08 * rng.standard_normal(len(t))))], SR)
         self.assertNotIn(0, [b["band"] for b in res_ok["cancelled"]])
 
+    def test_masking_report_and_scan_stem_findings_include_buried_and_sum_deficit(self):
+        from hypnomix.workflow import scan as S
+        t = np.arange(SR * 4) / SR
+        rng = np.random.default_rng(11)
+        # 1) Buried lead vocal under loud guitars at 2 kHz
+        guitar = _stereo(0.40 * np.sin(2 * np.pi * 2000.0 * t))
+        vocal = _stereo(0.10 * np.sin(2 * np.pi * 2000.0 * t))
+        # 2) Opposite-polarity 60 Hz sub between Kick and Bass (cross-track phase cancellation)
+        sub = 0.35 * np.sin(2 * np.pi * 60.0 * t)
+        kick = _stereo(sub + 0.08 * rng.standard_normal(len(t)))
+        bass = _stereo(-sub + 0.08 * rng.standard_normal(len(t)))
+
+        stems = [("Lead Vocal", vocal), ("Guitars", guitar), ("Kick", kick), ("Bass", bass)]
+        col, role_of = M.analyse(stems, SR)
+        buried = M.buried_parts(stems, SR, role_of=role_of)
+        deficit = M.sum_deficit_db(stems, SR)
+        md = M.report(col, role_of, buried=buried, deficit=deficit)
+        self.assertIn("Buried leads / parts", md)
+        self.assertIn("Lead Vocal", md)
+        self.assertIn("Sum-deficit phase cancellation", md)
+        self.assertIn("40–80 Hz", md)
+
+        findings, _ = S.stem_findings(stems, SR)
+        kinds = {(f["id"].split("-")[0], f["kind"]) for f in findings}
+        self.assertIn(("buried", "buried"), kinds)
+        self.assertTrue(any(f["id"].startswith("phase-sum-") and f["kind"] == "phase" for f in findings), findings)
+
 
 if __name__ == "__main__":
     unittest.main()

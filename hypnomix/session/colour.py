@@ -298,6 +298,11 @@ def reaper_recipe(family, tr, role, amount, octave="auto"):
         return [dict(effect="filters/sweepinglowpass", label="JS: Sweeping Resonant Lowpass Filter",
                      sliders=[600, hi, 4.0, res],
                      say=f"slow 4 s sweep 600-{hi} Hz, resonance {res:g}")]
+    if family == "double":
+        db_under = round(10.0 - 4.0 * a, 1)
+        return [dict(effect=None, label="MIDI double", kind="instrument", sliders=[], db_under=db_under,
+                     say=f"transcribed MIDI track (add your favourite synth/keys plug-in), {db_under:g} dB under the part "
+                         "(transcribed by machine; check by ear)")]
     up = octave == "up" or (octave == "auto" and tr["centroid"] < 2500)
     wet_db = round(-16 + 10 * a, 1)
     return [dict(effect="pitch/superpitch", label="JS: Pitch Shifter 2",
@@ -841,12 +846,7 @@ def propose(parts, mix, spb, N, a):
                 cands.append(dict(part=name, section=i, near=nr, mixnear=mr, score=score))
     cands.sort(key=lambda c: (c["score"], c["part"], c["section"]))
     props, used_parts, used_fam = [], {}, set()
-    if getattr(a, "daw", "live") != "live":     # `double` writes a MIDI track and instrument: Live sets only
-        if "double" in a.family:
-            sys.exit("--family double is written into Live sets only (REAPER projects and HypnoDAW sessions are not supported for it yet)")
-        allowed = [f for f in (a.family or FAMILIES) if f != "double"]
-    else:
-        allowed = [f for f in (a.family or FAMILIES)]
+    allowed = [f for f in (a.family or FAMILIES)]
     for c in cands:
         if len(props) >= a.max:
             break
@@ -1078,13 +1078,17 @@ def rpp_window_items(orig_chunk, t0, t1):
     return out
 
 
-def apply_to_rpp(proj, props, ids, tweaks=None, heard=None):
-    """Add each chosen colour proposal as a new muted track with REAPER stock JSFX right after its parent.
+def apply_to_rpp(proj, props, ids, tweaks=None, heard=None, parts=None):
+    """Add each chosen colour proposal as a new muted track with REAPER stock JSFX (or transcribed MIDI for
+    ``double``) right after its parent.
     `heard`: {part name: the track that was measured} (render_parts_rpp's `.tracks`), for projects where two tracks
     share a name."""
-    from hypnomix.project import rpp, rpp_edit as E
+    from hypnomix.project import rpp, rpp_edit as E, rpp_midi as RM
     spb = 60.0 / proj.tempo
     bpb = proj.beats_per_bar
+    tempo_map = RM.Tempo.from_root(proj.native)
+    iid = RM.next_iid(proj.native)
+    lvl_item = RM.track_level(proj.native) + RM.INDENT
     added, notes, copies = [], [], []
     for p in props:
         if p["id"] not in ids:
@@ -1094,13 +1098,69 @@ def apply_to_rpp(proj, props, ids, tweaks=None, heard=None):
             notes.append(f"{p['id']}: no track called {p['part']!r}: skipped")
             continue
         t0, t1 = (p["bar0"] - 1) * bpb * spb, p["bar1"] * bpb * spb
+        amount = (tweaks or {}).get(p["id"], {}).get("amount", p["amount"])
+        steps = reaper_recipe(p["family"], p["traits"], p["role"], amount, p.get("octave", "auto"))
+        name = track_name(p)
+        if p["family"] == "double":
+            y = (parts or {}).get(p["part"])
+            if y is None:
+                y = proj.render(orig, sr=SR, length=t1 + spb)
+            if y is None or len(y) == 0:
+                notes.append(f"{p['id']}: no audio for {p['part']} to transcribe: skipped")
+                continue
+            seg = np.asarray(y, dtype=np.float32)[int(t0 * SR):int(t1 * SR)]
+            if len(seg) < int(0.1 * SR):
+                notes.append(f"{p['id']}: too little audio in bars {p['bar0']}-{p['bar1']} to transcribe: skipped")
+                continue
+            from hypnomix.ears import midi as M
+            try:
+                midi_notes = M.transcribe_array(seg, SR, bpm=proj.tempo)
+            except ImportError as e:
+                notes.append(f"{p['id']}: not written: {e}")
+                continue
+            if not midi_notes:
+                notes.append(f"{p['id']}: no notes transcribed in bars {p['bar0']}-{p['bar1']}: skipped")
+                continue
+            q0 = tempo_map.qn(t0)
+            end_qn = max(0.25, tempo_map.qn(t1) - q0)
+            notes_q = []
+            for s_sec, e_sec, pitch, amp, *_ in midi_notes:
+                sq = float(s_sec) * float(proj.tempo) / 60.0
+                if sq < 0.0 or sq >= end_qn:
+                    continue
+                eq = min(end_qn, max(sq + 1.0 / 32.0, float(e_sec) * float(proj.tempo) / 60.0))
+                vel = int(np.clip(round(float(amp) * 127.0), 1, 127))
+                notes_q.append((sq, eq, int(round(pitch)), vel, 0))
+            if not notes_q:
+                notes.append(f"{p['id']}: no notes fell inside bars {p['bar0']}-{p['bar1']}: skipped")
+                continue
+            key = f"colour-double|{orig.name}|{p['bar0']}-{p['bar1']}|{len(notes_q)}"
+            item_lines, info = RM.midi_item(lvl_item, t0, notes_q, end_qn, tempo_map, f"{p['part']} double", key, iid, q0)
+            iid += 1
+            item_chunk = rpp.parse("<X\n" + "\n".join(item_lines) + "\n>").children[0]
+            db_under = float(steps[0].get("db_under", 8.0)) if steps else 8.0
+            chunk = copy.deepcopy(orig.native)
+            E.fresh_ids(chunk)
+            chunk.set("MUTESOLO", 1, 0, 0)                      # switched off by default
+            chunk.children = [c for c in chunk.children if not (isinstance(c, rpp.Chunk) and c.name in ("ITEM", "FXCHAIN"))]
+            vp = chunk.line("VOLPAN")
+            if vp is not None and len(vp.tokens) >= 2:
+                try:
+                    p_vol = float(vp.tokens[1])
+                except ValueError:
+                    p_vol = 1.0
+                new_vol = max(1e-4, p_vol * (10.0 ** (-db_under / 20.0)))
+                vp.set(new_vol, *vp.tokens[2:])
+            chunk.add(item_chunk)
+            copies.append((orig, chunk, name))
+            added.append(name)
+            notes.append(f"{p['id']}: {name!r}: MIDI item ({info['notes']} notes, transcribed by machine: check by ear), "
+                         f"{db_under:g} dB under {p['part']}; add your favourite synth/keys plug-in; switched off")
+            continue
         items = rpp_window_items(orig.native, t0, t1)
         if not items:
             notes.append(f"{p['id']}: no item of {p['part']} plays in bars {p['bar0']}-{p['bar1']}: skipped")
             continue
-        amount = (tweaks or {}).get(p["id"], {}).get("amount", p["amount"])
-        steps = reaper_recipe(p["family"], p["traits"], p["role"], amount, p.get("octave", "auto"))
-        name = track_name(p)
         chunk = copy.deepcopy(orig.native)
         E.fresh_ids(chunk)
         chunk.set("MUTESOLO", 1, 0, 0)                      # switched off by default
@@ -1305,7 +1365,7 @@ def main():
             if RPP.same_file(out, src):
                 sys.exit("refusing to overwrite the original project; give a new file name")
             out = RPP.free_name(out)
-            added, notes = apply_to_rpp(proj, props, want, tw, heard=getattr(parts, "tracks", None))
+            added, notes = apply_to_rpp(proj, props, want, tw, heard=getattr(parts, "tracks", None), parts=parts)
             for n in notes:
                 print("  " + n)
             if not added:
