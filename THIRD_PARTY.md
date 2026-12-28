@@ -34,6 +34,12 @@ reference repositories (kept outside this MIT repository; none of their GPL sour
 - [Diopser](https://github.com/robbert-vdh/diopser) by Robbert van der Helm (GPL-3.0)
 - [Vital](https://github.com/mtytel/vital) by Matt Tytel (GPL-3.0)
 
+## SuperDuper DSP (reference algorithm benchmark, not bundled)
+`hypnomix/engineer/masking.py` (`is_return_stem`, `buried_parts`, `sum_deficit_db`) draws inspiration from the open-source
+mix-map masking and median-normalized sum-deficit phase cancellation concepts in
+[SuperDuper DSP](https://github.com/fortunto2/superduper-dsp) (`synth-core/src/mixmap.rs`, MIT licence); none of its
+Rust source code or binaries are bundled in HypnoMix.
+
 ## MuScriptor & Dettato (optional local Audio-to-MIDI engines, not bundled)
 `hypnomix/ears/midi.py` and `hypnomix/studio/audio_to_midi.py` can optionally invoke:
 - [Dettato](https://github.com/kobimusic/dettato) by KobiMusic / Nathan Mills (**Apache-2.0** code and model weights,

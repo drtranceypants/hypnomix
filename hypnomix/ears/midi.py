@@ -212,12 +212,18 @@ def transcribe_dettato(audio, bpm=120, device="auto"):
         midi_bytes = out_mid.read_bytes()
 
     notes = []
-    for idx, tr in enumerate(getattr(result, "tracks", None) or ()):
+    tracks = getattr(result, "tracks", None)
+    if tracks is None:
+        tracks = ()
+    for idx, tr in enumerate(tracks):
         tname = str(getattr(tr, "name", "") or f"Track {idx + 1}")
         program = int(getattr(tr, "program", 0) or 0)
         is_drum = bool(getattr(tr, "is_drum", False))
         meta = {"track": tname, "program": program, "is_drum": is_drum}
-        for row in getattr(tr, "notes", None) or ():
+        tr_notes = getattr(tr, "notes", None)
+        if tr_notes is None:
+            tr_notes = ()
+        for row in tr_notes:
             if len(row) < 4:
                 continue
             start_s = float(row[0])

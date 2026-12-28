@@ -38,9 +38,9 @@ class _FakeResult:
 
 def _fake_dettato_module():
     tracks = [
-        _FakeTrack("Acoustic Grand Piano", 0, False, [(0.0, 0.5, 60, 100), (0.0, 0.5, 64, 92)]),
-        _FakeTrack("Electric Bass", 33, False, [(0.5, 1.0, 40, 96)]),
-        _FakeTrack("Drums", 0, True, [(0.0, 0.1, 36, 112), (0.5, 0.6, 38, 108)]),
+        _FakeTrack("Acoustic Grand Piano", 0, False, np.array([[0.0, 0.5, 60, 100], [0.0, 0.5, 64, 92]], dtype=np.float32)),
+        _FakeTrack("Electric Bass", 33, False, np.array([[0.5, 1.0, 40, 96]], dtype=np.float32)),
+        _FakeTrack("Drums", 0, True, np.array([[0.0, 0.1, 36, 112], [0.5, 0.6, 38, 108]], dtype=np.float32)),
     ]
     mod = types.ModuleType("dettato")
     mod.transcribe = lambda path: _FakeResult(tracks)

@@ -25,7 +25,7 @@ gentle (2 dB for a fight that happens less than half the time, 3 dB for more) an
 `fix --decide mask-1=approve@50`) makes it smaller. Nothing else on the track changes, a band that is automated is
 never taken, and a cut that is already there is left alone.
 """
-import argparse, itertools, json, os, sys
+import argparse, itertools, json, os, re, sys
 from pathlib import Path
 
 import numpy as np
@@ -173,10 +173,26 @@ def load_stems_saying(folder, sr=None, say=True, lazy=False):
     return stems, sr
 
 
-def analyse(stems, sr, role_of=None):
+_RETURN_WORDS = frozenset({"reverb", "verb", "delay", "echo", "return", "send", "aux", "fx", "wet"})
+
+
+def is_return_stem(name):
+    """True when a stem name looks like an effect return/bus (reverb, delay, aux, send, wet).
+
+    Returns carry other tracks' signal, so comparing a vocal against its own reverb return
+    creates false-positive clashes across every band.
+    """
+    tokens = [w for w in re.split(r"[\s_\-.()]+", str(name).lower()) if w]
+    return any(w in _RETURN_WORDS for w in tokens)
+
+
+def analyse(stems, sr, role_of=None, skip_returns=True):
     """stems: [(name, y)] already at their mix levels. Returns a list of collisions, worst first."""
     role_of = role_of or {n: r for n, (r, _) in roles.classify_all(stems, sr).items()}
-    frames = {n: band_frames(y, sr) for n, y in stems}
+    active_stems = [(n, y) for n, y in stems if not (skip_returns and is_return_stem(n))]
+    if len(active_stems) < 2:
+        return [], role_of
+    frames = {n: band_frames(y, sr) for n, y in active_stems}
     k = min(len(v) for v in frames.values())
     frames = {n: v[:k] for n, v in frames.items()}
     total = 10 * np.log10(sum(10 ** (v / 10) for v in frames.values()) + 1e-20)   # mix energy per band/frame
@@ -212,6 +228,95 @@ def analyse(stems, sr, role_of=None):
                             score=float(frac * secs * (1 + 0.15 * (6 - j if j < 6 else 0)))))
     out.sort(key=lambda d: -d["score"])
     return out, role_of
+
+
+def buried_parts(stems, sr, role_of=None, min_gap_db=6.0, max_gap_db=20.0, skip_returns=True):
+    """Find bands where a higher-priority stem (e.g. vocal) is buried 6–20 dB under a louder stem.
+
+    Unlike ``analyse()`` (which looks for equal-level clashes within ±6 dB), this catches a lead
+    or vocal that is audible enough to play but sits persistently underneath loud guitars or synths.
+    """
+    role_of = role_of or {n: r for n, (r, _) in roles.classify_all(stems, sr).items()}
+    active_stems = [(n, y) for n, y in stems if not (skip_returns and is_return_stem(n))]
+    if len(active_stems) < 2:
+        return []
+    frames = {n: band_frames(y, sr) for n, y in active_stems}
+    k = min(len(v) for v in frames.values())
+    frames = {n: v[:k] for n, v in frames.items()}
+    total = 10 * np.log10(sum(10 ** (v / 10) for v in frames.values()) + 1e-20)
+    out = []
+    for a, b in itertools.combinations(frames, 2):
+        pa, pb = roles.preset(role_of[a])["prio"], roles.preset(role_of[b])["prio"]
+        if pa == pb:
+            continue
+        quiet, loud = (a, b) if pa > pb else (b, a)
+        Q, L = frames[quiet], frames[loud]
+        ownQ = 10 * np.log10((10 ** (Q / 10)).sum(axis=0) / (10 ** (Q / 10)).sum() + 1e-20)
+        ownL = 10 * np.log10((10 ** (L / 10)).sum(axis=0) / (10 ** (L / 10)).sum() + 1e-20)
+        for j in range(len(BANDS)):
+            if ownQ[j] < -20 or ownL[j] < -20:
+                continue
+            gap = L[:, j] - Q[:, j]
+            playing = (Q[:, j] > total[:, j] - 30) & (L[:, j] > total[:, j] - 12)
+            if playing.sum() < 8:
+                continue
+            hit = playing & (gap >= float(min_gap_db)) & (gap <= float(max_gap_db))
+            frac = float(hit.sum() / playing.sum())
+            if frac < 0.25:
+                continue
+            secs = float(hit.sum() * 0.25)
+            med_gap = float(np.median(gap[hit]))
+            out.append(dict(
+                quiet=quiet, loud=loud, band=j, band_name=BAND_NAMES[j],
+                frac=round(frac, 2), seconds=round(secs, 1),
+                median_gap_db=round(med_gap, 1),
+                center=float(np.sqrt(BANDS[j][0] * BANDS[j][1])),
+                score=float(frac * secs * (med_gap / 6.0)),
+            ))
+    out.sort(key=lambda d: -d["score"])
+    return out
+
+
+def sum_deficit_db(stems, sr, mix=None, threshold_db=-3.0, skip_returns=True):
+    """Per-band phase-cancellation deficit (dB) between individual stems and their summed mix.
+
+    Compares the linear sum of per-stem band powers against the band power of the actual summed
+    signal, then subtracts the active-band median so broadband gain or limiting offsets cancel out.
+    Uncorrelated tracks read near 0 dB; bands where two parts cancel (e.g. inverted-polarity kick
+    and bass) read sharply negative.
+    """
+    active = [(n, y) for n, y in stems if not (skip_returns and is_return_stem(n))]
+    if len(active) < 2:
+        return {"bands": [], "cancelled": [], "median_db": 0.0}
+    n_samp = min(len(y) for _, y in active)
+    if mix is not None:
+        n_samp = min(n_samp, len(mix))
+    stem_power = np.zeros(len(BANDS), dtype=np.float64)
+    summed = np.zeros((n_samp, 2), dtype=np.float64) if mix is None else None
+    for _, y in active:
+        seg = np.asarray(y[:n_samp], dtype=np.float64)
+        if seg.ndim == 1:
+            seg = np.column_stack([seg, seg])
+        bf = band_frames(seg, sr)
+        stem_power += np.mean(10.0 ** (bf / 10.0), axis=0)
+        if summed is not None:
+            summed += seg[:, :2]
+    mix_arr = np.asarray(mix[:n_samp], dtype=np.float64) if mix is not None else summed
+    if mix_arr.ndim == 1:
+        mix_arr = np.column_stack([mix_arr, mix_arr])
+    mix_power = np.mean(10.0 ** (band_frames(mix_arr, sr) / 10.0), axis=0)
+
+    raw = 10.0 * np.log10((mix_power + 1e-20) / (stem_power + 1e-20))
+    live = stem_power > 1e-9
+    median_db = float(np.median(raw[live])) if np.any(live) else 0.0
+    deficit = [round(float(raw[j] - median_db), 2) if live[j] else 0.0 for j in range(len(BANDS))]
+    bands = [
+        dict(band=j, band_name=BAND_NAMES[j], center=round(float(np.sqrt(BANDS[j][0] * BANDS[j][1])), 1),
+             deficit_db=deficit[j])
+        for j in range(len(BANDS))
+    ]
+    cancelled = [b for b in bands if b["deficit_db"] <= float(threshold_db)]
+    return {"bands": bands, "cancelled": cancelled, "median_db": round(median_db, 2)}
 
 
 def cut_of(c):
