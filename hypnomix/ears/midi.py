@@ -13,7 +13,7 @@ Writes <out>/<name>.mid and prints note count, range and key.
 """
 from hypnomix.core.paths import out_at
 from hypnomix.core import args as A
-import argparse, bisect, shutil, struct, subprocess, sys, tempfile, warnings
+import argparse, bisect, importlib.util, shutil, struct, subprocess, sys, tempfile, warnings
 from pathlib import Path
 
 import numpy as np
@@ -176,6 +176,60 @@ def _parse_smf_notes(midi_path, default_bpm=120.0):
     return notes
 
 
+def dettato_available():
+    """Return True when KobiMusic's optional Dettato multi-instrument transcriber is installed."""
+    if sys.version_info < (3, 10):
+        return False
+    try:
+        return importlib.util.find_spec("dettato") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def transcribe_dettato(audio, bpm=120, device="auto"):
+    """Transcribe an audio file into multi-instrument + drum MIDI using KobiMusic's Dettato (Apache-2.0).
+
+    Supports offline weights via the ``DETTATO_WEIGHTS`` environment variable.
+    Returns ``(midi_bytes, sorted_notes)`` where ``sorted_notes`` are
+    ``(start_s, end_s, pitch, amp, meta)`` tuples with ``meta = {"track", "program", "is_drum"}``.
+    """
+    try:
+        import dettato
+    except ImportError as exc:
+        from hypnomix.extras import hint
+        raise ImportError(f"audio to MIDI (Dettato): {hint('dettato')}") from exc
+
+    dev = str(device or "auto").strip().lower()
+    if dev == "auto":
+        result = dettato.transcribe(str(audio))
+    else:
+        model = dettato.Dettato.from_pretrained(dev)
+        result = model.transcribe(str(audio))
+
+    with tempfile.TemporaryDirectory(prefix="hypnomix-dettato-") as td:
+        out_mid = Path(td) / "out.mid"
+        result.save_midi(str(out_mid))
+        midi_bytes = out_mid.read_bytes()
+
+    notes = []
+    for idx, tr in enumerate(getattr(result, "tracks", None) or ()):
+        tname = str(getattr(tr, "name", "") or f"Track {idx + 1}")
+        program = int(getattr(tr, "program", 0) or 0)
+        is_drum = bool(getattr(tr, "is_drum", False))
+        meta = {"track": tname, "program": program, "is_drum": is_drum}
+        for row in getattr(tr, "notes", None) or ():
+            if len(row) < 4:
+                continue
+            start_s = float(row[0])
+            end_s = max(start_s + 0.02, float(row[1]))
+            pitch = int(round(float(row[2])))
+            vel = float(row[3])
+            amp = max(0.01, min(1.0, vel / 127.0 if vel > 1.0 else vel))
+            notes.append((start_s, end_s, pitch, amp, dict(meta)))
+    notes.sort(key=lambda n: (n[0], n[2]))
+    return midi_bytes, notes
+
+
 def muscriptor_available(muscriptor_bin=None):
     """Return path to a locally installed `muscriptor` CLI binary, or None."""
     if muscriptor_bin:
@@ -222,15 +276,23 @@ def transcribe_muscriptor(audio, bpm=120, muscriptor_bin=None, timeout=180):
     return midi_bytes, notes
 
 
-def transcribe(audio, bpm=120, onset=0.5, frame=0.3, min_ms=80, fmin=None, fmax=None, backend="basic_pitch"):
-    """Transcribe an audio file to notes with Basic Pitch or user-installed MuScriptor."""
+def transcribe(audio, bpm=120, onset=0.5, frame=0.3, min_ms=80, fmin=None, fmax=None, backend="basic_pitch", device="auto"):
+    """Transcribe an audio file to notes with Basic Pitch, Dettato, or user-installed MuScriptor."""
+    if backend == "dettato":
+        return transcribe_dettato(audio, bpm=bpm, device=device)
     if backend == "muscriptor":
         return transcribe_muscriptor(audio, bpm=bpm)
-    if backend == "auto" and muscriptor_available():
-        try:
-            return transcribe_muscriptor(audio, bpm=bpm)
-        except Exception:
-            pass
+    if backend == "auto":
+        if dettato_available():
+            try:
+                return transcribe_dettato(audio, bpm=bpm, device=device)
+            except Exception:
+                pass
+        if muscriptor_available():
+            try:
+                return transcribe_muscriptor(audio, bpm=bpm)
+            except Exception:
+                pass
     try:
         from basic_pitch.inference import predict
         from basic_pitch import ICASSP_2022_MODEL_PATH
@@ -263,14 +325,16 @@ def main():
     ap.add_argument("--frame", type=float, default=0.3, help="higher = notes end sooner")
     ap.add_argument("--min-ms", type=float, default=80)
     ap.add_argument("--fmin", type=float); ap.add_argument("--fmax", type=float)
-    ap.add_argument("--backend", choices=("auto", "basic_pitch", "muscriptor"), default="basic_pitch",
-                    help="transcription backend (basic_pitch default; muscriptor uses local MuScriptor CLI)")
+    ap.add_argument("--backend", choices=("auto", "dettato", "basic_pitch", "muscriptor"), default="basic_pitch",
+                    help="transcription backend (basic_pitch default; dettato for multi-instrument + drums; muscriptor CLI)")
+    ap.add_argument("--device", choices=("auto", "mps", "cuda", "cpu"), default="auto",
+                    help="compute device for dettato (default: auto)")
     ap.add_argument("--to-live", nargs=2, metavar=("TRACK", "SLOT"))
     a = ap.parse_args()
 
     try:
         midi, notes = transcribe(a.audio, bpm=a.bpm or 120, onset=a.onset, frame=a.frame,
-                                 min_ms=a.min_ms, fmin=a.fmin, fmax=a.fmax, backend=a.backend)
+                                 min_ms=a.min_ms, fmin=a.fmin, fmax=a.fmax, backend=a.backend, device=a.device)
     except (ImportError, RuntimeError) as e:
         sys.exit(str(e))
     if not notes:

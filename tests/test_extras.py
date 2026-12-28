@@ -40,7 +40,18 @@ class Extras(unittest.TestCase):
 
     def test_status_lists_every_extra(self):
         ids = {e["id"] for e in X.status()["extras"]}
-        self.assertEqual(ids, {"stems_native", "hypnojam_ggml", "reference", "plugins", "ml", "assistant", "critique"})
+        self.assertEqual(ids, {"stems_native", "hypnojam_ggml", "reference", "plugins", "ml", "dettato", "assistant", "critique"})
+
+    def test_dettato_extra_is_gated_on_python_310(self):
+        with mock.patch.object(X.sys, "version_info", (3, 9, 19)):
+            row = next(r for r in X.status()["extras"] if r["id"] == "dettato")
+            self.assertFalse(row["supported"])
+            self.assertIn("3.10", row["unsupported_reason"])
+            with self.assertRaises(ValueError):
+                X.install("dettato")
+        with mock.patch.object(X.sys, "version_info", (3, 12, 4)):
+            row = next(r for r in X.status()["extras"] if r["id"] == "dettato")
+            self.assertTrue(row["supported"])
 
     def test_hypnojam_ggml_is_hardware_gated_and_installs_cross_platform(self):
         from hypnomix.app import daw_hypnojam as DHJ

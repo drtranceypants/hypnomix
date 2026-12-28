@@ -503,6 +503,12 @@ def basic_pitch_available() -> bool:
         return False
 
 
+def dettato_available() -> bool:
+    """Return True if KobiMusic's optional Dettato multi-instrument transcriber is installed."""
+    from hypnomix.ears import midi as ears_midi
+    return bool(ears_midi.dettato_available())
+
+
 def _write_temp_wav(mono: np.ndarray, sr: int, path: Path) -> None:
     """Write a mono float64 buffer to a 16-bit PCM WAV file using stdlib wave."""
     peak = float(np.max(np.abs(mono))) if mono.size else 0.0
@@ -631,6 +637,56 @@ def _notes_from_muscriptor(
                     prev["lengthBeats"] = round(max(0.0625, gap), 6)
             mono_events.append(ev)
     return mono_events
+
+
+def _summarize_multitrack_notes(raw_notes: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
+    """Summarize instrument + drum tracks from multi-track transcription note tuples."""
+    by_track: dict[tuple[str, int, bool], int] = {}
+    for item in raw_notes or ():
+        meta = item[4] if len(item) > 4 and isinstance(item[4], dict) else {}
+        tname = str(meta.get("track") or "Track 1")
+        program = int(meta.get("program", 0) or 0)
+        is_drum = bool(meta.get("is_drum", False))
+        key = (tname, program, is_drum)
+        by_track[key] = by_track.get(key, 0) + 1
+    return [
+        {"name": name, "program": prog, "is_drum": is_drum, "notes": count}
+        for (name, prog, is_drum), count in by_track.items()
+    ]
+
+
+def _try_dettato(
+    mono: np.ndarray,
+    sr: int,
+    mode: str,
+    bpm: float,
+    audio_path: str | Path | None = None,
+    device: str = "auto",
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    """Attempt multi-instrument + drum neural transcription via KobiMusic's Dettato (Apache-2.0)."""
+    try:
+        from hypnomix.ears import midi as ears_midi
+
+        if not ears_midi.dettato_available():
+            return None
+        existing = Path(audio_path) if audio_path is not None else None
+        if existing is not None and existing.is_file():
+            _, raw_notes = ears_midi.transcribe_dettato(
+                str(existing), bpm=float(bpm), device=device
+            )
+        else:
+            with tempfile.TemporaryDirectory(prefix="hypnomix-a2m-dt-") as td:
+                wav_path = Path(td) / "input.wav"
+                _write_temp_wav(mono, int(sr), wav_path)
+                _, raw_notes = ears_midi.transcribe_dettato(
+                    str(wav_path), bpm=float(bpm), device=device
+                )
+        events = _notes_from_muscriptor(raw_notes, float(bpm), mode)
+        if not events:
+            return None
+        return events, _summarize_multitrack_notes(raw_notes)
+    except Exception:
+        return None
 
 
 def _try_muscriptor(
@@ -771,6 +827,7 @@ def convert_audio_to_midi_result(
 
     Returns:
         Dict ``{mode, bpm, sr, notes, engine}`` where ``engine`` is
+        ``'dettato'`` (KobiMusic Dettato multi-instrument + drums, Apache-2.0),
         ``'muscriptor'`` (user-installed MuScriptor CLI), ``'basic_pitch'``
         (Spotify Basic Pitch), or ``'builtin'`` (pure-NumPy extractor).
     """
@@ -780,8 +837,10 @@ def convert_audio_to_midi_result(
         raise ValueError(f"sr must be > 0, got {sr}")
     if bpm <= 0:
         raise ValueError(f"bpm must be > 0, got {bpm}")
-    if backend not in ("auto", "muscriptor", "basic_pitch", "builtin"):
-        raise ValueError(f"backend must be one of ('auto', 'muscriptor', 'basic_pitch', 'builtin'), got {backend!r}")
+    if backend not in ("auto", "dettato", "muscriptor", "basic_pitch", "builtin"):
+        raise ValueError(
+            f"backend must be one of ('auto', 'dettato', 'muscriptor', 'basic_pitch', 'builtin'), got {backend!r}"
+        )
 
     mono = _to_mono_float(samples)
     if mono.size == 0 or float(np.max(np.abs(mono))) < 1e-6:
@@ -792,6 +851,19 @@ def convert_audio_to_midi_result(
             "notes": [],
             "engine": "builtin",
         }
+
+    if use_neural and backend in ("auto", "dettato"):
+        dt_res = _try_dettato(mono, int(sr), mode, float(bpm), audio_path=audio_path)
+        if dt_res:
+            dt_events, dt_tracks = dt_res
+            return {
+                "mode": mode,
+                "bpm": float(bpm),
+                "sr": int(sr),
+                "notes": dt_events,
+                "tracks": dt_tracks,
+                "engine": "dettato",
+            }
 
     if use_neural and backend in ("auto", "muscriptor"):
         ms_events = _try_muscriptor(mono, int(sr), mode, float(bpm), audio_path=audio_path)
@@ -849,7 +921,7 @@ def convert_audio_to_midi(
             falling back to builtin DSP.
         return_meta: When False (default), return ``list[dict]`` for full backwards
             compatibility. When True, return ``{mode, bpm, sr, notes, engine}``.
-        backend: ``'auto'`` (default), ``'muscriptor'``, ``'basic_pitch'``, or ``'builtin'``.
+        backend: ``'auto'`` (default), ``'dettato'``, ``'muscriptor'``, ``'basic_pitch'``, or ``'builtin'``.
 
     Returns:
         List of MIDI note dicts ``{note, startBeats, lengthBeats, velocity}``, or

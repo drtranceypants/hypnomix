@@ -1,8 +1,12 @@
 # Third-party code
 
-## AbletonOSC (bundled)
+## AbletonOSC (bundled) & LiveOSCQuery (optional transport, not bundled)
 `hypnomix/remote_script/AbletonOSC` is [AbletonOSC](https://github.com/ideoforms/AbletonOSC) by its contributors,
 MIT licence (its copyright notice and licence are in its `LICENSE.md`, which stays with it). It includes python-osc (Unlicense).
+
+`hypnomix/live/oscquery.py` also supports [LiveOSCQuery](https://github.com/gluon/LiveOSCQuery) by Julien Bayle
+(MIT licence, Ableton Live 12.1+, HTTP/WS port 7120 + UDP port 7121) as an optional auto-detected transport with
+targeted-subtree queries and a 2 MiB response guard; LiveOSCQuery itself is installed separately by the user.
 
 HypnoMix's changes, each marked `hypnomix patch` in the source:
 - `abletonosc/resolve.py`: negative track ids address the master (-1) and return tracks (-2, -3, …)
@@ -30,10 +34,13 @@ reference repositories (kept outside this MIT repository; none of their GPL sour
 - [Diopser](https://github.com/robbert-vdh/diopser) by Robbert van der Helm (GPL-3.0)
 - [Vital](https://github.com/mtytel/vital) by Matt Tytel (GPL-3.0)
 
-## MuScriptor (optional local CLI, not bundled)
-`hypnomix/ears/midi.py` and `hypnomix/studio/audio_to_midi.py` can optionally invoke a user-installed
-[MuScriptor](https://github.com/muscriptor/muscriptor) CLI (MIT code by Kyutai and Mirelo; model weights downloaded
-separately by the user under their own CC BY-NC 4.0 licence). Neither MuScriptor code nor weights are bundled in HypnoMix.
+## MuScriptor & Dettato (optional local Audio-to-MIDI engines, not bundled)
+`hypnomix/ears/midi.py` and `hypnomix/studio/audio_to_midi.py` can optionally invoke:
+- [Dettato](https://github.com/kobimusic/dettato) by KobiMusic / Nathan Mills (**Apache-2.0** code and model weights,
+  optional `dettato` extra, Python 3.10+) for local multi-instrument + drum transcription.
+- A user-installed [MuScriptor](https://github.com/muscriptor/muscriptor) CLI (MIT code by Kyutai and Mirelo; model
+  weights downloaded separately by the user under their own CC BY-NC 4.0 licence).
+Neither engine's code nor model weights are bundled in HypnoMix.
 
 ## HypnoMix's own plug-ins: SDKs fetched at build time (`native/`)
 The plug-ins in `native/` (HypnoBass, HypnoBoard, HypnoHarmony, HypnoJam, HypnoMaster, HypnoChannel, HypnoVocal,

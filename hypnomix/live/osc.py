@@ -107,6 +107,8 @@ def _finite(v):
 
 
 class Live:
+    transport = "abletonosc"
+
     def __init__(self, timeout=2.0):
         self.timeout = timeout
         self.client = SimpleUDPClient(HOST, SEND_PORT)
@@ -709,6 +711,32 @@ class Live:
             self._close_client()
 
 
+def detect_transport(host=HOST, oscquery_port=7120, timeout=0.4):
+    """Auto-detect whether LiveOSCQuery (port 7120) is running; otherwise fall back to AbletonOSC."""
+    from hypnomix.live.oscquery import detect_live_transport
+    return detect_live_transport(host=host, oscquery_port=oscquery_port, timeout=timeout)
+
+
+def connect_live(transport="auto", timeout=2.0, host=HOST, oscquery_port=7120, probe_timeout=0.4):
+    """Connect to Ableton Live via auto-detected LiveOSCQuery (port 7120) or AbletonOSC (11000/11001).
+
+    When ``transport == "auto"``, prefers LiveOSCQuery if port ``oscquery_port`` answers ``?HOST_INFO``,
+    falling back seamlessly to ``Live(timeout=timeout)`` (AbletonOSC) when LiveOSCQuery is absent.
+    """
+    from hypnomix.live.oscquery import LiveOSCQuery
+
+    mode = str(transport or "auto").strip().lower()
+    if mode not in ("auto", "oscquery", "abletonosc", "osc"):
+        raise ValueError(f"transport must be 'auto', 'oscquery', or 'abletonosc', got {transport!r}")
+    if mode == "oscquery":
+        return LiveOSCQuery(host=host, http_port=oscquery_port, timeout=timeout)
+    if mode == "auto":
+        probe = LiveOSCQuery(host=host, http_port=oscquery_port, timeout=probe_timeout)
+        if probe.is_available():
+            return LiveOSCQuery(host=host, http_port=oscquery_port, timeout=timeout)
+    return Live(timeout=timeout)
+
+
 _CLI_COMMANDS = {"status", "tracks", "db", "nudge", "send", "pan", "mute", "solo", "devices", "params", "param",
                  "paramd", "play", "stop", "cues", "snapshot", "restore", "arm", "inputs", "input", "monitor",
                  "record", "reenable"}
@@ -768,8 +796,16 @@ def _cli(argv):
             sys.exit(f"{a[0]} is not a mixer snapshot (make one with `hypnomix live snapshot`).")
     live = Live()
     if not live.ping():
-        sys.exit("Live isn't answering on port 11000. Open Live, then Settings > Link, Tempo & MIDI > "
-                 "Control Surface: AbletonOSC (restart Live once after installing the script).")
+        if cmd == "status":
+            from hypnomix.live.oscquery import LiveOSCQuery
+            oq = LiveOSCQuery(timeout=0.5)
+            if oq.is_available():
+                bpm = oq.get_tempo()
+                bpm_s = f"{bpm:.1f} BPM" if bpm is not None else "? BPM"
+                print(f"connected via LiveOSCQuery (port {oq.http_port}) · {bpm_s} · {len(oq.list_tracks())} tracks")
+                return
+        sys.exit("Live isn't answering on port 11000 (AbletonOSC) or port 7120 (LiveOSCQuery). Open Live, then Settings > Link, Tempo & MIDI > "
+                 "Control Surface: AbletonOSC or LiveOSCQuery (restart Live once after installing the script).")
     num = lambda s: float(s)
     if cmd == "status":
         print(f"connected · {live.tempo():.1f} BPM · {len(live.tracks())} tracks (incl. returns + master)")

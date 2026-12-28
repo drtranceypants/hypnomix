@@ -6587,9 +6587,10 @@ def audio_to_midi_post(body):
             if mode not in A2M.CONVERT_MODES:
                 raise ValueError(f"mode must be one of {A2M.CONVERT_MODES}, got {mode!r}")
             use_neural = body.get("use_neural", True) is not False
+            backend = str(body.get("backend") or "auto").strip().lower()
             if hasattr(A2M, "convert_audio_to_midi_result"):
                 meta = A2M.convert_audio_to_midi_result(
-                    samples, sr, mode=mode, bpm=bpm, audio_path=resolved_path, use_neural=use_neural
+                    samples, sr, mode=mode, bpm=bpm, audio_path=resolved_path, use_neural=use_neural, backend=backend
                 )
                 return 200, {"ok": True, "action": "convert", **meta}
             notes = A2M.convert_audio_to_midi(samples, sr, mode=mode, bpm=bpm)

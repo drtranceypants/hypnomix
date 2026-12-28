@@ -1,0 +1,127 @@
+"""Unit tests for KobiMusic Dettato (Apache-2.0) multi-instrument Audio-to-MIDI integration."""
+from __future__ import annotations
+
+import struct
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+from hypnomix.app import daw as daw_mod
+from hypnomix.ears import midi as ears_midi
+from hypnomix.studio import audio_to_midi as a2m
+
+
+def _minimal_smf_bytes() -> bytes:
+    trk = b"\x00\xFF\x2F\x00"
+    return b"MThd" + struct.pack(">IHHH", 6, 1, 1, 480) + b"MTrk" + struct.pack(">I", len(trk)) + trk
+
+
+class _FakeTrack:
+    def __init__(self, name: str, program: int, is_drum: bool, notes):
+        self.name = name
+        self.program = program
+        self.is_drum = is_drum
+        self.notes = notes
+
+
+class _FakeResult:
+    def __init__(self, tracks):
+        self.tracks = tracks
+
+    def save_midi(self, path: str) -> None:
+        Path(path).write_bytes(_minimal_smf_bytes())
+
+
+def _fake_dettato_module():
+    tracks = [
+        _FakeTrack("Acoustic Grand Piano", 0, False, [(0.0, 0.5, 60, 100), (0.0, 0.5, 64, 92)]),
+        _FakeTrack("Electric Bass", 33, False, [(0.5, 1.0, 40, 96)]),
+        _FakeTrack("Drums", 0, True, [(0.0, 0.1, 36, 112), (0.5, 0.6, 38, 108)]),
+    ]
+    mod = types.ModuleType("dettato")
+    mod.transcribe = lambda path: _FakeResult(tracks)
+
+    class _FakeDettato:
+        @classmethod
+        def from_pretrained(cls, device: str):
+            inst = cls()
+            inst.device = device
+            return inst
+
+        def transcribe(self, path: str):
+            return _FakeResult(tracks)
+
+    mod.Dettato = _FakeDettato
+    return mod
+
+
+class TestDettatoMidi(unittest.TestCase):
+    def test_transcribe_dettato_extracts_multitrack_and_drums(self):
+        fake_mod = _fake_dettato_module()
+        with mock.patch.dict(sys.modules, {"dettato": fake_mod}):
+            midi_bytes, notes = ears_midi.transcribe_dettato("song.wav", bpm=120.0)
+            self.assertTrue(midi_bytes.startswith(b"MThd"))
+            self.assertEqual(len(notes), 5)
+            drums = [n for n in notes if n[4]["is_drum"]]
+            melodic = [n for n in notes if not n[4]["is_drum"]]
+            self.assertEqual({n[2] for n in drums}, {36, 38})
+            self.assertEqual({n[2] for n in melodic}, {40, 60, 64})
+            self.assertEqual(melodic[0][4]["track"], "Acoustic Grand Piano")
+            self.assertEqual(melodic[-1][4]["program"], 33)
+
+            # Explicit device path uses Dettato.from_pretrained
+            _, cpu_notes = ears_midi.transcribe_dettato("song.wav", bpm=120.0, device="cpu")
+            self.assertEqual(len(cpu_notes), 5)
+
+    def test_audio_to_midi_prefers_dettato_when_installed(self):
+        fake_mod = _fake_dettato_module()
+        sr = 22050
+        t = np.arange(sr) / sr
+        sig = 0.4 * np.sin(2 * np.pi * 261.63 * t)
+
+        with mock.patch.dict(sys.modules, {"dettato": fake_mod}), \
+                mock.patch.object(ears_midi, "dettato_available", return_value=True):
+            harm = a2m.convert_audio_to_midi_result(sig, sr, mode="harmony", bpm=120.0, backend="auto")
+            self.assertEqual(harm["engine"], "dettato")
+            self.assertEqual({n["note"] for n in harm["notes"]}, {40, 60, 64})
+            self.assertEqual(len(harm["tracks"]), 3)
+
+            mel = a2m.convert_audio_to_midi_result(sig, sr, mode="melody", bpm=120.0, backend="dettato")
+            self.assertEqual(mel["engine"], "dettato")
+            # Simultaneous C4+E4 at beat 0 reduced to 1 monophonic note, plus E2 at beat 1
+            self.assertEqual(len(mel["notes"]), 2)
+
+            drm = a2m.convert_audio_to_midi_result(sig, sr, mode="drums", bpm=120.0, backend="dettato")
+            self.assertEqual(drm["engine"], "dettato")
+            self.assertEqual({n["note"] for n in drm["notes"]}, {36, 38})
+
+            # DAW HTTP handler passes backend="dettato" and returns tracks summary
+            status, payload = daw_mod.audio_to_midi_post({
+                "action": "convert",
+                "mode": "harmony",
+                "bpm": 120.0,
+                "sr": sr,
+                "samples": sig.tolist()[:4096],
+                "backend": "dettato",
+            })
+            self.assertEqual(status, 200)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["engine"], "dettato")
+            self.assertEqual(len(payload["tracks"]), 3)
+
+    def test_falls_back_cleanly_when_dettato_missing(self):
+        sr = 22050
+        t = np.arange(sr // 2) / sr
+        sig = 0.4 * np.sin(2 * np.pi * 440.0 * t)
+        with mock.patch.object(ears_midi, "dettato_available", return_value=False):
+            res = a2m.convert_audio_to_midi_result(sig, sr, mode="melody", bpm=120.0, backend="dettato")
+            self.assertEqual(res["engine"], "builtin")
+            self.assertTrue(len(res["notes"]) >= 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

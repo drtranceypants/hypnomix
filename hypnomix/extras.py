@@ -136,6 +136,12 @@ EXTRAS = {
                size="about 1 GB, plus a model of 70 to 910 MB the first time you use each kind of split", commands=["separate", "midi"],
                what="Splits a finished song into stems, drums into kick, snare, toms and cymbals, and a vocal into lead and backing or without its room. "
                     "Turns a recorded part into MIDI notes."),
+    "dettato": dict(title="Multi-instrument audio to MIDI (Dettato)", modules=["dettato"],
+                    license="Apache-2.0 (KobiMusic Dettato code & weights); brings PyTorch (BSD)",
+                    size="about 120 MB of model weights on first use (plus PyTorch if not already installed)",
+                    commands=["midi"],
+                    what="Transcribes full mixes or stems locally into separate instrument MIDI tracks and a drum track (Python 3.10+, runs on Apple Silicon MPS, CUDA, or CPU).",
+                    requires_py310=True),
     # Anthropic's library needs Python 3.10 or newer (pyproject.toml): on 3.9 the extra is the OpenAI-compatible providers
     "assistant": dict(title="The Assistant tab", modules=["anthropic", "openai"] if sys.version_info >= (3, 10) else ["openai"],
                       license="MIT", size="included",
@@ -210,7 +216,9 @@ def requirements(name):
 
 
 def _extra_support(name):
-    """Return (supported, reason) for hardware-gated extras so unsupported machines never install silent plugins."""
+    """Return (supported, reason) for hardware-gated or Python-version-gated extras."""
+    if EXTRAS[name].get("requires_py310") and sys.version_info < (3, 10):
+        return False, "Needs Python 3.10 or newer (included in the HypnoDAW / HypnoMix installers)"
     if EXTRAS[name].get("requires_mrt_gpu") or EXTRAS[name].get("requires_cuda"):
         try:
             from hypnomix.app import daw_hypnojam as DHJ

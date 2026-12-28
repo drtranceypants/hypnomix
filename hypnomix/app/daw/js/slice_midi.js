@@ -737,7 +737,7 @@
       before: null,
       after: trackSpec,
     }]);
-    const engineLabel = engine === 'basic_pitch' ? 'Basic Pitch' : engine === 'muscriptor' ? 'MuScriptor' : (engine === 'builtin' ? 'built-in' : 'demo');
+    const engineLabel = engine === 'dettato' ? 'Dettato' : engine === 'basic_pitch' ? 'Basic Pitch' : engine === 'muscriptor' ? 'MuScriptor' : (engine === 'builtin' ? 'built-in' : 'demo');
     const rest = action === 'convert' ? '' : slicedUpTo(trackSpec.clips && trackSpec.clips[0], clip);
     if (HX.toast) HX.toast(commitLabel + ' (' + events.length + ' notes · ' + engineLabel + ')' + rest, rest ? 7000 : undefined);
     return trackSpec;
