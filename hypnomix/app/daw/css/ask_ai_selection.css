@@ -432,9 +432,10 @@
 .hx-scoped-bar {
   position: fixed;
   left: 50%;
-  bottom: 14px;
+  bottom: 52px;
   transform: translateX(-50%);
   z-index: 1042;
+  width: max-content;
   max-width: min(760px, calc(100vw - 24px));
   background: var(--bg1, #181a20);
   color: var(--tx0, #f3f5f8);

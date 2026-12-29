@@ -49,7 +49,11 @@
   const beatToLastBar = (beat) => Math.ceil(barPos(beat) - 1 - 1e-6);
 
   function safeLabel(s) {
-    return String(s || '').replace(/[\r\n\[\]]+/g, ' ').trim().slice(0, 80);
+    return String(s || '')
+      .replace(/[\x00-\x1f\x7f|\[\]]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80);
   }
 
   function buildContextSummary(ctx) {
@@ -858,6 +862,9 @@
 
   const scopedState = {
     active: false,
+    awaitingEdit: false,
+    userEditedSinceMark: false,
+    rejectConfirmPending: false,
     mark_id: null,
     prompt: '',
     scope: null,
@@ -871,6 +878,38 @@
     variant_snapshots: Object.create(null),
   };
 
+  const TRACK_STRIP_KEYS = {
+    meter: 1,
+    meters: 1,
+    selected: 1,
+    height: 1,
+    expanded: 1,
+    dirty: 1,
+    timestamp: 1,
+    ui: 1,
+    armed_preview: 1,
+    peaks: 1,
+    waveform: 1,
+    peakCache: 1,
+    waveformData: 1,
+  };
+  const CLIP_STRIP_KEYS = {
+    peaks: 1,
+    waveform: 1,
+    peakCache: 1,
+    waveformData: 1,
+    selected: 1,
+    dirty: 1,
+    ui: 1,
+    timestamp: 1,
+  };
+  const CLIP_PRESERVE_LIVE_KEYS = ['peaks', 'waveform', 'peakCache', 'waveformData', 'real', 'pos', 'lenS'];
+  const NOTE_STRIP_KEYS = { selected: 1, ui: 1 };
+
+  let applyingSnapshot = false;
+  let autoVerifyTimer = null;
+  let rejectConfirmTimer = null;
+
   function scopedSessionParams() {
     const sess = (HX.S && HX.S.session) || {};
     const out = {};
@@ -880,44 +919,352 @@
     return out;
   }
 
+  function safeJsonClone(val) {
+    if (val === undefined) return undefined;
+    try { return JSON.parse(JSON.stringify(val)); } catch (_) { return undefined; }
+  }
+
+  function stripClipForSnapshot(clip) {
+    if (!clip || typeof clip !== 'object') return null;
+    const copy = {};
+    Object.keys(clip).forEach((ck) => {
+      if (CLIP_STRIP_KEYS[ck]) return;
+      if (ck === 'notes' && Array.isArray(clip.notes)) {
+        copy.notes = clip.notes.map((n) => {
+          if (!n || typeof n !== 'object') return null;
+          const nc = {};
+          Object.keys(n).forEach((nk) => {
+            if (NOTE_STRIP_KEYS[nk]) return;
+            const cloned = safeJsonClone(n[nk]);
+            if (cloned !== undefined) nc[nk] = cloned;
+          });
+          return nc;
+        }).filter(Boolean);
+        return;
+      }
+      const cloned = safeJsonClone(clip[ck]);
+      if (cloned !== undefined) copy[ck] = cloned;
+    });
+    return copy;
+  }
+
+  function stripTrackForSnapshot(tr) {
+    if (!tr || typeof tr !== 'object') return null;
+    const copy = {};
+    Object.keys(tr).forEach((k) => {
+      if (TRACK_STRIP_KEYS[k]) return;
+      if (k === 'clips' && Array.isArray(tr.clips)) {
+        copy.clips = tr.clips.map(stripClipForSnapshot).filter(Boolean);
+        return;
+      }
+      if (k === 'slots' && Array.isArray(tr.slots)) {
+        copy.slots = tr.slots.map((sl) => (sl && typeof sl === 'object' ? stripClipForSnapshot(sl) : sl));
+        return;
+      }
+      const cloned = safeJsonClone(tr[k]);
+      if (cloned !== undefined) copy[k] = cloned;
+    });
+    return copy;
+  }
+
   function captureSessionSnapshot() {
     const sess = (HX.S && HX.S.session) || {};
     const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
-    const cleanTracks = tracks.map((tr) => {
-      if (!tr || typeof tr !== 'object') return null;
-      const copy = {};
-      Object.keys(tr).forEach((k) => {
-        if (k === 'meter' || k === 'meters' || k === 'selected' || k === 'height') return;
-        try { copy[k] = JSON.parse(JSON.stringify(tr[k])); } catch (_) {}
-      });
-      return copy;
-    }).filter(Boolean);
-    return {
-      tempo: Number(sess.tempo) || 120,
-      key: sess.key || null,
-      scale: sess.scale || null,
-      meter: Array.isArray(sess.meter) ? sess.meter.slice() : [4, 4],
+    const cleanTracks = tracks.map(stripTrackForSnapshot).filter(Boolean);
+    const hasTempo = sess.tempo !== undefined && sess.tempo !== null && sess.tempo !== '' && Number.isFinite(Number(sess.tempo));
+    const snap = {
+      tempo: hasTempo ? Number(sess.tempo) : null,
+      key: sess.key !== undefined ? sess.key : null,
+      scale: sess.scale !== undefined ? sess.scale : null,
+      meter: Array.isArray(sess.meter) ? sess.meter.slice() : null,
       tracks: cleanTracks,
     };
+    if (sess.loop && typeof sess.loop === 'object') {
+      const lp = safeJsonClone(sess.loop);
+      if (lp !== undefined) snap.loop = lp;
+    }
+    if (sess.master && typeof sess.master === 'object') {
+      const m = stripTrackForSnapshot(sess.master);
+      if (m) snap.master = m;
+    }
+    if (Array.isArray(sess.returns)) {
+      snap.returns = sess.returns.map(stripTrackForSnapshot).filter(Boolean);
+    }
+    return snap;
   }
 
-  function applySessionSnapshot(snapshot) {
+  function snapshotSignature(snap) {
+    try { return JSON.stringify(snap); } catch (_) { return ''; }
+  }
+
+  function updateClipInPlace(targetClip, snapClip, liveCaches) {
+    const saved = Object.create(null);
+    CLIP_PRESERVE_LIVE_KEYS.forEach((k) => {
+      if (Object.prototype.hasOwnProperty.call(targetClip, k) && targetClip[k] !== undefined) {
+        saved[k] = targetClip[k];
+      } else if (liveCaches && liveCaches[k] !== undefined) {
+        saved[k] = liveCaches[k];
+      }
+    });
+    Object.keys(targetClip).forEach((k) => {
+      if (CLIP_STRIP_KEYS[k] || CLIP_PRESERVE_LIVE_KEYS.indexOf(k) >= 0) return;
+      if (!Object.prototype.hasOwnProperty.call(snapClip, k)) delete targetClip[k];
+    });
+    Object.keys(snapClip).forEach((k) => {
+      if (CLIP_STRIP_KEYS[k]) return;
+      const cloned = safeJsonClone(snapClip[k]);
+      if (cloned !== undefined) targetClip[k] = cloned;
+    });
+    CLIP_PRESERVE_LIVE_KEYS.forEach((k) => {
+      if (!Object.prototype.hasOwnProperty.call(snapClip, k) && saved[k] !== undefined) {
+        targetClip[k] = saved[k];
+      }
+    });
+    return targetClip;
+  }
+
+  function updateTrackInPlace(targetTrack, snapTrack, liveClipById) {
+    const existingClipsById = Object.create(null);
+    if (Array.isArray(targetTrack.clips)) {
+      targetTrack.clips.forEach((c) => {
+        if (c && c.id != null) existingClipsById[String(c.id)] = c;
+      });
+    }
+    Object.keys(targetTrack).forEach((k) => {
+      if (k === 'clips' || TRACK_STRIP_KEYS[k] || k === 'real') return;
+      if (!Object.prototype.hasOwnProperty.call(snapTrack, k)) delete targetTrack[k];
+    });
+    Object.keys(snapTrack).forEach((k) => {
+      if (k === 'clips' || TRACK_STRIP_KEYS[k]) return;
+      const cloned = safeJsonClone(snapTrack[k]);
+      if (cloned !== undefined) targetTrack[k] = cloned;
+    });
+    if (Array.isArray(snapTrack.clips)) {
+      const nextClips = snapTrack.clips.map((sc) => {
+        if (!sc || typeof sc !== 'object') return null;
+        const cid = sc.id != null ? String(sc.id) : '';
+        const liveCache = cid ? liveClipById[cid] : null;
+        if (cid && existingClipsById[cid]) {
+          return updateClipInPlace(existingClipsById[cid], sc, liveCache);
+        }
+        const fresh = {};
+        return updateClipInPlace(fresh, sc, liveCache);
+      }).filter(Boolean);
+      if (Array.isArray(targetTrack.clips)) {
+        targetTrack.clips.splice.apply(targetTrack.clips, [0, targetTrack.clips.length].concat(nextClips));
+      } else {
+        targetTrack.clips = nextClips;
+      }
+    }
+    return targetTrack;
+  }
+
+  function applySessionSnapshotInPlace(snapshot) {
     if (!snapshot || typeof snapshot !== 'object') return false;
     HX.S = HX.S || {};
     const sess = (HX.S.session = HX.S.session || { tracks: [] });
-    if (Array.isArray(snapshot.tracks)) {
-      try { sess.tracks = JSON.parse(JSON.stringify(snapshot.tracks)); } catch (_) { sess.tracks = snapshot.tracks.slice(); }
+    const prevApplying = applyingSnapshot;
+    applyingSnapshot = true;
+    try {
+      const existingTracksById = Object.create(null);
+      const liveClipById = Object.create(null);
+      if (Array.isArray(sess.tracks)) {
+        sess.tracks.forEach((tr) => {
+          if (!tr || typeof tr !== 'object') return;
+          if (tr.id != null) existingTracksById[String(tr.id)] = tr;
+          if (Array.isArray(tr.clips)) {
+            tr.clips.forEach((c) => {
+              if (!c || typeof c !== 'object' || c.id == null) return;
+              const cache = Object.create(null);
+              CLIP_PRESERVE_LIVE_KEYS.forEach((pk) => {
+                if (c[pk] !== undefined) cache[pk] = c[pk];
+              });
+              liveClipById[String(c.id)] = cache;
+            });
+          }
+        });
+      }
+      if (Array.isArray(snapshot.tracks)) {
+        const nextTracks = snapshot.tracks.map((st) => {
+          if (!st || typeof st !== 'object') return null;
+          const tid = st.id != null ? String(st.id) : '';
+          if (tid && existingTracksById[tid]) {
+            return updateTrackInPlace(existingTracksById[tid], st, liveClipById);
+          }
+          const fresh = { clips: [] };
+          return updateTrackInPlace(fresh, st, liveClipById);
+        }).filter(Boolean);
+        if (Array.isArray(sess.tracks)) {
+          sess.tracks.splice.apply(sess.tracks, [0, sess.tracks.length].concat(nextTracks));
+        } else {
+          sess.tracks = nextTracks;
+        }
+      }
+      if (snapshot.tempo !== undefined && snapshot.tempo !== null) sess.tempo = snapshot.tempo;
+      if (snapshot.key !== undefined) sess.key = snapshot.key;
+      if (snapshot.scale !== undefined) sess.scale = snapshot.scale;
+      if (Array.isArray(snapshot.meter)) sess.meter = snapshot.meter.slice();
+      if (snapshot.loop && typeof snapshot.loop === 'object') {
+        const lp = safeJsonClone(snapshot.loop);
+        if (lp !== undefined) sess.loop = lp;
+      }
+      if (snapshot.master && typeof snapshot.master === 'object') {
+        if (sess.master && typeof sess.master === 'object') {
+          updateTrackInPlace(sess.master, snapshot.master, liveClipById);
+        } else {
+          sess.master = updateTrackInPlace({ clips: [] }, snapshot.master, liveClipById);
+        }
+      }
+      if (Array.isArray(snapshot.returns)) {
+        const existingReturns = Object.create(null);
+        if (Array.isArray(sess.returns)) {
+          sess.returns.forEach((r) => { if (r && r.id != null) existingReturns[String(r.id)] = r; });
+        }
+        const nextReturns = snapshot.returns.map((sr) => {
+          if (!sr || typeof sr !== 'object') return null;
+          const rid = sr.id != null ? String(sr.id) : '';
+          if (rid && existingReturns[rid]) return updateTrackInPlace(existingReturns[rid], sr, liveClipById);
+          return updateTrackInPlace({ clips: [] }, sr, liveClipById);
+        }).filter(Boolean);
+        if (Array.isArray(sess.returns)) {
+          sess.returns.splice.apply(sess.returns, [0, sess.returns.length].concat(nextReturns));
+        } else {
+          sess.returns = nextReturns;
+        }
+      }
+      if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+      if (HX.mountMixer) HX.mountMixer();
+      if (HX.mountSession) HX.mountSession();
+      if (HX.arrange) HX.arrange.dirty = true;
+      if (HX.emit) HX.emit('session-light');
+      return true;
+    } finally {
+      applyingSnapshot = prevApplying;
     }
-    if (snapshot.tempo != null) sess.tempo = snapshot.tempo;
-    if (snapshot.key !== undefined) sess.key = snapshot.key;
-    if (snapshot.scale !== undefined) sess.scale = snapshot.scale;
-    if (Array.isArray(snapshot.meter)) sess.meter = snapshot.meter.slice();
-    if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
-    if (HX.mountMixer) HX.mountMixer();
-    if (HX.mountSession) HX.mountSession();
-    if (HX.arrange) HX.arrange.dirty = true;
-    if (HX.emit) HX.emit('session-light');
-    return true;
+  }
+
+  async function syncSnapshotToEngine(fromSnap, toSnap) {
+    if (!toSnap || typeof toSnap !== 'object') return;
+    const mcp = HX.mcp;
+    if (!mcp || !mcp.connected || typeof mcp.call !== 'function') {
+      if (typeof HX.log === 'function') HX.log('mock', 'scoped_snapshot_sync ' + JSON.stringify({ tracks: (toSnap.tracks || []).length }));
+      return;
+    }
+    const callSafe = async (tool, args) => {
+      if (!engineHas(tool)) return;
+      try { await mcp.call(tool, args); } catch (e) { logErr('scoped sync · ' + tool, e); }
+    };
+    const prevTempo = fromSnap && fromSnap.tempo;
+    if (toSnap.tempo != null && prevTempo !== toSnap.tempo) {
+      await callSafe('session_set_tempo', { bpm: Number(toSnap.tempo) });
+    }
+    const prevTracks = Object.create(null);
+    ((fromSnap && fromSnap.tracks) || []).forEach((t) => { if (t && t.id != null) prevTracks[String(t.id)] = t; });
+    const liveTracks = Object.create(null);
+    ((HX.S && HX.S.session && HX.S.session.tracks) || []).forEach((t) => { if (t && t.id != null) liveTracks[String(t.id)] = t; });
+
+    const nextList = Array.isArray(toSnap.tracks) ? toSnap.tracks : [];
+    for (let i = 0; i < nextList.length; i++) {
+      const tr = nextList[i];
+      if (!tr || tr.id == null) continue;
+      const tid = String(tr.id);
+      const liveTr = liveTracks[tid];
+      if (liveTr && liveTr.real === false) continue;
+      const prev = prevTracks[tid] || {};
+      if (tr.faderDb != null && tr.faderDb !== prev.faderDb) {
+        await callSafe('track_set_fader_db', { id: tid, db: +Number(tr.faderDb).toFixed(2) });
+      }
+      if (tr.pan != null && tr.pan !== prev.pan) {
+        await callSafe('track_set_pan', { id: tid, position: +((1 - Number(tr.pan)) / 2).toFixed(3) });
+      }
+      if (tr.mute !== undefined && Boolean(tr.mute) !== Boolean(prev.mute)) {
+        await callSafe('track_set_mute', { id: tid, mute: !!tr.mute });
+      }
+      if (tr.solo !== undefined && Boolean(tr.solo) !== Boolean(prev.solo)) {
+        await callSafe('track_set_solo', { id: tid, solo: !!tr.solo });
+      }
+      const prevClips = Object.create(null);
+      (Array.isArray(prev.clips) ? prev.clips : []).forEach((c) => { if (c && c.id != null) prevClips[String(c.id)] = c; });
+      const liveClips = Object.create(null);
+      (liveTr && Array.isArray(liveTr.clips) ? liveTr.clips : []).forEach((c) => { if (c && c.id != null) liveClips[String(c.id)] = c; });
+      const nextClips = Array.isArray(tr.clips) ? tr.clips : [];
+      for (let ci = 0; ci < nextClips.length; ci++) {
+        const cl = nextClips[ci];
+        if (!cl || cl.id == null) continue;
+        const cid = String(cl.id);
+        const pc = prevClips[cid] || {};
+        const lc = liveClips[cid];
+        if (lc && lc.real === false) continue;
+        if (cl.gainDb != null && cl.gainDb !== pc.gainDb) {
+          await callSafe('region_set_gain_db', { id: cid, db: +Number(cl.gainDb).toFixed(2) });
+        }
+        if (cl.muted !== undefined && Boolean(cl.muted) !== Boolean(pc.muted)) {
+          await callSafe('region_set_muted', { id: cid, muted: !!cl.muted });
+        }
+        if (Array.isArray(cl.notes) && snapshotSignature(cl.notes) !== snapshotSignature(pc.notes || [])) {
+          if (typeof HX.syncClipToEngine === 'function') {
+            try { await HX.syncClipToEngine(liveTr || tr, lc || cl); } catch (e) { logErr('scoped sync clip', e); }
+          } else if (engineHas('midi_region_replace_notes')) {
+            await callSafe('midi_region_replace_notes', { regionId: cid, trackId: tid, notes: cl.notes });
+          }
+        }
+      }
+    }
+  }
+
+  HX.opHandlers = HX.opHandlers || {};
+  HX.opHandlers.scopedSnapshot = {
+    storeOwned: true,
+    get: function (op) { return op.before; },
+    apply: function (_op, snap) { applySessionSnapshotInPlace(snap); },
+    send: async function (op, snap) {
+      const prev = snap === op.before ? op.after : op.before;
+      await syncSnapshotToEngine(prev, snap);
+    },
+  };
+
+  async function commitSessionSnapshot(label, targetSnapshot) {
+    if (!targetSnapshot || typeof targetSnapshot !== 'object') return false;
+    const prevSnap = captureSessionSnapshot();
+    const prevApplying = applyingSnapshot;
+    applyingSnapshot = true;
+    try {
+      if (typeof HX.commit === 'function') {
+        await HX.commit(label, [{
+          param: 'scopedSnapshot',
+          trackId: '__session__',
+          before: prevSnap,
+          after: targetSnapshot,
+        }], 'scoped-edit');
+        return true;
+      }
+      applySessionSnapshotInPlace(targetSnapshot);
+      await syncSnapshotToEngine(prevSnap, targetSnapshot);
+      if (HX.S && Array.isArray(HX.S.history)) {
+        HX.S.history.push({
+          label,
+          source: 'scoped-edit',
+          undo: () => {
+            applySessionSnapshotInPlace(prevSnap);
+            return syncSnapshotToEngine(targetSnapshot, prevSnap);
+          },
+          redo: () => {
+            applySessionSnapshotInPlace(targetSnapshot);
+            return syncSnapshotToEngine(prevSnap, targetSnapshot);
+          },
+        });
+        HX.S.future = [];
+        if (HX.syncUndoRedo) HX.syncUndoRedo();
+        if (HX.emit) HX.emit('history');
+      }
+      return true;
+    } finally {
+      applyingSnapshot = prevApplying;
+    }
+  }
+
+  function applySessionSnapshot(snapshot) {
+    return applySessionSnapshotInPlace(snapshot);
   }
 
   function isTypingTarget(el) {
@@ -969,17 +1316,34 @@
 
     const abBtn = h('button.hx-scoped-btn#hxScopedAbBtn', {
       type: 'button',
+      disabled: !hasVariants,
       'aria-pressed': String(isAfter),
-      title: 'Toggle Before / After comparison (shortcut: B)',
-      onclick: () => { scopedEdits.toggleAB(); },
+      title: hasVariants
+        ? 'Toggle Before / After comparison (shortcut: B)'
+        : 'Waiting for an AI edit before comparing Before / After',
+      onclick: () => { if (hasVariants) scopedEdits.toggleAB(); },
     }, h('kbd.hx-scoped-kbd', null, 'B'), isAfter ? ' After' : ' Before');
+    abBtn.disabled = !hasVariants;
     if (isAfter) abBtn.classList.add('is-on');
 
+    const checkBtn = scopedState.awaitingEdit
+      ? h('button.hx-scoped-btn#hxScopedCheckBtn', {
+        type: 'button',
+        title: 'Run Reach Check against the current session now',
+        onclick: () => { scopedEdits.verify(); },
+      }, 'Check Now')
+      : null;
+
+    const rejectLabel = scopedState.rejectConfirmPending
+      ? ' Confirm Take Back'
+      : ' Take Back';
     const rejectBtn = h('button.hx-scoped-btn.is-danger#hxScopedRejectBtn', {
       type: 'button',
-      title: 'Take Back — restore Before snapshot and log to undone (shortcut: X)',
+      title: scopedState.userEditedSinceMark
+        ? 'Manual edits detected since AI take — click twice or press X twice to revert to Before (or use Undo)'
+        : 'Take Back — restore Before snapshot and log to undone (shortcut: X)',
       onclick: () => { scopedEdits.reject(); },
-    }, h('kbd.hx-scoped-kbd', null, 'X'), ' Take Back');
+    }, h('kbd.hx-scoped-kbd', null, 'X'), rejectLabel);
 
     const keepBtn = h('button.hx-scoped-btn.is-keep#hxScopedKeepBtn', {
       type: 'button',
@@ -1023,6 +1387,7 @@
       h('div.hx-scoped-row', null,
         h('span.hx-scoped-meta', null, scope.label || 'Scoped Mark'),
         h('span.' + reachCls.split(' ').join('.') + '#hxScopedReachBadge', { role: 'status' }, reachText),
+        checkBtn,
         abBtn,
         variantWrap,
         rejectBtn,
@@ -1076,6 +1441,8 @@
     getState() {
       return {
         active: scopedState.active,
+        awaiting_edit: scopedState.awaitingEdit,
+        user_edited_since_mark: scopedState.userEditedSinceMark,
         mark_id: scopedState.mark_id,
         prompt: scopedState.prompt,
         scope: scopedState.scope,
@@ -1093,11 +1460,17 @@
     },
 
     async begin(opts) {
+      bindScopedAutoHooks();
       const o = opts || {};
       const scope = normalizeScopeClient(o.scope || o);
       const before = o.before_state || captureSessionSnapshot();
       const markId = o.mark_id || ('mark_' + Date.now());
+      if (autoVerifyTimer) { clearTimeout(autoVerifyTimer); autoVerifyTimer = null; }
+      if (rejectConfirmTimer) { clearTimeout(rejectConfirmTimer); rejectConfirmTimer = null; }
       scopedState.active = true;
+      scopedState.awaitingEdit = true;
+      scopedState.userEditedSinceMark = false;
+      scopedState.rejectConfirmPending = false;
       scopedState.mark_id = markId;
       scopedState.prompt = safeLabel(o.prompt || '');
       scopedState.scope = scope;
@@ -1137,10 +1510,13 @@
       });
       if (res && res.data) {
         if (!res.ok || !res.data.ok) {
-          if (HX.toast && res.data.error) HX.toast(res.data.error, 3000);
+          if (!o.silent && HX.toast && res.data.error) HX.toast(res.data.error, 3000);
           return res.data;
         }
         applyStatusData(Object.assign({ active: true }, res.data));
+        scopedState.awaitingEdit = false;
+        scopedState.userEditedSinceMark = false;
+        scopedState.rejectConfirmPending = false;
         if (res.data.slot) scopedState.variant_snapshots[res.data.slot] = after;
         renderReviewBar();
         return res.data;
@@ -1166,6 +1542,9 @@
       scopedState.active_variant = slot;
       scopedState.ab_mode = 'after';
       scopedState.reach_check = reach;
+      scopedState.awaitingEdit = false;
+      scopedState.userEditedSinceMark = false;
+      scopedState.rejectConfirmPending = false;
       renderReviewBar();
       return { ok: true, slot, variant: entry, variants: scopedState.variants.slice(), ab_mode: 'after', active_variant: slot, reach_check: reach };
     },
@@ -1179,7 +1558,10 @@
       });
       if (res && res.data && res.ok && res.data.ok) {
         applyStatusData(Object.assign({ active: true }, res.data));
-        if (res.data.state) applySessionSnapshot(res.data.state);
+        const lbl = scopedState.ab_mode === 'before'
+          ? 'Scoped A/B: Before'
+          : ('Scoped A/B: After' + (scopedState.active_variant ? (' (Take ' + scopedState.active_variant + ')') : ''));
+        if (res.data.state) await commitSessionSnapshot(lbl, res.data.state);
         renderReviewBar();
         if (HX.toast) {
           HX.toast(scopedState.ab_mode === 'before'
@@ -1198,7 +1580,7 @@
       if (o.variant_slot || o.slot) targetMode = 'after';
       if (targetMode === 'before') {
         scopedState.ab_mode = 'before';
-        if (scopedState.before_snapshot) applySessionSnapshot(scopedState.before_snapshot);
+        if (scopedState.before_snapshot) await commitSessionSnapshot('Scoped A/B: Before', scopedState.before_snapshot);
       } else {
         if (!targetSlot && scopedState.variants.length) targetSlot = scopedState.variants[scopedState.variants.length - 1].slot;
         const snap = targetSlot ? scopedState.variant_snapshots[targetSlot] : null;
@@ -1207,7 +1589,7 @@
         scopedState.active_variant = targetSlot;
         const found = scopedState.variants.find((v) => Number(v.slot) === targetSlot);
         if (found && found.reach_check) scopedState.reach_check = found.reach_check;
-        applySessionSnapshot(snap);
+        await commitSessionSnapshot('Scoped A/B: After (Take ' + targetSlot + ')', snap);
       }
       renderReviewBar();
       return { ok: true, ab_mode: scopedState.ab_mode, active_variant: scopedState.active_variant };
@@ -1220,16 +1602,33 @@
     async reject(opts) {
       const o = opts || {};
       if (!scopedState.active) return { ok: false, error: 'No active scoped edit mark.' };
+      if (scopedState.userEditedSinceMark && !o.force && !scopedState.rejectConfirmPending) {
+        scopedState.rejectConfirmPending = true;
+        if (rejectConfirmTimer) clearTimeout(rejectConfirmTimer);
+        rejectConfirmTimer = setTimeout(() => {
+          scopedState.rejectConfirmPending = false;
+          rejectConfirmTimer = null;
+          if (scopedState.active) renderReviewBar();
+        }, 8000);
+        renderReviewBar();
+        const msg = 'Manual edits detected after this AI take — press X or click Confirm Take Back to revert to Before (or use Undo).';
+        if (HX.toast) HX.toast(msg, 4200);
+        return { ok: false, warned: true, reason: 'user_edited_since_mark', message: msg };
+      }
+      if (autoVerifyTimer) { clearTimeout(autoVerifyTimer); autoVerifyTimer = null; }
+      if (rejectConfirmTimer) { clearTimeout(rejectConfirmTimer); rejectConfirmTimer = null; }
+      scopedState.rejectConfirmPending = false;
+
       const res = await postScopedApi('reject', {
         reason: o.reason || 'rejected by producer',
         summary: o.summary || scopedState.prompt || '',
       });
       if (res && res.ok && res.data && res.data.ok) {
-        if (res.data.state) applySessionSnapshot(res.data.state);
-        else if (scopedState.before_snapshot) applySessionSnapshot(scopedState.before_snapshot);
+        if (res.data.state) await commitSessionSnapshot('Take Back scoped edit', res.data.state);
+        else if (scopedState.before_snapshot) await commitSessionSnapshot('Take Back scoped edit', scopedState.before_snapshot);
         if (Array.isArray(res.data.undone)) scopedState.undone = res.data.undone;
       } else {
-        if (scopedState.before_snapshot) applySessionSnapshot(scopedState.before_snapshot);
+        if (scopedState.before_snapshot) await commitSessionSnapshot('Take Back scoped edit', scopedState.before_snapshot);
         scopedState.undone.push({
           mark_id: scopedState.mark_id,
           prompt: scopedState.prompt,
@@ -1239,6 +1638,8 @@
         if (scopedState.undone.length > 20) scopedState.undone = scopedState.undone.slice(-20);
       }
       scopedState.active = false;
+      scopedState.awaitingEdit = false;
+      scopedState.userEditedSinceMark = false;
       scopedState.mark_id = null;
       scopedState.ab_mode = 'before';
       scopedState.active_variant = null;
@@ -1252,7 +1653,12 @@
     },
 
     keep() {
+      if (autoVerifyTimer) { clearTimeout(autoVerifyTimer); autoVerifyTimer = null; }
+      if (rejectConfirmTimer) { clearTimeout(rejectConfirmTimer); rejectConfirmTimer = null; }
       scopedState.active = false;
+      scopedState.awaitingEdit = false;
+      scopedState.userEditedSinceMark = false;
+      scopedState.rejectConfirmPending = false;
       scopedState.mark_id = null;
       scopedState.before_snapshot = null;
       scopedState.variant_snapshots = Object.create(null);
@@ -1273,12 +1679,76 @@
         const data = await resp.json().catch(() => null);
         if (resp.ok && data && data.ok) {
           applyStatusData(data);
+          scopedState.awaitingEdit = !!(scopedState.active && (!Array.isArray(scopedState.variants) || scopedState.variants.length === 0));
           renderReviewBar();
         }
       } catch (_) {}
       return scopedEdits.getState();
     },
   };
+
+  function hasSnapshotChangedSinceKnown(snap) {
+    const sig = snapshotSignature(snap);
+    if (!sig) return false;
+    if (scopedState.before_snapshot && sig === snapshotSignature(scopedState.before_snapshot)) return false;
+    const keys = Object.keys(scopedState.variant_snapshots);
+    for (let i = 0; i < keys.length; i++) {
+      if (sig === snapshotSignature(scopedState.variant_snapshots[keys[i]])) return false;
+    }
+    return true;
+  }
+
+  function scheduleAutoVerify(summary, delayMs) {
+    if (!scopedState.active || applyingSnapshot) return;
+    if (autoVerifyTimer) clearTimeout(autoVerifyTimer);
+    autoVerifyTimer = setTimeout(() => {
+      autoVerifyTimer = null;
+      if (!scopedState.active || applyingSnapshot) return;
+      const snap = captureSessionSnapshot();
+      if (!hasSnapshotChangedSinceKnown(snap)) return;
+      scopedEdits.verify(snap, { summary: summary || '', silent: true });
+    }, delayMs == null ? 60 : delayMs);
+  }
+
+  let scopedAutoHooksBound = false;
+  function bindScopedAutoHooks() {
+    if (scopedAutoHooksBound || typeof HX.on !== 'function') return;
+    scopedAutoHooksBound = true;
+    HX.on('edit', (entry) => {
+      if (!scopedState.active || applyingSnapshot) return;
+      const src = entry && entry.source;
+      if (src === 'scoped-edit') return;
+      const isAssistantEdit = src === 'assistant';
+      if (scopedState.awaitingEdit || (isAssistantEdit && scopedState.try_three && scopedState.variants.length < 3)) {
+        scheduleAutoVerify(entry && entry.label ? String(entry.label) : '', 40);
+        return;
+      }
+      if (!isAssistantEdit) {
+        scopedState.userEditedSinceMark = true;
+        scopedState.rejectConfirmPending = false;
+        renderReviewBar();
+      }
+    });
+    HX.on('assistant', (ev) => {
+      if (!scopedState.active || applyingSnapshot || !ev) return;
+      const completed = (ev.what === 'answered' && ev.how === 'approved')
+        || ev.what === 'done'
+        || ev.what === 'reply'
+        || ev.what === 'turn-complete';
+      if (!completed) return;
+      if (scopedState.awaitingEdit || (scopedState.try_three && scopedState.variants.length < 3)) {
+        scheduleAutoVerify('', 120);
+      }
+    });
+    const onSessionRefresh = () => {
+      if (!scopedState.active || !scopedState.awaitingEdit || applyingSnapshot) return;
+      scheduleAutoVerify('', 80);
+    };
+    HX.on('session-light', onSessionRefresh);
+    HX.on('session', onSessionRefresh);
+  }
+  bindScopedAutoHooks();
+  scopedEdits.bindAutoHooks = bindScopedAutoHooks;
 
   function onScopedKeydown(e) {
     if (!scopedState.active) return;

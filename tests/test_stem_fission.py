@@ -346,6 +346,43 @@ class TestStemFissionExecutionAndModes(unittest.TestCase):
                 self.assertEqual(argv[argv.index("--weights-dir") + 1], str(wdir))
                 self.assertIn("--stems", argv)
                 self.assertEqual(argv[argv.index("--stems") + 1], "vocals")
+                self.assertIn("--", argv)
+                src_arg = argv[argv.index("--") + 1]
+                self.assertEqual(src_arg, str(src.resolve()))
+
+                # Filenames starting with '-' are safely preceded by '--' and resolved to absolute paths
+                dash_src = _write_wav(td_p / "-leading-dash.wav")
+                out_dash = ears_separate.separate_to(dash_src, td_p / "cli-out-dash", model="fission_fast")
+                self.assertEqual(set(out_dash), {"Vocals", "Drums", "Bass", "Other"})
+                argv_dash = json.loads(log_file.read_text(encoding="utf-8"))
+                self.assertIn("--", argv_dash)
+                dash_arg = argv_dash[argv_dash.index("--") + 1]
+                self.assertFalse(dash_arg.startswith("-"))
+                self.assertEqual(dash_arg, str(dash_src.resolve()))
+
+    def test_validate_dir_path_rejects_symlinks_and_invalid_bin_never_mislabels_audio_separator(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            real_dir = td_p / "real_weights"
+            real_dir.mkdir()
+            sym_dir = td_p / "sym_weights"
+            os.symlink(str(real_dir), str(sym_dir))
+
+            with self.assertRaises(ValueError):
+                ears_separate._validate_dir_path(str(sym_dir), "weights_dir")
+            with self.assertRaises(ValueError):
+                ears_separate._validate_dir_path(str(sym_dir / "nested"), "weights_dir")
+
+            # Invalid HYPNOMIX_STEM_FISSION_BIN (traversal or symlink) must NOT fall through
+            # to mislabel fission_fast as 'audio-separator' even when audio_separator is installed!
+            for bad_bin in ("../escape/stem-fission", str(sym_dir)):
+                with mock.patch.dict(os.environ, {"HYPNOMIX_STEM_FISSION_BIN": bad_bin}, clear=False), \
+                        mock.patch.object(ears_separate, "stem_fission_python_installed", return_value=False), \
+                        mock.patch.object(daw_stems.importlib.util, "find_spec", side_effect=lambda name: object() if name == "audio_separator" else None):
+                    self.assertIsNone(ears_separate.find_stem_fission_cli())
+                    self.assertFalse(ears_separate.stem_fission_available())
+                    daw_stems.clear_backend_cache()
+                    self.assertEqual(daw_stems.active_backend("fission_fast", fresh=True), "none")
 
 
 class TestDawStemsFissionIntegrationAndMarkers(unittest.TestCase):
@@ -563,6 +600,8 @@ globalThis.HX = window.HX = {
     ctxHasFission: fissionMenu.every((fm) => ctx.some((m) => m.label === fm.label)),
     standardCount,
     fissionBtnModes: fissionBtns.map((b) => b.attrs['data-mode']),
+    fissionBtnBadges: fissionBtns.map((b) => b.children[1].textContent),
+    standardStage2Badges: wrap.children[1].children.filter((b) => modes[b.attrs['data-mode']].stage === 2).map((b) => b.children[1].textContent),
     picked,
     fastRoles: createdFast.map((t) => t.stemRole),
     fastMarked,
@@ -582,6 +621,8 @@ globalThis.HX = window.HX = {
         self.assertTrue(out["ctxHasFission"])
         self.assertEqual(out["standardCount"], 6)
         self.assertEqual(out["fissionBtnModes"], ["fission_fast", "fission_studio", "fission_dereverb"])
+        self.assertEqual(out["fissionBtnBadges"], ["MIT · Fission", "MIT · Fission", "MIT · Fission"])
+        self.assertEqual(out["standardStage2Badges"], ["Deep Split", "Deep Split", "Deep Split"])
         self.assertEqual(out["picked"], [{"modeId": "fission_dereverb", "skip1": True}])
         self.assertEqual(out["fastRoles"], ["drums", "bass", "vocals", "other"])
         self.assertTrue(out["fastMarked"])

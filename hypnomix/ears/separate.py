@@ -14,7 +14,7 @@ read them directly.
 Usage:
     hypnomix separate song.wav [more.wav ...] [--model 4stem|6stem|vocals|mel_vocals|vocals_onnx|fission_fast|fission_studio] [--out stems]
 """
-import argparse, importlib.util, os, re, shutil, subprocess, sys, tempfile, threading, time
+import argparse, importlib.util, os, re, shutil, stat, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 from hypnomix.core import paths, tools
@@ -91,7 +91,22 @@ def native_models_dir() -> Path:
 def _validate_dir_path(raw: str, label: str) -> Path:
     if "\x00" in raw or ".." in re.split(r"[/\\]", raw):
         raise ValueError(f"{label} must not contain '..' traversal or NUL bytes")
-    return Path(raw).expanduser()
+    p = Path(raw).expanduser()
+    # Reject symlinks / Windows reparse points on the path or any non-system ancestor.
+    macos_root_links = {"/var", "/tmp", "/etc"} if sys.platform == "darwin" else set()
+    cur = p
+    while True:
+        if str(cur) not in macos_root_links:
+            try:
+                st = os.lstat(cur)
+                if stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0):
+                    raise ValueError(f"{label} must not be or traverse a symlink")
+            except FileNotFoundError:
+                pass
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    return p
 
 
 def stem_fission_weights_dir() -> Path:
@@ -117,7 +132,10 @@ def find_stem_fission_cli() -> "Path | None":
     """Locate an installed ``stem-fission`` CLI executable, or None."""
     env_bin = os.environ.get("HYPNOMIX_STEM_FISSION_BIN", "").strip()
     if env_bin:
-        p = _validate_dir_path(env_bin, "HYPNOMIX_STEM_FISSION_BIN")
+        try:
+            p = _validate_dir_path(env_bin, "HYPNOMIX_STEM_FISSION_BIN")
+        except ValueError:
+            return None
         return p if p.is_file() else None
     names = ("stem-fission.exe", "stem-fission") if sys.platform == "win32" else ("stem-fission",)
     py_bin = Path(sys.executable).parent
@@ -143,7 +161,10 @@ def stem_fission_python_installed() -> bool:
 
 def stem_fission_available() -> bool:
     """True when Meta Stem Fission can run via its Python API (3.11+) or CLI. Never downloads weights."""
-    return stem_fission_python_installed() or (find_stem_fission_cli() is not None)
+    try:
+        return stem_fission_python_installed() or (find_stem_fission_cli() is not None)
+    except (ValueError, OSError):
+        return False
 
 
 def find_native_binary() -> "Path | None":
@@ -492,20 +513,21 @@ def separate_to_stem_fission(
         _step(0.88)
         return out
 
-    # CLI subprocess fallback (`stem-fission ... --model ... --weights-dir ... --output-dir ...`)
+    # CLI subprocess fallback (`stem-fission --model ... --weights-dir ... --output-dir ... -- <abs-src>`)
     assert cli_path is not None
+    src_resolved = str(src_p.resolve())
     with tempfile.TemporaryDirectory(prefix="hypnomix-fission-") as td:
         tmp_out = Path(td) / "out"
         tmp_out.mkdir(parents=True, exist_ok=True)
         cmd = [
             str(cli_path),
-            str(src_p),
             "--model", sf_model,
             "--weights-dir", str(wdir),
             "--output-dir", str(tmp_out),
         ]
         if want_stems:
             cmd += ["--stems", *want_stems]
+        cmd += ["--", src_resolved]
 
         _step(0.35)
         proc = subprocess.Popen(

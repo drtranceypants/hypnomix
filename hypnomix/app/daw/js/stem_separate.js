@@ -1176,9 +1176,9 @@
 
       const badge = document.createElement('span');
       badge.className = 'hx-stem-sel-stage';
-      badge.textContent = spec.stage === 2
-        ? 'Deep Split'
-        : (spec.backend === 'stem-fission' ? 'MIT · Fission' : 'Quick Split');
+      badge.textContent = spec.backend === 'stem-fission'
+        ? 'MIT · Fission'
+        : (spec.stage === 2 ? 'Deep Split' : 'Quick Split');
       btn.appendChild(badge);
 
       const desc = document.createElement('small');

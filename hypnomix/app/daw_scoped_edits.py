@@ -13,13 +13,15 @@ Provides a clean-room, non-destructive workflow for Ask AI About Selection:
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import copy
+import errno
 import hashlib
 import json
 import os
 import re
 import secrets
-import tempfile
+import stat
 import threading
 import time
 from datetime import datetime, timezone
@@ -30,6 +32,7 @@ from urllib.parse import parse_qs, urlsplit
 VALID_SCOPES = ("moment", "track", "song")
 MAX_VARIANTS = 3
 MAX_UNDONE = 20
+MAX_STORES = 64
 DEFAULT_BEATS_PER_BAR = 4.0
 DEFAULT_TAIL_TOLERANCE_BEATS = 0.5
 _EPS = 1e-6
@@ -38,18 +41,24 @@ _SCRATCH_DIR_NAME = ".hypnomix"
 _SCRATCH_FILE_NAME = "scoped_edits.json"
 
 _EPHEMERAL_SESSION_KEYS = frozenset({
-    "dirty", "meter", "meters", "playhead", "transport", "timestamp",
+    "dirty", "meters", "playhead", "transport", "timestamp",
     "updated_at", "selection", "ui", "view", "scroll", "zoom",
 })
 _EPHEMERAL_TRACK_KEYS = frozenset({
     "meter", "meters", "selected", "height", "expanded", "dirty",
-    "timestamp", "ui", "armed_preview",
+    "timestamp", "ui", "armed_preview", "peaks", "waveform",
+    "peakCache", "waveformData",
 })
 _EPHEMERAL_CLIP_KEYS = frozenset({
-    "selected", "dirty", "ui", "waveform", "peaks", "timestamp",
+    "selected", "dirty", "ui", "waveform", "peaks", "peakCache",
+    "waveformData", "timestamp",
 })
 _EPHEMERAL_NOTE_KEYS = frozenset({
     "selected", "ui",
+})
+_NOTE_CORE_KEYS = frozenset({
+    "id", "noteId", "t", "local_start", "start", "len", "dur", "duration",
+    "pitch", "n", "vel", "velocity", "v", "channel", "mute", "muted",
 })
 _SESSION_PARAM_KEYS = ("tempo", "key", "scale", "meter", "sig", "time_signature")
 _TRACK_GLOBAL_PARAM_KEYS = ("name", "faderDb", "fader_db", "gain", "pan", "mute", "solo", "arm", "devices", "sends")
@@ -185,15 +194,17 @@ def normalize_scope(spec: Any = None) -> dict[str, Any]:
         if end_bar < start_bar:
             raise ValueError("end_bar must be >= start_bar")
 
+        bar_min_beat = (start_bar - 1) * beats_per_bar
+        bar_max_beat = end_bar * beats_per_bar
         start_beat = (
-            max(0.0, _to_float(start_beat_raw, (start_bar - 1) * beats_per_bar))
+            max(bar_min_beat, min(bar_max_beat, _to_float(start_beat_raw, bar_min_beat)))
             if start_beat_raw is not None
-            else (start_bar - 1) * beats_per_bar
+            else bar_min_beat
         )
         end_beat = (
-            _to_float(end_beat_raw, end_bar * beats_per_bar)
+            max(bar_min_beat, min(bar_max_beat, _to_float(end_beat_raw, bar_max_beat)))
             if end_beat_raw is not None
-            else end_bar * beats_per_bar
+            else bar_max_beat
         )
         if end_beat <= start_beat:
             raise ValueError("end_beat must be greater than start_beat")
@@ -298,13 +309,59 @@ def _state_fingerprint(state: Any) -> str:
     return hashlib.sha256(_canonical_json(snap).encode("utf-8")).hexdigest()
 
 
+def _index_tracks(tracks: Any) -> dict[str, dict[str, Any]]:
+    """Index tracks by unique key without collapsing same-name or duplicate-id tracks."""
+    out: dict[str, dict[str, Any]] = {}
+    id_counts: dict[str, int] = {}
+    name_counts: dict[str, int] = {}
+    for index, track in enumerate(tracks or []):
+        if not isinstance(track, dict):
+            continue
+        tid = track.get("id")
+        if tid is not None and str(tid).strip():
+            base_id = str(tid).strip()
+            occ = id_counts.get(base_id, 0)
+            id_counts[base_id] = occ + 1
+            key = base_id if occ == 0 else f"{base_id}#{occ}"
+        else:
+            name = track.get("name")
+            if name is not None and str(name).strip():
+                nm = str(name).strip()
+                occ = name_counts.get(nm, 0)
+                name_counts[nm] = occ + 1
+                key = f"name:{nm}#{occ}"
+            else:
+                key = f"idx:{index}"
+        out[key] = track
+    return out
+
+
+def _index_clips(clips: Any) -> dict[str, dict[str, Any]]:
+    """Index clips by unique key without collapsing duplicate-id clips."""
+    out: dict[str, dict[str, Any]] = {}
+    id_counts: dict[str, int] = {}
+    for index, clip in enumerate(clips or []):
+        if not isinstance(clip, dict):
+            continue
+        cid = clip.get("id")
+        if cid is not None and str(cid).strip():
+            base_id = str(cid).strip()
+            occ = id_counts.get(base_id, 0)
+            id_counts[base_id] = occ + 1
+            key = base_id if occ == 0 else f"{base_id}#{occ}"
+        else:
+            key = f"clip_idx:{index}"
+        out[key] = clip
+    return out
+
+
 def _track_key(track: dict[str, Any], index: int) -> str:
     tid = track.get("id")
     if tid is not None and str(tid).strip():
         return str(tid).strip()
     name = track.get("name")
     if name is not None and str(name).strip():
-        return f"name:{str(name).strip()}"
+        return f"name:{str(name).strip()}#{index}"
     return f"idx:{index}"
 
 
@@ -342,7 +399,14 @@ def _note_identity(note: dict[str, Any], clip_start: float) -> tuple[Any, ...]:
     pitch = _to_int(note.get("pitch", note.get("n")), 60)
     vel = _to_int(note.get("vel", note.get("velocity", note.get("v"))), 100)
     chan = _to_int(note.get("channel"), 1)
-    return (round(onset, 5), round(end, 5), pitch, vel, chan)
+    muted = bool(note.get("muted") or note.get("mute"))
+    extra = {
+        k: v
+        for k, v in note.items()
+        if k not in _NOTE_CORE_KEYS and k not in _EPHEMERAL_NOTE_KEYS and v is not None
+    }
+    extra_sig = _canonical_json(extra) if extra else ""
+    return (round(onset, 5), round(end, 5), pitch, vel, chan, muted, extra_sig)
 
 
 def _beat_to_bar(beat: float, beats_per_bar: float) -> int:
@@ -364,29 +428,66 @@ def _track_is_allowed(track: dict[str, Any], scope: dict[str, Any]) -> bool:
     return (bool(tid) and tid in allowed_ids) or (bool(tname) and tname in allowed_names)
 
 
-def _automation_points(track: dict[str, Any]) -> list[tuple[str, float, float]]:
-    pts: list[tuple[str, float, float]] = []
+def _automation_lanes(track: dict[str, Any]) -> dict[str, list[tuple[float, float]]]:
+    """Extract automation lanes as ``{param: [(beat, value), ...]}`` sorted stably by beat."""
+    lanes: dict[str, list[tuple[float, float]]] = {}
     auto = track.get("automation")
     if isinstance(auto, dict):
         for param, entries in sorted(auto.items()):
             if not isinstance(entries, list):
                 continue
+            pts: list[tuple[float, float]] = []
             for p in entries:
                 if isinstance(p, dict):
                     b = _to_float(p.get("beat", p.get("t", p.get("x"))), 0.0)
                     val = _to_float(p.get("value", p.get("v", p.get("y"))), 0.0)
-                    pts.append((str(param), round(b, 5), round(val, 5)))
+                    pts.append((round(b, 5), round(val, 5)))
+            pts.sort(key=lambda item: item[0])
+            lanes[str(param)] = pts
     elif isinstance(auto, list):
         for idx, lane in enumerate(auto):
             if not isinstance(lane, dict):
                 continue
             param = str(lane.get("param") or lane.get("name") or f"lane_{idx}")
+            pts = []
             for p in lane.get("points") or []:
                 if isinstance(p, dict):
                     b = _to_float(p.get("beat", p.get("t", p.get("x"))), 0.0)
                     val = _to_float(p.get("value", p.get("v", p.get("y"))), 0.0)
-                    pts.append((param, round(b, 5), round(val, 5)))
+                    pts.append((round(b, 5), round(val, 5)))
+            pts.sort(key=lambda item: item[0])
+            lanes[param] = pts
+    return lanes
+
+
+def _automation_points(track: dict[str, Any]) -> list[tuple[str, float, float]]:
+    pts: list[tuple[str, float, float]] = []
+    for param, lane_pts in sorted(_automation_lanes(track).items()):
+        for beat, val in lane_pts:
+            pts.append((param, beat, val))
     return sorted(pts)
+
+
+def _eval_automation_lane(pts: list[tuple[float, float]], beat: float) -> float | None:
+    """Evaluate a piecewise-linear automation lane at ``beat`` (hold-first / hold-last outside endpoints)."""
+    if not pts:
+        return None
+    if beat <= pts[0][0] + _EPS:
+        return pts[0][1]
+    if beat >= pts[-1][0] - _EPS:
+        return pts[-1][1]
+    for i in range(len(pts) - 1):
+        b0, v0 = pts[i]
+        b1, v1 = pts[i + 1]
+        if beat < b0 - _EPS:
+            return v0
+        if b0 - _EPS <= beat <= b1 + _EPS:
+            span = b1 - b0
+            if abs(span) <= _EPS:
+                continue
+            frac = (beat - b0) / span
+            return v0 + (v1 - v0) * frac
+    return pts[-1][1]
 
 
 def _check_midi_notes_in_range(
@@ -416,20 +517,22 @@ def _check_midi_notes_in_range(
     removed_or_changed = before_remaining
 
     # Allow clean mono-note release-tail handoff when a pre-existing note that starts
-    # before start_beat has its tail trimmed right at start_beat (same onset/pitch/vel/ch).
+    # before start_beat has its tail trimmed right at start_beat (same onset/pitch/vel/ch/muted/MPE).
     unmatched_removed = list(removed_or_changed)
     unmatched_added: list[tuple[Any, ...]] = []
     for item in added_or_changed:
-        onset, end, pitch, vel, chan = item
+        onset, end, pitch, vel, chan, muted, extra_sig = item
         matched_handoff = False
         if onset < start_beat - _EPS and abs(end - start_beat) <= tail_tol + _EPS:
             for rem in unmatched_removed:
-                r_onset, r_end, r_pitch, r_vel, r_chan = rem
+                r_onset, r_end, r_pitch, r_vel, r_chan, r_muted, r_extra = rem
                 if (
                     abs(r_onset - onset) <= _EPS
                     and r_pitch == pitch
                     and r_vel == vel
                     and r_chan == chan
+                    and r_muted == muted
+                    and r_extra == extra_sig
                     and r_end >= start_beat - _EPS
                     and r_end <= start_beat + tail_tol + _EPS
                 ):
@@ -439,7 +542,7 @@ def _check_midi_notes_in_range(
         if not matched_handoff:
             unmatched_added.append(item)
 
-    for onset, end, pitch, _vel, _chan in unmatched_removed:
+    for onset, end, pitch, _vel, _chan, _muted, _extra in unmatched_removed:
         if onset < start_beat - _EPS or onset >= end_beat - _EPS:
             violations.append({
                 "kind": "midi_out_of_range",
@@ -453,7 +556,7 @@ def _check_midi_notes_in_range(
                 ),
             })
 
-    for onset, end, pitch, _vel, _chan in unmatched_added:
+    for onset, end, pitch, _vel, _chan, _muted, _extra in unmatched_added:
         if onset < start_beat - _EPS or onset >= end_beat - _EPS:
             violations.append({
                 "kind": "midi_out_of_range",
@@ -482,6 +585,20 @@ def _check_midi_notes_in_range(
     return violations
 
 
+def _session_beats_per_bar(state: dict[str, Any] | None) -> float | None:
+    if not isinstance(state, dict):
+        return None
+    meter = state.get("meter")
+    if isinstance(meter, (list, tuple)) and len(meter) >= 2:
+        num = _to_float(meter[0], 0.0)
+        den = _to_float(meter[1], 0.0)
+        if num > 0.0 and den > 0.0:
+            bpb = (num * 4.0) / den
+            if 0.0 < bpb <= 32.0:
+                return bpb
+    return None
+
+
 def check_scope_reach(
     before_state: dict[str, Any] | None,
     after_state: dict[str, Any] | None,
@@ -491,15 +608,21 @@ def check_scope_reach(
 
     Returns ``{"ok": bool, "mode": str, "violations": [...], "changed_tracks": [...], "summary": str}``.
     """
-    scope = normalize_scope(scope_spec)
+    effective_spec = scope_spec
+    if isinstance(scope_spec, dict) and "beats_per_bar" not in scope_spec:
+        sess_bpb = _session_beats_per_bar(before_state)
+        if sess_bpb is not None:
+            effective_spec = dict(scope_spec)
+            effective_spec["beats_per_bar"] = sess_bpb
+    scope = normalize_scope(effective_spec)
     before = _lightweight_snapshot(before_state)
     after = _lightweight_snapshot(after_state)
     mode = scope["mode"]
     beats_per_bar = scope["beats_per_bar"]
     tail_tol = scope["tail_tolerance_beats"]
 
-    before_tracks = {_track_key(t, i): t for i, t in enumerate(before.get("tracks") or [])}
-    after_tracks = {_track_key(t, i): t for i, t in enumerate(after.get("tracks") or [])}
+    before_tracks = _index_tracks(before.get("tracks") or [])
+    after_tracks = _index_tracks(after.get("tracks") or [])
 
     changed_tracks: list[str] = []
     for key in sorted(set(before_tracks) | set(after_tracks)):
@@ -518,8 +641,9 @@ def check_scope_reach(
 
     violations: list[dict[str, Any]] = []
 
-    # 1. Session-wide parameters cannot change in moment or track scope.
-    for skey in _SESSION_PARAM_KEYS:
+    # 1. Deny-by-default diff on ALL non-ephemeral session-wide keys (tempo, meter, master, returns, loop, etc.).
+    session_keys = sorted((set(before.keys()) | set(after.keys())) - {"tracks"} - _EPHEMERAL_SESSION_KEYS)
+    for skey in session_keys:
         if _canonical_json(before.get(skey)) != _canonical_json(after.get(skey)):
             violations.append({
                 "kind": "session_param",
@@ -579,14 +703,22 @@ def check_scope_reach(
             })
             continue
 
-        if not _track_is_allowed(at, scope):
+        # Check BOTH before-track AND after-track so renaming an out-of-scope track into an allowed name is caught.
+        if not _track_is_allowed(bt, scope) or not _track_is_allowed(at, scope):
+            orig_name = str(bt.get("name") or tid)
+            orig_id = str(bt.get("id") or tid)
+            detail = (
+                f"Modified track '{orig_name}' (renamed to '{tname}') which is outside the selected {mode} scope."
+                if orig_name != tname
+                else f"Modified track '{tname}' which is outside the selected {mode} scope."
+            )
             violations.append({
                 "kind": "track_out_of_scope",
-                "track_id": tid,
-                "track_name": tname,
+                "track_id": orig_id,
+                "track_name": orig_name,
                 "bar": None,
                 "beat": None,
-                "detail": f"Modified track '{tname}' which is outside the selected {mode} scope.",
+                "detail": detail,
             })
             continue
 
@@ -598,8 +730,9 @@ def check_scope_reach(
         start_beat = scope["start_beat"]
         end_beat = scope["end_beat"]
 
-        # 2a. Track-wide parameters affect the entire timeline, so flag changes during moment scope.
-        for pkey in _TRACK_GLOBAL_PARAM_KEYS:
+        # 2a. Deny-by-default diff on ALL non-ephemeral track-wide keys (plugins, volume, gain, pan, output, sends, etc.).
+        track_keys = sorted((set(bt.keys()) | set(at.keys())) - {"clips", "automation"} - _EPHEMERAL_TRACK_KEYS)
+        for pkey in track_keys:
             if _canonical_json(bt.get(pkey)) != _canonical_json(at.get(pkey)):
                 violations.append({
                     "kind": "track_param_out_of_scope",
@@ -611,8 +744,8 @@ def check_scope_reach(
                 })
 
         # 2b. Clips & MIDI notes.
-        b_clips = {_clip_key(c, i): c for i, c in enumerate(bt.get("clips") or []) if isinstance(c, dict)}
-        a_clips = {_clip_key(c, i): c for i, c in enumerate(at.get("clips") or []) if isinstance(c, dict)}
+        b_clips = _index_clips(bt.get("clips") or [])
+        a_clips = _index_clips(at.get("clips") or [])
 
         for ckey in sorted(set(b_clips) | set(a_clips)):
             bc = b_clips.get(ckey)
@@ -717,20 +850,28 @@ def check_scope_reach(
                     )
                 )
 
-        # 2c. Automation lanes on allowed track.
-        b_auto = _automation_points(bt)
-        a_auto = _automation_points(at)
-        if b_auto != a_auto:
-            b_rem = list(b_auto)
-            diff_pts: list[tuple[str, float, float]] = []
-            for pt in a_auto:
+        # 2c. Automation lanes on allowed track (both explicit points AND interpolated ramps outside marked bars).
+        b_lanes = _automation_lanes(bt)
+        a_lanes = _automation_lanes(at)
+        for param in sorted(set(b_lanes) | set(a_lanes)):
+            b_pts = b_lanes.get(param, [])
+            a_pts = a_lanes.get(param, [])
+            if b_pts == a_pts:
+                continue
+
+            # Explicit point changes outside [start_beat, end_beat + tail_tol]
+            b_rem = list(b_pts)
+            diff_pts: list[tuple[float, float]] = []
+            for pt in a_pts:
                 if pt in b_rem:
                     b_rem.remove(pt)
                 else:
                     diff_pts.append(pt)
             diff_pts.extend(b_rem)
-            for param, beat, _val in diff_pts:
-                if beat < start_beat - _EPS or beat > end_beat + tail_tol + _EPS:
+            flagged_point_sides: set[str] = set()
+            for beat, _val in diff_pts:
+                if beat < start_beat - _EPS:
+                    flagged_point_sides.add("before")
                     violations.append({
                         "kind": "automation_out_of_range",
                         "track_id": tid,
@@ -742,6 +883,77 @@ def check_scope_reach(
                             f"{_beat_to_bar(beat, beats_per_bar)} outside Bars {scope['start_bar']}-{scope['end_bar']}."
                         ),
                     })
+                elif beat > end_beat + tail_tol + _EPS:
+                    flagged_point_sides.add("after")
+                    violations.append({
+                        "kind": "automation_out_of_range",
+                        "track_id": tid,
+                        "track_name": tname,
+                        "bar": _beat_to_bar(beat, beats_per_bar),
+                        "beat": round(beat, 4),
+                        "detail": (
+                            f"Automation '{param}' on '{tname}' changed at Bar "
+                            f"{_beat_to_bar(beat, beats_per_bar)} outside Bars {scope['start_bar']}-{scope['end_bar']}."
+                        ),
+                    })
+
+            # Interpolated ramp check immediately outside [start_beat, end_beat]
+            probe_eps = 1e-3
+            all_beats = [b for b, _ in b_pts] + [b for b, _ in a_pts]
+            if "before" not in flagged_point_sides and start_beat > _EPS:
+                prev_beats = [b for b in all_beats if b < start_beat - _EPS]
+                prev_anchor = max(prev_beats) if prev_beats else 0.0
+                before_probes = [
+                    max(0.0, start_beat - probe_eps),
+                    (prev_anchor + start_beat) * 0.5,
+                    0.0,
+                ]
+                for pbeat in before_probes:
+                    bv = _eval_automation_lane(b_pts, pbeat)
+                    av = _eval_automation_lane(a_pts, pbeat)
+                    if (bv is None) != (av is None) or (
+                        bv is not None and av is not None and abs(bv - av) > 1e-4
+                    ):
+                        violations.append({
+                            "kind": "automation_out_of_range",
+                            "track_id": tid,
+                            "track_name": tname,
+                            "bar": _beat_to_bar(pbeat, beats_per_bar),
+                            "beat": round(pbeat, 4),
+                            "detail": (
+                                f"Automation ramp for '{param}' on '{tname}' altered value before Bar "
+                                f"{scope['start_bar']} (pin boundary points at the marked range)."
+                            ),
+                        })
+                        break
+
+            if "after" not in flagged_point_sides:
+                next_beats = [b for b in all_beats if b > end_beat + _EPS]
+                next_anchor = min(next_beats) if next_beats else (end_beat + beats_per_bar)
+                max_b = max(all_beats + [end_beat + beats_per_bar])
+                after_probes = [
+                    end_beat + probe_eps,
+                    (end_beat + next_anchor) * 0.5,
+                    max_b + 1.0,
+                ]
+                for pbeat in after_probes:
+                    bv = _eval_automation_lane(b_pts, pbeat)
+                    av = _eval_automation_lane(a_pts, pbeat)
+                    if (bv is None) != (av is None) or (
+                        bv is not None and av is not None and abs(bv - av) > 1e-4
+                    ):
+                        violations.append({
+                            "kind": "automation_out_of_range",
+                            "track_id": tid,
+                            "track_name": tname,
+                            "bar": _beat_to_bar(pbeat, beats_per_bar),
+                            "beat": round(pbeat, 4),
+                            "detail": (
+                                f"Automation ramp for '{param}' on '{tname}' altered value after Bar "
+                                f"{scope['end_bar']} (pin boundary points at the marked range)."
+                            ),
+                        })
+                        break
 
     ok = len(violations) == 0
     if ok:
@@ -760,6 +972,62 @@ def check_scope_reach(
     }
 
 
+def _is_symlink_or_reparse(path: Path) -> bool:
+    """True when ``path`` exists as a symlink or Windows reparse point (checked via ``os.lstat``)."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_reparse_tag", 0))
+
+
+def _verify_scratch_components(
+    base_dir: Path,
+    scratch_path: Path,
+    allowed_root: Path | None = None,
+) -> None:
+    """Re-verify component-level lstat confinement on ``base_dir``, ``.hypnomix``, and ``scoped_edits.json``."""
+    if base_dir == base_dir.parent:
+        raise ValueError("Refusing filesystem root as session_dir")
+    if _is_symlink_or_reparse(base_dir):
+        raise ValueError("Refusing symlinked session_dir")
+
+    resolved_base = base_dir.resolve()
+    if resolved_base == resolved_base.parent:
+        raise ValueError("Refusing filesystem root as session_dir")
+
+    if allowed_root is not None:
+        root = allowed_root.expanduser().resolve()
+        try:
+            rel_base = resolved_base.relative_to(root)
+        except ValueError as exc:
+            raise ValueError("session_dir escapes allowed workspace root") from exc
+        cur = root
+        for part in rel_base.parts:
+            cur = cur / part
+            if _is_symlink_or_reparse(cur):
+                raise ValueError("Refusing symlinked component inside session path")
+
+    scratch_dir = base_dir / _SCRATCH_DIR_NAME
+    if _is_symlink_or_reparse(scratch_dir):
+        raise ValueError("Refusing symlinked scratch directory inside session folder")
+    try:
+        sd_st = os.lstat(scratch_dir)
+        if not stat.S_ISDIR(sd_st.st_mode):
+            raise ValueError("Scratch directory path is not a directory")
+    except FileNotFoundError:
+        pass
+
+    if _is_symlink_or_reparse(scratch_path):
+        raise ValueError("Refusing symlinked scoped-edit scratch file")
+
+    resolved_target = scratch_path.resolve()
+    try:
+        resolved_target.relative_to(resolved_base)
+    except ValueError as exc:
+        raise ValueError("Scratch path escaped session folder") from exc
+
+
 def _confine_session_scratch_path(session_dir: str | Path, allowed_root: str | Path | None = None) -> Path:
     """Resolve the scratch JSON path safely inside ``session_dir`` with zero traversal."""
     raw_str = str(session_dir or "")
@@ -771,41 +1039,60 @@ def _confine_session_scratch_path(session_dir: str | Path, allowed_root: str | P
     if ".." in raw_parts:
         raise ValueError("Path traversal is not permitted in session_dir")
 
-    base = Path(raw_str).expanduser().resolve()
-    if allowed_root is not None:
-        root = Path(allowed_root).expanduser().resolve()
-        try:
-            base.relative_to(root)
-        except ValueError as exc:
-            raise ValueError("session_dir escapes allowed workspace root") from exc
+    raw_path = Path(raw_str).expanduser()
+    if _is_symlink_or_reparse(raw_path):
+        raise ValueError("Refusing symlinked session_dir")
 
+    base = raw_path.resolve()
+    if base == base.parent:
+        raise ValueError("Refusing filesystem root as session_dir")
+
+    root_path = Path(allowed_root).expanduser().resolve() if allowed_root is not None else None
     scratch_dir = base / _SCRATCH_DIR_NAME
-    if scratch_dir.is_symlink():
-        raise ValueError("Refusing symlinked scratch directory inside session folder")
-
-    target = (scratch_dir / _SCRATCH_FILE_NAME)
-    if target.is_symlink():
-        raise ValueError("Refusing symlinked scoped-edit scratch file")
-
-    resolved_target = target.resolve()
-    try:
-        resolved_target.relative_to(base)
-    except ValueError as exc:
-        raise ValueError("Scratch path escaped session folder") from exc
-
-    return resolved_target
+    target = scratch_dir / _SCRATCH_FILE_NAME
+    _verify_scratch_components(base, target, allowed_root=root_path)
+    return target
 
 
-def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+def _atomic_write_json(
+    path: Path,
+    data: dict[str, Any],
+    *,
+    base_dir: Path | None = None,
+    allowed_root: Path | None = None,
+) -> None:
+    session_base = base_dir if base_dir is not None else path.parent.parent
+    _verify_scratch_components(session_base, path, allowed_root=allowed_root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".scoped_edits_", suffix=".tmp", dir=str(path.parent))
-    tmp_path = Path(tmp_name)
+    # Re-verify after mkdir in case .hypnomix was swapped concurrently.
+    _verify_scratch_components(session_base, path, allowed_root=allowed_root)
+
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = -1
+    tmp_path: Path | None = None
+    for _ in range(16):
+        cand = path.parent / f".scoped_edits_{secrets.token_hex(6)}.tmp"
+        try:
+            fd = os.open(str(cand), flags, 0o600)
+            tmp_path = cand
+            break
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise ValueError("Refusing symlinked temporary scratch file") from exc
+            raise
+    if fd < 0 or tmp_path is None:
+        raise OSError("Could not create temporary scoped-edit scratch file")
+
     try:
         payload = json.dumps(data, indent=2, sort_keys=True, ensure_ascii=True).encode("utf-8")
         with os.fdopen(fd, "wb") as fh:
             fh.write(payload)
             fh.flush()
             os.fsync(fh.fileno())
+        # Re-verify components immediately before atomic rename.
+        _verify_scratch_components(session_base, path, allowed_root=allowed_root)
         os.replace(tmp_path, path)
     except BaseException:
         try:
@@ -842,9 +1129,11 @@ class ScopedEditStore:
         self._lock = threading.RLock()
         self.session_id = _clean_text(session_id or "default", 96) or "default"
         self.allowed_root = Path(allowed_root).expanduser().resolve() if allowed_root is not None else None
+        self.session_dir: Path | None = None
         self.scratch_path: Path | None = None
         if session_dir is not None and str(session_dir).strip():
             self.scratch_path = _confine_session_scratch_path(session_dir, allowed_root=self.allowed_root)
+            self.session_dir = self.scratch_path.parent.parent
         self._data: dict[str, Any] = {
             "version": 1,
             "session_id": self.session_id,
@@ -854,11 +1143,22 @@ class ScopedEditStore:
         self._load_if_present()
 
     def _load_if_present(self) -> None:
-        if self.scratch_path is None or not self.scratch_path.is_file():
+        if self.scratch_path is None:
+            return
+        _verify_scratch_components(self.session_dir or self.scratch_path.parent.parent, self.scratch_path, allowed_root=self.allowed_root)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        try:
+            fd = os.open(str(self.scratch_path), flags)
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise ValueError("Refusing symlinked scoped-edit scratch file") from exc
             return
         try:
-            loaded = json.loads(self.scratch_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            with os.fdopen(fd, "rb") as fh:
+                loaded = json.loads(fh.read().decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return
         if isinstance(loaded, dict):
             self._data["active"] = loaded.get("active") if isinstance(loaded.get("active"), dict) else None
@@ -868,7 +1168,12 @@ class ScopedEditStore:
     def _persist(self) -> None:
         if self.scratch_path is None:
             return
-        _atomic_write_json(self.scratch_path, self._data)
+        _atomic_write_json(
+            self.scratch_path,
+            self._data,
+            base_dir=self.session_dir,
+            allowed_root=self.allowed_root,
+        )
 
     def begin(
         self,
@@ -1177,7 +1482,7 @@ class ScopedEditStore:
 
 # ---------------------------------------------------------------- Module store registry & HTTP route handlers
 _STORES_LOCK = threading.RLock()
-_STORES: dict[str, ScopedEditStore] = {}
+_STORES: OrderedDict[str, ScopedEditStore] = OrderedDict()
 
 
 def _query_param(path: str, query: dict[str, Any] | None, key: str) -> str:
@@ -1191,14 +1496,44 @@ def _query_param(path: str, query: dict[str, Any] | None, key: str) -> str:
     return str(val).strip() if val is not None else ""
 
 
-def _resolve_session_dir(explicit: Any, engine: Any = None) -> str | None:
-    if explicit and str(explicit).strip():
-        return str(explicit).strip()
-    if engine is not None:
-        sess = getattr(engine, "session", None)
-        if sess:
-            return str(sess)
+def _engine_session_dir(engine: Any = None) -> Path | None:
+    """Derive the active engine session directory as the confinement root, or None."""
+    if engine is None:
+        return None
+    if isinstance(engine, (str, Path)):
+        raw_val = str(engine).strip()
+        if not raw_val:
+            return None
+        p = Path(raw_val).expanduser()
+        if p.is_file() or p.suffix.lower() == ".ardour":
+            p = p.parent
+        return p.resolve()
+    for attr in ("session_dir", "session"):
+        val = getattr(engine, attr, None)
+        if callable(val):
+            try:
+                val = val()
+            except Exception:
+                continue
+        if not val or not str(val).strip():
+            continue
+        p = Path(str(val).strip()).expanduser()
+        if p.is_file() or p.suffix.lower() == ".ardour":
+            p = p.parent
+        return p.resolve()
     return None
+
+
+def _resolve_session_dir(explicit: Any, engine: Any = None) -> tuple[str | None, Path | None]:
+    allowed_root = _engine_session_dir(engine)
+    explicit_str = str(explicit).strip() if explicit is not None and str(explicit).strip() else ""
+    if explicit_str:
+        if engine is not None and allowed_root is None:
+            raise ValueError("session_dir is not permitted when no engine session is active")
+        return explicit_str, allowed_root
+    if allowed_root is not None:
+        return str(allowed_root), allowed_root
+    return None, None
 
 
 def get_store(
@@ -1218,9 +1553,19 @@ def get_store(
 
     with _STORES_LOCK:
         store = _STORES.get(cache_key)
-        if store is None:
-            store = ScopedEditStore(session_dir=session_dir, session_id=sid, allowed_root=allowed_root)
-            _STORES[cache_key] = store
+        if store is not None:
+            if store.scratch_path is not None:
+                _verify_scratch_components(
+                    store.session_dir or store.scratch_path.parent.parent,
+                    store.scratch_path,
+                    allowed_root=Path(allowed_root).expanduser().resolve() if allowed_root is not None else store.allowed_root,
+                )
+            _STORES.move_to_end(cache_key)
+            return store
+        store = ScopedEditStore(session_dir=session_dir, session_id=sid, allowed_root=allowed_root)
+        _STORES[cache_key] = store
+        while len(_STORES) > MAX_STORES:
+            _STORES.popitem(last=False)
         return store
 
 
@@ -1250,10 +1595,10 @@ def handle_get(
         return 404, {"ok": False, "error": f"Unknown scoped-edit route: {clean}"}
 
     try:
-        sdir = _resolve_session_dir(_query_param(path, q, "session_dir"), engine=engine)
+        sdir, allowed_root = _resolve_session_dir(_query_param(path, q, "session_dir"), engine=engine)
         sid = _query_param(path, q, "session_id") or None
         include_state = _query_param(path, q, "include_state").lower() in ("1", "true", "yes")
-        store = get_store(session_dir=sdir, session_id=sid)
+        store = get_store(session_dir=sdir, session_id=sid, allowed_root=allowed_root)
         return 200, store.status(include_state=include_state)
     except ValueError as exc:
         return 400, {"ok": False, "error": str(exc)}
@@ -1283,9 +1628,9 @@ def handle_post(
     payload = body or {}
 
     try:
-        sdir = _resolve_session_dir(payload.get("session_dir"), engine=engine)
+        sdir, allowed_root = _resolve_session_dir(payload.get("session_dir"), engine=engine)
         sid = payload.get("session_id")
-        store = get_store(session_dir=sdir, session_id=str(sid) if sid else None)
+        store = get_store(session_dir=sdir, session_id=str(sid) if sid else None, allowed_root=allowed_root)
 
         if clean == f"{_PREFIX}/begin":
             scope_in = payload.get("scope")
