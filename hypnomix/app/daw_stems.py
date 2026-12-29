@@ -93,6 +93,44 @@ STEM_MODES: dict[str, dict[str, Any]] = {
         "cascade_from": "vocals",
         "stage1_role": "vocals",
     },
+    "fission_fast": {
+        "id": "fission_fast",
+        "model": "stem-fission-v1-Small",
+        "label": "Stem Fission Fast — 4 Stems, MIT",
+        "roles": ("drums", "bass", "vocals", "other"),
+        "stage": 1,
+        "cascade_from": None,
+        "stage1_role": None,
+        "backend": "stem-fission",
+    },
+    "fission_studio": {
+        "id": "fission_studio",
+        "model": "stem-fission-v1-Large",
+        "label": "Stem Fission Studio — 4 Stems, MIT",
+        "roles": ("drums", "bass", "vocals", "other"),
+        "stage": 1,
+        "cascade_from": None,
+        "stage1_role": None,
+        "backend": "stem-fission",
+    },
+    "fission_dereverb": {
+        "id": "fission_dereverb",
+        "model": "stem-fission-dereverb-v1-Large",
+        "checkpoint": "dereverb-v1-Large",
+        "label": "Vocal De-Reverb (Stem Fission, MIT)",
+        "roles": ("dry_vocal", "room"),
+        "stage": 2,
+        "cascade_from": "vocals",
+        "stage1_role": "vocals",
+        "backend": "stem-fission",
+    },
+}
+
+_STEM_FISSION_MODES: frozenset[str] = frozenset({"fission_fast", "fission_studio", "fission_dereverb"})
+_FISSION_DOWNLOAD: dict[str, str] = {
+    "fission_fast": "v1-Small (~1.8 GB, 4 GB VRAM)",
+    "fission_studio": "v1-Large (~4.1 GB, 7 GB VRAM)",
+    "fission_dereverb": "dereverb-v1-Large (~3.6 GB)",
 }
 
 STAGE2_CHECKPOINTS: dict[str, str] = {
@@ -614,7 +652,7 @@ def _normalize_role(raw_name: str, mode: str | None = None) -> str:
             return "lead_vocal"
         if key in ("instrumental", "inst", "no vocals", "no_vocals", "backing", "backing vocals", "backing_vocals", "karaoke"):
             return "backing_vocals"
-    elif mode == "de_reverb":
+    elif mode in ("de_reverb", "fission_dereverb"):
         if key in ("no reverb", "no_reverb", "noreverb", "dry", "dry vocal", "dry_vocal", "vocals", "vocal"):
             return "dry_vocal"
         if key in ("reverb", "room", "wet", "echo", "instrumental"):
@@ -635,6 +673,20 @@ def missing_extra_message(mode: str) -> str:
     """Which free extra a split needs, by the name it has in Setup, and how big it is."""
     from hypnomix import extras
 
+    if mode in _STEM_FISSION_MODES:
+        model_note = _FISSION_DOWNLOAD[mode]
+        if sys.version_info < (3, 11):
+            return (
+                f"This split needs Meta Stem Fission ({model_note}), which requires Python 3.11 or newer. "
+                "You find it in Setup → Extras → Stem Fission in the HypnoDAW / HypnoMix installer. "
+                "Your song was not changed."
+            )
+        return (
+            f"This split needs a free extra: “{extras.EXTRAS['stem_fission']['title']}” "
+            f"(Python 3.11+; downloads {model_note} on first use). "
+            "You find it in Setup → Extras → Stem Fission. Your song was not changed."
+        )
+
     deep = mode in _STAGE2_DOWNLOAD
     name = "ml" if deep or not extras._extra_support("stems_native")[0] else "stems_native"
     size = extras.EXTRAS[name]["size"].split(" (")[0].split(",")[0]
@@ -648,7 +700,8 @@ def missing_extra_message(mode: str) -> str:
 # or a folder where the splitter, its models or Python packages are installed.
 BACKEND_CACHE_S = 2.0
 _BACKEND_ENV = (
-    "HYPNOMIX_STEMS_BIN", "HYPNOMIX_STEMS_MODELS_DIR", "HYPNOMIX_STEMS_BACKEND", "HYPNOMIX_HOME", "HOME", "PATH",
+    "HYPNOMIX_STEMS_BIN", "HYPNOMIX_STEMS_MODELS_DIR", "HYPNOMIX_STEMS_BACKEND",
+    "HYPNOMIX_STEM_FISSION_MODELS_DIR", "HYPNOMIX_STEM_FISSION_BIN", "HYPNOMIX_HOME", "HOME", "PATH",
 )
 _backend_cache: dict[str | None, tuple[float, tuple[Any, ...], str]] = {}
 
@@ -673,6 +726,7 @@ def _backend_signature(ears_separate: Any) -> tuple[Any, ...]:
         tuple(map(_mtime_ns, sys.path)),
         # The functions themselves, so a replaced one is never answered from the old one's result
         getattr(ears_separate, "native_available", None),
+        getattr(ears_separate, "stem_fission_available", None),
         importlib.util.find_spec,
     )
 
@@ -683,7 +737,7 @@ def clear_backend_cache() -> None:
 
 
 def active_backend(mode: str | None = None, *, fresh: bool = False) -> str:
-    """Return the active stem separation backend: 'stems.cpp', 'audio-separator', or 'none'.
+    """Return the active stem separation backend: 'stems.cpp', 'audio-separator', 'stem-fission', or 'none'.
 
     ``fresh=True`` looks again instead of using the answer kept from the last couple of seconds.
     """
@@ -707,6 +761,10 @@ def active_backend(mode: str | None = None, *, fresh: bool = False) -> str:
 def _detect_backend(mode: str | None = None) -> str:
     try:
         from hypnomix.ears import separate as ears_separate
+        if mode in _STEM_FISSION_MODES:
+            if callable(getattr(ears_separate, "stem_fission_available", None)) and ears_separate.stem_fission_available():
+                return "stem-fission"
+            return "none"
         if callable(getattr(ears_separate, "native_available", None)) and ears_separate.native_available(mode):
             return "stems.cpp"
     except Exception:
@@ -719,6 +777,13 @@ def _detect_backend(mode: str | None = None) -> str:
             return "audio-separator"
     except Exception:
         pass
+    if mode is None:
+        try:
+            from hypnomix.ears import separate as ears_separate
+            if callable(getattr(ears_separate, "stem_fission_available", None)) and ears_separate.stem_fission_available():
+                return "stem-fission"
+        except Exception:
+            pass
     return "none"
 
 
@@ -872,18 +937,20 @@ def _call_separate_to(
     target_mode: str,
     cancel_event: threading.Event | None = None,
     progress_cb: Callable[[float, str], None] | None = None,
+    stems: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Run one model through hypnomix.ears.separate, which picks the native or the Python runner."""
+    """Run one model through hypnomix.ears.separate, which picks the native, Stem Fission, or Python runner."""
     from hypnomix.ears import separate as ears_separate
 
+    kwargs: dict[str, Any] = {
+        "model": target_mode,
+        "cancel_event": cancel_event,
+        "progress_cb": progress_cb,
+    }
+    if stems is not None:
+        kwargs["stems"] = stems
     try:
-        return ears_separate.separate_to(
-            src_str,
-            dest_str,
-            model=target_mode,
-            cancel_event=cancel_event,
-            progress_cb=progress_cb,
-        )
+        return ears_separate.separate_to(src_str, dest_str, **kwargs)
     except TypeError as exc:
         # Only for older callables taking (src, dest, model=...): a TypeError from inside a model is a
         # real failure and must not start the whole split again.
@@ -902,6 +969,8 @@ def _stage2_unavailable_reason(mode: str) -> str | None:
 
     if ears_separate.runner_available(mode):
         return None
+    if mode in _STEM_FISSION_MODES:
+        return missing_extra_message(mode)
     if ears_separate.python_runner_installed():
         return (
             f"{STEM_MODES[mode]['label']} is switched off on this computer: a setting (HYPNOMIX_STEMS_BACKEND) allows "
@@ -1032,6 +1101,7 @@ def run_separation(
     include_companion_stems: bool = False,
     preserve_source_copy: bool = False,
     clip_part: dict[str, Any] | None = None,
+    stems: list[str] | None = None,
 ) -> dict[str, Any]:
     """Synchronously run AI stem separation (single-stage or 2-stage cascade) into a new non-destructive folder.
 
@@ -1158,12 +1228,23 @@ def run_separation(
     stage1_progress = _within(0.32, 0.58) if is_cascade else _report
     stage2_progress = _within(0.58, 0.85) if is_cascade else _report
 
-    def _call_separate(src_str: str, dest_str: str, target_mode: str) -> dict[str, Any]:
+    def _call_separate(
+        src_str: str,
+        dest_str: str,
+        target_mode: str,
+        target_stems: list[str] | None = None,
+    ) -> dict[str, Any]:
         if target_mode in STAGE2_CHECKPOINTS:
             return _run_stage2_audio_separator(
                 src_str, dest_str, target_mode, cancel_event=cancel_event, progress_cb=stage2_progress)
         return _call_separate_to(
-            src_str, dest_str, target_mode, cancel_event=cancel_event, progress_cb=stage1_progress)
+            src_str,
+            dest_str,
+            target_mode,
+            cancel_event=cancel_event,
+            progress_cb=stage1_progress,
+            stems=target_stems,
+        )
 
     def _run_vocals_with_fallback(src_str: str, dest_dir: Path) -> tuple[dict[str, Any], bool]:
         """Run vocals separation with automatic 4-stem + mixdown fallback."""
@@ -1194,7 +1275,9 @@ def run_separation(
             return fb_out, True
 
     backend_used = active_backend(mode if not is_cascade else cascade_from, fresh=True)
-    if backend_used == "stems.cpp" and mode == "vocals":
+    if mode in _STEM_FISSION_MODES:
+        backend_used = "stem-fission"
+    elif backend_used == "stems.cpp" and mode == "vocals":
         model_used = "mel_band_roformer_kim"
 
     raw_out: dict[str, Any] = {}
@@ -1217,12 +1300,16 @@ def run_separation(
             # Stage 1: isolate the parent stem (e.g. Drums or Vocals) in a temp subfolder
             stage1_dir = Path(tempfile.mkdtemp(prefix="hypnomix-work-", dir=str(out_dir)))
             _report(0.32, "running")
-            stages_run.append(cascade_from)
-            if cascade_from == "vocals":
+            if mode == "fission_dereverb" and not _ears_separate.runner_available(cascade_from) and _ears_separate.stem_fission_available():
+                stages_run.append("fission_studio")
+                s1_raw = _call_separate(str(split_src), str(stage1_dir), "fission_studio", target_stems=["vocals"])
+            elif cascade_from == "vocals":
+                stages_run.append(cascade_from)
                 s1_raw, s1_fb = _run_vocals_with_fallback(str(split_src), stage1_dir)
                 if s1_fb:
                     fallback_used = True
             else:
+                stages_run.append(cascade_from)
                 s1_raw = _call_separate(str(split_src), str(stage1_dir), cascade_from)
 
             if _stopped():
@@ -1262,7 +1349,7 @@ def run_separation(
                 if fallback_used:
                     model_used = "htdemucs_2stem_fallback"
             else:
-                raw_out = _call_separate(str(split_src), str(out_dir), mode)
+                raw_out = _call_separate(str(split_src), str(out_dir), mode, target_stems=stems)
     except ImportError:
         # The runner's own text is written for the command line (pip commands, --stems DIR): not shown here.
         _cleanup_failed_dir(out_dir, created_here, new_parents)
@@ -1428,6 +1515,7 @@ def start_separation_job(
     include_companion_stems: bool = False,
     preserve_source_copy: bool = False,
     clip_part: dict[str, Any] | None = None,
+    stems: list[str] | None = None,
 ) -> dict[str, Any]:
     """Create and run (async background thread or sync) a stem separation job.
 
@@ -1444,6 +1532,7 @@ def start_separation_job(
     now = time.time()
     limit_s = separation_timeout_s(timeout_s)
     cancel_event = threading.Event()
+    requested_stems = list(stems) if stems else None
 
     job_record: dict[str, Any] = {
         "ok": True,
@@ -1516,11 +1605,12 @@ def start_separation_job(
                 include_companion_stems=include_companion_stems,
                 preserve_source_copy=preserve_source_copy,
                 **({"clip_part": clip_part} if clip_part else {}),
+                **({"stems": requested_stems} if requested_stems else {}),
             )
             res = dict(res) if isinstance(res, dict) else {}
-            stems = [dict(s) for s in (res.get("stems") or []) if isinstance(s, dict)]
-            res["stems"] = stems
-            if res.get("status") == "done" and not stems:
+            out_stems = [dict(s) for s in (res.get("stems") or []) if isinstance(s, dict)]
+            res["stems"] = out_stems
+            if res.get("status") == "done" and not out_stems:
                 # Never publish a finished job that has nothing to import.
                 res["ok"] = False
                 res["status"] = "error"
@@ -1653,10 +1743,12 @@ def handle_get(path: str, query: dict[str, Any] | None = None) -> tuple[int, dic
                 return 404, {"ok": False, "error": f"unknown stem separation job: {job_id}"}
             return 200, snap
         backend = active_backend()
+        sf_avail = active_backend("fission_fast") == "stem-fission"
         return 200, {
             "ok": True,
             "ml_available": backend != "none",
             "backend": backend,
+            "stem_fission_available": sf_avail,
             "modes": {
                 k: {
                     "id": v["id"],
@@ -1666,6 +1758,7 @@ def handle_get(path: str, query: dict[str, Any] | None = None) -> tuple[int, dic
                     "stage": v.get("stage", 1),
                     "cascade_from": v.get("cascade_from"),
                     "stage1_role": v.get("stage1_role"),
+                    **({"backend": v["backend"]} if v.get("backend") else {}),
                 }
                 for k, v in STEM_MODES.items()
             },
@@ -1739,6 +1832,12 @@ def handle_post(
     )
     include_companion_stems = bool(payload.get("include_companion_stems", False))
     preserve_source_copy = bool(payload.get("preserve_source_copy", False))
+    raw_stems = payload.get("stems")
+    req_stems: list[str] | None = None
+    if raw_stems is not None:
+        if not isinstance(raw_stems, list) or not all(isinstance(s, str) and s.strip() for s in raw_stems):
+            return 400, {"ok": False, "error": "stems must be a list of stem names"}
+        req_stems = [s.strip().lower() for s in raw_stems]
 
     try:
         sdir = _normalize_session_dir(session_dir=session_dir_raw, engine=engine)
@@ -1766,6 +1865,7 @@ def handle_post(
             include_companion_stems=include_companion_stems,
             preserve_source_copy=preserve_source_copy,
             **({"clip_part": clip_part} if clip_part else {}),
+            **({"stems": req_stems} if req_stems else {}),
         )
         return 200, job
     except PathValidationError as exc:

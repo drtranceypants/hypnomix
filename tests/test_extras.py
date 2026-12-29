@@ -40,7 +40,7 @@ class Extras(unittest.TestCase):
 
     def test_status_lists_every_extra(self):
         ids = {e["id"] for e in X.status()["extras"]}
-        self.assertEqual(ids, {"stems_native", "hypnojam_ggml", "reference", "plugins", "ml", "dettato", "assistant", "critique"})
+        self.assertEqual(ids, {"stems_native", "hypnojam_ggml", "reference", "plugins", "ml", "dettato", "stem_fission", "assistant", "critique"})
 
     def test_dettato_extra_is_gated_on_python_310(self):
         with mock.patch.object(X.sys, "version_info", (3, 9, 19)):
