@@ -461,5 +461,47 @@ class AmpModelerConfinement(unittest.TestCase):
         read.assert_not_called()
 
 
+class ServerUnlockRoute(unittest.TestCase):
+    def test_owner_token_unlocks_over_http_even_after_rate_limit(self):
+        import urllib.error
+        import urllib.request
+        from tests.test_api_fuzz_and_auth_v170 import AppServer
+        from hypnomix.app import access as AC
+
+        AC.reset_unlock_rate_limit()
+        srv = AppServer()
+        self.addCleanup(srv.close)
+        self.addCleanup(AC.reset_unlock_rate_limit)
+
+        def post_unlock(code):
+            req = urllib.request.Request(
+                srv.base + "/api/access/unlock",
+                data=json.dumps({"code": code}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, json.loads(r.read().decode("utf-8")), r.headers.get("Set-Cookie", "")
+            except urllib.error.HTTPError as e:
+                try:
+                    return e.code, json.loads(e.read().decode("utf-8")), ""
+                finally:
+                    e.close()
+
+        for _ in range(AC.UNLOCK_MAX_FAILURES):
+            st, _, _ = post_unlock("BAD0-0000")
+            self.assertIn(st, (403, 429))
+        st_bad, _, _ = post_unlock("BAD0-0001")
+        self.assertEqual(st_bad, 429)
+
+        # Owner's full token still unlocks cleanly and clears lockout
+        st_ok, body, cookie = post_unlock(srv.token)
+        self.assertEqual(st_ok, 200, body)
+        self.assertTrue(body.get("unlocked"))
+        self.assertIn("hypnomix_session=", cookie)
+        self.assertFalse(AC.unlock_rate_limited())
+
+
 if __name__ == "__main__":
     unittest.main()

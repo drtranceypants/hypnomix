@@ -3265,8 +3265,6 @@ def make_handler(port):
                 # reach them. Any program on this computer can, and the app trusts every program on it (docs/APP.md says
                 # so). The two probe routes that the app's own page calls (/api/probe/start and /stop) DO need it.
                 if u.path == "/api/access/unlock":       # exchange a one-time code (or owner's token) for an HttpOnly SameSite=Strict cookie
-                    if AC.unlock_rate_limited():
-                        return self.send(429, {"error": "too many wrong access codes; wait a minute and try again"})
                     sid = AC.consume_unlock_code(body.get("code"), TOKEN, port=port)
                     if not sid:
                         if AC.unlock_rate_limited():
