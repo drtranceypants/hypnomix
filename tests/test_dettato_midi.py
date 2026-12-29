@@ -122,6 +122,80 @@ class TestDettatoMidi(unittest.TestCase):
             self.assertEqual(res["engine"], "builtin")
             self.assertTrue(len(res["notes"]) >= 1)
 
+            # mode="multitrack" falls back cleanly to "harmony" when Dettato is unavailable
+            res_mt = a2m.convert_audio_to_midi_result(sig, sr, mode="multitrack", bpm=120.0, backend="dettato")
+            self.assertEqual(res_mt["engine"], "builtin")
+            self.assertEqual(res_mt["mode"], "harmony")
+            self.assertTrue(len(res_mt["notes"]) >= 1)
+
+    def test_multitrack_single_pass_mixed_and_drum_only_clips(self):
+        sr = 22050
+        t = np.arange(sr) / sr
+        sig = 0.4 * np.sin(2 * np.pi * 261.63 * t)
+
+        # 1. Mixed clip: returns melodic + drum notes in a SINGLE Dettato inference call
+        calls: list[str] = []
+        mixed_mod = _fake_dettato_module()
+        orig_transcribe = mixed_mod.transcribe
+
+        def _counting_transcribe(path: str):
+            calls.append(path)
+            return orig_transcribe(path)
+
+        mixed_mod.transcribe = _counting_transcribe
+
+        with mock.patch.dict(sys.modules, {"dettato": mixed_mod}), \
+                mock.patch.object(ears_midi, "dettato_available", return_value=True):
+            res = a2m.convert_audio_to_midi_result(sig, sr, mode="multitrack", bpm=120.0, backend="dettato")
+            self.assertEqual(len(calls), 1, "Dettato must be invoked only ONCE for mode='multitrack'")
+            self.assertEqual(res["engine"], "dettato")
+            self.assertEqual(res["mode"], "multitrack")
+            self.assertEqual(len(res["tracks"]), 3)
+            self.assertEqual(len(res["notes"]), 5)
+            drums = [n for n in res["notes"] if n.get("is_drum")]
+            melodic = [n for n in res["notes"] if not n.get("is_drum")]
+            self.assertEqual({n["note"] for n in drums}, {36, 38})
+            self.assertEqual({n["note"] for n in melodic}, {40, 60, 64})
+            self.assertTrue(all("track_name" in n and "instrument" in n and "program" in n for n in res["notes"]))
+
+            # DAW HTTP handler routes mode="multitrack" in one pass
+            status, payload = daw_mod.audio_to_midi_post({
+                "action": "convert",
+                "mode": "multitrack",
+                "bpm": 120.0,
+                "sr": sr,
+                "samples": sig.tolist()[:4096],
+                "backend": "dettato",
+            })
+            self.assertEqual(status, 200, payload)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["engine"], "dettato")
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(payload["notes"]), 5)
+
+        # 2. Drum-only clip: returns drum notes (is_drum=True) instead of empty/failing
+        drum_only_calls: list[str] = []
+        drum_only_mod = types.ModuleType("dettato")
+        drum_tracks = [_FakeTrack("Drums", 0, True, np.array([[0.0, 0.1, 36, 118], [0.5, 0.6, 38, 110]], dtype=np.float32))]
+
+        def _drum_only_transcribe(path: str):
+            drum_only_calls.append(path)
+            return _FakeResult(drum_tracks)
+
+        drum_only_mod.transcribe = _drum_only_transcribe
+
+        with mock.patch.dict(sys.modules, {"dettato": drum_only_mod}), \
+                mock.patch.object(ears_midi, "dettato_available", return_value=True):
+            res_d = a2m.convert_audio_to_midi_result(sig, sr, mode="multitrack", bpm=120.0, backend="dettato")
+            self.assertEqual(len(drum_only_calls), 1)
+            self.assertEqual(res_d["engine"], "dettato")
+            self.assertEqual(len(res_d["notes"]), 2)
+            self.assertTrue(all(n["is_drum"] is True for n in res_d["notes"]))
+            self.assertEqual({n["note"] for n in res_d["notes"]}, {36, 38})
+            self.assertEqual(res_d["notes"][0]["track_name"], "Drums")
+            self.assertEqual(len(res_d["tracks"]), 1)
+            self.assertTrue(res_d["tracks"][0]["is_drum"])
+
 
 if __name__ == "__main__":
     unittest.main()

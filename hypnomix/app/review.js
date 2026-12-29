@@ -119,11 +119,14 @@ function cardHTML(f) {
   const R = S.review, ab = R.ab[f.id] || {};
   const fix = f.applies === 'answer' ? String(f.fix || '').replace(/^ask:\s*/i, '').replace(/\s*Then tune with the answer:[\s\S]*$/, '') : String(f.fix || '');   // the question, without the command that answers it
   const st = stOf(f), id = esc(f.id);
+  const kindLabel = (R.oversight && R.oversight.extras && R.oversight.extras[f.id] && R.oversight.extras[f.id].kind_label) || (typeof ovFindingLabel === 'function' ? ovFindingLabel(f) : '');
+  const kindCls = typeof ovFindingKindClass === 'function' ? ovFindingKindClass(f) : '';
   const note = ab.note ? `<p class="note">${esc(noteWords(R, ab.note))}</p>` : ((f.applies === 'set' || f.applies === 'audio') && !ab.a ? '<p class="note">No before / after clip yet: run <code>hypnomix ab</code> (clip fixes, tuning, timing nudges and device changes it can model). Where it cannot play a fix offline it says why here: then apply that one fix into a new set and listen.</p>' : '');
   const hand = (f.applies_here || f.applies) === 'manual' ? '<p class="note">By hand: HypnoMix will not change this itself, even if you approve it. It goes on the handoff list (a checklist with a marker at each spot).</p>' : '';
   return `<article class="card item${st !== 'open' ? ' done' : ''} st-${st}${S.rv.cur === f.id ? ' cur' : ''}" id="f-${id}" data-id="${id}" data-state="${st}" data-liken="${likeN(f)}" role="listitem" tabindex="-1" aria-labelledby="h-${id}">
     <div class="head"><span class="sev ${esc(f.severity)}">${esc(f.severity)}</span>
       <h4 class="title" id="h-${id}">${esc(f.track || f.tool)}</h4><span class="where">${esc(f.where || '')}</span>
+      ${kindLabel ? `<span class="tag${kindCls}">${esc(kindLabel)}</span>` : ''}
       <span class="tag">${esc(f.tool)} · ${esc(f.applies)}</span><span class="tag">${id}</span><span class="dtag">${dtagHTML(f)}</span>
       ${f.protected ? '<span class="tag prot">protected: ask again</span>' : ''}<span class="htag">${htagHTML(f)}</span>
       ${R.ab_live && R.ab_live.items && R.ab_live.items[f.id] && R.ab_live.items[f.id].parts.length ? `<span class="tag">A/B in ${esc(dawOf(R))}</span>` : ''}</div>

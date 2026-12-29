@@ -167,7 +167,10 @@
   function buildMidiImportJson(notes, isDrum) {
     if (HX.pianoRoll && typeof HX.pianoRoll.notesToImportJson === 'function') {
       const built = HX.pianoRoll.notesToImportJson(notes || []);
-      if (built && Array.isArray(built.midi_events)) return built;
+      if (built && Array.isArray(built.midi_events)) {
+        if (isDrum) built.is_drum_mode = true;
+        return built;
+      }
     }
     const sig = (S && S.session && (S.session.sig || S.session.meter)) || [4, 4];
     const num = Number(sig[0]) || 4;
@@ -847,37 +850,16 @@
     let result = null;
     try {
       result = inApp()
-        ? await requestEvents('convert', 'harmony', clip, { backend })
+        ? await requestEvents('convert', 'multitrack', clip, { backend })
         : demoMultiTrackResult(clip);
     } catch (e) {
       if (HX.toast) HX.toast('Split by Instrument was not possible: ' + plain(e), 5500);
       if (HX.log) HX.log('err', 'audio_to_midi · ' + plain(e));
       return null;
     }
-    const baseNotes = (result && Array.isArray(result.notes)) ? result.notes.slice() : [];
+    const combinedNotes = (result && Array.isArray(result.notes)) ? result.notes.slice() : [];
     const tracks = (result && Array.isArray(result.tracks)) ? result.tracks.slice() : [];
     const engine = (result && typeof result.engine === 'string' && result.engine) ? result.engine : 'builtin';
-
-    // When Dettato detected drums in result.tracks, fetch the drum pass too if the harmony pass filtered them out.
-    const hasDrumMeta = tracks.some((t) => t && t.is_drum);
-    const hasDrumNotes = baseNotes.some((n) => n && (n.is_drum || /^drums?$/i.test(String(n.instrument || n.track_name || ''))));
-    let combinedNotes = baseNotes;
-    if (inApp() && hasDrumMeta && !hasDrumNotes) {
-      try {
-        const drumRes = await requestEvents('convert', 'drums', clip, { backend });
-        const drumEvents = (drumRes && Array.isArray(drumRes.notes)) ? drumRes.notes : [];
-        if (drumEvents.length) {
-          const drumTrackMeta = tracks.find((t) => t && t.is_drum);
-          const drumName = (drumTrackMeta && drumTrackMeta.name) ? String(drumTrackMeta.name) : 'Drums';
-          combinedNotes = combinedNotes.concat(drumEvents.map((n) => Object.assign({}, n, {
-            instrument: n.instrument || n.track_name || drumName,
-            is_drum: true,
-          })));
-        }
-      } catch (e) {
-        if (HX.log) HX.log('warn', 'audio_to_midi · drum pass skipped · ' + plain(e));
-      }
-    }
 
     if (!combinedNotes.length) {
       if (HX.toast) HX.toast('No clear notes were found in this clip, so no track was made.', 4500);

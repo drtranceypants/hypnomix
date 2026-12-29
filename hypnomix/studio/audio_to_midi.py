@@ -27,7 +27,7 @@ DRUM_SNARE = 38       # D1
 DRUM_HAT = 42         # F#1
 
 SLICE_MODES = ("transients", "beats", "bars")
-CONVERT_MODES = ("drums", "melody", "harmony")
+CONVERT_MODES = ("drums", "melody", "harmony", "multitrack")
 
 
 def _to_mono_float(samples: Any) -> np.ndarray:
@@ -631,6 +631,7 @@ def _notes_from_muscriptor(
         meta = item[4] if len(item) > 4 and isinstance(item[4], dict) else {}
         is_drum = bool(meta.get("is_drum"))
         track_name = str(meta.get("track") or "")
+        program = int(meta.get("program", 0) or 0)
 
         if mode == "drums" and not is_drum:
             continue
@@ -649,6 +650,15 @@ def _notes_from_muscriptor(
         }
         if track_name:
             ev["instrument"] = track_name
+            if mode == "multitrack":
+                ev["track_name"] = track_name
+        elif mode == "multitrack":
+            default_name = "Drums" if is_drum else "Track 1"
+            ev["instrument"] = default_name
+            ev["track_name"] = default_name
+        if mode == "multitrack":
+            ev["program"] = program
+            ev["is_drum"] = is_drum
         events.append(ev)
 
     if mode != "melody" or len(events) <= 1:
@@ -898,31 +908,33 @@ def convert_audio_to_midi_result(
                 "engine": "dettato",
             }
 
+    fallback_mode = "harmony" if mode == "multitrack" else mode
+
     if use_neural and backend in ("auto", "muscriptor"):
-        ms_events = _try_muscriptor(mono, int(sr), mode, float(bpm), audio_path=audio_path)
+        ms_events = _try_muscriptor(mono, int(sr), fallback_mode, float(bpm), audio_path=audio_path)
         if ms_events:
             return {
-                "mode": mode,
+                "mode": fallback_mode,
                 "bpm": float(bpm),
                 "sr": int(sr),
                 "notes": ms_events,
                 "engine": "muscriptor",
             }
 
-    if use_neural and backend in ("auto", "basic_pitch") and mode in ("melody", "harmony"):
-        neural_events = _try_basic_pitch(mono, int(sr), mode, float(bpm), audio_path=audio_path)
+    if use_neural and backend in ("auto", "basic_pitch") and fallback_mode in ("melody", "harmony"):
+        neural_events = _try_basic_pitch(mono, int(sr), fallback_mode, float(bpm), audio_path=audio_path)
         if neural_events:
             return {
-                "mode": mode,
+                "mode": fallback_mode,
                 "bpm": float(bpm),
                 "sr": int(sr),
                 "notes": neural_events,
                 "engine": "basic_pitch",
             }
 
-    events = _convert_builtin(mono, int(sr), mode, float(bpm))
+    events = _convert_builtin(mono, int(sr), fallback_mode, float(bpm))
     return {
-        "mode": mode,
+        "mode": fallback_mode,
         "bpm": float(bpm),
         "sr": int(sr),
         "notes": events,
