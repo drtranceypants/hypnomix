@@ -80,6 +80,7 @@ import json
 import math
 import re
 import shutil
+import stat
 from pathlib import Path
 
 from hypnomix.create import CreateError, notes as N, out as O, params as P, sheet as S, smf, takefiles as T
@@ -1229,6 +1230,34 @@ def _ardour_next_order(routes):
     return mx + 1
 
 
+def _safe_ardour_media_dir(sess_dir, rel_parts):
+    """Walk every path component from `sess_dir` down through `rel_parts` using `lstat()`,
+    refusing symlinks, Windows reparse points, non-directories, and any resolved escape outside `sess_dir`."""
+    base = Path(sess_dir)
+    try:
+        base_resolved = base.resolve()
+    except OSError:
+        return None
+    cur = base
+    for part in rel_parts:
+        cur = cur / part
+        try:
+            st = cur.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+        if stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) or not stat.S_ISDIR(st.st_mode):
+            return None
+    try:
+        media_resolved = cur.resolve()
+    except OSError:
+        return None
+    if not media_resolved.is_relative_to(base_resolved):
+        return None
+    return media_resolved
+
+
 def ardour_plan(song, pieces, tm, run, loaded=None):
     """Plan a new HypnoDAW (.ardour) snapshot beside `song` with one switched-off track per landed part.
     Nothing is written to disk here; `ardour_write` writes the interchange files and snapshot."""
@@ -1254,14 +1283,12 @@ def ardour_plan(song, pieces, tm, run, loaded=None):
     if not sess_name or sess_name in (".", "..") or ".." in Path(sess_name).parts:
         sess_name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", str(orig.stem)).strip(" .") or "Session"
     sess_path = _free(orig.with_name(f"{orig.stem} {SESSION_TAG}.ardour"))
-    interchange_root = (orig.parent / "interchange").resolve()
-    audio_dir = (orig.parent / "interchange" / sess_name / "audiofiles").resolve()
-    midi_dir = (orig.parent / "interchange" / sess_name / "midifiles").resolve()
-    for d in (audio_dir, midi_dir):
-        try:
-            d.relative_to(interchange_root)
-        except ValueError:
-            raise CreateError(f"{orig.name}: refusing unsafe session interchange folder {raw_sess!r}") from None
+    sess_dir = orig.parent
+    sess_dir_resolved = sess_dir.resolve()
+    audio_dir = _safe_ardour_media_dir(sess_dir, ("interchange", sess_name, "audiofiles"))
+    midi_dir = _safe_ardour_media_dir(sess_dir, ("interchange", sess_name, "midifiles"))
+    if audio_dir is None or midi_dir is None:
+        raise CreateError(f"{orig.name}: refusing unsafe session interchange folder {raw_sess!r}")
     ctx = AE.Ctx(proj)
     bpm = float(proj.tempo) if (proj.tempo and math.isfinite(float(proj.tempo)) and float(proj.tempo) > 0) else 120.0
     counter = [_ardour_max_id(root)]
@@ -1299,10 +1326,9 @@ def ardour_plan(song, pieces, tm, run, loaded=None):
                 skipped.append((x, "no MIDI notes fell inside the session range"))
                 continue
             dest = _free(midi_dir / Path(x.copy_name).name, midi_taken)
-            try:
-                dest.resolve().relative_to(midi_dir)
-            except ValueError:
-                raise CreateError(f"refusing unsafe MIDI output name {x.copy_name!r}") from None
+            dest_resolved = dest.resolve()
+            if not dest_resolved.is_relative_to(midi_dir) or not dest_resolved.is_relative_to(sess_dir_resolved):
+                raise CreateError(f"refusing unsafe MIDI output name {x.copy_name!r}")
             midi_taken.add(dest.name.lower())
             sid = str(next_id())
             ET.SubElement(sources, "Source", {
@@ -1343,10 +1369,9 @@ def ardour_plan(song, pieces, tm, run, loaded=None):
             }
         else:
             dest = _free(audio_dir / Path(x.copy_name).name, audio_taken)
-            try:
-                dest.resolve().relative_to(audio_dir)
-            except ValueError:
-                raise CreateError(f"refusing unsafe audio output name {x.copy_name!r}") from None
+            dest_resolved = dest.resolve()
+            if not dest_resolved.is_relative_to(audio_dir) or not dest_resolved.is_relative_to(sess_dir_resolved):
+                raise CreateError(f"refusing unsafe audio output name {x.copy_name!r}")
             audio_taken.add(dest.name.lower())
             try:
                 chans = max(1, min(2, int(sf.info(str(x.path)).channels)))
@@ -1409,16 +1434,33 @@ def ardour_write(info, run):
     import xml.etree.ElementTree as ET
     from hypnomix.project import als2ardour as A2A, ardour_edit as AE
 
-    for _x, dest, smf_notes, len_beats in info["midi_writes"]:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        run.outside(f"midifiles - {dest.name}", "mid", dest,
-                    lambda p, n=smf_notes, l=len_beats: A2A.write_smf(p, n, l),
-                    {"beside": info["src"].name, "in": f"interchange/{info['sess_name']}/midifiles"})
-    for x, dest in info["audio_copies"]:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        run.outside(f"audiofiles - {dest.name}", "wav", dest,
-                    lambda p, s=x.path: _copy_new(s, p),
-                    {"beside": info["src"].name, "in": f"interchange/{info['sess_name']}/audiofiles"})
+    sess_dir = info["src"].parent
+    sess_dir_resolved = sess_dir.resolve()
+    sess_name = info["sess_name"]
+    if info["midi_writes"]:
+        midi_dir = _safe_ardour_media_dir(sess_dir, ("interchange", sess_name, "midifiles"))
+        if midi_dir is None:
+            raise CreateError(f"{info['src'].name}: refusing unsafe session interchange folder {sess_name!r}")
+        for _x, dest, smf_notes, len_beats in info["midi_writes"]:
+            dest_resolved = dest.resolve()
+            if not dest_resolved.is_relative_to(midi_dir) or not dest_resolved.is_relative_to(sess_dir_resolved):
+                raise CreateError(f"refusing unsafe MIDI output path {dest.name!r}")
+            midi_dir.mkdir(parents=True, exist_ok=True)
+            run.outside(f"midifiles - {dest.name}", "mid", dest,
+                        lambda p, n=smf_notes, l=len_beats: A2A.write_smf(p, n, l),
+                        {"beside": info["src"].name, "in": f"interchange/{sess_name}/midifiles"})
+    if info["audio_copies"]:
+        audio_dir = _safe_ardour_media_dir(sess_dir, ("interchange", sess_name, "audiofiles"))
+        if audio_dir is None:
+            raise CreateError(f"{info['src'].name}: refusing unsafe session interchange folder {sess_name!r}")
+        for x, dest in info["audio_copies"]:
+            dest_resolved = dest.resolve()
+            if not dest_resolved.is_relative_to(audio_dir) or not dest_resolved.is_relative_to(sess_dir_resolved):
+                raise CreateError(f"refusing unsafe audio output path {dest.name!r}")
+            audio_dir.mkdir(parents=True, exist_ok=True)
+            run.outside(f"audiofiles - {dest.name}", "wav", dest,
+                        lambda p, s=x.path: _copy_new(s, p),
+                        {"beside": info["src"].name, "in": f"interchange/{sess_name}/audiofiles"})
     ET.indent(info["root"], space="  ")
     xml_text = ET.tostring(info["root"], encoding="unicode", xml_declaration=True) + "\n"
     _write_new_text(info["path"], xml_text)

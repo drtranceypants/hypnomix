@@ -72,7 +72,7 @@ def _validate_host(host: str, *, allow_remote: bool = False) -> tuple[str, bool]
     if any(ord(ch) < 32 or ord(ch) == 127 or ch in " \t/@?#\\;" for ch in clean):
         raise ValueError(f"Invalid LiveOSCQuery host: {host!r}")
     is_ipv6 = False
-    is_loopback = clean.lower() == "localhost"
+    is_loopback = False
     try:
         ip = ipaddress.ip_address(clean)
         is_ipv6 = ip.version == 6
@@ -80,6 +80,28 @@ def _validate_host(host: str, *, allow_remote: bool = False) -> tuple[str, bool]
     except ValueError:
         if ":" in clean:
             raise ValueError(f"Invalid LiveOSCQuery host: {host!r}") from None
+        if clean.lower() == "localhost":
+            if not allow_remote:
+                try:
+                    infos = socket.getaddrinfo(clean, None)
+                except OSError as exc:
+                    raise OSCQueryError(f"Cannot resolve localhost for LiveOSCQuery: {exc}") from exc
+                if not infos:
+                    raise OSCQueryError("Cannot resolve localhost for LiveOSCQuery: no addresses returned")
+                for _family, _type, _proto, _canon, sockaddr in infos:
+                    addr_str = sockaddr[0]
+                    if "%" in addr_str:
+                        addr_str = addr_str.split("%", 1)[0]
+                    try:
+                        resolved_ip = ipaddress.ip_address(addr_str)
+                    except ValueError as exc:
+                        raise OSCQueryError(f"Refusing invalid resolved localhost address {addr_str!r}") from exc
+                    if not resolved_ip.is_loopback:
+                        raise OSCQueryError(
+                            f"Refusing localhost resolving to non-loopback address {addr_str!r} "
+                            "(pass allow_remote=True to allow remote hosts)"
+                        )
+            is_loopback = True
     if not allow_remote and not is_loopback:
         raise OSCQueryError(
             f"Refusing non-loopback LiveOSCQuery host {host!r} (pass allow_remote=True to allow remote hosts)"
@@ -108,10 +130,14 @@ def encode_osc_message(address: str, *args: Any) -> bytes:
             tags.append("i")
             payload.extend(struct.pack(">i", arg))
         elif isinstance(arg, float):
-            if not math.isfinite(arg):
-                raise ValueError(f"OSC float32 argument must be finite: {arg!r}")
+            if not math.isfinite(arg) or abs(arg) > 3.4028234e38:
+                raise ValueError(f"OSC float32 argument out of range: {arg!r}")
+            try:
+                packed = struct.pack(">f", arg)
+            except OverflowError as exc:
+                raise ValueError(f"OSC float32 argument out of range: {arg!r}") from exc
             tags.append("f")
-            payload.extend(struct.pack(">f", arg))
+            payload.extend(packed)
         elif isinstance(arg, str):
             if "\x00" in arg:
                 raise ValueError("OSC string argument must not contain NUL bytes")
@@ -377,15 +403,17 @@ class LiveOSCQuery:
     def find_track(self, query: int | str) -> dict[str, Any]:
         """Resolve a track by 0-based index, 1-based string/number, or case-insensitive prefix."""
         tracks = self.list_tracks()
-        if isinstance(query, int):
+        if isinstance(query, int) and not isinstance(query, bool):
             if 0 <= query < len(tracks):
                 return tracks[query]
             raise KeyError(f"Track index {query} out of range (0..{len(tracks) - 1})")
         q = str(query).strip()
-        if q.isdigit():
+        if q.isascii() and q.isdigit():
             num = int(q)
-            if 0 <= num < len(tracks):
-                return tracks[num]
+            for t in tracks:
+                if t["number"] == num:
+                    return t
+            raise KeyError(f"Track number {num} not found (available: 1..{len(tracks)})")
         ql = q.lower()
         exact = [t for t in tracks if t["name"].lower() == ql]
         if len(exact) == 1:

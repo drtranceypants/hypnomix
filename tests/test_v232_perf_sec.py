@@ -98,6 +98,15 @@ class HypnoJamCopyIsTrue(unittest.TestCase):
             self.assertNotIn("about 25 GB", text, art)
             self.assertNotRegex(text, r"HypnoJam[^<]{0,200}not released yet", art)
 
+    def test_unavailable_details_fallback_points_to_setup_extras_not_unreleased(self):
+        with mock.patch.object(HJ, "_engine_offer", return_value=""):
+            reason, hint = HJ._unavailable_details(True, None, None, backend="mlx")
+        self.assertNotIn("not released", reason.lower())
+        self.assertNotIn("not released", hint.lower())
+        self.assertIn("engine binary", reason)
+        self.assertIn("Setup → Extras → HypnoJam AI Bandmate", hint)
+        self.assertIn("1.9 GB", hint)
+
 
 # ---------------------------------------------------------------- 2. measured start-up win
 class RendererImportsScipySignalLazily(unittest.TestCase):
@@ -241,6 +250,36 @@ class UnlockCode(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertNotEqual(AC.issue_unlock_code(port=1), first)          # once used, the next load makes a new one
 
+    def test_parallel_issue_unlock_code_returns_single_live_code_without_eviction(self):
+        n_threads = 24
+        barrier = threading.Barrier(n_threads)
+        results = []
+        res_lock = threading.Lock()
+        errors = []
+
+        def worker():
+            try:
+                barrier.wait()
+                code = AC.issue_unlock_code(port=1)
+                with res_lock:
+                    results.append(code)
+            except BaseException as exc:
+                with res_lock:
+                    errors.append(exc)
+
+        with redirect_stdout(io.StringIO()) as said:
+            threads = [threading.Thread(target=worker) for _ in range(n_threads)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=10)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), n_threads)
+        self.assertEqual(len(set(results)), 1)
+        self.assertEqual(len(AC._ONE_TIME_CODES), 1)
+        self.assertEqual(said.getvalue().count("one-time access code"), 1)
+        self.assertIsNotNone(AC.consume_unlock_code(results[0], "tok"))
+
 
 # ---------------------------------------------------------------- 5. Studio Link connections
 class StudioLinkPerDevice(unittest.TestCase):
@@ -270,6 +309,22 @@ class StudioLinkPerDevice(unittest.TestCase):
             self.assertNotIn("10.0.0.5", srv._per_address)
             srv.process_request(object(), ("10.0.0.5", 100))
             self.assertEqual(srv.shutdown_request.call_count, 1)
+
+    def test_failed_thread_start_releases_counter_and_semaphore(self):
+        srv = self.server()
+        req = object()
+        with mock.patch.object(socketserver.ThreadingMixIn, "process_request", side_effect=RuntimeError("can't start new thread")):
+            with self.assertRaises(RuntimeError):
+                srv.process_request(req, ("10.0.0.9", 4321))
+        self.assertNotIn("10.0.0.9", srv._per_address)
+        self.assertNotIn(req, srv._live)
+        # All MAX_CONNECTIONS permits must still be free
+        acquired = 0
+        while srv._room.acquire(blocking=False):
+            acquired += 1
+        self.assertEqual(acquired, SL.MAX_CONNECTIONS)
+        for _ in range(acquired):
+            srv._room.release()
 
 
 # ---------------------------------------------------------------- 6. Remix Desk Idempotency-Key answers
@@ -313,6 +368,55 @@ class RemixDeskAnswers(unittest.TestCase):
                 self.desk.answer("POST", "api/owner/comments/x", {}, {}, key=f"k{i}")
                 time.sleep(0.01)
         self.assertEqual(len(self.kept()), 3)
+
+    def test_500_refused_is_not_cached_and_can_be_retried_with_same_key(self):
+        calls = []
+
+        def flaky(method, parts, query, body, kind):
+            calls.append(len(calls) + 1)
+            if len(calls) == 1:
+                raise RD.Refused(500, "transient disk error")
+            return 201, {"attempt": len(calls)}
+
+        with mock.patch.object(self.desk, "_write", side_effect=flaky):
+            with self.assertRaises(RD.Refused) as ctx:
+                self.desk.answer("POST", "api/owner/comments/x", {}, {"text": "hi"}, key="retry-500")
+            self.assertEqual(ctx.exception.status, 500)
+            self.assertEqual(self.kept(), [])
+            st, out = self.desk.answer("POST", "api/owner/comments/x", {}, {"text": "hi"}, key="retry-500")
+            self.assertEqual((st, out), (201, {"attempt": 2}))
+            # Completed 2xx response IS cached on subsequent replay
+            st2, out2 = self.desk.answer("POST", "api/owner/comments/x", {}, {"text": "hi"}, key="retry-500")
+            self.assertEqual((st2, out2), (201, {"attempt": 2}))
+        self.assertEqual(calls, [1, 2])
+
+    def test_start_next_handles_disappeared_order_without_stopiteration(self):
+        job = {"id": "job-vanish-1", "status": "pending", "here": True, "kind": "fix",
+               "slug": "song", "letter": "A", "version": "1", "song": "Song", "comments": [], "note": ""}
+        self.desk._save("jobs", [job])
+
+        def vanish_and_return(*args):
+            self.desk._save("jobs", [])
+            return "thread-vanished"
+
+        with mock.patch.object(self.desk, "runner", return_value=("fake-t3", str(self.home))), \
+                mock.patch.object(self.desk, "prompt", return_value="prompt text"), \
+                mock.patch.object(self.desk, "_run", side_effect=vanish_and_return):
+            # Must not raise StopIteration when order disappears before runner finishes
+            self.desk.start_next()
+
+    def test_enter_raises_refused_when_remix_letter_missing_from_list(self):
+        song_dir = self.home / "song"
+        song_dir.mkdir()
+        wav_path = song_dir / "take.wav"
+        wav_path.write_bytes(b"RIFFdata")
+        fake_song = {"slug": "song", "folder": song_dir, "own": True, "key": "k", "roots": [song_dir]}
+        order = {"id": "j1", "slug": "song", "letter": "Z", "kind": "fix"}
+        self.desk._save("lists", {"k": {"remixes": [{"letter": "A", "name": "Remix A", "versions": []}]}})
+        with mock.patch.object(self.desk, "_find", return_value=(fake_song, None, None)):
+            with self.assertRaises(RD.Refused) as ctx:
+                self.desk._enter(order, wav_path, None, "deadbeef", "", "")
+        self.assertEqual(ctx.exception.status, 404)
 
 
 # ---------------------------------------------------------------- 7. HypnoJam

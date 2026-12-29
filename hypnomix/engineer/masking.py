@@ -42,6 +42,8 @@ BAND_NAMES = ["40–80 Hz (sub/kick)", "80–160 Hz (bass body)", "160–315 Hz 
 
 def band_frames(y, sr, hop_s=0.25, n=4096):
     """Energy per band per frame, dB. Shape (frames, bands)."""
+    if isinstance(sr, bool) or not isinstance(sr, (int, float)) or not np.isfinite(sr) or sr <= 0:
+        return np.empty((0, len(BANDS)), dtype=np.float64)
     arr = np.asarray(y, dtype=np.float64)
     if arr.size == 0:
         m = np.zeros(n, dtype=np.float64)
@@ -184,7 +186,12 @@ def load_stems_saying(folder, sr=None, say=True, lazy=False):
     return stems, sr
 
 
-_RETURN_WORDS = frozenset({"reverb", "verb", "delay", "echo", "return", "send", "aux", "fx", "wet"})
+_RETURN_WORDS = frozenset({"verb", "echo", "wet"})
+_RETURN_PREFIXES = ("reverb", "delay", "aux", "return", "send")
+_FX_RETURN_COMPANIONS = frozenset({
+    "bus", "buss", "channel", "ch", "track", "group", "master",
+    "hall", "plate", "room", "chamber", "spring", "shimmer", "tail", "tails", "space", "ambience",
+})
 
 
 def is_return_stem(name):
@@ -196,7 +203,20 @@ def is_return_stem(name):
     if not name:
         return False
     tokens = [w for w in re.split(r"[\s_\-.()/\[\]:\\]+", str(name).lower()) if w]
-    return any(w in _RETURN_WORDS for w in tokens)
+    if not tokens:
+        return False
+    for w in tokens:
+        if w in _RETURN_WORDS or w.startswith(_RETURN_PREFIXES):
+            return True
+    if any(re.fullmatch(r"fx\d+", w) for w in tokens):
+        return True
+    if "fx" in tokens:
+        if len(tokens) == 1:
+            return True
+        others = [w for w in tokens if w != "fx"]
+        if any(w.isascii() and w.isdigit() for w in others) or any(w in _FX_RETURN_COMPANIONS for w in others):
+            return True
+    return False
 
 
 def compute_band_frames(stems, sr, skip_returns=True):
@@ -336,6 +356,8 @@ def sum_deficit_db(stems, sr, mix=None, threshold_db=-3.0, skip_returns=True, fr
     Uncorrelated tracks read near 0 dB; bands where two parts cancel (e.g. inverted-polarity kick
     and bass) read sharply negative.
     """
+    if isinstance(sr, bool) or not isinstance(sr, (int, float)) or not np.isfinite(sr) or sr <= 0:
+        return {"bands": [], "cancelled": [], "median_db": 0.0}
     active = [(n, y) for n, y in stems if not (skip_returns and is_return_stem(n))]
     if len(active) < 2:
         return {"bands": [], "cancelled": [], "median_db": 0.0}
@@ -353,11 +375,16 @@ def sum_deficit_db(stems, sr, mix=None, threshold_db=-3.0, skip_returns=True, fr
             bf = frames[name]
         else:
             bf = band_frames(seg, sr)
+        if bf.size == 0:
+            return {"bands": [], "cancelled": [], "median_db": 0.0}
         stem_power += np.mean(10.0 ** (bf / 10.0), axis=0)
         if summed is not None:
             summed += seg
     mix_arr = _as_stereo_f64(mix, n_samp) if mix is not None else summed
-    mix_power = np.mean(10.0 ** (band_frames(mix_arr, sr) / 10.0), axis=0)
+    mix_bf = band_frames(mix_arr, sr)
+    if mix_bf.size == 0:
+        return {"bands": [], "cancelled": [], "median_db": 0.0}
+    mix_power = np.mean(10.0 ** (mix_bf / 10.0), axis=0)
 
     raw = 10.0 * np.log10((mix_power + 1e-20) / (stem_power + 1e-20))
     live = stem_power > 1e-9

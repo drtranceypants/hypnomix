@@ -619,6 +619,18 @@ class LinkServer(LocalServer):
     def verify_request(self, request, client_address):
         return shareable(client_address[0]) or client_address[0].startswith("127.")
 
+    def _release_request(self, request, client_address):
+        host = client_address[0]
+        with self._live_lock:
+            self._live.discard(request)
+            if not host.startswith("127."):
+                left = self._per_address.get(host, 0) - 1
+                if left > 0:
+                    self._per_address[host] = left
+                else:
+                    self._per_address.pop(host, None)        # never grows with addresses that have gone
+        self._room.release()
+
     def process_request(self, request, client_address):
         host = client_address[0]
         counted = not host.startswith("127.")
@@ -633,22 +645,17 @@ class LinkServer(LocalServer):
                     self._per_address[host] = self._per_address.get(host, 0) + 1
         if full:
             return self.shutdown_request(request)
-        super().process_request(request, client_address)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._release_request(request, client_address)
+            raise
 
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            host = client_address[0]
-            with self._live_lock:
-                self._live.discard(request)
-                if not host.startswith("127."):
-                    left = self._per_address.get(host, 0) - 1
-                    if left > 0:
-                        self._per_address[host] = left
-                    else:
-                        self._per_address.pop(host, None)        # never grows with addresses that have gone
-            self._room.release()
+            self._release_request(request, client_address)
 
     def handle_error(self, request, client_address):
         if not isinstance(sys.exc_info()[1], OSError):               # someone hanging up is not news
