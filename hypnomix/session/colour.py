@@ -1125,12 +1125,24 @@ def apply_to_rpp(proj, props, ids, tweaks=None, heard=None, parts=None):
             end_qn = max(0.25, tempo_map.qn(t1) - q0)
             notes_q = []
             for s_sec, e_sec, pitch, amp, *_ in midi_notes:
-                sq = float(s_sec) * float(proj.tempo) / 60.0
-                if sq < 0.0 or sq >= end_qn:
+                try:
+                    s_f, e_f, p_f, a_f = float(s_sec), float(e_sec), float(pitch), float(amp)
+                except (TypeError, ValueError):
                     continue
-                eq = min(end_qn, max(sq + 1.0 / 32.0, float(e_sec) * float(proj.tempo) / 60.0))
-                vel = int(np.clip(round(float(amp) * 127.0), 1, 127))
-                notes_q.append((sq, eq, int(round(pitch)), vel, 0))
+                if not (math.isfinite(s_f) and math.isfinite(e_f) and math.isfinite(p_f) and math.isfinite(a_f)):
+                    continue
+                if e_f <= s_f:
+                    continue
+                sq = s_f * float(proj.tempo) / 60.0
+                if not math.isfinite(sq) or sq < 0.0 or sq >= end_qn:
+                    continue
+                eq_raw = e_f * float(proj.tempo) / 60.0
+                if not math.isfinite(eq_raw):
+                    continue
+                eq = min(end_qn, max(sq + 1.0 / 32.0, eq_raw))
+                p_clamped = int(round(min(127.0, max(0.0, p_f))))
+                vel = int(round(min(127.0, max(1.0, a_f * 127.0))))
+                notes_q.append((sq, eq, p_clamped, vel, 0))
             if not notes_q:
                 notes.append(f"{p['id']}: no notes fell inside bars {p['bar0']}-{p['bar1']}: skipped")
                 continue

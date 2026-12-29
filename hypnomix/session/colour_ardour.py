@@ -15,7 +15,9 @@ The original snapshot is only read and never modified.
 """
 import copy
 import json
+import math
 import shutil
+import stat
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -428,6 +430,34 @@ def _safe_interchange_name(raw, fallback):
     return s or "Session"
 
 
+def _safe_interchange_media_dir(sess_dir, rel_parts):
+    """Validate every path component from `sess_dir` down through `rel_parts` with `lstat()`,
+    refusing symlinks, Windows reparse points, non-directories, and any resolved escape outside `sess_dir`."""
+    base = Path(sess_dir)
+    try:
+        base_resolved = base.resolve()
+    except OSError:
+        return None
+    cur = base
+    for part in rel_parts:
+        cur = cur / part
+        try:
+            st = cur.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+        if stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) or not stat.S_ISDIR(st.st_mode):
+            return None
+    try:
+        media_resolved = cur.resolve()
+    except OSError:
+        return None
+    if not media_resolved.is_relative_to(base_resolved):
+        return None
+    return media_resolved
+
+
 def _write_double_midi_track(p, root, ctx, routes, pls, src_rt, pr, steps, t0, t1, tempo, next_id, parts):
     """Build a switched-off MIDI track in HypnoDAW (.ardour) holding transcribed notes for [t0, t1)."""
     import re
@@ -456,12 +486,24 @@ def _write_double_midi_track(p, root, ctx, routes, pls, src_rt, pr, steps, t0, t
     clip_beats = float((pr["bar1"] - pr["bar0"] + 1) * bpb)
     smf_notes = []
     for s_sec, e_sec, pitch, amp, *_ in midi_notes:
-        sb = float(s_sec) * float(tempo) / 60.0
-        if sb < 0.0 or sb >= clip_beats:
+        try:
+            s_f, e_f, p_f, a_f = float(s_sec), float(e_sec), float(pitch), float(amp)
+        except (TypeError, ValueError):
             continue
-        db = min(clip_beats - sb, max(1.0 / 32.0, (float(e_sec) - float(s_sec)) * float(tempo) / 60.0))
-        vel = int(np.clip(round(float(amp) * 127.0), 1, 127))
-        smf_notes.append((sb, db, int(round(pitch)), vel))
+        if not (math.isfinite(s_f) and math.isfinite(e_f) and math.isfinite(p_f) and math.isfinite(a_f)):
+            continue
+        if e_f <= s_f:
+            continue
+        sb = s_f * float(tempo) / 60.0
+        if not math.isfinite(sb) or sb < 0.0 or sb >= clip_beats:
+            continue
+        dur_raw = (e_f - s_f) * float(tempo) / 60.0
+        if not math.isfinite(dur_raw):
+            continue
+        db = min(clip_beats - sb, max(1.0 / 32.0, dur_raw))
+        p_clamped = int(round(min(127.0, max(0.0, p_f))))
+        vel = int(round(min(127.0, max(1.0, a_f * 127.0))))
+        smf_notes.append((sb, db, p_clamped, vel))
     if not smf_notes:
         return None, f"{pr['id']}: no notes fell inside bars {pr['bar0']}-{pr['bar1']}: skipped"
 
@@ -469,23 +511,18 @@ def _write_double_midi_track(p, root, ctx, routes, pls, src_rt, pr, steps, t0, t
     sess_dir = Path(p.path).parent if p.path else Path.cwd()
     raw_sess = root.get("name") or (Path(p.path).stem if p.path else "Session")
     sess_name = _safe_interchange_name(raw_sess, Path(p.path).stem if p.path else "Session")
-    interchange_root = (sess_dir / "interchange").resolve()
-    midi_dir = (sess_dir / "interchange" / sess_name / "midifiles").resolve()
-    try:
-        midi_dir.relative_to(interchange_root)
-    except ValueError:
+    midi_dir = _safe_interchange_media_dir(sess_dir, ("interchange", sess_name, "midifiles"))
+    if midi_dir is None:
         return None, f"{pr['id']}: refusing unsafe session interchange path for {raw_sess!r}"
     midi_dir.mkdir(parents=True, exist_ok=True)
     safe = re.sub(r"[^\w ().-]", "-", name).strip(" .")
     if not safe or safe in (".", ".."):
         safe = "MIDI-double"
     fn, idx_n = f"{safe}.mid", 2
-    while (midi_dir / fn).exists():
+    while (midi_dir / fn).exists() or (midi_dir / fn).is_symlink():
         fn, idx_n = f"{safe} {idx_n}.mid", idx_n + 1
     out_mid = (midi_dir / fn).resolve()
-    try:
-        out_mid.relative_to(midi_dir)
-    except ValueError:
+    if not out_mid.is_relative_to(midi_dir) or not out_mid.is_relative_to(sess_dir.resolve()):
         return None, f"{pr['id']}: refusing unsafe MIDI output path {fn!r}"
     A2A.write_smf(out_mid, smf_notes, clip_beats)
 

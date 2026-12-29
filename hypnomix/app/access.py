@@ -241,16 +241,24 @@ def session_cookie_header(sid):
     return f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Strict"
 
 
+_UNLOCK_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def _generate_unlock_code_locked():
+    """Generate and register a new one-time unlock code. Caller MUST hold _LOCK."""
+    raw = "".join(secrets.choice(_UNLOCK_ALPHABET) for _ in range(8))
+    code = f"{raw[:4]}-{raw[4:]}"
+    _ONE_TIME_CODES[code] = True
+    while len(_ONE_TIME_CODES) > MAX_ONE_TIME_CODES:
+        del _ONE_TIME_CODES[next(iter(_ONE_TIME_CODES))]
+    return code
+
+
 def new_unlock_code(port=None, announce=False):
     """Create and register a single-use human-typeable unlock code (e.g. ABCD-EFGH).
     When announce=True, also writes it to the owner-only app-code file and prints it to stdout."""
-    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    raw = "".join(secrets.choice(alphabet) for _ in range(8))
-    code = f"{raw[:4]}-{raw[4:]}"
     with _LOCK:
-        _ONE_TIME_CODES[code] = True
-        while len(_ONE_TIME_CODES) > MAX_ONE_TIME_CODES:
-            del _ONE_TIME_CODES[next(iter(_ONE_TIME_CODES))]
+        code = _generate_unlock_code_locked()
     if announce:
         cp = unlock_code_path(port=port)
         try:
@@ -265,19 +273,23 @@ def issue_unlock_code(port=None):
     """Generate a fresh one-time unlock code, save it to the owner-only app-code file, and print it.
     Within REISSUE_SECONDS of the last one, while it is still unused, that same code is written again (not printed):
     another program looping page loads can not push the owner's code out of the newest MAX_ONE_TIME_CODES."""
-    now = time.monotonic()
     with _LOCK:
+        now = time.monotonic()
         last = _LAST_ISSUED["code"]
-        reuse = bool(last) and last in _ONE_TIME_CODES and now - _LAST_ISSUED["at"] < REISSUE_SECONDS
-    if reuse:
-        try:
-            _write_owner_only(unlock_code_path(port=port), last + "\n")      # the current home: it may have changed
-        except OSError:
-            pass
-        return last
-    code = new_unlock_code(port=port, announce=True)
-    with _LOCK:
-        _LAST_ISSUED.update(code=code, at=now)
+        if last and last in _ONE_TIME_CODES and now - _LAST_ISSUED["at"] < REISSUE_SECONDS:
+            code = last
+            created = False
+        else:
+            code = _generate_unlock_code_locked()
+            _LAST_ISSUED.update(code=code, at=now)
+            created = True
+    cp = unlock_code_path(port=port)
+    try:
+        _write_owner_only(cp, code + "\n")      # the current home: it may have changed
+    except OSError:
+        pass
+    if created:
+        print(f"HypnoMix one-time access code: {code}   (also saved in {cp})", flush=True)
     return code
 
 

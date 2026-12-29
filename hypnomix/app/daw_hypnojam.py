@@ -506,7 +506,10 @@ def _unavailable_details(
         what = "engine binary" if not binary else "model weights"
         if offer:
             return f"HypnoJam needs a download before it can play (missing: {what}).", f"Get it in {offer}."
-        return f"HypnoJam can not play in this version yet: its engine is not released (missing: {what}).", _INSTEAD
+        return (
+            f"HypnoJam needs its optional download before it can play (missing: {what}).",
+            "Get it in Setup → Extras → HypnoJam AI Bandmate (~1.9 GB optional download).",
+        )
     return "", ""
 
 

@@ -35,6 +35,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -55,6 +56,7 @@ from hypnomix.core import atomic as AT
 from hypnomix.core import paths
 from hypnomix.core.tools import no_window_kwargs, stop_process
 
+_LOG = logging.getLogger(__name__)
 SOUNDS = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff", ".flac": "audio/flac"}
 RECORDINGS = {"audio/mp4": ".m4a", "audio/webm": ".webm", "audio/mpeg": ".mp3", "audio/ogg": ".ogg", "audio/wav": ".wav"}
 NUMBERED = re.compile(r"(.*\S)[\s_-]+[(\[]?v(?:er(?:sion)?)?[\s._]?(\d{1,3})[)\]]?", re.I | re.S)      # "Song v2", "Song (v2)", "Song_version 2"
@@ -584,19 +586,11 @@ class Desk:
         kept = self.home / "answers" / (hashlib.sha256(f"{method} {route} {key} {who}".encode("utf-8", "replace")).hexdigest() + ".json")
         with self._lock():                                          # a repeat that comes while the first one runs waits here
             old = AT.load_json(kept, None, warn=False)
-            if old:
-                if old[0] >= 400:
-                    raise Refused(old[0], old[1]["error"])
+            if old and isinstance(old, list) and len(old) == 2 and isinstance(old[0], int) and 200 <= old[0] < 300:
                 return old[0], old[1]
-            try:
-                status, out = self._write(method, parts, query, body, kind)
-            except Refused as r:
-                # "try again later" is not the last word on this key; a request that was refused as asked (no such route,
-                # a bad body) changed nothing, so sending it again gives the same answer and nothing is kept for it
-                if "Retry-After" not in r.headers and r.status not in (400, 404):
-                    self._keep(kept, r.status, {"error": r.message})
-                raise
-            self._keep(kept, status, out)
+            status, out = self._write(method, parts, query, body, kind)
+            if 200 <= status < 300:
+                self._keep(kept, status, out)
             return status, out
 
     @staticmethod
@@ -935,7 +929,13 @@ class Desk:
             said, trouble = "", e
         with self._lock():
             orders = self._load("jobs", [])
-            now = next(j for j in orders if j["id"] == order["id"])
+            now = next((j for j in orders if isinstance(j, dict) and j.get("id") == order["id"]), None)
+            if now is None:
+                orders = self._load("jobs", [])
+                now = next((j for j in orders if isinstance(j, dict) and j.get("id") == order["id"]), None)
+            if now is None:
+                _LOG.warning("remix_desk: order %s disappeared before runner completion could be recorded", order.get("id"))
+                return
             was_starting = now.pop("starting", False)
             if trouble is None:
                 now["thread"] = said
@@ -1141,11 +1141,14 @@ class Desk:
         listed = lists[song["key"]] if song["own"] else self._read_list(folder)
         letter = order["letter"] if order["kind"] == "fix" else order.get("resultLetter")      # added twice: a further version
         if letter is None:
-            letter = _letter(1 + max(_number_of(r["letter"]) for r in listed["remixes"]))
+            letter = _letter(1 + max((_number_of(r["letter"]) for r in listed["remixes"]), default=0))
             if letter is None:
                 raise Refused(409, "This song has no letter left.")
             listed["remixes"].append({"letter": letter, "name": _text(name, 120, line=True) or f"Remix {letter}", "color": COLOR, "blurb": "", "versions": []})
-        versions = next(r for r in listed["remixes"] if r["letter"] == letter)["versions"]
+        remix = next((r for r in listed["remixes"] if isinstance(r, dict) and r.get("letter") == letter), None)
+        if remix is None:
+            raise Refused(404, f"Remix {letter} is not in this song's list any more.")
+        versions = remix["versions"]
         version = str(1 + max((int(re.match(r"[0-9]*", v["version"]).group() or 0) for v in versions), default=0))
         if part:
             file = self._take_name(folder, f"{letter}-v{version} {source.stem}", source.suffix)

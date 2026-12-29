@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import socket
+import stat
 import struct
 import sys
 import tempfile
@@ -18,8 +20,9 @@ from urllib.parse import urlparse
 
 import numpy as np
 
+from hypnomix import project as PJ
 from hypnomix.app import daw as daw_mod
-from hypnomix.create import land as land_mod, notes as notes_mod
+from hypnomix.create import CreateError, land as land_mod, notes as notes_mod
 from hypnomix.create.timemap import TimeMap
 from hypnomix.ears import midi as ears_midi
 from hypnomix.engineer import masking as masking_mod
@@ -30,7 +33,7 @@ from hypnomix.live.oscquery import (
     detect_live_transport,
     encode_osc_message,
 )
-from hypnomix.session import colour_ardour as colour_ardour_mod
+from hypnomix.session import colour as colour_mod, colour_ardour as colour_ardour_mod
 from hypnomix.studio import audio_to_midi as a2m
 
 
@@ -187,10 +190,55 @@ class TestOscQueryHardening(unittest.TestCase):
             encode_osc_message("/a", float("inf"))
         with self.assertRaises(ValueError):
             encode_osc_message("/a", 2**40)
+        with self.assertRaises(ValueError):
+            encode_osc_message("/a", 1e39)
+        with self.assertRaises(ValueError):
+            encode_osc_message("/a", -1e39)
         c = LiveOSCQuery(host="127.0.0.1", http_port=self.port)
         for bad_bpm in (0, -120, float("nan"), float("inf"), True):
             with self.assertRaises(ValueError):
                 c.set_tempo(bad_bpm)
+
+    def test_find_track_one_based_digits_and_zero_based_ints(self):
+        c = LiveOSCQuery(host="127.0.0.1", http_port=self.port)
+        fake_tracks = [
+            {"index": 0, "number": 1, "name": "Lead Vocal", "volume_db": -3.0, "mute": 0, "solo": 0},
+            {"index": 1, "number": 2, "name": "Bass", "volume_db": -6.0, "mute": 0, "solo": 0},
+        ]
+        with mock.patch.object(c, "list_tracks", return_value=fake_tracks):
+            self.assertEqual(c.find_track("1")["name"], "Lead Vocal")
+            self.assertEqual(c.find_track("2")["name"], "Bass")
+            self.assertEqual(c.find_track(0)["name"], "Lead Vocal")
+            self.assertEqual(c.find_track(1)["name"], "Bass")
+            with self.assertRaises(KeyError):
+                c.find_track("99")
+            with self.assertRaises(KeyError):
+                c.find_track("0")
+            with self.assertRaises(KeyError):
+                c.find_track(2)
+
+    def test_localhost_dns_loopback_verification(self):
+        non_loopback = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        mixed = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 0)),
+        ]
+        loopback_only = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 0, 0, 0)),
+        ]
+        with mock.patch.object(socket, "getaddrinfo", return_value=non_loopback):
+            with self.assertRaises(OSCQueryError):
+                LiveOSCQuery(host="localhost", http_port=self.port)
+            # Explicit allow_remote=True opts out of loopback restriction
+            remote = LiveOSCQuery(host="localhost", http_port=self.port, allow_remote=True)
+            self.assertEqual(remote.host, "localhost")
+        with mock.patch.object(socket, "getaddrinfo", return_value=mixed):
+            with self.assertRaises(OSCQueryError):
+                LiveOSCQuery(host="localhost", http_port=self.port)
+        with mock.patch.object(socket, "getaddrinfo", return_value=loopback_only):
+            ok_client = LiveOSCQuery(host="localhost", http_port=self.port)
+            self.assertEqual(ok_client.host, "localhost")
 
 
 class TestDettatoAndAudioToMidiHardening(unittest.TestCase):
@@ -356,6 +404,25 @@ class TestMaskingHardeningAndPerf(unittest.TestCase):
         self.assertEqual(bur, ref_bur)
         self.assertEqual(defn, ref_def)
 
+    def test_return_stem_precision_and_nonpositive_sr_guard(self):
+        self.assertFalse(masking_mod.is_return_stem("Guitar FX"))
+        self.assertFalse(masking_mod.is_return_stem("Synth FX"))
+        self.assertTrue(masking_mod.is_return_stem("Reverberation"))
+        self.assertTrue(masking_mod.is_return_stem("Auxiliary"))
+        self.assertTrue(masking_mod.is_return_stem("FX Bus"))
+        self.assertTrue(masking_mod.is_return_stem("FX Return"))
+        self.assertTrue(masking_mod.is_return_stem("FX 1"))
+        self.assertTrue(masking_mod.is_return_stem("FX"))
+
+        bf0 = masking_mod.band_frames(np.ones(1024, dtype=np.float64), 0)
+        self.assertEqual(bf0.shape, (0, len(masking_mod.BANDS)))
+        bf_neg = masking_mod.band_frames(np.ones(1024, dtype=np.float64), -44100)
+        self.assertEqual(bf_neg.shape, (0, len(masking_mod.BANDS)))
+        stems = [("Lead Vocal", np.ones((1024, 2))), ("Guitar", np.ones((1024, 2)))]
+        col, _ = masking_mod.analyse(stems, 0, role_of={"Lead Vocal": "lead_vocal", "Guitar": "guitar"})
+        self.assertEqual(col, [])
+        self.assertEqual(masking_mod.sum_deficit_db(stems, 0)["bands"], [])
+
 
 class TestXmlAndPathTraversalHardening(unittest.TestCase):
     def test_land_ardour_escapes_xml_specials_and_blocks_session_name_traversal(self):
@@ -408,6 +475,117 @@ class TestXmlAndPathTraversalHardening(unittest.TestCase):
         self.assertNotIn("..", Path(safe_s).parts)
         self.assertNotIn("/", safe_s)
         self.assertNotIn("\\", safe_s)
+
+    def test_symlinked_interchange_escape_refused_in_land_and_colour_ardour(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-symlink-hardening-") as td:
+            root_dir = Path(td)
+            outside = root_dir / "outside_target"
+            outside.mkdir()
+            sess_dir = root_dir / "session"
+            sess_dir.mkdir()
+            snap = _write_minimal_ardour(sess_dir, "Song", "Song", "Lead")
+
+            # Symlink sess_dir/interchange -> outside_target
+            (sess_dir / "interchange").symlink_to(outside, target_is_directory=True)
+
+            part = notes_mod.Part(
+                name="Lead",
+                role="synth",
+                notes=[notes_mod.Note(0.0, 1.0, 60, 100)],
+            )
+            mid_src = root_dir / "take1.mid"
+            mid_src.write_bytes(_minimal_smf_bytes())
+            piece = land_mod.Piece("mid", mid_src, part=part, take=1, tool="chords")
+            piece.role = "synth"
+            piece.track = "synth (hypnomix)"
+            piece.bar0, piece.bar1 = 1, 2
+            piece.sec0, piece.sec1 = 0.0, 2.0
+            piece.copy_name = "synth bars 1-2.mid"
+            tm = TimeMap.constant(120.0, 0.0, 4)
+            run = land_mod._LandRun("land", {}, str(root_dir / "out"), 0, 1, [], None, None, False)
+
+            with self.assertRaises(CreateError):
+                land_mod.ardour_plan(snap, [piece], tm, run)
+            self.assertEqual(list(outside.iterdir()), [])
+
+            # Colour double path also refuses symlinked interchange and writes nothing outside
+            proj = PJ.load(snap)
+            prop = {
+                "id": "colour-1", "part": "Lead", "family": "double",
+                "bar0": 1, "bar1": 2, "amount": 0.5, "octave": "auto",
+                "role": "lead", "traits": {},
+            }
+            audio = np.zeros(int(colour_mod.SR * 6), dtype=np.float32)
+            with mock.patch.object(ears_midi, "transcribe_array", return_value=[(0.0, 0.5, 60.0, 0.8)]):
+                added, notes = colour_ardour_mod.apply_to_session(proj, [prop], {"colour-1"}, parts={"Lead": audio})
+            self.assertEqual(added, [])
+            self.assertTrue(any("refusing unsafe" in n for n in notes), notes)
+            self.assertEqual(list(outside.iterdir()), [])
+
+            # ardour_write re-validates even if interchange becomes a symlink after ardour_plan
+            (sess_dir / "interchange").unlink()
+            info = land_mod.ardour_plan(snap, [piece], tm, run)
+            (sess_dir / "interchange").symlink_to(outside, target_is_directory=True)
+            with self.assertRaises(CreateError):
+                land_mod.ardour_write(info, run)
+            self.assertEqual(list(outside.iterdir()), [])
+
+            # Windows reparse point check via lstat st_reparse_tag
+            fake_st = types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_reparse_tag=0xA0000003)
+            with mock.patch.object(Path, "lstat", return_value=fake_st):
+                self.assertIsNone(land_mod._safe_ardour_media_dir(sess_dir, ("interchange", "Song", "midifiles")))
+                self.assertIsNone(colour_ardour_mod._safe_interchange_media_dir(sess_dir, ("interchange", "Song", "midifiles")))
+
+    def test_colour_double_skips_nonfinite_notes_and_clamps_bounds(self):
+        bad_and_good = [
+            (float("nan"), 0.5, 60.0, 0.8),
+            (0.0, float("inf"), 60.0, 0.8),
+            (0.0, 0.5, float("nan"), 0.8),
+            (0.0, 0.5, 60.0, float("-inf")),
+            (0.5, 0.5, 60.0, 0.8),
+            (0.8, 0.2, 60.0, 0.8),
+            (0.0, 0.5, 200.0, 5.0),
+            (0.5, 1.0, -5.0, 0.0),
+        ]
+        audio = np.zeros(int(colour_mod.SR * 6), dtype=np.float32)
+        prop = {
+            "id": "colour-1", "part": "Lead", "family": "double",
+            "bar0": 1, "bar1": 2, "amount": 0.5, "octave": "auto",
+            "role": "lead", "traits": {},
+        }
+        with tempfile.TemporaryDirectory(prefix="hypnomix-colour-nan-") as td:
+            root_dir = Path(td)
+            # 1) HypnoDAW (.ardour) double path
+            sess_dir = root_dir / "session"
+            sess_dir.mkdir()
+            snap = _write_minimal_ardour(sess_dir, "Song", "Song", "Lead")
+            proj_a = PJ.load(snap)
+            with mock.patch.object(ears_midi, "transcribe_array", return_value=bad_and_good):
+                added_a, notes_a = colour_ardour_mod.apply_to_session(proj_a, [prop], {"colour-1"}, parts={"Lead": audio})
+            self.assertEqual(len(added_a), 1, notes_a)
+            self.assertTrue(any("2 notes" in n for n in notes_a), notes_a)
+
+            # 2) REAPER (.rpp) double path
+            rpp_path = root_dir / "Song.rpp"
+            rpp_path.write_text(
+                '<REAPER_PROJECT 0.1 "7.86" 1700000000\n'
+                '  TEMPO 120 4 4\n'
+                '  SAMPLERATE 44100 0 0\n'
+                '  <TRACK {00000000-0000-0000-0000-000000000001}\n'
+                '    NAME "Lead"\n'
+                '    VOLPAN 1 0 -1 -1 1\n'
+                '    MUTESOLO 0 0 0\n'
+                '    ISBUS 0 0\n'
+                '    FX 1\n'
+                '  >\n'
+                '>\n',
+                encoding="utf-8",
+            )
+            proj_r = PJ.load(rpp_path)
+            with mock.patch.object(ears_midi, "transcribe_array", return_value=bad_and_good):
+                added_r, notes_r = colour_mod.apply_to_rpp(proj_r, [prop], {"colour-1"}, parts={"Lead": audio})
+            self.assertEqual(len(added_r), 1, notes_r)
+            self.assertTrue(any("2 notes" in n for n in notes_r), notes_r)
 
 
 class TestDawAudioToMidiRouteHardening(unittest.TestCase):
