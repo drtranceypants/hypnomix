@@ -419,6 +419,15 @@ def finding(p, prefs):
     )
 
 
+def _safe_interchange_name(raw, fallback):
+    """Sanitize a session or file name component so it cannot traverse outside interchange/."""
+    import re
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", str(raw or "")).strip(" .")
+    if not s or s in (".", "..") or ".." in Path(s).parts:
+        s = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", str(fallback or "")).strip(" .")
+    return s or "Session"
+
+
 def _write_double_midi_track(p, root, ctx, routes, pls, src_rt, pr, steps, t0, t1, tempo, next_id, parts):
     """Build a switched-off MIDI track in HypnoDAW (.ardour) holding transcribed notes for [t0, t1)."""
     import re
@@ -458,14 +467,27 @@ def _write_double_midi_track(p, root, ctx, routes, pls, src_rt, pr, steps, t0, t
 
     name = C.track_name(pr)
     sess_dir = Path(p.path).parent if p.path else Path.cwd()
-    sess_name = root.get("name") or (Path(p.path).stem if p.path else "Session")
-    midi_dir = sess_dir / "interchange" / sess_name / "midifiles"
+    raw_sess = root.get("name") or (Path(p.path).stem if p.path else "Session")
+    sess_name = _safe_interchange_name(raw_sess, Path(p.path).stem if p.path else "Session")
+    interchange_root = (sess_dir / "interchange").resolve()
+    midi_dir = (sess_dir / "interchange" / sess_name / "midifiles").resolve()
+    try:
+        midi_dir.relative_to(interchange_root)
+    except ValueError:
+        return None, f"{pr['id']}: refusing unsafe session interchange path for {raw_sess!r}"
     midi_dir.mkdir(parents=True, exist_ok=True)
-    safe = re.sub(r"[^\w ().-]", "-", name).strip() or "MIDI-double"
+    safe = re.sub(r"[^\w ().-]", "-", name).strip(" .")
+    if not safe or safe in (".", ".."):
+        safe = "MIDI-double"
     fn, idx_n = f"{safe}.mid", 2
     while (midi_dir / fn).exists():
         fn, idx_n = f"{safe} {idx_n}.mid", idx_n + 1
-    A2A.write_smf(midi_dir / fn, smf_notes, clip_beats)
+    out_mid = (midi_dir / fn).resolve()
+    try:
+        out_mid.relative_to(midi_dir)
+    except ValueError:
+        return None, f"{pr['id']}: refusing unsafe MIDI output path {fn!r}"
+    A2A.write_smf(out_mid, smf_notes, clip_beats)
 
     sources = root.find("Sources")
     if sources is None:
@@ -706,6 +728,8 @@ def run(src, a):
             atomic.write_text(Path(sd) / "ab" / "ab.json", json.dumps(manifest, indent=1), backup=False)
 
     if a.apply:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in str(a.apply)):
+            sys.exit("invalid characters in --apply output path")
         out = Path(a.apply)
         if not out.is_absolute():
             out = orig.parent / out

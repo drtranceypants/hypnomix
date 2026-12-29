@@ -13,7 +13,7 @@ Writes <out>/<name>.mid and prints note count, range and key.
 """
 from hypnomix.core.paths import out_at
 from hypnomix.core import args as A
-import argparse, bisect, importlib.util, shutil, struct, subprocess, sys, tempfile, warnings
+import argparse, bisect, importlib.util, math, shutil, struct, subprocess, sys, tempfile, warnings
 from pathlib import Path
 
 import numpy as np
@@ -209,28 +209,55 @@ def transcribe_dettato(audio, bpm=120, device="auto"):
     with tempfile.TemporaryDirectory(prefix="hypnomix-dettato-") as td:
         out_mid = Path(td) / "out.mid"
         result.save_midi(str(out_mid))
+        if not out_mid.is_file():
+            raise RuntimeError("Dettato finished without writing a .mid file")
         midi_bytes = out_mid.read_bytes()
 
     notes = []
     tracks = getattr(result, "tracks", None)
-    if tracks is None:
+    if tracks is None or isinstance(tracks, (str, bytes)):
         tracks = ()
     for idx, tr in enumerate(tracks):
         tname = str(getattr(tr, "name", "") or f"Track {idx + 1}")
-        program = int(getattr(tr, "program", 0) or 0)
+        raw_prog = getattr(tr, "program", 0)
+        try:
+            prog_f = float(raw_prog if raw_prog is not None else 0)
+            program = max(0, min(127, int(round(prog_f)))) if math.isfinite(prog_f) else 0
+        except (TypeError, ValueError):
+            program = 0
         is_drum = bool(getattr(tr, "is_drum", False))
         meta = {"track": tname, "program": program, "is_drum": is_drum}
         tr_notes = getattr(tr, "notes", None)
-        if tr_notes is None:
-            tr_notes = ()
-        for row in tr_notes:
-            if len(row) < 4:
+        if tr_notes is None or isinstance(tr_notes, (str, bytes, dict)):
+            continue
+        if isinstance(tr_notes, np.ndarray):
+            if tr_notes.ndim == 0 or tr_notes.size == 0:
                 continue
-            start_s = float(row[0])
-            end_s = max(start_s + 0.02, float(row[1]))
-            pitch = int(round(float(row[2])))
-            vel = float(row[3])
-            amp = max(0.01, min(1.0, vel / 127.0 if vel > 1.0 else vel))
+            if tr_notes.ndim == 1:
+                tr_notes = [tr_notes]
+            elif tr_notes.ndim > 2:
+                continue
+        for row in tr_notes:
+            if isinstance(row, (str, bytes, dict)) or not hasattr(row, "__len__"):
+                continue
+            try:
+                if len(row) < 4:
+                    continue
+                start_s = float(row[0])
+                end_raw = float(row[1])
+                pitch_f = float(row[2])
+                vel = float(row[3])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if not (math.isfinite(start_s) and math.isfinite(end_raw) and math.isfinite(pitch_f)):
+                continue
+            start_s = max(0.0, start_s)
+            end_s = max(start_s + 0.02, end_raw)
+            pitch = max(0, min(127, int(round(pitch_f))))
+            if not math.isfinite(vel) or vel <= 0.0:
+                amp = 0.01
+            else:
+                amp = max(0.01, min(1.0, vel / 127.0 if vel > 1.0 else vel))
             notes.append((start_s, end_s, pitch, amp, dict(meta)))
     notes.sort(key=lambda n: (n[0], n[2]))
     return midi_bytes, notes
@@ -313,11 +340,21 @@ def transcribe(audio, bpm=120, onset=0.5, frame=0.3, min_ms=80, fmin=None, fmax=
 
 def transcribe_array(y, sr, bpm=120, onset=0.5, frame=0.3, min_ms=80, fmin=None, fmax=None):
     """Transcribe a mono numpy audio array to notes: returns sorted [(start_s, end_s, pitch, amp, ...)]."""
-    import tempfile
     import soundfile as sf
+    if isinstance(sr, bool) or not isinstance(sr, (int, float)) or not math.isfinite(sr) or sr <= 0:
+        raise ValueError(f"sr must be a positive finite number, got {sr!r}")
+    arr = np.asarray(y, dtype=np.float32)
+    if arr.size == 0:
+        return []
+    if not np.isfinite(arr).all():
+        arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+    if arr.ndim == 2:
+        arr = arr.mean(axis=1)
+    elif arr.ndim > 2:
+        arr = arr.reshape(-1)
     with tempfile.TemporaryDirectory(prefix="hypnomix-midi-") as td:
         wav = Path(td) / "part.wav"
-        sf.write(str(wav), np.asarray(y, dtype=np.float32), int(sr))
+        sf.write(str(wav), np.ascontiguousarray(arr, dtype=np.float32), max(1, int(round(sr))))
         _, notes = transcribe(wav, bpm=bpm, onset=onset, frame=frame, min_ms=min_ms, fmin=fmin, fmax=fmax)
     return notes
 

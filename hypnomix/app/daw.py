@@ -6552,19 +6552,42 @@ def _load_wav_samples(wav_path):
 
 def audio_to_midi_post(body):
     """POST /api/daw/audio-to-midi: run slice_audio_to_midi or convert_audio_to_midi on a WAV path or sample array."""
+    import math
     from hypnomix.studio import audio_to_midi as A2M
 
-    body = body or {}
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        return 400, {"error": "request body must be a JSON object"}
     mode = str(body.get("mode") or "transients").strip().lower()
     action = str(body.get("action") or ("slice" if mode in A2M.SLICE_MODES else "convert")).strip().lower()
-    bpm = float(body.get("bpm") or 120.0)
-    max_slices = int(body.get("max_slices") or 16)
+    try:
+        raw_bpm = body.get("bpm")
+        bpm = 120.0 if raw_bpm is None or raw_bpm == "" else float(raw_bpm)
+        if isinstance(raw_bpm, bool) or not math.isfinite(bpm) or bpm <= 0:
+            raise ValueError(f"bpm must be a positive finite number, got {raw_bpm!r}")
+        raw_max = body.get("max_slices")
+        max_slices = 16 if raw_max is None or raw_max == "" else int(raw_max)
+        if isinstance(raw_max, bool) or max_slices < 1 or max_slices > 128:
+            raise ValueError(f"max_slices must be between 1 and 128, got {raw_max!r}")
+    except (TypeError, ValueError) as e:
+        return 400, {"error": str(e)}
     resolved_path = None
 
     if "samples" in body and body["samples"] is not None:
         samples = body["samples"]
-        sr = int(body.get("sr") or 44100)
+        if not isinstance(samples, (list, tuple)):
+            return 400, {"error": "samples must be a JSON array of numbers"}
+        try:
+            raw_sr = body.get("sr")
+            sr = 44100 if raw_sr is None or raw_sr == "" else int(raw_sr)
+            if isinstance(raw_sr, bool) or sr <= 0:
+                raise ValueError(f"sr must be a positive integer, got {raw_sr!r}")
+        except (TypeError, ValueError) as e:
+            return 400, {"error": str(e)}
     elif body.get("path"):
+        if not isinstance(body["path"], str):
+            return 400, {"error": "path must be a string"}
         try:
             resolved_path = _resolve_audio_to_midi_path(
                 body["path"],
@@ -6596,7 +6619,7 @@ def audio_to_midi_post(body):
             notes = A2M.convert_audio_to_midi(samples, sr, mode=mode, bpm=bpm)
             return 200, {"ok": True, "action": "convert", "mode": mode, "bpm": bpm, "sr": sr, "notes": notes, "engine": "builtin"}
         return 400, {"error": f"action must be 'slice' or 'convert', got {action!r}"}
-    except ValueError as e:
+    except (TypeError, ValueError) as e:
         return 400, {"error": str(e)}
 
 

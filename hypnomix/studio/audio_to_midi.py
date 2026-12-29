@@ -276,17 +276,37 @@ def drum_hits(y: Any, sr: int, levels: dict[str, list[float]] | None = None) -> 
     from scipy.signal import butter, sosfiltfilt
 
     out: dict[str, list[float]] = {"kicks": [], "snares": [], "hats": []}
-    pad = int(0.1 * sr)                       # silence in front, so a hit right at 0 has something to rise from
-    y = np.pad(np.asarray(y, dtype=np.float64), (pad, max(pad, 2048)))
+    if isinstance(sr, bool) or not isinstance(sr, (int, float)) or not math.isfinite(sr) or sr <= 0:
+        return out
+    arr = _to_mono_float(y)
+    if arr.size == 0:
+        return out
+    pad = max(16, int(0.1 * sr))              # silence in front, so a hit right at 0 has something to rise from
+    y = np.pad(arr, (pad, max(pad, 2048)))
     top = float(np.max(np.abs(y)))
     if top < 1e-4:
         return out
-    nyq = 0.5 * sr
+    nyq = 0.5 * float(sr)
+
+    def _safe_filt(kind: str, freqs: Any) -> np.ndarray:
+        if isinstance(freqs, (list, tuple)):
+            lo = min(0.94, max(1e-4, freqs[0] / nyq))
+            hi = min(0.95, freqs[1] / nyq)
+            if lo >= hi - 1e-4:
+                return np.zeros_like(y)
+            sos = butter(4, [lo, hi], btype=kind, output="sos")
+        else:
+            wn = freqs / nyq
+            if wn <= 1e-4 or wn >= 0.99:
+                return y.copy() if kind == "lowpass" and wn >= 0.99 else np.zeros_like(y)
+            sos = butter(4, min(wn, 0.95), btype=kind, output="sos")
+        return sosfiltfilt(sos, y)
+
     band = {
-        "low": sosfiltfilt(butter(4, 150.0 / nyq, btype="lowpass", output="sos"), y),
-        "mid": sosfiltfilt(butter(4, [200.0 / nyq, min(5000.0 / nyq, 0.95)], btype="bandpass", output="sos"), y),
-        "wires": sosfiltfilt(butter(4, [800.0 / nyq, min(5000.0 / nyq, 0.95)], btype="bandpass", output="sos"), y),
-        "high": sosfiltfilt(butter(4, min(6000.0 / nyq, 0.95), btype="highpass", output="sos"), y),
+        "low": _safe_filt("lowpass", 150.0),
+        "mid": _safe_filt("bandpass", [200.0, 5000.0]),
+        "wires": _safe_filt("bandpass", [800.0, 5000.0]),
+        "high": _safe_filt("highpass", 6000.0),
     }
     total = {k: np.concatenate(([0.0], np.cumsum(v * v))) for k, v in band.items()}
 
@@ -302,7 +322,7 @@ def drum_hits(y: Any, sr: int, levels: dict[str, list[float]] | None = None) -> 
         """Where the band's level jumps: by at least `share` of its loud jumps, and clearly over what still rings."""
         if float(np.max(np.abs(band[name]))) < floor * top:
             return []
-        w = int(window * sr)
+        w = max(1, int(window * sr))
         now, before = level(name, at, w), level(name, at - w, w)
         before[at < w] = 0.0
         jump = np.where(now > 1.5 * before, now - before, 0.0)
@@ -319,7 +339,9 @@ def drum_hits(y: Any, sr: int, levels: dict[str, list[float]] | None = None) -> 
         found = []
         for i in sorted(kept):
             a = max(0, int(at[i]) - w // 2)
-            piece = np.abs(band[name][a:int(at[i]) + w + int(0.01 * sr)])
+            piece = np.abs(band[name][a:int(at[i]) + w + max(1, int(0.01 * sr))])
+            if piece.size == 0:
+                continue
             found.append(a + int(np.argmax(piece >= 0.3 * float(piece.max()))))
         return found
 
@@ -327,23 +349,23 @@ def drum_hits(y: Any, sr: int, levels: dict[str, list[float]] | None = None) -> 
     # The click any sound starts with has a little of everything, and so have a snare's body and a hi-hat's rattle:
     # a clip of snares alone, or of hi-hats alone, must not come out with kicks or snares nobody played.
     total["all"] = np.concatenate(([0.0], np.cumsum(y * y)))
-    deep = sosfiltfilt(butter(4, 110.0 / nyq, btype="lowpass", output="sos"), y)
+    deep = _safe_filt("lowpass", 110.0)
     total["deep"] = np.concatenate(([0.0], np.cumsum(deep * deep)))
-    body = int(0.08 * sr)
+    body = max(1, int(0.08 * sr))
     kicks = [k for k in kicks if float(level("low", k, body)) >= 0.1 * float(level("all", k, body))
              and float(level("deep", k, body)) >= 0.4 * float(level("low", k, body))]
     # A snare's body can reach as low as a kick, but its rattle is then as loud as its body, a kick's click never is.
     # Such a hit is a kick too only when it is as deep as the kicks that are plainly kicks.
     lows = {k: float(level("low", k, body)) for k in kicks}
-    rattle = [k for k in kicks if float(level("wires", k, int(0.05 * sr))) >= 0.8 * lows[k]]
+    rattle = [k for k in kicks if float(level("wires", k, max(1, int(0.05 * sr)))) >= 0.8 * lows[k]]
     plainly = [lows[k] for k in kicks if k not in rattle]
     kicks = [k for k in kicks if k not in rattle or (plainly and lows[k] >= 0.6 * float(np.median(plainly)))]
     mids = hits("mid", 0.010, 0.07, 0.50, 0.03)          # (not the ghost notes: a new part puts a snare on each of these)
     hats = hits("high", 0.008, 0.055, 0.07, 0.02)
     hats = [x for x in hats if float(level("high", x, body)) >= 0.01 * float(level("all", x, body))]
 
-    near = int(0.035 * sr)
-    long = int(0.05 * sr)
+    near = max(1, int(0.035 * sr))
+    long = max(1, int(0.05 * sr))
     snares: list[int] = []
     if mids:
         k_low = level("low", kicks, long) if kicks else np.zeros(0)
@@ -419,12 +441,12 @@ def slice_audio_to_midi(
     """
     if mode not in SLICE_MODES:
         raise ValueError(f"mode must be one of {SLICE_MODES}, got {mode!r}")
-    if sr <= 0:
-        raise ValueError(f"sr must be > 0, got {sr}")
-    if bpm <= 0:
-        raise ValueError(f"bpm must be > 0, got {bpm}")
-    if max_slices < 1:
-        raise ValueError(f"max_slices must be >= 1, got {max_slices}")
+    if isinstance(sr, bool) or not isinstance(sr, (int, float)) or not math.isfinite(sr) or sr <= 0:
+        raise ValueError(f"sr must be a positive finite number, got {sr!r}")
+    if isinstance(bpm, bool) or not isinstance(bpm, (int, float)) or not math.isfinite(bpm) or bpm <= 0:
+        raise ValueError(f"bpm must be a positive finite number, got {bpm!r}")
+    if isinstance(max_slices, bool) or not isinstance(max_slices, int) or max_slices < 1:
+        raise ValueError(f"max_slices must be >= 1, got {max_slices!r}")
 
     mono = _to_mono_float(samples)
     if mono.size == 0 or float(np.max(np.abs(mono))) < 1e-6:
@@ -511,13 +533,14 @@ def dettato_available() -> bool:
 
 def _write_temp_wav(mono: np.ndarray, sr: int, path: Path) -> None:
     """Write a mono float64 buffer to a 16-bit PCM WAV file using stdlib wave."""
-    peak = float(np.max(np.abs(mono))) if mono.size else 0.0
-    scaled = (mono / peak) if peak > 1.0 else mono
+    clean = np.nan_to_num(np.asarray(mono, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+    peak = float(np.max(np.abs(clean))) if clean.size else 0.0
+    scaled = (clean / peak) if peak > 1.0 else clean
     pcm = np.clip(scaled * 32767.0, -32768.0, 32767.0).astype("<i2")
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
-        wf.setframerate(int(sr))
+        wf.setframerate(max(1, int(round(sr))))
         wf.writeframes(pcm.tobytes())
 
 
@@ -588,13 +611,23 @@ def _notes_from_muscriptor(
     """Convert MuScriptor `(start_s, end_s, pitch, amp, meta)` tuples into HypnoMix events."""
     beats_per_sec = float(bpm) / 60.0
     events: list[dict[str, Any]] = []
-    for item in raw_notes:
-        if len(item) < 4:
+    for item in raw_notes or ():
+        if isinstance(item, (str, bytes, dict)) or not hasattr(item, "__len__"):
             continue
-        start_s = float(item[0])
-        end_s = float(item[1])
-        pitch = int(round(float(item[2])))
-        amp = float(item[3])
+        try:
+            if len(item) < 4:
+                continue
+            start_s = float(item[0])
+            end_s = float(item[1])
+            pitch_f = float(item[2])
+            amp = float(item[3])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if not (math.isfinite(start_s) and math.isfinite(end_s) and math.isfinite(pitch_f)):
+            continue
+        if not math.isfinite(amp) or amp <= 0.0:
+            amp = 0.6
+        pitch = int(round(pitch_f))
         meta = item[4] if len(item) > 4 and isinstance(item[4], dict) else {}
         is_drum = bool(meta.get("is_drum"))
         track_name = str(meta.get("track") or "")
@@ -833,10 +866,10 @@ def convert_audio_to_midi_result(
     """
     if mode not in CONVERT_MODES:
         raise ValueError(f"mode must be one of {CONVERT_MODES}, got {mode!r}")
-    if sr <= 0:
-        raise ValueError(f"sr must be > 0, got {sr}")
-    if bpm <= 0:
-        raise ValueError(f"bpm must be > 0, got {bpm}")
+    if isinstance(sr, bool) or not isinstance(sr, (int, float)) or not math.isfinite(sr) or sr <= 0:
+        raise ValueError(f"sr must be a positive finite number, got {sr!r}")
+    if isinstance(bpm, bool) or not isinstance(bpm, (int, float)) or not math.isfinite(bpm) or bpm <= 0:
+        raise ValueError(f"bpm must be a positive finite number, got {bpm!r}")
     if backend not in ("auto", "dettato", "muscriptor", "basic_pitch", "builtin"):
         raise ValueError(
             f"backend must be one of ('auto', 'dettato', 'muscriptor', 'basic_pitch', 'builtin'), got {backend!r}"

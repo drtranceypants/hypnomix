@@ -1493,7 +1493,8 @@ def stem_findings(stems, sr, paths=None, top=8, writable=None):
     track names by rendered-file name, from a set or project the fix can write) each fight carries its cut as `eq`
     and is a `set` finding: the person approves it and `fix` writes the band on the DAW's own EQ in a new file."""
     from hypnomix.engineer import masking as M
-    collisions, role_of = M.analyse(stems, sr)
+    frames = M.compute_band_frames(stems, sr)
+    collisions, role_of = M.analyse(stems, sr, frames=frames)
     same = lambda c: pair_base(c["a"]) is not None and pair_base(c["a"]) == pair_base(c["b"])
     collisions = [c for c in collisions if not same(c)]      # two mics on one source share every band by design
     out = []
@@ -1513,7 +1514,7 @@ def stem_findings(stems, sr, paths=None, top=8, writable=None):
                          "you approve it; the amount can be set smaller. Listen for the part that should lead getting "
                          "clearer, not for the cut itself.")
         out.append(f)
-    buried = [b for b in M.buried_parts(stems, sr, role_of=role_of)
+    buried = [b for b in M.buried_parts(stems, sr, role_of=role_of, frames=frames)
               if not (pair_base(b["quiet"]) is not None and pair_base(b["quiet"]) == pair_base(b["loud"]))]
     for k, b in enumerate(buried[:4], 1):
         q_name = writable.get(b["quiet"], b["quiet"]) if writable is not None else b["quiet"]
@@ -1528,7 +1529,7 @@ def stem_findings(stems, sr, paths=None, top=8, writable=None):
                 f"{b['band_name']}. Listen in context to make sure the lead sits forward without harshness.",
             applies="manual",
         ))
-    deficit = M.sum_deficit_db(stems, sr)
+    deficit = M.sum_deficit_db(stems, sr, frames=frames)
     for k, b in enumerate(deficit.get("cancelled") or (), 1):
         out.append(dict(
             id=f"phase-sum-{k}", tool="align", kind="phase",

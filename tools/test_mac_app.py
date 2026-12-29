@@ -556,7 +556,7 @@ def main():
         check("Mixer: + Add picker inside viewport & closes on Escape", mixer_info["pickInBounds"] and mixer_info["pickClosedOnEsc"], f"inBounds={mixer_info['pickInBounds']} escClosed={mixer_info['pickClosedOnEsc']} rect={mixer_info['pickRect']}")
 
         # Clicking stock ACE EQ in Mixer opens bottom device bar
-        eq_click = drv.eval_json("""
+        eq_click = drv.eval_json(r"""
             const app = document.getElementById('app');
             if (app && !app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
             const ins = [...document.querySelectorAll('#viewMixer .strip .ins:not(.empty)')].find(el => /ace\s*eq/i.test(el.textContent));

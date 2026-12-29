@@ -3385,11 +3385,13 @@
       window.addEventListener('resize', () => scheduleOverflow(false));
       window.addEventListener('orientationchange', () => scheduleOverflow(true));
       if (HX.on) {
-        HX.on('scale', () => scheduleOverflow(true));
-        HX.on('theme', () => scheduleOverflow(true));
+        /* Sync synchronously on zoom/theme/emulator/layout switches (just like reflowRow1 & HX.reflowToolbars)
+           so #transport never overhangs the viewport waiting on a throttled rAF in headless WebKit. */
+        HX.on('scale', () => syncTransportOverflow(true));
+        HX.on('theme', () => syncTransportOverflow(true));
         HX.on('live', () => scheduleOverflow(true));
         HX.on('layoutMode', () => syncTransportOverflow(true));
-        HX.on('emulator', () => scheduleOverflow(true));
+        HX.on('emulator', () => syncTransportOverflow(true));
       }
       if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
         document.fonts.ready.then(() => syncTransportOverflow(true));

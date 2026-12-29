@@ -42,8 +42,19 @@ BAND_NAMES = ["40–80 Hz (sub/kick)", "80–160 Hz (bass body)", "160–315 Hz 
 
 def band_frames(y, sr, hop_s=0.25, n=4096):
     """Energy per band per frame, dB. Shape (frames, bands)."""
-    m = y.mean(axis=1)
-    hop = int(hop_s * sr)
+    arr = np.asarray(y, dtype=np.float64)
+    if arr.size == 0:
+        m = np.zeros(n, dtype=np.float64)
+    else:
+        if not np.isfinite(arr).all():
+            arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+        if arr.ndim == 1:
+            m = arr
+        elif arr.ndim == 2:
+            m = arr.mean(axis=1) if arr.shape[1] > 0 else np.zeros(n, dtype=np.float64)
+        else:
+            m = arr.reshape(arr.shape[0], -1).mean(axis=1)
+    hop = max(1, int(round(hop_s * sr)))
     if len(m) < n:
         m = np.pad(m, (0, n - len(m)))
     fr = np.lib.stride_tricks.sliding_window_view(m, n)[::hop] * np.hanning(n)
@@ -182,23 +193,43 @@ def is_return_stem(name):
     Returns carry other tracks' signal, so comparing a vocal against its own reverb return
     creates false-positive clashes across every band.
     """
-    tokens = [w for w in re.split(r"[\s_\-.()]+", str(name).lower()) if w]
+    if not name:
+        return False
+    tokens = [w for w in re.split(r"[\s_\-.()/\[\]:\\]+", str(name).lower()) if w]
     return any(w in _RETURN_WORDS for w in tokens)
 
 
-def analyse(stems, sr, role_of=None, skip_returns=True):
+def compute_band_frames(stems, sr, skip_returns=True):
+    """Precompute ``{stem_name: band_frames(y, sr)}`` once so ``analyse``, ``buried_parts``,
+    and ``sum_deficit_db`` can share STFT/FFT results without redundant passes."""
+    out = {}
+    for n, y in stems:
+        if skip_returns and is_return_stem(n):
+            continue
+        out[n] = band_frames(y, sr)
+    return out
+
+
+def _resolve_frames(stems, sr, skip_returns=True, frames=None):
+    if frames is not None:
+        return {n: v for n, v in frames.items() if not (skip_returns and is_return_stem(n))}
+    return compute_band_frames(stems, sr, skip_returns=skip_returns)
+
+
+def analyse(stems, sr, role_of=None, skip_returns=True, frames=None):
     """stems: [(name, y)] already at their mix levels. Returns a list of collisions, worst first."""
     role_of = role_of or {n: r for n, (r, _) in roles.classify_all(stems, sr).items()}
-    active_stems = [(n, y) for n, y in stems if not (skip_returns and is_return_stem(n))]
-    if len(active_stems) < 2:
+    frames_map = _resolve_frames(stems, sr, skip_returns=skip_returns, frames=frames)
+    if len(frames_map) < 2:
         return [], role_of
-    frames = {n: band_frames(y, sr) for n, y in active_stems}
-    k = min(len(v) for v in frames.values())
-    frames = {n: v[:k] for n, v in frames.items()}
-    total = 10 * np.log10(sum(10 ** (v / 10) for v in frames.values()) + 1e-20)   # mix energy per band/frame
+    k = min(len(v) for v in frames_map.values())
+    if k == 0:
+        return [], role_of
+    frames_map = {n: v[:k] for n, v in frames_map.items()}
+    total = 10 * np.log10(sum(10 ** (v / 10) for v in frames_map.values()) + 1e-20)   # mix energy per band/frame
     out = []
-    for a, b in itertools.combinations(frames, 2):
-        A, B = frames[a], frames[b]
+    for a, b in itertools.combinations(frames_map, 2):
+        A, B = frames_map[a], frames_map[b]
         # "significant": the stem carries a real share of the mix in that band (within 10 dB of the total)
         sigA, sigB = A > total - 10, B > total - 10
         close = np.abs(A - B) < 6
@@ -215,10 +246,11 @@ def analyse(stems, sr, role_of=None, skip_returns=True):
             frac = hit[:, j].sum() / playing.sum()
             if frac < 0.25:
                 continue
-            pa, pb = roles.preset(role_of[a])["prio"], roles.preset(role_of[b])["prio"]
+            ra, rb = role_of.get(a, "other"), role_of.get(b, "other")
+            pa, pb = roles.preset(ra)["prio"], roles.preset(rb)["prio"]
             low = {"kick", "bass", "drums"}
-            if j <= 1 and (role_of[a] in low) != (role_of[b] in low):   # below 160 Hz the low end always wins
-                pa, pb = (1, 0) if role_of[a] in low else (0, 1)
+            if j <= 1 and (ra in low) != (rb in low):   # below 160 Hz the low end always wins
+                pa, pb = (1, 0) if ra in low else (0, 1)
             if pa == pb:                                    # tie: the louder part in that band keeps it
                 pa, pb = np.median(A[:, j]), np.median(B[:, j])
             keep, give = (a, b) if pa >= pb else (b, a)
@@ -230,27 +262,28 @@ def analyse(stems, sr, role_of=None, skip_returns=True):
     return out, role_of
 
 
-def buried_parts(stems, sr, role_of=None, min_gap_db=6.0, max_gap_db=20.0, skip_returns=True):
+def buried_parts(stems, sr, role_of=None, min_gap_db=6.0, max_gap_db=20.0, skip_returns=True, frames=None):
     """Find bands where a higher-priority stem (e.g. vocal) is buried 6–20 dB under a louder stem.
 
     Unlike ``analyse()`` (which looks for equal-level clashes within ±6 dB), this catches a lead
     or vocal that is audible enough to play but sits persistently underneath loud guitars or synths.
     """
     role_of = role_of or {n: r for n, (r, _) in roles.classify_all(stems, sr).items()}
-    active_stems = [(n, y) for n, y in stems if not (skip_returns and is_return_stem(n))]
-    if len(active_stems) < 2:
+    frames_map = _resolve_frames(stems, sr, skip_returns=skip_returns, frames=frames)
+    if len(frames_map) < 2:
         return []
-    frames = {n: band_frames(y, sr) for n, y in active_stems}
-    k = min(len(v) for v in frames.values())
-    frames = {n: v[:k] for n, v in frames.items()}
-    total = 10 * np.log10(sum(10 ** (v / 10) for v in frames.values()) + 1e-20)
+    k = min(len(v) for v in frames_map.values())
+    if k == 0:
+        return []
+    frames_map = {n: v[:k] for n, v in frames_map.items()}
+    total = 10 * np.log10(sum(10 ** (v / 10) for v in frames_map.values()) + 1e-20)
     out = []
-    for a, b in itertools.combinations(frames, 2):
-        pa, pb = roles.preset(role_of[a])["prio"], roles.preset(role_of[b])["prio"]
+    for a, b in itertools.combinations(frames_map, 2):
+        pa, pb = roles.preset(role_of.get(a, "other"))["prio"], roles.preset(role_of.get(b, "other"))["prio"]
         if pa == pb:
             continue
         quiet, loud = (a, b) if pa > pb else (b, a)
-        Q, L = frames[quiet], frames[loud]
+        Q, L = frames_map[quiet], frames_map[loud]
         ownQ = 10 * np.log10((10 ** (Q / 10)).sum(axis=0) / (10 ** (Q / 10)).sum() + 1e-20)
         ownL = 10 * np.log10((10 ** (L / 10)).sum(axis=0) / (10 ** (L / 10)).sum() + 1e-20)
         for j in range(len(BANDS)):
@@ -277,7 +310,25 @@ def buried_parts(stems, sr, role_of=None, min_gap_db=6.0, max_gap_db=20.0, skip_
     return out
 
 
-def sum_deficit_db(stems, sr, mix=None, threshold_db=-3.0, skip_returns=True):
+def _as_stereo_f64(y, n_samp):
+    seg = np.asarray(y[:n_samp], dtype=np.float64)
+    if seg.size and not np.isfinite(seg).all():
+        seg = np.nan_to_num(seg, nan=0.0, posinf=0.0, neginf=0.0)
+    if seg.ndim == 1:
+        return np.column_stack([seg, seg])
+    if seg.ndim == 2:
+        if seg.shape[1] == 0:
+            return np.zeros((n_samp, 2), dtype=np.float64)
+        if seg.shape[1] == 1:
+            return np.repeat(seg, 2, axis=1)
+        return seg[:, :2]
+    flat = seg.reshape(n_samp, -1)
+    if flat.shape[1] == 1:
+        return np.repeat(flat, 2, axis=1)
+    return flat[:, :2]
+
+
+def sum_deficit_db(stems, sr, mix=None, threshold_db=-3.0, skip_returns=True, frames=None):
     """Per-band phase-cancellation deficit (dB) between individual stems and their summed mix.
 
     Compares the linear sum of per-stem band powers against the band power of the actual summed
@@ -291,19 +342,21 @@ def sum_deficit_db(stems, sr, mix=None, threshold_db=-3.0, skip_returns=True):
     n_samp = min(len(y) for _, y in active)
     if mix is not None:
         n_samp = min(n_samp, len(mix))
+    if n_samp <= 0:
+        return {"bands": [], "cancelled": [], "median_db": 0.0}
     stem_power = np.zeros(len(BANDS), dtype=np.float64)
     summed = np.zeros((n_samp, 2), dtype=np.float64) if mix is None else None
-    for _, y in active:
-        seg = np.asarray(y[:n_samp], dtype=np.float64)
-        if seg.ndim == 1:
-            seg = np.column_stack([seg, seg])
-        bf = band_frames(seg, sr)
+    for name, y in active:
+        seg = _as_stereo_f64(y, n_samp)
+        # Reuse precomputed band_frames when this stem was not truncated to a shorter n_samp
+        if frames is not None and name in frames and len(y) == n_samp:
+            bf = frames[name]
+        else:
+            bf = band_frames(seg, sr)
         stem_power += np.mean(10.0 ** (bf / 10.0), axis=0)
         if summed is not None:
-            summed += seg[:, :2]
-    mix_arr = np.asarray(mix[:n_samp], dtype=np.float64) if mix is not None else summed
-    if mix_arr.ndim == 1:
-        mix_arr = np.column_stack([mix_arr, mix_arr])
+            summed += seg
+    mix_arr = _as_stereo_f64(mix, n_samp) if mix is not None else summed
     mix_power = np.mean(10.0 ** (band_frames(mix_arr, sr) / 10.0), axis=0)
 
     raw = 10.0 * np.log10((mix_power + 1e-20) / (stem_power + 1e-20))
@@ -516,9 +569,10 @@ def main():
     stems, sr = load_stems_saying(a.folder, lazy=True)
     if len(stems) < 2:
         sys.exit("need at least two non-silent stems")
-    col, role_of = analyse(stems, sr)
-    buried = buried_parts(stems, sr, role_of=role_of)
-    deficit = sum_deficit_db(stems, sr)
+    frames = compute_band_frames(stems, sr)
+    col, role_of = analyse(stems, sr, frames=frames)
+    buried = buried_parts(stems, sr, role_of=role_of, frames=frames)
+    deficit = sum_deficit_db(stems, sr, frames=frames)
     text = report(col, role_of, a.top, buried=buried, deficit=deficit)
     if a.out:
         Path(a.out).write_text(text, encoding="utf-8")
