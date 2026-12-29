@@ -55,6 +55,7 @@ MAX_AUDIO_BYTES = 50 * MB   # preview input or tone-match reference
 MAX_SCAN_FILES = 500
 MAX_WALK_ENTRIES = 20000
 MAX_PREVIEW_SEC = 15.0
+MAX_TONE_MATCH_SEC = 60.0   # of a song's clip, for tone-match
 MAX_PRINT_SEC = 600.0      # one printed clip
 PRINTS_FOLDER = "amp-prints"
 MIN_SAMPLE_RATE = 8000
@@ -2095,6 +2096,7 @@ def _session_clip(payload: Dict[str, Any], limit_sec: float) -> Clip:
                 if channels and f.samplerate != sr:
                     raise AmpError(_CLIP_REF_ERROR)
                 sr = f.samplerate
+                _sample_rate(sr)                         # an unusable rate is refused before any audio is read
                 f.seek(min(f.frames, int(round(offset * sr))))
                 channels.append(f.read(int(round(length * sr)), dtype="float32", always_2d=True))
     except (OSError, ValueError, RuntimeError):         # soundfile's own errors are RuntimeErrors
@@ -2197,6 +2199,12 @@ def _route(route: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         raw = _decode_base64(payload.get("wav_base64"), "wav_base64", MAX_IR_BYTES)
         return {"ok": True, "ir": import_ir(payload.get("filename"), raw)}
     if route == "POST /tone-match":
+        if any(payload.get(k) for k in ("audio_path", "audio_paths")) and payload.get("wav_base64") is None \
+                and payload.get("samples") is None:
+            # a clip's file is read only from inside the open song's folder, as for /preview: before, any .wav on the
+            # computer could be read and its level and spectrum sent back
+            clip = _session_clip(payload, MAX_TONE_MATCH_SEC)
+            return tone_match_reference(samples=clip.audio, sample_rate=clip.sample_rate)
         return tone_match_reference(**_request_audio(payload, "audio_path"))
     if route == "POST /apply":
         return print_clip(payload)

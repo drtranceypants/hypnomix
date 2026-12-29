@@ -68,7 +68,8 @@ def _forget(b):
 
 
 def _load():
-    """The batches an earlier run of the app left, once. One that was still going is `stopped`: it goes on only when asked."""
+    """The batches an earlier run of the app left, once. One that was still going is `stopped`: it goes on only when asked.
+    A file that is not a whole batch (damaged, or written by hand) is dropped: one bad file never stops the others loading."""
     with _LOCK:
         d = _folder()
         if _LOADED == [d]:
@@ -83,8 +84,10 @@ def _load():
             try:
                 b = json.loads(f.read_text(encoding="utf-8"))
                 old = time.time() - float(b["created"]) > KEEP_DAYS * 86400
-                assert f.stem == b["id"] and isinstance(b["items"], list)
-            except (OSError, ValueError, KeyError, TypeError, AssertionError):
+                if not (f.stem == b["id"] and isinstance(b["state"], str) and isinstance(b["items"], list)
+                        and all(isinstance(it, dict) and isinstance(it.get("state"), str) for it in b["items"])):
+                    raise ValueError("not a whole batch")       # an explicit check: `python -O` drops an assert
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 old = True
             if old:
                 try:
@@ -92,15 +95,23 @@ def _load():
                 except OSError:
                     pass
                 continue
+            for k, v in (("session_dir", ""), ("mode", ""), ("error", ""), ("job", ""), ("left", None)):
+                b.setdefault(k, v)
             if b["state"] in OPEN:
                 b["state"] = "stopped"
             for it in b["items"]:
+                for k, v in _ITEM_DEFAULTS.items():             # a field an older version did not write: view() reads them all
+                    it.setdefault(k, list(v) if isinstance(v, list) else v)
                 if it["state"] == "running":
                     it.update(state="waiting", pct=0)
             b.update(claim=None, earlier=True)
             _BATCHES[b["id"]] = b
             if b.get("session_dir"):
                 DS.sweep_unfinished(Path(b["session_dir"]) / "stems")
+
+
+_ITEM_DEFAULTS = dict(id="", name="Clip", clip_id="", track_id="", start_beat=None, clip_role="", mode="4stem", path="", paths=[],
+                      offset_s=0.0, length_s=None, skip_stage1=False, seconds=0.0, pct=0, error="", stems=[], placed=False)
 
 
 # ---------- what a clip needs ----------
@@ -204,9 +215,12 @@ def _items(body, sdir, engine):
     mode = _text(body.get("mode")).lower() or "4stem"
     out = []
     for raw in raws:
-        p = Path(str(raw.get("path") or "")).expanduser()
+        p = DS._expand(str(raw.get("path") or ""), "path")     # "~nosuchuser/a.wav" is a bad request, not a crash
         if p.is_absolute() and ".." not in p.parts and p.is_dir():
-            out += [_item({"path": str(f), "start_beat": raw.get("start_beat")}, mode, sdir, engine) for f in _folder_files(p)]
+            files = _folder_files(p)
+            if len(out) + len(files) > MAX_ITEMS:               # said before a single file of a big folder is read
+                raise DS.PathValidationError(f"that is more than {MAX_ITEMS} clips: split them in smaller groups")
+            out += [_item({"path": str(f), "start_beat": raw.get("start_beat")}, mode, sdir, engine) for f in files]
         else:
             out.append(_item(raw, mode, sdir, engine))
         if len(out) > MAX_ITEMS:
@@ -366,16 +380,26 @@ def _end_line(b):
     return line
 
 
+def _take_turn(job):
+    """Wait for the one split at a time; another song's splits go first. Pause and Cancel are heard while waiting."""
+    while True:
+        job.check()
+        if _TURN.acquire(timeout=0.2):
+            return True
+
+
 def _run(b, job):
     from hypnomix.app.chat_jobs import Cancelled
     rate = []
     state = "done"
     held = False
     try:
-        while not held:                                  # another song's splits go first
-            job.check()
-            held = _TURN.acquire(timeout=0.2)
+        held = _take_turn(job)
         while True:
+            if job.state == "paused":                    # a paused batch does not keep another song's batch waiting
+                _TURN.release()
+                held = False
+                held = _take_turn(job)
             job.check()
             with _LOCK:
                 it = next((x for x in b["items"] if x["state"] == "waiting"), None)
@@ -421,6 +445,9 @@ def _run(b, job):
             _TURN.release()
         with _LOCK:
             if b["job"] == job.id:                       # else: a retry has started it again already
+                for it in b["items"]:
+                    if it["state"] == "running":         # stopped before its split ended: it waits for Resume, never stuck
+                        it.update(state="waiting", pct=0)
                 b["state"], b["left"] = state, None
                 if state == "cancelled" and not _count(b, "done", "failed"):
                     _forget(b)
@@ -474,6 +501,8 @@ def start(body, engine=None):
         if not room["enough"]:
             return 200, dict(ok=False, no_room=True, error=room["message"], need=room["need"], free=room["free"])
         if going:
+            if len(going["items"]) + len(items) > MAX_ITEMS:   # the running queue has the same limit as one request
+                return 400, dict(ok=False, error=f"The queue would have more than {MAX_ITEMS} clips: add them when it is shorter.")
             going["items"] += items
             _save(going)
             return 200, dict(view(going), added=len(items))

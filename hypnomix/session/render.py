@@ -40,7 +40,6 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
-from scipy.signal import resample_poly
 
 from hypnomix.core.paths import out_at
 
@@ -342,6 +341,7 @@ def _stretched_new(src, k, SR, key):
             import librosa
             a = librosa.effects.time_stretch(a.astype(np.float32), rate=1 / k)
     if sr != SR:
+        from scipy.signal import resample_poly   # loaded on first use: importing scipy.signal costs ~0.5 s
         ratio = Fraction(SR / sr).limit_denominator(2000)
         a = resample_poly(a, ratio.numerator, ratio.denominator)   # sample-rate change only: pitch-neutral
     _stretch_put(key, a)
@@ -694,6 +694,7 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on,
             srcm = srcy.mean(1, dtype=np.float64)
             del srcy
             if fsr != SR:
+                from scipy.signal import resample_poly
                 g = math.gcd(int(SR), int(fsr))
                 srcm = resample_poly(srcm, int(SR) // g, int(fsr) // g)
         except Exception as e_:

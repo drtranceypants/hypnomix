@@ -92,6 +92,8 @@ MAX_ONE_TIME_CODES = 16
 _FAILED_UNLOCKS = []       # monotonic timestamps of failed /api/access/unlock attempts
 UNLOCK_MAX_FAILURES = 5
 UNLOCK_WINDOW_SECONDS = 60.0
+REISSUE_SECONDS = 30.0     # page loads without access this soon after one get the same code back (a loop of loads can not push it out)
+_LAST_ISSUED = {"code": "", "at": 0.0}
 _ASK_CODE_CACHE = {"path": None, "mtime_ns": None, "size": None, "enabled": False}
 
 # Routes that are intentionally exempt from token/cookie checks (see docstring above).
@@ -260,8 +262,23 @@ def new_unlock_code(port=None, announce=False):
 
 
 def issue_unlock_code(port=None):
-    """Generate a fresh one-time unlock code, save it to the owner-only app-code file, and print it."""
-    return new_unlock_code(port=port, announce=True)
+    """Generate a fresh one-time unlock code, save it to the owner-only app-code file, and print it.
+    Within REISSUE_SECONDS of the last one, while it is still unused, that same code is written again (not printed):
+    another program looping page loads can not push the owner's code out of the newest MAX_ONE_TIME_CODES."""
+    now = time.monotonic()
+    with _LOCK:
+        last = _LAST_ISSUED["code"]
+        reuse = bool(last) and last in _ONE_TIME_CODES and now - _LAST_ISSUED["at"] < REISSUE_SECONDS
+    if reuse:
+        try:
+            _write_owner_only(unlock_code_path(port=port), last + "\n")      # the current home: it may have changed
+        except OSError:
+            pass
+        return last
+    code = new_unlock_code(port=port, announce=True)
+    with _LOCK:
+        _LAST_ISSUED.update(code=code, at=now)
+    return code
 
 
 def unlock_rate_limited(now=None):
@@ -281,23 +298,25 @@ def reset_unlock_rate_limit():
 
 def consume_unlock_code(candidate, token, port=None):
     """Validate and consume a one-time unlock code (or accept the owner's full token from the 0600 file).
-    Returns a fresh session id on success, or None on failure (or when rate-limited)."""
-    if unlock_rate_limited():
-        return None
+    Returns a fresh session id on success, or None on failure (or when rate-limited).
+
+    The full token (18 random bytes, compared in constant time) is checked first and is never rate-limited: wrong
+    guesses by another program must not lock the owner out. The limit check and the record of a wrong guess happen
+    under one lock, so guesses sent at the same moment can not all slip past it."""
     cand = str(candidate or "").strip()
-    if not cand:
-        with _LOCK:
-            _FAILED_UNLOCKS.append(time.monotonic())
-        return None
-    if token and hmac.compare_digest(cand.encode("utf-8"), str(token).encode("utf-8")):
+    if cand and token and hmac.compare_digest(cand.encode("utf-8"), str(token).encode("utf-8")):
         reset_unlock_rate_limit()
         return new_session()
     norm = cand.upper().replace(" ", "")
     if len(norm) == 8 and "-" not in norm:
         norm = f"{norm[:4]}-{norm[4:]}"
     with _LOCK:
+        t = time.monotonic()
+        _FAILED_UNLOCKS[:] = [ts for ts in _FAILED_UNLOCKS if ts >= t - UNLOCK_WINDOW_SECONDS]
+        if len(_FAILED_UNLOCKS) >= UNLOCK_MAX_FAILURES:
+            return None
         matched = None
-        for code in _ONE_TIME_CODES:
+        for code in (_ONE_TIME_CODES if norm else ()):
             if hmac.compare_digest(norm.encode("utf-8"), code.encode("utf-8")):
                 matched = code
                 break
@@ -305,7 +324,7 @@ def consume_unlock_code(candidate, token, port=None):
             _ONE_TIME_CODES.pop(matched, None)
             _FAILED_UNLOCKS.clear()
         else:
-            _FAILED_UNLOCKS.append(time.monotonic())
+            _FAILED_UNLOCKS.append(t)
     if matched is not None:
         try:
             unlock_code_path(port=port).unlink()
