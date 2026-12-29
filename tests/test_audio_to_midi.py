@@ -182,11 +182,19 @@ class TestDawAudioToMidiEndpoint(unittest.TestCase):
 
             code2, body2 = daw.handle_post(
                 "/api/daw/audio-to-midi",
-                {"action": "slice", "mode": "beats", "bpm": 120.0, "path": str(wav_path)},
+                {"action": "slice", "mode": "beats", "bpm": 120.0, "path": str(wav_path), "session_dir": td},
             )
             self.assertEqual(code2, 200)
             self.assertTrue(body2["ok"])
             self.assertGreaterEqual(len(body2["slices"]), 1)
+
+            # Unconfined absolute path without an open session or matching session_dir is rejected
+            code_unconfined, body_unconfined = daw.handle_post(
+                "/api/daw/audio-to-midi",
+                {"action": "slice", "mode": "beats", "bpm": 120.0, "path": str(wav_path)},
+            )
+            self.assertIn(code_unconfined, (400, 404))
+            self.assertNotIn(str(wav_path), body_unconfined.get("error", ""))
 
         code_err, _ = daw.handle_post("/api/daw/audio-to-midi", {"action": "slice", "mode": "beats"})
         self.assertEqual(code_err, 400)
@@ -196,6 +204,79 @@ class TestDawAudioToMidiEndpoint(unittest.TestCase):
             {"action": "slice", "mode": "beats", "path": "/nonexistent/audio.wav"},
         )
         self.assertEqual(code_404, 404)
+
+    def test_audio_to_midi_path_strictly_confined_to_open_session(self):
+        import os
+        from unittest import mock
+
+        sr = 22050
+        sig = _sine(440.0, 0.25, sr=sr)
+        pcm = np.clip(sig * 32767.0, -32768, 32767).astype("<i2")
+
+        def _write_wav(path: Path) -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(path), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(pcm.tobytes())
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sess_dir = root / "open_session"
+            other_dir = root / "outside_dir"
+            sess_file = sess_dir / "open_session.ardour"
+            in_wav = sess_dir / "audio" / "inside.wav"
+            out_wav = other_dir / "secret.wav"
+            _write_wav(in_wav)
+            _write_wav(out_wav)
+            sess_file.write_text("<Session/>", encoding="utf-8")
+
+            escape_link = sess_dir / "audio" / "escape.wav"
+            try:
+                os.symlink(str(out_wav), str(escape_link))
+                has_symlink = True
+            except OSError:
+                has_symlink = False
+
+            with mock.patch.object(daw.ENGINE, "session", str(sess_file)):
+                # Inside open session succeeds (both absolute and bare filename)
+                c_ok, b_ok = daw.audio_to_midi_post({
+                    "action": "convert", "mode": "melody", "bpm": 120.0, "path": str(in_wav),
+                })
+                self.assertEqual(c_ok, 200, b_ok)
+                self.assertTrue(b_ok["ok"])
+
+                # Absolute path outside open session is rejected even if client passes spoofed session_dir
+                c_out, b_out = daw.audio_to_midi_post({
+                    "action": "convert", "mode": "melody", "bpm": 120.0,
+                    "path": str(out_wav), "session_dir": str(other_dir),
+                })
+                self.assertIn(c_out, (400, 404))
+                self.assertNotIn(str(out_wav), b_out.get("error", ""))
+
+                # Symlink inside open session escaping to outside file is rejected
+                if has_symlink:
+                    c_sym, b_sym = daw.audio_to_midi_post({
+                        "action": "convert", "mode": "melody", "bpm": 120.0, "path": str(escape_link),
+                    })
+                    self.assertIn(c_sym, (400, 404))
+                    self.assertNotIn(str(out_wav), b_sym.get("error", ""))
+
+                # slice_pad_instrument_post also refuses paths outside open session
+                c_pad, b_pad = daw.slice_pad_instrument_post({
+                    "path": str(out_wav), "session_dir": str(other_dir), "flavor": "clean-chops",
+                })
+                self.assertIn(c_pad, (400, 404))
+                self.assertNotIn(str(out_wav), b_pad.get("error", ""))
+
+            # Size cap check: oversize files are refused cleanly
+            with mock.patch.object(daw, "MAX_AUDIO_TO_MIDI_BYTES", 64):
+                c_big, b_big = daw.audio_to_midi_post({
+                    "action": "slice", "mode": "beats", "path": str(in_wav), "session_dir": str(sess_dir),
+                })
+                self.assertEqual(c_big, 400, b_big)
+                self.assertIn("size", b_big.get("error", "").lower())
 
     def test_studio_ui_wiring(self):
         root = Path(__file__).resolve().parents[1]

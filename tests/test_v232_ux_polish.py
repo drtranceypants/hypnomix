@@ -55,19 +55,22 @@ const DETTATO_TRACKS = [
   { name: 'Drums', program: 0, is_drum: true, notes: 2 },
 ];
 const MELODIC_NOTES = [
-  { note: 60, startBeats: 0, lengthBeats: 1, velocity: 100, instrument: 'Acoustic Grand Piano' },
-  { note: 64, startBeats: 0, lengthBeats: 1, velocity: 92, instrument: 'Acoustic Grand Piano' },
-  { note: 40, startBeats: 1, lengthBeats: 1, velocity: 96, instrument: 'Electric Bass' },
+  { note: 60, startBeats: 0, lengthBeats: 1, velocity: 100, instrument: 'Acoustic Grand Piano', track_name: 'Acoustic Grand Piano', program: 0, is_drum: false },
+  { note: 64, startBeats: 0, lengthBeats: 1, velocity: 92, instrument: 'Acoustic Grand Piano', track_name: 'Acoustic Grand Piano', program: 0, is_drum: false },
+  { note: 40, startBeats: 1, lengthBeats: 1, velocity: 96, instrument: 'Electric Bass', track_name: 'Electric Bass', program: 33, is_drum: false },
 ];
 const DRUM_NOTES = [
-  { note: 36, startBeats: 0, lengthBeats: 0.25, velocity: 112, instrument: 'Drums' },
-  { note: 38, startBeats: 1, lengthBeats: 0.25, velocity: 108, instrument: 'Drums' },
+  { note: 36, startBeats: 0, lengthBeats: 0.25, velocity: 112, instrument: 'Drums', track_name: 'Drums', program: 0, is_drum: true },
+  { note: 38, startBeats: 1, lengthBeats: 0.25, velocity: 108, instrument: 'Drums', track_name: 'Drums', program: 0, is_drum: true },
 ];
 HX.api = {
   inApp: true,
   post: async (url, payload) => {
     POSTS.push([url, payload]);
     if (url === '/api/daw/audio-to-midi') {
+      if (payload.mode === 'multitrack') {
+        return { ok: true, engine: 'dettato', notes: MELODIC_NOTES.concat(DRUM_NOTES), tracks: DETTATO_TRACKS };
+      }
       if (payload.mode === 'drums') {
         return { ok: true, engine: 'dettato', notes: DRUM_NOTES, tracks: DETTATO_TRACKS };
       }
@@ -158,9 +161,63 @@ run(async () => {
         self.assertEqual(b["historyLen"], 1)
         self.assertEqual(b["historyOps"], 3)
         self.assertEqual(b["drumChannels"], [10, 10])
-        self.assertEqual(b["modesSent"], [["harmony", "dettato"], ["drums", "dettato"]])
+        self.assertEqual(b["modesSent"], [["multitrack", "dettato"]])
         self.assertIn("3 tracks · 5 notes · Dettato · Acoustic Grand Piano, Electric Bass, Drums", b["toast"])
         self.assertEqual(r["afterUndo"], {"engineTracks": 0, "localTracks": 1, "futureLen": 1})
+
+    def test_convert_multi_track_drum_only_clip_and_piano_roll_is_drum_mode(self):
+        r = _pagejs.run(
+            self,
+            SLICE_SETUP
+            + """
+// Simulate pianoroll.js being loaded: notesToImportJson omits is_drum_mode, so buildMidiImportJson must set it
+HX.pianoRoll = {
+  notesToImportJson(notes) {
+    return {
+      ticks_per_quarter: 480,
+      time_signature: '4/4',
+      channel_base: 'one',
+      midi_events: (notes || []).map((n) => ({
+        bar: 1, b: 1 + (n.t || 0), n: n.pitch, v: n.vel, l: n.len, channel: n.channel || 1,
+      })),
+    };
+  },
+};
+// Drum-only response from single-pass Dettato multitrack
+const origPost = HX.api.post;
+HX.api.post = async (url, payload) => {
+  if (url === '/api/daw/audio-to-midi' && payload.mode === 'multitrack') {
+    POSTS.push([url, payload]);
+    return {
+      ok: true,
+      engine: 'dettato',
+      notes: DRUM_NOTES,
+      tracks: [{ name: 'Drums', program: 0, is_drum: true, notes: DRUM_NOTES.length }],
+    };
+  }
+  return origPost(url, payload);
+};
+run(async () => {
+  const specs = await HX.sliceMidi.convertMultiTrack(SRC, SRC.clips[0]);
+  const modesSent = POSTS.filter((p) => p[0] === '/api/daw/audio-to-midi').map((p) => [p[1].mode, p[1].backend]);
+  const regions = Object.values(E.regions);
+  out({
+    modesSent,
+    specCount: specs.length,
+    role: specs[0].role,
+    name: specs[0].instrumentName,
+    regionDrumFlag: regions.length ? Boolean(regions[0].drum) : false,
+    regionChannels: regions.length ? regions[0].notes.map((n) => n.channel) : [],
+  });
+});
+""",
+        )
+        self.assertEqual(r["modesSent"], [["multitrack", "dettato"]])
+        self.assertEqual(r["specCount"], 1)
+        self.assertEqual(r["role"], "drums")
+        self.assertEqual(r["name"], "Drums")
+        self.assertTrue(r["regionDrumFlag"], "is_drum_mode must be true even when HX.pianoRoll.notesToImportJson is loaded")
+        self.assertEqual(r["regionChannels"], [10, 10])
 
     def test_convert_multi_track_works_in_demo_mode_and_exposes_menu_item(self):
         r = _pagejs.run(
@@ -336,6 +393,48 @@ class TestHandoffAndReviewBuriedAndPhaseSum(unittest.TestCase):
             self.assertEqual(js_out["pLbl"], "Phase sum deficit")
             self.assertIn("kind-phase", js_out["pCls"])
 
+            # B-LOW-1: ovBatchHTML resolves byId[s.example] so phase-sum batch rows show "Phase sum deficit"
+            batch_script = (
+                RV.OVERSIGHT_JS
+                + "\nconst esc = s => String(s == null ? '' : s);"
+                + f"\nconst findings = {json.dumps([self.buried, self.phase_sum])};"
+                + """
+const ctx = {
+  ov: {
+    budget: {
+      max: 1,
+      batch: ['phase-sum-1'],
+      suggestions: [{ tool: 'align', kind: 'phase', role: '', example: 'phase-sum-1', ids: ['phase-sum-1'], decision: 'skip', why: 'low priority' }],
+    },
+  },
+  dec: {},
+  esc,
+  findings,
+};
+const html = ovBatchHTML(ctx, () => '');
+console.log(JSON.stringify({ html }));
+"""
+            )
+            batch_out = _run_node(self, batch_script)
+            self.assertIn("Phase sum deficit", batch_out["html"])
+            self.assertNotIn("Phase alignment", batch_out["html"])
+
+            # B-MED-2: in-app review.js cardHTML(f) renders kindLabel badge with ovFindingKindClass inside .head
+            review_js = (REPO / "hypnomix" / "app" / "review.js").read_text(encoding="utf-8")
+            rv_harness = (
+                RV.OVERSIGHT_JS
+                + "\nconst esc = s => String(s == null ? '' : s).replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));"
+                + "\nconst LS = { get: (_, d) => d, set: () => {} };"
+                + "\nconst window = {}, document = { addEventListener: () => {} };"
+                + f"\nconst S = {{ view: 'review', rv: {{ cur: '', filter: {{ status: 'all', tool: '' }}, answers: {{}} }}, review: {{ dir: '/tmp/scan', kind: 'als', findings: {json.dumps([self.buried, self.phase_sum])}, decisions: {{}}, ab: {{}}, heard: {{}}, blind: [], oversight: {json.dumps(ov)} }} }};"
+                + "\n" + review_js.replace("(function () {", "(function () { globalThis.__exposeReview = () => ({ cardHTML });")
+                + "\nconst { cardHTML } = globalThis.__exposeReview();"
+                + "\nconsole.log(JSON.stringify({ buried: cardHTML(S.review.findings[0]), phase: cardHTML(S.review.findings[1]) }));"
+            )
+            rv_out = _run_node(self, rv_harness)
+            self.assertIn('class="tag kind-buried">Buried part</span>', rv_out["buried"])
+            self.assertIn('class="tag kind-phase">Phase sum deficit</span>', rv_out["phase"])
+
 
 class TestUiLiveTransportAndDettatoExtra(unittest.TestCase):
     def test_ui_live_transport_helpers_distinguish_oscquery_abletonosc_and_device(self):
@@ -344,12 +443,13 @@ class TestUiLiveTransportAndDettatoExtra(unittest.TestCase):
         self.assertIsNotNone(m, "inline script not found in ui.py PAGE")
         inline_js = m.group(1)
 
-        # Pull just the pure esc + liveTransportInfo + liveStatusText + liveTransportBanner + liveRows + liveView block
+        # Pull just the pure esc + liveTransportInfo + liveStatusText + liveBannerKey + liveTransportBanner + liveRows + liveView block
         harness = """
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let S = { state: {}, probe: { tracks: [], recording: false, error: '' } };
+let _lastLiveBannerKey = '';
 """
-        for fn_name in ("liveTransportInfo", "liveStatusText", "liveRows", "liveTransportBanner", "liveView"):
+        for fn_name in ("liveTransportInfo", "liveStatusText", "liveBannerKey", "liveRows", "liveTransportBanner", "liveView"):
             fm = re.search(rf"(function {fn_name}\b[\s\S]*?\n\}})", inline_js)
             self.assertIsNotNone(fm, f"{fn_name} missing in ui.py")
             harness += "\n" + fm.group(1)
@@ -388,6 +488,131 @@ console.log(JSON.stringify({
         self.assertIn("Connected via AbletonOSC (port 11000)", out["oscView"])
         self.assertIn("LiveOSCQuery (port 7120)", out["offView"])
         self.assertIn("AbletonOSC (port 11000)", out["offView"])
+
+    def test_ui_live_transport_banner_reacts_when_transport_flips(self):
+        m = re.search(r"<script>\n(.*?)\n</script><script src=", UI.PAGE, re.S)
+        self.assertIsNotNone(m, "inline script not found in ui.py PAGE")
+        inline_js = m.group(1)
+
+        harness = """
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let S = { view: 'live', state: { live: false, live_transport: '', live_port: 0, daw: 'live', job: { status: 'idle' } }, probe: { tracks: [], recording: false, error: '' } };
+const POLL_MS = 5000;
+let quiet = 0;
+let bannerHtml = '';
+let replacements = 0;
+const bannerNode = {
+  get outerHTML() { return bannerHtml; },
+  set outerHTML(v) { bannerHtml = String(v); replacements++; },
+};
+const probesNode = { innerHTML: '' };
+const livePill = { dataset: { t: '' }, innerHTML: '', hidden: false };
+const jobTab = { hidden: true };
+const mainNode = { innerHTML: '' };
+const $ = (sel) => ({ '#liveTransportBanner': bannerNode, '#probes': probesNode, '#live': livePill, '#jobtab': jobTab, '#main': mainNode }[sel] || null);
+const document = { querySelectorAll: () => [] };
+let nextState = null;
+let nextProbe = null;
+const get = async (url) => (url.startsWith('/api/state') ? nextState : nextProbe);
+let _lastLiveBannerKey = '';
+"""
+        for fn_name in ("liveTransportInfo", "liveStatusText", "liveBannerKey", "liveRows", "liveTransportBanner", "syncLiveBanner", "liveView", "pollProbe", "refresh"):
+            fm = re.search(rf"((?:async )?function {fn_name}\b[\s\S]*?\n\}})", inline_js)
+            self.assertIsNotNone(fm, f"{fn_name} missing in ui.py")
+            harness += "\n" + fm.group(1)
+
+        probe = harness + """
+(async () => {
+  mainNode.innerHTML = liveView();
+  bannerHtml = liveTransportBanner(S.state, S.probe);
+  const initialBanner = bannerHtml;
+
+  // 1. Flip via refresh() (/api/state) to oscquery -> banner updates reactively
+  nextState = { live: true, live_transport: 'oscquery', live_port: 7120, daw: 'live', job: { status: 'idle' }, commands_rev: '' };
+  S.cmdRev = '';
+  await refresh();
+  const afterOq = bannerHtml;
+  const repsAfterOq = replacements;
+
+  // 2. Identical state poll causes no redundant replacement
+  await refresh();
+  const repsSame = replacements;
+
+  // 3. Flip via pollProbe() (/api/probe/status) after state drops to abletonosc
+  S.state = { live: true, live_transport: '', live_port: 0, daw: 'live', job: { status: 'idle' } };
+  nextProbe = { tracks: [], recording: false, error: '', live_transport: 'abletonosc', live_port: 11000 };
+  await pollProbe();
+  const afterOsc = bannerHtml;
+
+  console.log(JSON.stringify({ initialBanner, afterOq, repsAfterOq, repsSame, afterOsc }));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+        out = _run_node(self, probe)
+        self.assertIn("not connected", out["initialBanner"])
+        self.assertIn("Connected via LiveOSCQuery (port 7120)", out["afterOq"])
+        self.assertEqual(out["repsAfterOq"], 1)
+        self.assertEqual(out["repsSame"], 1)
+        self.assertIn("Connected via AbletonOSC (port 11000)", out["afterOsc"])
+
+    def test_server_live_transport_status_and_state_fields(self):
+        import time
+        from hypnomix.app import server as SRV
+
+        with mock.patch.dict(SRV._LIVE_TRANSPORT_CACHE, {"ts": 0.0, "transport": "", "port": 0, "refreshing": False}):
+            # LiveOSCQuery answering -> ('oscquery', 7120), cached within TTL
+            with mock.patch("hypnomix.live.oscquery.detect_live_transport", return_value="oscquery") as m_det:
+                tr1, p1 = SRV.live_transport_status(live_device=False)
+                tr2, p2 = SRV.live_transport_status(live_device=False)
+            self.assertEqual((tr1, p1), ("oscquery", 7120))
+            self.assertEqual((tr2, p2), ("oscquery", 7120))
+            self.assertEqual(m_det.call_count, 1)
+
+        with mock.patch.dict(SRV._LIVE_TRANSPORT_CACHE, {"ts": 0.0, "transport": "", "port": 0, "refreshing": False}):
+            # LiveOSCQuery absent: ('', 0) when Live device absent, ('abletonosc', 11000) when Live device active
+            with mock.patch("hypnomix.live.oscquery.detect_live_transport", return_value="abletonosc"):
+                self.assertEqual(SRV.live_transport_status(live_device=False), ("", 0))
+                self.assertEqual(SRV.live_transport_status(live_device=True), ("abletonosc", 11000))
+
+        # Verify /api/state and /api/probe/status expose live_transport and live_port end-to-end
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        with tempfile.TemporaryDirectory() as td:
+            old_home = SRV.os.environ.get("HYPNOMIX_APP_HOME")
+            SRV.os.environ["HYPNOMIX_APP_HOME"] = td
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), SRV.make_handler(0))
+            port = srv.server_address[1]
+            srv.RequestHandlerClass = SRV.make_handler(port)
+            th = SRV.threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                with mock.patch.dict(SRV._LIVE_TRANSPORT_CACHE, {"ts": time.monotonic(), "transport": "oscquery", "port": 7120, "refreshing": False}):
+                    with urllib.request.urlopen(f"{base}/api/state", timeout=5) as resp:
+                        st = json.loads(resp.read().decode("utf-8"))
+                    with urllib.request.urlopen(f"{base}/api/probe/status", timeout=5) as resp:
+                        pr = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(st["live"])
+                self.assertEqual(st["live_transport"], "oscquery")
+                self.assertEqual(st["live_port"], 7120)
+                self.assertEqual(pr["live_transport"], "oscquery")
+                self.assertEqual(pr["live_port"], 7120)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                if old_home is None:
+                    SRV.os.environ.pop("HYPNOMIX_APP_HOME", None)
+                else:
+                    SRV.os.environ["HYPNOMIX_APP_HOME"] = old_home
+
+    def test_wiki_hypnojam_copy_has_no_stale_25gb_or_unreleased_claims(self):
+        install_html = (REPO / "hypnomix" / "app" / "wiki" / "articles" / "20-install.html").read_text(encoding="utf-8")
+        daw_html = (REPO / "hypnomix" / "app" / "wiki" / "articles" / "18-daw.html").read_text(encoding="utf-8")
+        for text in (install_html, daw_html):
+            self.assertNotIn("25 GB", text)
+            self.assertNotIn("not released yet", text.lower())
+            self.assertIn("1.9 GB", text)
+            self.assertIn("mrt.cpp", text)
+            self.assertIn("Setup → Extras", text)
 
     def test_dettato_extra_metadata_and_python_gating(self):
         with mock.patch.object(X.sys, "version_info", (3, 9, 19)):

@@ -138,7 +138,7 @@ function ovBatchHTML(ctx, itemHTML) {
   const byId = Object.fromEntries(ctx.findings.map(f => [f.id, f]));
   const sugg = ov.budget.suggestions.map(s => {
     const open = s.ids.filter(x => !(ctx.dec[x] && ctx.dec[x].decision)).length;
-    const lbl = ovFindingLabel(s) || s.kind;
+    const lbl = ovFindingLabel(byId[s.example] || s) || s.kind;
     return `<div class="sugg"><span>${esc(s.tool)} · ${esc(lbl)}${s.role ? ' · ' + esc(s.role) : ''}: ${open} undecided, suggested <b>${esc(s.decision)}</b> (${esc(s.why)})</span>${open ? `<button data-batch="${esc(s.example)}" data-d="${esc(s.decision)}" data-ids="${esc(s.ids.join(','))}">${esc(s.decision[0].toUpperCase() + s.decision.slice(1))} these ${open}</button>` : ''}</div>`;
   }).join('');
   return `<details class="batch"><summary>Low priority: batch (${ov.budget.batch.length} items beyond your ${esc(ov.budget.max)} questions)</summary>

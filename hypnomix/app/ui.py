@@ -412,6 +412,7 @@ async function refresh() {
   const rk = S.view === 'review' && S.review ? S.review.kind : '', noLive = rk ? (rk === 'rpp' || rk === 'ardour') : ['reaper', 'ardour', 'other'].includes(S.state.daw);
   const lv = $('#live'), lt = liveStatusText(S.state, noLive, S.probe);
   if (lv.dataset.t !== lt) { lv.dataset.t = lt; lv.innerHTML = lt; lv.hidden = !lt; }            // only when it changes: a screen reader is not told every second
+  syncLiveBanner();
   $('#jobtab').hidden = S.state.job.status === 'idle';
   document.querySelectorAll('button.tab').forEach(b => b.classList.toggle('on', b.dataset.view === S.view || (S.view === 'review' && b.dataset.view === 'home')));
 }
@@ -775,6 +776,11 @@ function liveRows(P) {
       <td class="num">${t.short != null && t.short > -100 ? t.short.toFixed(1) + ' LUFS' : ''}</td><td class="num">${t.peak != null && t.peak > -100 ? t.peak.toFixed(1) + ' dB' : ''}</td>
       <td>${t.bands ? `<span class="bands">${band(t.bands)}</span>` : ''}</td><td class="num">${t.corr != null ? t.corr.toFixed(2) : ''}</td></tr>`).join('') + '</table>';
 }
+let _lastLiveBannerKey = '';
+function liveBannerKey(state, probe) {
+  const info = liveTransportInfo(state, probe);
+  return info.kind + ':' + (info.port || 0) + ':' + (state && state.live ? '1' : '0');
+}
 function liveTransportBanner(state, probe) {
   const info = liveTransportInfo(state, probe);
   if (info.kind === 'oscquery') {
@@ -788,8 +794,24 @@ function liveTransportBanner(state, probe) {
   }
   return '<p class="note" id="liveTransportBanner">Live transport: not connected · supports <b>LiveOSCQuery (port 7120)</b> (Live 12.1+) and <b>AbletonOSC (port 11000)</b>. Run <code>hypnomix doctor</code> to check your connection.</p>';
 }
+function syncLiveBanner() {
+  if (S.view !== 'live') return;
+  const el = $('#liveTransportBanner');
+  if (!el) return;
+  const key = liveBannerKey(S.state, S.probe);
+  if (key === _lastLiveBannerKey) return;
+  _lastLiveBannerKey = key;
+  const html = liveTransportBanner(S.state, S.probe);
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof el.replaceWith === 'function') {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    if (tmp.firstElementChild) { el.replaceWith(tmp.firstElementChild); return; }
+  }
+  el.outerHTML = html;
+}
 function liveView() {
   const P = S.probe || {tracks: [], recording: false, error: ''};
+  _lastLiveBannerKey = liveBannerKey(S.state, P);
   return `<h1>Live: measure while you play</h1>
   <p class="sub">Every track at once, after all of its plug-ins. Nothing is rendered or exported, and nothing in the set is changed.</p>
   ${liveTransportBanner(S.state, P)}
@@ -804,13 +826,13 @@ async function pollProbe() {
   if (S.view !== 'live') return;
   const prevErr = (S.probe && S.probe.error) || '';
   const prevRec = !!(S.probe && S.probe.recording);
-  const prevTr = liveTransportInfo(S.state, S.probe).kind;
   try { S.probe = await get('/api/probe/status', POLL_MS); } catch (e) { return; }
   if (S.view !== 'live') return;   // the person moved to another tab while the poll was out: leave that tab alone
-  if (((S.probe && S.probe.error) || '') !== prevErr || !!(S.probe && S.probe.recording) !== prevRec || liveTransportInfo(S.state, S.probe).kind !== prevTr) {
+  if (((S.probe && S.probe.error) || '') !== prevErr || !!(S.probe && S.probe.recording) !== prevRec) {
     const m = $('#main'); if (m) m.innerHTML = liveView();
     return;
   }
+  syncLiveBanner();
   const el = $('#probes'); if (el) el.innerHTML = liveRows(S.probe);
 }
 

@@ -66,6 +66,62 @@ LOG_KEEP, LOG_CUT = 4000, 1000         # past LOG_KEEP lines the oldest LOG_CUT 
 LOG_LOCK = threading.Lock()            # the trim and a reader's slice of the log happen one at a time
 LIVE = {"seq": 0, "cmd": None, "seen": 0.0, "dir": "", "cursor": -1}
 PROBE = {"hub": None, "error": ""}    # the probe hub (UDP from HypnomixProbe devices in Live)
+_LIVE_TRANSPORT_TTL = 10.0
+_LIVE_TRANSPORT_LOCK = threading.Lock()
+_LIVE_TRANSPORT_CACHE = {"ts": 0.0, "transport": "", "port": 0, "refreshing": False}
+
+
+def _probe_live_transport():
+    """Check whether LiveOSCQuery is answering on loopback with a short timeout."""
+    try:
+        from hypnomix.live import oscquery as OQ
+        if OQ.detect_live_transport(timeout=0.12) == "oscquery":
+            return "oscquery", int(getattr(OQ, "DEFAULT_HTTP_PORT", 7120))
+    except Exception:
+        pass
+    return "", 0
+
+
+def _refresh_live_transport_bg():
+    try:
+        tr, port = _probe_live_transport()
+    except Exception:
+        tr, port = "", 0
+    with _LIVE_TRANSPORT_LOCK:
+        _LIVE_TRANSPORT_CACHE.update(ts=time.monotonic(), transport=tr, port=port, refreshing=False)
+
+
+def live_transport_status(live_device=False, *, sync=False):
+    """Return cached (live_transport, live_port) without stalling /api/state (TTL 10 s).
+
+    Returns ('oscquery', 7120) when LiveOSCQuery is answering, ('abletonosc', 11000)
+    when the Live device is active without LiveOSCQuery, or ('', 0) otherwise.
+    """
+    now = time.monotonic()
+    start_bg = False
+    with _LIVE_TRANSPORT_LOCK:
+        stale = (_LIVE_TRANSPORT_CACHE["ts"] == 0.0) or (now - _LIVE_TRANSPORT_CACHE["ts"] >= _LIVE_TRANSPORT_TTL)
+        if stale and not sync and not _LIVE_TRANSPORT_CACHE["refreshing"]:
+            _LIVE_TRANSPORT_CACHE["refreshing"] = True
+            start_bg = True
+        tr = _LIVE_TRANSPORT_CACHE["transport"]
+        port = _LIVE_TRANSPORT_CACHE["port"]
+    if sync:
+        tr, port = _probe_live_transport()
+        with _LIVE_TRANSPORT_LOCK:
+            _LIVE_TRANSPORT_CACHE.update(ts=time.monotonic(), transport=tr, port=port, refreshing=False)
+    elif start_bg:
+        t = threading.Thread(target=_refresh_live_transport_bg, daemon=True, name="live-transport-probe")
+        t.start()
+        t.join(timeout=0.02)
+        with _LIVE_TRANSPORT_LOCK:
+            tr = _LIVE_TRANSPORT_CACHE["transport"]
+            port = _LIVE_TRANSPORT_CACHE["port"]
+    if tr == "oscquery":
+        return "oscquery", int(port or 7120)
+    if live_device:
+        return "abletonosc", 11000
+    return "", 0
 AB = {"id": "", "state": "A", "since": 0.0, "last": 0.0, "match": True, "acc": {}, "skip": 0.6}
 MAX_BODY = 1_000_000                   # the largest request body taken (the biggest real one is a few kilobytes)
 # Remix Mode sends its whole build back to be rendered (the notes of every new part): a 248-bar song is about
@@ -2836,10 +2892,13 @@ def make_handler(port):
                 if u.path == "/api/state":
                     from hypnomix.workflow import prefs as P
                     pr = P.load()
+                    live_dev = time.time() - LIVE["seen"] < 3.0
+                    live_tr, live_port = live_transport_status(live_device=live_dev)
                     return self.send(200, state_reply(dict(
                         scans=scans(), prefs=P.summary(pr), unanswered=len(P.unanswered(pr)), home=str(work()), daw=P.daw(pr),
                         job=dict({k: JOB[k] for k in ("id", "status", "title", "kind", "dir", "step", "stopped")}, has_review=_has_review(JOB["dir"])),
-                        live=time.time() - LIVE["seen"] < 3.0, mac=sys.platform == "darwin", platform=sys.platform,
+                        live=live_dev or bool(live_tr), live_transport=live_tr, live_port=live_port,
+                        mac=sys.platform == "darwin", platform=sys.platform,
                         demo=demo_available(), chooser=chooser_available(), commands_rev=commands_rev()), q.get("rev")))
                 if u.path == "/api/commands":            # sent once: /api/state says (commands_rev) when it changes
                     return self.send(200, dict(rev=commands_rev(), commands=command_list()))
@@ -2973,8 +3032,11 @@ def make_handler(port):
                     return self.send(200, dict(seq=LIVE["seq"], cmd=cmd, current=live_current()))
                 if u.path == "/api/probe/status":
                     hub = probe_hub()
+                    live_dev = time.time() - LIVE["seen"] < 3.0
+                    live_tr, live_port = live_transport_status(live_device=live_dev)
                     return self.send(200, dict(tracks=hub.status() if hub else [], error=PROBE["error"],
-                                               recording=bool(hub and hub.capture is not None)))
+                                               recording=bool(hub and hub.capture is not None),
+                                               live_transport=live_tr, live_port=live_port))
                 if u.path == "/api/probe/cmd":            # each probe asks twice a second: its gain (A/B loudness match)
                     g, diff = ab_gain() if q.get("main") == "1" else (0.0, None)
                     return self.send(200, dict(gain_db=round(g, 2), ab_diff=diff))

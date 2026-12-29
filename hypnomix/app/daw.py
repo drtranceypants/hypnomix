@@ -6465,8 +6465,67 @@ def check_new_plugins_post(body=None, engine=None, dirs=None):
     }
 
 
+MAX_AUDIO_TO_MIDI_BYTES = 256 * 1024 * 1024    # 256 MB cap on audio files read by audio-to-midi / slice endpoints
+MAX_AUDIO_TO_MIDI_FRAMES = 48_000 * 60 * 20    # 20 minutes @ 48 kHz cap against malformed headers / OOM
+
+
+def _normalize_session_root_dir(raw_root):
+    """Normalize a session file (.ardour) or directory path to its realpath directory, or None."""
+    if not raw_root or not isinstance(raw_root, (str, Path)):
+        return None
+    try:
+        rp = Path(str(raw_root)).expanduser()
+        cand_dir = rp.parent if rp.is_file() or rp.suffix.lower() == ".ardour" else rp
+        if cand_dir.is_dir():
+            return Path(os.path.realpath(cand_dir))
+    except OSError:
+        return None
+    return None
+
+
+def _audio_to_midi_managed_dirs():
+    """Return HypnoMix's own managed clip/pad temp directories (only specific subdirs, never raw tempdir)."""
+    dirs = []
+    tmp_root = Path(tempfile.gettempdir())
+    candidates = [
+        tmp_root / "hypnodaw" / "clip_files",
+        tmp_root / "hypnodaw_pad_instruments",
+    ]
+    app_home = os.environ.get("HYPNOMIX_APP_HOME")
+    if app_home:
+        candidates.append(Path(app_home).expanduser() / "clip_files")
+    for cand in candidates:
+        try:
+            if cand.is_dir():
+                real = Path(os.path.realpath(cand))
+                if real not in dirs:
+                    dirs.append(real)
+        except OSError:
+            continue
+    return dirs
+
+
+def _check_confined_regular_file(cand, allowed_roots):
+    """Verify cand resolves to an existing regular file within allowed_roots and under the size cap."""
+    try:
+        real = Path(os.path.realpath(cand))
+    except OSError:
+        return None
+    if not any(real.is_relative_to(root) for root in allowed_roots):
+        return None
+    try:
+        st = os.stat(real)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError("audio path must be a regular file")
+    if st.st_size > MAX_AUDIO_TO_MIDI_BYTES:
+        raise ValueError("audio file exceeds maximum supported size")
+    return real
+
+
 def _resolve_audio_to_midi_path(raw_path, session_dir=None, engine=None):
-    """Resolve an audio path for audio_to_midi_post, safely searching session audio folders for bare filenames."""
+    """Resolve an audio path for audio_to_midi_post, strictly confined to the open session (or explicit session_dir when idle)."""
     if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
         raise ValueError("path must be a non-empty file path string")
     s = raw_path.strip()
@@ -6474,28 +6533,47 @@ def _resolve_audio_to_midi_path(raw_path, session_dir=None, engine=None):
     if any(part == ".." for part in norm_parts):
         raise ValueError("path must not contain '..' traversal segments")
 
-    p = Path(s).expanduser()
-    if p.is_file():
-        return p
-    if p.is_absolute():
-        raise FileNotFoundError(f"audio file not found: {raw_path}")
+    eng = ENGINE if engine is None else engine
+    active_ref = None
+    if eng is not None:
+        if hasattr(eng, "_session_dir") and callable(eng._session_dir):
+            active_ref = eng._session_dir()
+        if not active_ref:
+            active_ref = getattr(eng, "session", None)
+    if not active_ref and engine is None:
+        active_ref = session_ref()
 
-    # Bare filename or relative path: search safely inside explicit session_dir and active ENGINE session folder
-    roots = []
-    for raw_root in (session_dir, getattr(ENGINE if engine is None else engine, "session", None), session_ref()):
-        if not raw_root or not isinstance(raw_root, (str, Path)):
-            continue
-        rp = Path(str(raw_root)).expanduser()
-        cand_dir = rp.parent if rp.is_file() or rp.suffix.lower() == ".ardour" else rp
-        if cand_dir.is_dir():
-            resolved = cand_dir.resolve()
-            if resolved not in roots:
-                roots.append(resolved)
+    active_root = _normalize_session_root_dir(active_ref)
+    managed_roots = _audio_to_midi_managed_dirs()
+
+    # When an engine session is open, strictly confine to the open session (plus managed HypnoMix clip/pad dirs)
+    # and ignore any client-supplied session_dir pointing outside it.
+    if active_root is not None:
+        search_roots = [active_root]
+        client_root = _normalize_session_root_dir(session_dir)
+        if client_root is not None and client_root != active_root and client_root.is_relative_to(active_root):
+            search_roots.append(client_root)
+        allowed_roots = [active_root] + [m for m in managed_roots if m != active_root]
+    else:
+        client_root = _normalize_session_root_dir(session_dir)
+        search_roots = [client_root] if client_root is not None else []
+        allowed_roots = ([client_root] if client_root is not None else []) + [
+            m for m in managed_roots if m != client_root
+        ]
+
+    p = Path(s).expanduser()
+    if p.is_absolute():
+        if not allowed_roots:
+            raise FileNotFoundError("audio file not found")
+        checked = _check_confined_regular_file(p, allowed_roots)
+        if checked is not None:
+            return checked
+        raise FileNotFoundError("audio file not found")
 
     rel_p = Path(*norm_parts)
     fname = rel_p.name
-    for sdir in roots:
-        candidates = [sdir / rel_p, sdir / "audio" / rel_p]
+    for sdir in search_roots:
+        candidates = [sdir / rel_p, sdir / "audio" / rel_p, sdir / "clip_files" / fname]
         if len(norm_parts) == 1:
             candidates.append(sdir / "audio" / fname)
         interchange = sdir / "interchange"
@@ -6504,15 +6582,11 @@ def _resolve_audio_to_midi_path(raw_path, session_dir=None, engine=None):
                 if af_dir.is_dir():
                     candidates.append(af_dir / fname)
         for cand in candidates:
-            try:
-                if cand.is_file():
-                    creal = cand.resolve()
-                    if creal.is_relative_to(sdir):
-                        return creal
-            except OSError:
-                continue
+            checked = _check_confined_regular_file(cand, allowed_roots)
+            if checked is not None:
+                return checked
 
-    raise FileNotFoundError(f"audio file not found: {raw_path}")
+    raise FileNotFoundError("audio file not found")
 
 
 def _load_wav_samples(wav_path):
@@ -6521,14 +6595,25 @@ def _load_wav_samples(wav_path):
     import numpy as np
 
     p = Path(wav_path)
-    if not p.is_file():
-        raise FileNotFoundError(f"audio file not found: {wav_path}")
+    try:
+        st = os.stat(p)
+    except OSError:
+        raise FileNotFoundError("audio file not found") from None
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError("audio path must be a regular file")
+    if st.st_size > MAX_AUDIO_TO_MIDI_BYTES:
+        raise ValueError("audio file exceeds maximum supported size")
     try:
         with wave.open(str(p), "rb") as wf:
             sr = wf.getframerate()
             nch = wf.getnchannels()
             sw = wf.getsampwidth()
-            raw = wf.readframes(wf.getnframes())
+            nframes = wf.getnframes()
+            if nch < 1 or sw not in (1, 2, 4):
+                raise wave.Error(f"unsupported WAV sample width: {sw} bytes")
+            if nframes < 0 or nframes > MAX_AUDIO_TO_MIDI_FRAMES or (nframes * nch * sw) > MAX_AUDIO_TO_MIDI_BYTES:
+                raise ValueError("audio file exceeds maximum supported frame count")
+            raw = wf.readframes(nframes)
         if sw == 1:
             arr = (np.frombuffer(raw, dtype=np.uint8).astype(np.float64) - 128.0) / 128.0
         elif sw == 2:
@@ -6547,6 +6632,8 @@ def _load_wav_samples(wav_path):
         except dsp.AudioReadError as e:
             raise ValueError(str(e)) from e
         mono = y.mean(axis=1) if y.ndim == 2 else y
+        if mono.size > MAX_AUDIO_TO_MIDI_FRAMES:
+            raise ValueError("audio file exceeds maximum supported frame count")
         return np.ascontiguousarray(mono, dtype=np.float64), int(sr)
 
 
@@ -6595,8 +6682,8 @@ def audio_to_midi_post(body):
                 engine=ENGINE,
             )
             samples, sr = _load_wav_samples(str(resolved_path))
-        except FileNotFoundError as e:
-            return 404, {"error": str(e)}
+        except FileNotFoundError:
+            return 404, {"error": "audio file not found"}
         except (ValueError, OSError) as e:
             return 400, {"error": str(e)}
     else:
@@ -6691,14 +6778,18 @@ def slice_pad_instrument_post(body):
         CA.save(tmp_src, arr, sr, bits=24, overwrite=True)
         resolved_path = tmp_src
     elif body.get("path"):
+        if not isinstance(body["path"], str):
+            return 400, {"error": "path must be a string"}
         try:
             resolved_path = _resolve_audio_to_midi_path(
                 body["path"],
-                session_dir=str(out_root.parent) if active_sess else None,
+                session_dir=str(out_root.parent) if active_sess else body.get("session_dir"),
                 engine=ENGINE,
             )
-        except FileNotFoundError as e:
-            return 404, {"error": str(e)}
+        except FileNotFoundError:
+            if not active_sess and not body.get("session_dir"):
+                return 400, {"error": "audio file not found in open session"}
+            return 404, {"error": "audio file not found"}
         except (ValueError, OSError) as e:
             return 400, {"error": str(e)}
     else:
