@@ -265,7 +265,12 @@
       if (HX.stripSilence && typeof HX.stripSilence.open === 'function') HX.stripSilence.open();
     });
     add('act:audioRestoration', 'Edit', 'Audio Restoration (Clip Fix, De-Click, De-Hiss, De-Reverb)', 'Inspect and non-destructively repair clipped peaks, clicks/pops, hiss, plosives, and room reverb on a clip', '', 'restore restoration clip fix declip declick dehiss deplosive dereverb cleanup noise repair', () => {
-      if (HX.restoration && typeof HX.restoration.open === 'function') HX.restoration.open();
+      if (!(HX.restoration && typeof HX.restoration.open === 'function')) return;
+      /* the selected audio clip, as its right-click menu would pass it; open() finds one itself otherwise */
+      const id = HX.S && HX.S.ui && HX.S.ui.clipId;
+      const found = id && typeof HX.findClip === 'function' ? HX.findClip(id) : null;
+      const ctx = found && found.clip && found.clip.kind === 'audio' ? { clip: found.clip, track: found.track } : undefined;
+      Promise.resolve(HX.restoration.open(ctx)).catch(() => { /* open() already said why */ });
     });
     add('act:arrangeSections', 'Arrange', 'Arrangement Sections Track (Arranger)', 'Reorder, duplicate, and loop-jump song sections (Intro, Verse, Chorus, Drop, Outro)', '⌥⇧A', 'arranger track song structure sections reorder verse chorus', () => {
       if (HX.arrangeSections && typeof HX.arrangeSections.toggle === 'function') HX.arrangeSections.toggle();

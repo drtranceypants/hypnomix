@@ -542,9 +542,13 @@ def measure(fn, sr: int = SR_DEFAULT, name: str | None = None) -> dict:
 
 
 def _transfer(dry: np.ndarray, wet: np.ndarray, sr: int) -> tuple[dict, dict, int, float]:
+    if dry.size == 0 or wet.size == 0 or dry.shape[0] == 0 or wet.shape[0] == 0:
+        raise ValueError("audio signal is empty")
     d = dry.mean(axis=1)
     w = wet.mean(axis=1)
     n = min(d.shape[0], w.shape[0], sr * 5)
+    if n <= 0:
+        raise ValueError("audio signal is empty")
     d, w = d[:n], w[:n]
     corr = signal.fftconvolve(w, d[::-1], mode="full")
     lag = int(np.argmax(np.abs(corr)) - (n - 1))
@@ -555,6 +559,8 @@ def _transfer(dry: np.ndarray, wet: np.ndarray, sr: int) -> tuple[dict, dict, in
         d = d[-lag:]
         w = w[: d.shape[0]]
     n = min(d.shape[0], w.shape[0])
+    if n <= 0:
+        raise ValueError("audio signal is empty")
     d, w = d[:n], w[:n]
     gain = _rms(w) / max(_rms(d), _DB_FLOOR)
     gain_db = _db(gain)
@@ -571,9 +577,12 @@ def _transfer(dry: np.ndarray, wet: np.ndarray, sr: int) -> tuple[dict, dict, in
     band_db = np.interp(band_f, freqs[keep] if np.any(keep) else freqs, mag_db[keep] if np.any(keep) else mag_db)
     ref = float(np.interp(1000.0, band_f, band_db))
     ripple = float(np.max(band_db) - np.min(band_db))
+    # d and w are already aligned by ``lag`` above, so H carries only the processor's own
+    # phase. Adding 2*pi*f*lag/sr back here would count the delay a second time.
     phase = np.unwrap(np.angle(H))
-    phase = phase + (2.0 * np.pi * freqs * (max(lag, 0) / float(sr)))
-    err = np.abs(phase[keep]) * (180.0 / np.pi) if np.any(keep) else np.array([0.0])
+    # Bins where the dry signal carries no energy have no meaningful phase.
+    live = keep & (pxx > max(float(np.max(pxx)) if pxx.size else 0.0, 1e-30) * 1e-9)
+    err = np.abs(phase[live]) * (180.0 / np.pi) if np.any(live) else np.array([0.0])
     frequency = {
         "bands": [{"hz": round(float(f), 4), "mag_db": round(float(m), 6)} for f, m in zip(band_f, band_db)],
         "ripple_db": round(ripple, 6),
@@ -599,7 +608,11 @@ def compare_wavs(dry_path, wet_path) -> dict:
 
     dry, sr = sf.read(str(dry_path), always_2d=True, dtype="float64")
     wet, sr_w = sf.read(str(wet_path), always_2d=True, dtype="float64")
+    if dry.size == 0 or wet.size == 0:
+        raise ValueError("audio signal is empty")
     sr, sr_w = int(sr), int(sr_w)
+    if sr <= 0 or sr_w <= 0:
+        raise ValueError("a wav has an invalid sample rate")
     if sr_w != sr:
         g = int(np.gcd(sr, sr_w))
         wet = signal.resample_poly(wet, sr // g, sr_w // g, axis=0)

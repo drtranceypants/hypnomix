@@ -1,6 +1,11 @@
 /* HypnoDAW · Audio Restoration
    One drawer for the repairs a take usually needs: clipped tops, clicks, hiss,
-   plosives, and a long room tail. The original file is never replaced. */
+   plosives, and a long room tail. The original file is never replaced.
+
+   The clip's audio is swapped through one op (`clipAudioSource`): `path` and `sourcePath`
+   always move together. Preview A/B swaps it live without an undo entry (Close always puts
+   the original back); Apply is one HX.commit step, so Undo restores both fields and the
+   engine hears the change. */
 (function () {
   'use strict';
   var root = typeof window !== 'undefined' ? window : globalThis;
@@ -15,16 +20,22 @@
   ];
   var LEVELS = ['subtle', 'standard', 'strong'];
   var LEVEL_LABEL = { subtle: 'Subtle', standard: 'Standard', strong: 'Strong' };
+  var PARAM = 'clipAudioSource';
 
   var state = {
     clip: null,
+    track: null,
     path: '',
+    original: null,          // { path, sourcePath } the clip goes back to on Original / Close
     originalPath: '',
     sessionDir: '',
     intensity: 'standard',
     report: null,
     previewPath: '',
+    previewKey: '',
     hearingRestored: false,
+    applied: false,
+    appliedPath: '',
     layer: null
   };
 
@@ -52,6 +63,80 @@
     }).then(function (res) { return res.json(); });
   }
 
+  /* ---- which clip ---------------------------------------------------- */
+
+  function audioPathOf(clip) {
+    if (!clip || typeof clip !== 'object') return '';
+    return String(clip.path || clip.sourcePath || '');
+  }
+
+  function isAudioClip(clip) {
+    if (!clip || typeof clip !== 'object') return false;
+    if (clip.kind && clip.kind !== 'audio') return false;
+    return !!audioPathOf(clip);
+  }
+
+  function hit(id) {
+    if (!id || typeof HX.findClip !== 'function') return null;
+    try {
+      var f = HX.findClip(id);
+      return f && f.clip && isAudioClip(f.clip) ? { clip: f.clip, track: f.track || null } : null;
+    } catch (err) { return null; }
+  }
+
+  function sessionTracks() {
+    var session = HX.S && HX.S.session;
+    return (session && Array.isArray(session.tracks)) ? session.tracks : [];
+  }
+
+  /* The selected audio clip (HX.S.ui / HX.selectedClip / HX.arrange), or the only audio clip there is. */
+  function selectedClipCtx() {
+    var ui = (HX.S && HX.S.ui) || {};
+    var ids = [];
+    if (ui.clipId) ids.push(ui.clipId);
+    if (typeof HX.selectedClipIds === 'function') {
+      try { (HX.selectedClipIds() || []).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); }); } catch (err) { /* none */ }
+    }
+    (Array.isArray(ui.clipSel) ? ui.clipSel : []).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+    for (var i = 0; i < ids.length; i++) {
+      var found = hit(ids[i]);
+      if (found) return found;
+    }
+    var picked = HX.selectedClip;
+    if (typeof picked === 'function') { try { picked = picked(); } catch (err) { picked = null; } }
+    if (picked) {
+      if (picked.clip && isAudioClip(picked.clip)) return { clip: picked.clip, track: picked.track || null };
+      if (isAudioClip(picked)) return hit(picked.id) || { clip: picked, track: null };
+      if (typeof picked === 'string') { var byId = hit(picked); if (byId) return byId; }
+    }
+    var arr = HX.arrange || {};
+    var arrSel = arr.selectedClip || arr.selected || null;
+    if (arrSel) {
+      if (arrSel.clip && isAudioClip(arrSel.clip)) return { clip: arrSel.clip, track: arrSel.track || null };
+      if (isAudioClip(arrSel)) return hit(arrSel.id) || { clip: arrSel, track: null };
+    }
+    var all = [];
+    var onSelectedTrack = [];
+    sessionTracks().forEach(function (track) {
+      if (!track || track.isMaster) return;
+      (track.clips || []).forEach(function (clip) {
+        if (!isAudioClip(clip)) return;
+        all.push({ clip: clip, track: track });
+        if (ui.trackId && track.id === ui.trackId) onSelectedTrack.push({ clip: clip, track: track });
+      });
+    });
+    if (onSelectedTrack.length === 1) return onSelectedTrack[0];
+    if (all.length === 1) return all[0];
+    return null;
+  }
+
+  function isEmptyCtx(ctx) {
+    if (!ctx) return true;
+    if (typeof ctx === 'string') return !ctx.trim();
+    if (typeof ctx !== 'object') return true;
+    return !ctx.clip && !ctx.path && !ctx.sourcePath;
+  }
+
   function clipPath(ctx) {
     if (!ctx) return '';
     if (typeof ctx === 'string') return ctx;
@@ -68,11 +153,111 @@
   }
 
   function sessionDir(ctx) {
-    if (ctx && ctx.sessionDir) return String(ctx.sessionDir);
+    if (ctx && typeof ctx === 'object' && ctx.sessionDir) return String(ctx.sessionDir);
     var session = HX.S && HX.S.session;
     if (!session) return '';
-    return String(session.dir || session.folder || '');
+    return String(session.path || session.dir || session.folder || '');
   }
+
+  /* ---- the clip-audio op: page, engine, undo -------------------------- */
+
+  function sourceOf(clip) {
+    return { path: clip ? (clip.path || '') : '', sourcePath: clip ? (clip.sourcePath || clip.path || '') : '' };
+  }
+
+  function take(path) { return { path: String(path || ''), sourcePath: String(path || '') }; }
+
+  function opClip(op) {
+    var found = op && op.key && typeof HX.findClip === 'function' ? (function () {
+      try { return HX.findClip(op.key); } catch (err) { return null; }
+    })() : null;
+    if (found && found.clip) return { clip: found.clip, track: found.track || null };
+    return { clip: (op && op.clip) || null, track: (op && op.track) || null };
+  }
+
+  function mcpHas(name) {
+    var mcp = HX.mcp;
+    if (!mcp) return false;
+    if (typeof mcp.has === 'function') return !!mcp.has(name);
+    return Array.isArray(mcp.tools) && mcp.tools.indexOf(name) >= 0;
+  }
+
+  var handler = {
+    storeOwned: true,
+    get: function (op) { var f = opClip(op); return f.clip ? sourceOf(f.clip) : op.before; },
+    apply: function (op, v) {
+      var f = opClip(op);
+      var clip = f.clip;
+      if (!clip || !v) return;
+      clip.path = v.path;
+      clip.sourcePath = v.sourcePath || v.path;
+      if (HX.arrange) HX.arrange.dirty = true;
+      if (typeof HX.emit === 'function') {
+        try { HX.emit('clip-audio', { trackId: op.trackId, key: op.key, path: clip.path }); } catch (err) { /* listeners only */ }
+      }
+    },
+    send: function (op, v) {
+      var f = opClip(op);
+      var clip = f.clip;
+      var path = v && v.path;
+      if (!clip || !path) return null;
+      if (typeof HX.swapClipAudio === 'function') return HX.swapClipAudio(f.track, clip, path, op);
+      if (HX.mcp && HX.mcp.connected && clip.real !== false && mcpHas('region_replace_source')) {
+        return HX.mcp.call('region_replace_source', { regionId: clip.id, path: path });
+      }
+      if (typeof HX.refreshClipAudio === 'function') return HX.refreshClipAudio(clip, path, f.track);
+      if (typeof HX.log === 'function') HX.log('mock', 'clip_audio_source ' + JSON.stringify({ regionId: clip.id, path: path }));
+      return null;
+    }
+  };
+  HX.opHandlers = HX.opHandlers || {};
+  HX.opHandlers[PARAM] = handler;
+
+  function makeOp(before, after) {
+    var clip = state.clip;
+    return {
+      trackId: state.track ? state.track.id : (clip && clip.trackId) || null,
+      param: PARAM,
+      key: clip ? clip.id : null,
+      clip: clip,
+      track: state.track,
+      before: before,
+      after: after
+    };
+  }
+
+  /* Preview / Original / Close: heard at once, no undo entry. */
+  function swapLive(next) {
+    if (!state.clip) return;
+    var op = makeOp(sourceOf(state.clip), next);
+    handler.apply(op, next);
+    try {
+      Promise.resolve(handler.send(op, next)).catch(function (err) {
+        if (HX.log) HX.log('err', 'restoration preview · ' + ((err && err.message) || err));
+      });
+    } catch (err) {
+      if (HX.log) HX.log('err', 'restoration preview · ' + ((err && err.message) || err));
+    }
+  }
+
+  /* Apply: one undo step through HX.commit (setLocal + send), falling back to commitUndoable. */
+  function commitTake(before, after) {
+    var op = makeOp(before, after);
+    if (typeof HX.commit === 'function') return Promise.resolve(HX.commit('Audio restoration', [op]));
+    handler.apply(op, after);
+    try { Promise.resolve(handler.send(op, after)).catch(function () {}); } catch (err) { /* page copy is right */ }
+    if (typeof HX.commitUndoable === 'function') {
+      return Promise.resolve(HX.commitUndoable('Audio restoration', {
+        alreadyApplied: true,
+        ops: [op],
+        undo: function () { handler.apply(op, before); return handler.send(op, before); },
+        redo: function () { handler.apply(op, after); return handler.send(op, after); }
+      }));
+    }
+    return Promise.resolve(null);
+  }
+
+  /* ---- drawer -------------------------------------------------------- */
 
   function detach(node) {
     if (!node) return;
@@ -89,10 +274,8 @@
   function close() {
     detach(state.layer);
     state.layer = null;
-    if (state.clip && state.originalPath && state.hearingRestored) {
-      state.clip.path = state.originalPath;
-      state.hearingRestored = false;
-    }
+    if (state.clip && state.original && state.hearingRestored) swapLive(state.original);
+    state.hearingRestored = false;
   }
 
   function setStatus(message) {
@@ -100,6 +283,11 @@
       ? state.layer.querySelector('.hx-restore-status')
       : null;
     if (node) text(node, message);
+  }
+
+  function setPreviewButton(label) {
+    var button = state.layer && state.layer.querySelector ? state.layer.querySelector('.hx-restore-preview') : null;
+    if (button) text(button, label);
   }
 
   function pillCopy(id, report) {
@@ -136,6 +324,10 @@
     return ids;
   }
 
+  function settingsKey() {
+    return selectedOps().join(',') + '|' + state.intensity + '|' + state.path;
+  }
+
   function payload(preview) {
     return {
       path: state.path,
@@ -152,52 +344,69 @@
     if (HX.toast) HX.toast(message);
   }
 
-  function rememberTake(res, undoable) {
-    var clip = state.clip;
-    var after = res && (res.output_path || res.path);
-    if (!clip || !after) return;
-    var before = state.originalPath || clip.path;
-    function setPath(next) { clip.path = next; if (clip.sourcePath) clip.sourcePath = next; }
-    setPath(after);
-    state.hearingRestored = true;
-    if (undoable && typeof HX.commitUndoable === 'function') {
-      HX.commitUndoable('Audio restoration', {
-        alreadyApplied: true,
-        undo: function () { setPath(before); state.hearingRestored = false; },
-        redo: function () { setPath(after); state.hearingRestored = true; }
-      });
+  /* A repair box or the strength changed: the old preview no longer matches. */
+  function invalidatePreview() {
+    var had = !!state.previewPath;
+    state.previewPath = '';
+    state.previewKey = '';
+    if (state.hearingRestored && state.original) swapLive(state.original);
+    state.hearingRestored = false;
+    if (had) {
+      setPreviewButton('Preview A/B');
+      setStatus('Settings changed. Press Preview A/B to hear them.');
     }
   }
 
   function onPreview() {
-    if (state.previewPath && state.clip) {
+    var key = settingsKey();
+    if (state.previewPath && state.previewKey === key && state.clip) {
       state.hearingRestored = !state.hearingRestored;
-      state.clip.path = state.hearingRestored ? state.previewPath : state.originalPath;
-      var button = state.layer.querySelector('.hx-restore-preview');
-      if (button) text(button, state.hearingRestored ? 'Hearing: Restored' : 'Hearing: Original');
-      return;
+      swapLive(state.hearingRestored ? take(state.previewPath) : state.original);
+      setPreviewButton(state.hearingRestored ? 'Hearing: Restored' : 'Hearing: Original');
+      return Promise.resolve(state.hearingRestored);
     }
     var ops = selectedOps();
-    if (!ops.length) { setStatus('Choose at least one repair.'); return; }
+    if (!ops.length) { setStatus('Choose at least one repair.'); return Promise.resolve(null); }
     setStatus('Making a preview…');
-    post('/api/daw/restoration/apply', payload(true)).then(function (res) {
+    return post('/api/daw/restoration/apply', payload(true)).then(function (res) {
       if (!res || res.ok === false) throw new Error((res && res.error) || 'Preview failed');
-      state.previewPath = res.output_path;
-      rememberTake(res, false);
-      var button = state.layer.querySelector('.hx-restore-preview');
-      if (button) text(button, 'Hearing: Restored');
+      if (settingsKey() !== key || !state.layer) return null;   // changed (or closed) while it rendered
+      var out = res.output_path || res.path;
+      if (!out) throw new Error('Preview failed');
+      state.previewPath = out;
+      state.previewKey = key;
+      if (state.clip) {
+        swapLive(take(out));
+        state.hearingRestored = true;
+      }
+      setPreviewButton('Hearing: Restored');
       setStatus('Preview is on the clip. Press again to hear the original.');
+      return true;
     }).catch(fail);
   }
 
   function onApply() {
     var ops = selectedOps();
-    if (!ops.length) { setStatus('Choose at least one repair.'); return; }
+    if (!ops.length) { setStatus('Choose at least one repair.'); return Promise.resolve(null); }
     setStatus('Writing a new take…');
-    post('/api/daw/restoration/apply', payload(false)).then(function (res) {
+    return post('/api/daw/restoration/apply', payload(false)).then(function (res) {
       if (!res || res.ok === false) throw new Error((res && res.error) || 'Restore failed');
-      rememberTake(res, true);
+      var out = res.output_path || res.path;
+      if (!out) throw new Error('Restore failed');
+      var before = state.original || (state.clip ? sourceOf(state.clip) : take(state.path));
+      var after = take(out);
+      state.applied = true;
+      state.appliedPath = out;
+      state.hearingRestored = false;
+      state.previewPath = '';
+      state.previewKey = '';
+      state.original = after;
+      state.originalPath = out;
+      state.path = out;
+      setPreviewButton('Preview A/B');
+      var done = state.clip ? commitTake(before, after) : Promise.resolve(null);
       setStatus('New take is ready. Undo puts the original back.');
+      return done;
     }).catch(fail);
   }
 
@@ -205,12 +414,16 @@
     var raw = event && event.target ? event.target.value : '1';
     var index = parseInt(raw, 10);
     if (isNaN(index) || index < 0 || index > 2) index = 1;
-    state.intensity = LEVELS[index];
+    var next = LEVELS[index];
+    var changed = next !== state.intensity;
+    state.intensity = next;
     var label = state.layer && state.layer.querySelector('.hx-restore-intensity');
     if (label) text(label, LEVEL_LABEL[state.intensity]);
     if (event && event.target && event.target.setAttribute) {
       event.target.setAttribute('aria-valuetext', LEVEL_LABEL[state.intensity]);
+      event.target.setAttribute('aria-valuenow', String(index));
     }
+    if (changed) invalidatePreview();
   }
 
   function render(report) {
@@ -264,6 +477,8 @@
       box.setAttribute('data-op', op.id);
       var part = (report && report[op.id]) || {};
       box.checked = !!part.suggested;
+      box.addEventListener('change', invalidatePreview);
+      box.addEventListener('input', invalidatePreview);
       var name = el('span', 'hx-restore-name');
       text(name, op.name);
       var hint = el('span', 'hx-restore-hint');
@@ -342,17 +557,25 @@
   }
 
   function open(clipCtx) {
-    var path = clipPath(clipCtx);
+    var ctx = clipCtx;
+    if (isEmptyCtx(ctx)) ctx = selectedClipCtx();
+    var path = clipPath(ctx);
     if (!path) {
       if (HX.toast) HX.toast('Choose an audio clip first.');
       return Promise.resolve(null);
     }
-    state.clip = clipObj(clipCtx);
+    if (state.layer) close();
+    state.clip = clipObj(ctx);
+    state.track = (ctx && typeof ctx === 'object' && ctx.track) || null;
     state.path = path;
-    state.originalPath = (state.clip && state.clip.path) || path;
-    state.sessionDir = sessionDir(clipCtx);
+    state.original = state.clip ? sourceOf(state.clip) : take(path);
+    state.originalPath = state.original.path || path;
+    state.sessionDir = sessionDir(ctx);
     state.previewPath = '';
+    state.previewKey = '';
     state.hearingRestored = false;
+    state.applied = false;
+    state.appliedPath = '';
     state.intensity = 'standard';
     return post('/api/daw/restoration/analyze', { path: path, session_dir: state.sessionDir }).then(function (report) {
       if (!report || report.ok === false) throw new Error((report && report.error) || 'Could not measure this clip');
@@ -365,7 +588,7 @@
     });
   }
 
-  if (document && document.addEventListener) {
+  if (typeof document !== 'undefined' && document && document.addEventListener) {
     document.addEventListener('keydown', function (event) {
       if (!state.layer) return;
       if (event && (event.key === 'Escape' || event.key === 'Esc')) close();
@@ -375,6 +598,20 @@
   HX.restoration = {
     open: open,
     close: close,
+    preview: onPreview,
+    apply: onApply,
+    selectedClip: selectedClipCtx,
+    state: function () {
+      return {
+        path: state.path,
+        originalPath: state.originalPath,
+        previewPath: state.previewPath,
+        hearingRestored: state.hearingRestored,
+        applied: state.applied,
+        appliedPath: state.appliedPath,
+        open: !!state.layer
+      };
+    },
     operations: OPS.map(function (op) { return op.id; })
   };
 })();
