@@ -511,6 +511,18 @@ KNOWN = {
     "neural-amp-modeler": [("neuralampmodeler", "amp captures"), ("neural amp modeler", "amp captures")],
     "openhorn": [("openhorn", "wind instrument synth")],
     "vorago": [("vorago", "drone synth")],
+    "superduper-limiter": [("superduper limiter", "true-peak limiter")],
+    "superduper-lineq": [("superduper lineq", "linear-phase EQ")],
+    "superduper-multiband": [("superduper multiband", "multiband compressor")],
+    "superduper-spectrum": [("superduper spectrum", "spectrum analyser")],
+    "superduper-saturator": [("superduper saturator", "saturation")],
+    "superduper-vocal": [("superduper vocal", "vocal repair")],
+    "superduper-tune": [("superduper tune", "pitch correction")],
+    "superduper-supermass": [("superduper supermass", "ambient reverb")],
+    "superduper-double": [("superduper double", "vocal doubler")],
+    "superduper-vocoder": [("superduper vocoder", "vocoder")],
+    "superduper-midside": [("superduper midside", "mid/side tool")],
+    "superduper-morph": [("superduper morph", "timbre morph")],
 }
 
 # A plug-in's own category, in the words its format uses (LV2 class local names, the VST3 sub-categories, the AU
