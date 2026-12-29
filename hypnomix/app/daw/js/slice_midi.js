@@ -198,7 +198,7 @@
     return payload;
   }
 
-  async function requestEvents(action, mode, clip) {
+  async function requestEvents(action, mode, clip, opts) {
     const apiAction = action === 'slice_drum_rack' ? 'slice' : action;
     const bpm = (S && S.session && Number(S.session.tempo || S.session.bpm)) || 120;
     const sessionDir = resolveSessionDir();
@@ -212,15 +212,104 @@
         max_slices: MOST_SLICES,
         path: audio.path,
       };
+      if (opts && opts.backend) payload.backend = String(opts.backend);
       if (sessionDir) payload.session_dir = sessionDir;
       const res = await HX.api.post('/api/daw/audio-to-midi', payload);
       if (res && res.error) throw new Error(String(res.error));
       const notes = res && Array.isArray(res.notes) ? res.notes : [];
+      const tracks = res && Array.isArray(res.tracks) ? res.tracks : [];
       const engine = (res && typeof res.engine === 'string' && res.engine) ? res.engine : 'builtin';
-      return { notes, engine, path: audio.path };
+      return { notes, tracks, engine, path: audio.path };
     }
     const notes = apiAction === 'slice' ? demoSliceNotes(clip, mode) : demoConvertNotes(clip, mode);
-    return { notes, engine: 'demo', path: String((clip && (clip.path || clip.sourcePath || clip.source)) || '') };
+    return { notes, tracks: [], engine: 'demo', path: String((clip && (clip.path || clip.sourcePath || clip.source)) || '') };
+  }
+
+  function demoMultiTrackResult(clip) {
+    const len = Math.max(0.5, Number(clip && clip.len) || 4);
+    const piano = demoConvertNotes(clip, 'harmony').map((n) => Object.assign({}, n, { instrument: 'Acoustic Piano', is_drum: false }));
+    const bassSteps = Math.max(1, Math.min(8, Math.floor(len)));
+    const bassScale = [36, 41, 43, 36];
+    const bass = [];
+    for (let i = 0; i < bassSteps; i++) {
+      bass.push({ note: bassScale[i % bassScale.length], startBeats: i, lengthBeats: 0.9, velocity: 96, instrument: 'Electric Bass', is_drum: false });
+    }
+    const drums = demoConvertNotes(clip, 'drums').map((n) => Object.assign({}, n, { instrument: 'Drums', is_drum: true }));
+    return {
+      notes: piano.concat(bass, drums),
+      tracks: [
+        { name: 'Acoustic Piano', program: 0, is_drum: false, notes: piano.length },
+        { name: 'Electric Bass', program: 33, is_drum: false, notes: bass.length },
+        { name: 'Drums', program: 0, is_drum: true, notes: drums.length },
+      ],
+      engine: 'demo',
+      path: String((clip && (clip.path || clip.sourcePath || clip.source)) || ''),
+    };
+  }
+
+  /* Human-readable instrument summary when Dettato detects multiple instruments (e.g. "Acoustic Grand Piano, Drums"). */
+  function formatTrackBreakdown(tracks, maxShown) {
+    const list = Array.isArray(tracks) ? tracks : [];
+    const cap = Number.isFinite(Number(maxShown)) && Number(maxShown) > 0 ? Math.floor(Number(maxShown)) : 4;
+    const names = [];
+    const seen = new Set();
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i];
+      const raw = typeof t === 'string'
+        ? t
+        : (t && typeof t === 'object' ? (t.name || t.track_name || t.instrument || (t.is_drum ? 'Drums' : '')) : '');
+      const clean = String(raw || '').trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      names.push(clean);
+    }
+    if (names.length < 2) return '';
+    if (names.length <= cap) return names.join(', ');
+    return names.slice(0, cap).join(', ') + ' +' + (names.length - cap) + ' more';
+  }
+
+  const MULTI_TRACK_COLORS = ['#a78bfa', '#60a5fa', '#34d399', '#f59e0b', '#f472b6', '#2dd4bf'];
+
+  function extractInstrumentGroups(notes, tracksMeta, fallbackLabel) {
+    const metaByName = new Map();
+    (Array.isArray(tracksMeta) ? tracksMeta : []).forEach((t) => {
+      if (!t || typeof t !== 'object') return;
+      const nm = String(t.name || t.track_name || (t.is_drum ? 'Drums' : '')).trim();
+      if (nm) metaByName.set(nm.toLowerCase(), t);
+    });
+    const groups = new Map();
+    const order = [];
+    (Array.isArray(notes) ? notes : []).forEach((ev) => {
+      if (!ev || typeof ev !== 'object') return;
+      const rawName = String(ev.instrument || ev.track_name || '').trim();
+      const meta = rawName ? metaByName.get(rawName.toLowerCase()) : null;
+      const isDrum = Boolean(ev.is_drum || (meta && meta.is_drum) || /^drums?$/i.test(rawName));
+      const name = rawName || (isDrum ? 'Drums' : (fallbackLabel || 'Harmony'));
+      const key = (isDrum ? 'drum:' : 'inst:') + name.toLowerCase();
+      if (!groups.has(key)) {
+        const entry = {
+          name,
+          isDrum,
+          program: meta && Number.isFinite(Number(meta.program)) ? Number(meta.program) : 0,
+          notes: [],
+        };
+        groups.set(key, entry);
+        order.push(entry);
+      }
+      groups.get(key).notes.push(ev);
+    });
+    return order;
+  }
+
+  function hasSimultaneousNotes(events) {
+    if (!Array.isArray(events) || events.length < 2) return false;
+    const sorted = events.slice().sort((a, b) => (Number(a.startBeats) || 0) - (Number(b.startBeats) || 0));
+    for (let i = 1; i < sorted.length; i++) {
+      if (Math.abs((Number(sorted[i].startBeats) || 0) - (Number(sorted[i - 1].startBeats) || 0)) < 0.05) return true;
+    }
+    return false;
   }
 
   const SIMPLER_UID = 'urn:hypnomix:simpler';
@@ -603,7 +692,7 @@
           }
           const clip = v.clips && v.clips[0];
           if (v.id && clip) {
-            const isDrum = !!(op && op.key === 'convert:drums');
+            const isDrum = !!(op && (op.key === 'convert:drums' || String(op.key || '').indexOf('convert:drums:') === 0));
             const midiJson = buildMidiImportJson(isDrum ? (clip.notes || []).map((n) => Object.assign({}, n, { channel: 10 })) : (clip.notes || []), isDrum);
             const startBeat = Number(clip.start) || 0;
             const lenBeats = Math.max(0.25, Number(clip.len) || 4);
@@ -724,8 +813,10 @@
       return null;
     }
     const engine = (result && typeof result.engine === 'string' && result.engine) ? result.engine : 'builtin';
+    const tracks = (result && Array.isArray(result.tracks)) ? result.tracks : [];
     const trackSpec = buildMidiTrackSpec(srcTrack, clip, labelSuffix, events, { action, mode, path: result.path });
     trackSpec.engine = engine;
+    if (tracks.length) trackSpec.detectedTracks = tracks.slice();
     if (trackSpec.clips && trackSpec.clips[0]) trackSpec.clips[0].engine = engine;
     const commitLabel = labelSuffix + ': ' + (clip.name || 'clip');
     await HX.commit(commitLabel, [{
@@ -738,9 +829,100 @@
       after: trackSpec,
     }]);
     const engineLabel = engine === 'dettato' ? 'Dettato' : engine === 'basic_pitch' ? 'Basic Pitch' : engine === 'muscriptor' ? 'MuScriptor' : (engine === 'builtin' ? 'built-in' : 'demo');
+    const breakdown = engine === 'dettato' ? formatTrackBreakdown(tracks) : '';
     const rest = action === 'convert' ? '' : slicedUpTo(trackSpec.clips && trackSpec.clips[0], clip);
-    if (HX.toast) HX.toast(commitLabel + ' (' + events.length + ' notes · ' + engineLabel + ')' + rest, rest ? 7000 : undefined);
+    if (HX.toast) HX.toast(commitLabel + ' (' + events.length + ' notes · ' + engineLabel + (breakdown ? ' · ' + breakdown : '') + ')' + rest, rest ? 7000 : undefined);
     return trackSpec;
+  }
+
+  function convertMultiTrack(srcTrack, clip, opts) {
+    if (!clip || clip.kind !== 'audio') return Promise.resolve(null);
+    const key = clip.id != null ? ('wf:convert_multi:' + clip.id) : '';
+    return singleFlight(key, () => convertMultiTrackNow(srcTrack, clip, opts));
+  }
+
+  async function convertMultiTrackNow(srcTrack, clip, opts) {
+    const o = opts || {};
+    const backend = String(o.backend || 'dettato');
+    let result = null;
+    try {
+      result = inApp()
+        ? await requestEvents('convert', 'harmony', clip, { backend })
+        : demoMultiTrackResult(clip);
+    } catch (e) {
+      if (HX.toast) HX.toast('Split by Instrument was not possible: ' + plain(e), 5500);
+      if (HX.log) HX.log('err', 'audio_to_midi · ' + plain(e));
+      return null;
+    }
+    const baseNotes = (result && Array.isArray(result.notes)) ? result.notes.slice() : [];
+    const tracks = (result && Array.isArray(result.tracks)) ? result.tracks.slice() : [];
+    const engine = (result && typeof result.engine === 'string' && result.engine) ? result.engine : 'builtin';
+
+    // When Dettato detected drums in result.tracks, fetch the drum pass too if the harmony pass filtered them out.
+    const hasDrumMeta = tracks.some((t) => t && t.is_drum);
+    const hasDrumNotes = baseNotes.some((n) => n && (n.is_drum || /^drums?$/i.test(String(n.instrument || n.track_name || ''))));
+    let combinedNotes = baseNotes;
+    if (inApp() && hasDrumMeta && !hasDrumNotes) {
+      try {
+        const drumRes = await requestEvents('convert', 'drums', clip, { backend });
+        const drumEvents = (drumRes && Array.isArray(drumRes.notes)) ? drumRes.notes : [];
+        if (drumEvents.length) {
+          const drumTrackMeta = tracks.find((t) => t && t.is_drum);
+          const drumName = (drumTrackMeta && drumTrackMeta.name) ? String(drumTrackMeta.name) : 'Drums';
+          combinedNotes = combinedNotes.concat(drumEvents.map((n) => Object.assign({}, n, {
+            instrument: n.instrument || n.track_name || drumName,
+            is_drum: true,
+          })));
+        }
+      } catch (e) {
+        if (HX.log) HX.log('warn', 'audio_to_midi · drum pass skipped · ' + plain(e));
+      }
+    }
+
+    if (!combinedNotes.length) {
+      if (HX.toast) HX.toast('No clear notes were found in this clip, so no track was made.', 4500);
+      return null;
+    }
+
+    const groups = extractInstrumentGroups(combinedNotes, tracks, 'Harmony');
+    if (!groups.length) return null;
+
+    const trackSpecs = groups.map((g, idx) => {
+      const mode = g.isDrum ? 'drums' : 'harmony';
+      const ts = buildMidiTrackSpec(srcTrack, clip, g.name, g.notes, { action: 'convert', mode, path: result.path });
+      ts.color = MULTI_TRACK_COLORS[idx % MULTI_TRACK_COLORS.length];
+      ts.engine = engine;
+      ts.instrumentName = g.name;
+      if (tracks.length) ts.detectedTracks = tracks.slice();
+      if (!g.isDrum) {
+        const synthKind = /\bbass\b/i.test(g.name)
+          ? 'bass'
+          : (hasSimultaneousNotes(g.notes) ? 'comping' : partOf({ name: g.name }, ts.clips && ts.clips[0] ? ts.clips[0].notes : []));
+        ts.soundPlan = { synth: synthKind };
+      }
+      if (ts.clips && ts.clips[0]) ts.clips[0].engine = engine;
+      return ts;
+    });
+
+    const commitLabel = 'Split by Instrument: ' + (clip.name || 'clip');
+    const ops = trackSpecs.map((ts, idx) => ({
+      trackId: '',
+      param: 'sliceMidiTrack',
+      key: (ts.role === 'drums' ? 'convert:drums:' : 'convert:harmony:') + idx,
+      srcTrackId: srcTrack ? srcTrack.id : null,
+      srcClipId: clip.id,
+      before: null,
+      after: ts,
+    }));
+    await HX.commit(commitLabel, ops);
+
+    const engineLabel = engine === 'dettato' ? 'Dettato' : engine === 'basic_pitch' ? 'Basic Pitch' : engine === 'muscriptor' ? 'MuScriptor' : (engine === 'builtin' ? 'built-in' : 'demo');
+    const breakdown = formatTrackBreakdown(groups.map((g) => ({ name: g.name, is_drum: g.isDrum })));
+    const countLabel = trackSpecs.length + ' ' + (trackSpecs.length === 1 ? 'track' : 'tracks') + ' · ' + combinedNotes.length + ' notes';
+    if (HX.toast) {
+      HX.toast(commitLabel + ' (' + countLabel + ' · ' + engineLabel + (breakdown ? ' · ' + breakdown : '') + ')');
+    }
+    return trackSpecs;
   }
 
   /* A new part sits a little under the clip it was made from: a few bars of both are played and measured. While the song
@@ -975,6 +1157,8 @@
       const title = m === 'drums' ? 'Audio → Drums' : m === 'harmony' ? 'Audio → Harmony' : 'Audio → Melody';
       return runWorkflow('convert', m, t, c, title);
     },
+    convertMultiTrack,
+    formatTrackBreakdown,
     toClipNotes,
     soundingTrack: makeSoundingTrack,
     DRUM_KITS,
@@ -997,6 +1181,7 @@
         { label: 'Audio → Drums', run: () => HX.sliceMidi.convertClip(t, c, 'drums') },
         { label: 'Audio → Melody', run: () => HX.sliceMidi.convertClip(t, c, 'melody') },
         { label: 'Audio → Harmony', run: () => HX.sliceMidi.convertClip(t, c, 'harmony') },
+        { label: 'Split by Instrument (Dettato)', run: () => HX.sliceMidi.convertMultiTrack(t, c) },
       ];
       if (HX.stemSeparate && typeof HX.stemSeparate.menuItems === 'function') {
         const stemItems = HX.stemSeparate.menuItems(t, c, { includeDeep: true });
@@ -1027,7 +1212,8 @@
           mkBtn('clipChoirPadsBtn', 'Choir Pads', 'Cut the best 1-beat chops of this clip onto 16 pads that play them as harmonies', () => HX.sliceMidi.sliceToPadInstrument(t, c, 'messina-harmony')),
           mkBtn('clipToDrumsBtn', 'Audio → Drums', 'Convert percussive hits to Drum MIDI notes on a new MIDI track · one undo step', () => HX.sliceMidi.convertClip(t, c, 'drums')),
           mkBtn('clipToMelodyBtn', 'Audio → Melody', 'Convert monophonic pitch to MIDI notes on a new MIDI track · one undo step', () => HX.sliceMidi.convertClip(t, c, 'melody')),
-          mkBtn('clipToHarmonyBtn', 'Audio → Harmony', 'Convert polyphonic chords to MIDI notes on a new MIDI track · one undo step', () => HX.sliceMidi.convertClip(t, c, 'harmony'))),
+          mkBtn('clipToHarmonyBtn', 'Audio → Harmony', 'Convert polyphonic chords to MIDI notes on a new MIDI track · one undo step', () => HX.sliceMidi.convertClip(t, c, 'harmony')),
+          mkBtn('clipSplitByInstrumentBtn', 'Split by Instrument', 'Transcribe into separate instrument and drum MIDI tracks with Dettato · one undo step', () => HX.sliceMidi.convertMultiTrack(t, c))),
       ];
     },
   };
