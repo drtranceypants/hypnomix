@@ -160,14 +160,35 @@ _SILENT = ("silent", ("silent",),
 RECORDING_JOBS = {k: j for j in (_PEAKS, _QUIET, _NOISE, _DC, _UNREADABLE, _SILENT) for k in j[1]}
 
 
+_BURIED = ("buried", ("buried",),
+           dict(live="Carve 2-3 dB out of the louder competing track with EQ Eight around the band named here (or lift {t}'s fader / Clip Gain slightly), then compare with both tracks playing together.",
+                reaper="Carve 2-3 dB out of the louder competing track in ReaEQ around the band named here (or lift {t}'s fader / item volume slightly), then compare with both tracks playing together.",
+                ardour="Carve 2-3 dB out of the louder competing track with ACE EQ around the band named here (or lift {t}'s strip fader / region gain slightly), then compare with both tracks playing together.",
+                generic="Carve 2-3 dB out of the louder competing track with an equaliser around the band named here (or lift {t}'s level slightly), then compare with both tracks playing together."),
+           "the buried part coming forward cleanly in the mix without getting harsh or thin when you toggle the move on and off")
+_PHASE_SUM = ("phase-sum", ("phase-sum",),
+              dict(live="Solo the overlapping tracks in this band (e.g. kick and bass or layered mics), put a Utility on one of them and toggle Phase Invert (Phz-L/Phz-R) — or nudge its clip / Track Delay by a few ms — while checking {t} in mono.",
+                   reaper="Solo the overlapping tracks in this band (e.g. kick and bass or layered mics) and toggle the Phase Invert (Ø) button on one track's strip — or nudge its item by a few ms — while checking {t} in mono.",
+                   ardour="Solo the overlapping tracks in this band (e.g. kick and bass or layered mics) and toggle the polarity (Ø) switch on one strip in HypnoDAW — or nudge its region by a few ms — while checking {t} in mono.",
+                   generic="Solo the overlapping tracks in this band (e.g. kick and bass or layered mics) and test flipping polarity (Ø) or nudging one track by a few ms while monitoring {t} in mono."),
+              "the summed low end and punch getting noticeably fuller and more solid rather than hollow or thin, especially in mono")
+
+
 def job_for(f):
     """The kind of job: recording problems first (by their kind), then plosives (even when kind is spike),
-    then the finding's tool and kind, then the words of its problem and fix."""
+    then buried parts and cross-track phase sum-deficits, then the finding's tool and kind, then the words of its
+    problem and fix."""
     if f.get("tool") in RECORDING_TOOLS and f.get("kind") in RECORDING_JOBS:
         return RECORDING_JOBS[f["kind"]]
     full = " ".join(str(f.get(k) or "") for k in ("kind", "problem", "fix")).lower()
     if "plosive" in full or "p-pop" in full:
         return next(j for j in JOBS if j[0] == "plosive")
+    fid = str(f.get("id") or "").lower()
+    kind = str(f.get("kind") or "").lower()
+    if kind == "buried" or fid.startswith("buried-"):
+        return _BURIED
+    if fid.startswith("phase-sum-") or (kind == "phase" and ("summed mix" in full or "phase cancellation" in full or "sum-deficit" in full)):
+        return _PHASE_SUM
     for fields in (("tool", "kind"), ("problem", "fix")):
         text = " ".join(str(f.get(k) or "") for k in fields).lower()
         for job in JOBS:

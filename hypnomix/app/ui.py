@@ -374,6 +374,31 @@ window.addEventListener('popstate', () => {
 // The state is asked again every second or so. It says its `rev`; asked with it, an unchanged state costs a few bytes (no song rows again), and the asking slows down while nothing happens.
 const POLL_MS = 20000;                                       // the longest a background poll waits for its answer
 let quiet = 0;                                              // asks in a row that found nothing new
+// Surface which Live transport is connected: LiveOSCQuery (port 7120) vs AbletonOSC (port 11000), or the Live device.
+function liveTransportInfo(state, probe) {
+  const st = state || {}, pr = probe || {};
+  const raw = String(st.live_transport || st.liveTransport || pr.live_transport || pr.transport || '').trim().toLowerCase();
+  const isOq = raw === 'oscquery' || raw === 'liveoscquery' || !!(st.live_oscquery || st.oscquery || pr.live_oscquery || pr.oscquery);
+  const isOsc = raw === 'abletonosc' || raw === 'osc' || !!(st.live_abletonosc || pr.live_abletonosc);
+  if (isOq) {
+    const port = Number(st.live_port || pr.live_port) || 7120;
+    return { kind: 'oscquery', port, label: 'LiveOSCQuery (port ' + port + ')' };
+  }
+  if (isOsc) {
+    const port = Number(st.live_port || pr.live_port) || 11000;
+    return { kind: 'abletonosc', port, label: 'AbletonOSC (port ' + port + ')' };
+  }
+  if (st.live) return { kind: 'device', port: null, label: 'Live device' };
+  return { kind: 'none', port: null, label: '' };
+}
+function liveStatusText(state, noLive, probe) {
+  const info = liveTransportInfo(state, probe);
+  if (info.kind === 'oscquery' || info.kind === 'abletonosc') {
+    return '<b aria-hidden="true">●</b> Live connected · ' + esc(info.label);
+  }
+  if (info.kind === 'device') return '<b aria-hidden="true">●</b> Live device connected';
+  return noLive ? '' : 'Live device not connected';
+}
 async function refresh() {
   try {
     const r = await get('/api/state' + (S.state && S.stateRev ? '?rev=' + encodeURIComponent(S.stateRev) : ''), POLL_MS);
@@ -385,7 +410,7 @@ async function refresh() {
   }
   // the Live pill is for a person who uses Live: a REAPER or HypnoDAW song on screen (or that DAW chosen in Setup) never sees "Live device not connected"
   const rk = S.view === 'review' && S.review ? S.review.kind : '', noLive = rk ? (rk === 'rpp' || rk === 'ardour') : ['reaper', 'ardour', 'other'].includes(S.state.daw);
-  const lv = $('#live'), lt = S.state.live ? '<b aria-hidden="true">●</b> Live device connected' : noLive ? '' : 'Live device not connected';
+  const lv = $('#live'), lt = liveStatusText(S.state, noLive, S.probe);
   if (lv.dataset.t !== lt) { lv.dataset.t = lt; lv.innerHTML = lt; lv.hidden = !lt; }            // only when it changes: a screen reader is not told every second
   $('#jobtab').hidden = S.state.job.status === 'idle';
   document.querySelectorAll('button.tab').forEach(b => b.classList.toggle('on', b.dataset.view === S.view || (S.view === 'review' && b.dataset.view === 'home')));
@@ -750,10 +775,24 @@ function liveRows(P) {
       <td class="num">${t.short != null && t.short > -100 ? t.short.toFixed(1) + ' LUFS' : ''}</td><td class="num">${t.peak != null && t.peak > -100 ? t.peak.toFixed(1) + ' dB' : ''}</td>
       <td>${t.bands ? `<span class="bands">${band(t.bands)}</span>` : ''}</td><td class="num">${t.corr != null ? t.corr.toFixed(2) : ''}</td></tr>`).join('') + '</table>';
 }
+function liveTransportBanner(state, probe) {
+  const info = liveTransportInfo(state, probe);
+  if (info.kind === 'oscquery') {
+    return `<div class="prefs" id="liveTransportBanner"><b>Connected via ${esc(info.label)}</b> · targeted HTTP/OSCQuery transport active alongside AbletonOSC (port 11000).</div>`;
+  }
+  if (info.kind === 'abletonosc') {
+    return `<div class="prefs" id="liveTransportBanner"><b>Connected via ${esc(info.label)}</b> · Live 12.1+ also supports LiveOSCQuery (port 7120) with zero port conflict.</div>`;
+  }
+  if (info.kind === 'device') {
+    return '<div class="prefs" id="liveTransportBanner"><b>Live device connected</b> · supports AbletonOSC (port 11000) and LiveOSCQuery (port 7120).</div>';
+  }
+  return '<p class="note" id="liveTransportBanner">Live transport: not connected · supports <b>LiveOSCQuery (port 7120)</b> (Live 12.1+) and <b>AbletonOSC (port 11000)</b>. Run <code>hypnomix doctor</code> to check your connection.</p>';
+}
 function liveView() {
   const P = S.probe || {tracks: [], recording: false, error: ''};
   return `<h1>Live: measure while you play</h1>
   <p class="sub">Every track at once, after all of its plug-ins. Nothing is rendered or exported, and nothing in the set is changed.</p>
+  ${liveTransportBanner(S.state, P)}
   ${P.error ? `<div class="warn">The probe receiver is not running: ${esc(P.error)}</div>` : ''}
   <div class="card"><div class="row">
     ${P.recording ? '<button class="primary" id="probestop">Stop and review</button><span class="note"><span class="spin"></span>recording what the probes hear…</span>'
@@ -765,9 +804,10 @@ async function pollProbe() {
   if (S.view !== 'live') return;
   const prevErr = (S.probe && S.probe.error) || '';
   const prevRec = !!(S.probe && S.probe.recording);
+  const prevTr = liveTransportInfo(S.state, S.probe).kind;
   try { S.probe = await get('/api/probe/status', POLL_MS); } catch (e) { return; }
   if (S.view !== 'live') return;   // the person moved to another tab while the poll was out: leave that tab alone
-  if (((S.probe && S.probe.error) || '') !== prevErr || !!(S.probe && S.probe.recording) !== prevRec) {
+  if (((S.probe && S.probe.error) || '') !== prevErr || !!(S.probe && S.probe.recording) !== prevRec || liveTransportInfo(S.state, S.probe).kind !== prevTr) {
     const m = $('#main'); if (m) m.innerHTML = liveView();
     return;
   }

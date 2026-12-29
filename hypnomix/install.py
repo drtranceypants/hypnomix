@@ -379,6 +379,25 @@ def _live_answer():
     return live_ok, detail
 
 
+def _live_oscquery_answer():
+    """(answers, detail): is LiveOSCQuery answering on HTTP port 7120 (non-blocking, fail-soft)."""
+    detail = "not running on port 7120 (optional; Live 12.1+ Control Surface: LiveOSCQuery)"
+    try:
+        from hypnomix.live.oscquery import LiveOSCQuery
+        oq = LiveOSCQuery(timeout=0.5)
+        try:
+            if oq.is_available():
+                bpm = oq.get_tempo()
+                tracks = oq.list_tracks()
+                bpm_s = f"{bpm:.1f} BPM, " if bpm is not None else ""
+                return True, f"connected on port {oq.http_port}: {bpm_s}{len(tracks)} tracks"
+        finally:
+            oq.close()
+    except Exception:
+        pass
+    return False, detail
+
+
 def _blackhole():
     """The loopback inputs `hypnomix loop` can record from: BlackHole on a Mac, the WASAPI "[Loopback]" inputs on
     Windows (hypnomix/live/loop.py pick_loopback_device), where BlackHole does not exist."""
@@ -394,9 +413,10 @@ def _blackhole():
 
 def doctor(argv):
     if set(argv) & {"-h", "--help"}:
-        print("usage: hypnomix doctor\n\nChecks Python packages, ffmpeg, the Live remote script, the Live connection, "
-              "BlackHole, plug-in parameter access, your profile and optional extras. Changes nothing. The Live parts "
-              "are marked optional (·) on a computer without Ableton Live and only count as needed (✗) when Live is there."); return
+        print("usage: hypnomix doctor\n\nChecks Python packages, ffmpeg, the Live remote script, the Live connection "
+              "(AbletonOSC and optional LiveOSCQuery on port 7120), BlackHole, plug-in parameter access, your profile "
+              "and optional extras. Changes nothing. The Live parts are marked optional (·) on a computer without "
+              "Ableton Live and only count as needed (✗) when Live is there."); return
     if argv:   # it takes no options: refuse a typo instead of running every check (and asking Live) anyway
         sys.exit(f"Unknown option: {argv[0]} (`hypnomix doctor` takes no options; run `hypnomix doctor --help`).")
     rows = doctor_rows()
@@ -434,6 +454,8 @@ def doctor_rows():
 
     live_ok, detail = _live_answer()
     rows.append((live_mark(live_ok, live_here), "Live via AbletonOSC", detail))
+    oq_ok, oq_detail = _live_oscquery_answer()
+    rows.append(("✓" if oq_ok else "·", "Live via LiveOSCQuery (optional, port 7120)", oq_detail))
     mcp_up = _port_open(9877)               # asked once: two tries could disagree and print "✓ ... not running"
     rows.append(("·" if not mcp_up else "✓", "Ableton MCP (optional, TCP 9877)",
                  "connected" if mcp_up else "not running (only needed for building tracks/devices from Claude)"))
@@ -461,7 +483,7 @@ def doctor_rows():
     from hypnomix.core.paths import PROFILE
     rows.append(("✓" if PROFILE.exists() else "·", "Your profile", str(PROFILE) if PROFILE.exists() else
                  "none yet (optional): hypnomix profile build song1.wav song2.wav …"))
-    for mod, extra in (("matchering", "reference"), ("audio_separator", "ml"), ("basic_pitch", "ml"), ("openai", "critique")):
+    for mod, extra in (("matchering", "reference"), ("audio_separator", "ml"), ("basic_pitch", "ml"), ("dettato", "dettato"), ("openai", "critique")):
         try:
             __import__(mod); have = True
         except Exception:

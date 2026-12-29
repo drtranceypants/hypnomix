@@ -51,12 +51,40 @@ details.batch{background:var(--card);border:1px dashed var(--line);border-radius
 details.batch summary{cursor:pointer;font-weight:600}.sugg{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
 .who{display:flex;gap:6px;align-items:center}.who input{font:inherit;width:9em;padding:4px 8px;border:1px solid var(--line);
 border-radius:8px;background:var(--bg);color:var(--ink)}
+.tag.kind-buried{border-color:var(--med);color:var(--med);font-weight:600}
+.tag.kind-phase{border-color:var(--accent);color:var(--accent);font-weight:600}
 """
 
 OVERSIGHT_JS = r"""
 // Oversight pieces, shared by the review page and the app. ctx = {ov, dec, notes, esc[, findings]}; actions go
 // through `api` (see ovBind): api.amount(id, v), api.decideLike(id, decision), api.batch(ids, decision, note),
 // api.note(id, text, at).
+function ovIsPhaseSum(f) {
+  if (!f) return false;
+  if (String(f.id || '').toLowerCase().startsWith('phase-sum-')) return true;
+  if (String(f.kind || '').toLowerCase() !== 'phase') return false;
+  const txt = String(f.problem || '').toLowerCase();
+  return txt.includes('summed mix') || txt.includes('phase cancellation') || txt.includes('sum-deficit');
+}
+function ovFindingLabel(f) {
+  if (!f) return '';
+  const k = String(f.kind || '').toLowerCase();
+  const id = String(f.id || '').toLowerCase();
+  if (k === 'buried' || id.startsWith('buried-')) return 'Buried part';
+  if (ovIsPhaseSum(f)) return 'Phase sum deficit';
+  if (k === 'phase') return 'Phase alignment';
+  if (k === 'masking') return 'Frequency masking';
+  if (k === 'plosive') return 'Plosive';
+  return '';
+}
+function ovFindingKindClass(f) {
+  if (!f) return '';
+  const k = String(f.kind || '').toLowerCase();
+  const id = String(f.id || '').toLowerCase();
+  if (k === 'buried' || id.startsWith('buried-')) return ' kind-buried';
+  if (ovIsPhaseSum(f) || k === 'phase') return ' kind-phase';
+  return '';
+}
 function ovLikeIds(ov, dec, id) {
   let ids = ov.like ? (ov.like[id] || []) : [];
   if (!ov.like && ov.like_runs && ov.like_runs[id]) {      // the page stores ranges of ov.like_order, not every list
@@ -110,7 +138,8 @@ function ovBatchHTML(ctx, itemHTML) {
   const byId = Object.fromEntries(ctx.findings.map(f => [f.id, f]));
   const sugg = ov.budget.suggestions.map(s => {
     const open = s.ids.filter(x => !(ctx.dec[x] && ctx.dec[x].decision)).length;
-    return `<div class="sugg"><span>${esc(s.tool)} · ${esc(s.kind)}${s.role ? ' · ' + esc(s.role) : ''}: ${open} undecided, suggested <b>${esc(s.decision)}</b> (${esc(s.why)})</span>${open ? `<button data-batch="${esc(s.example)}" data-d="${esc(s.decision)}" data-ids="${esc(s.ids.join(','))}">${esc(s.decision[0].toUpperCase() + s.decision.slice(1))} these ${open}</button>` : ''}</div>`;
+    const lbl = ovFindingLabel(s) || s.kind;
+    return `<div class="sugg"><span>${esc(s.tool)} · ${esc(lbl)}${s.role ? ' · ' + esc(s.role) : ''}: ${open} undecided, suggested <b>${esc(s.decision)}</b> (${esc(s.why)})</span>${open ? `<button data-batch="${esc(s.example)}" data-d="${esc(s.decision)}" data-ids="${esc(s.ids.join(','))}">${esc(s.decision[0].toUpperCase() + s.decision.slice(1))} these ${open}</button>` : ''}</div>`;
   }).join('');
   return `<details class="batch"><summary>Low priority: batch (${ov.budget.batch.length} items beyond your ${esc(ov.budget.max)} questions)</summary>
     <p class="ov">Suggested grouped decisions (each one can still be changed below):</p>${sugg}
@@ -255,8 +284,11 @@ function itemHTML(f) {
   const act = f.applies === 'answer' ? `<p class="note">A question, not a fix: tell your assistant the answer (recorded with <code>hypnomix fix DIR --answer NOTE</code>).</p>` : f.applies === 'info' ? '' : `<div class="act">
     ${['approve','skip','change'].map(x => `<button class="${x}${d === x ? ' on' : ''}" data-id="${esc(f.id)}" data-d="${x}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}
     <input placeholder="note (what to change, or why)" data-note="${esc(f.id)}" value="${esc(dec[f.id] && dec[f.id].note)}"></div>`;
+  const kindLabel = (DATA.ov && DATA.ov.extras && DATA.ov.extras[f.id] && DATA.ov.extras[f.id].kind_label) || ovFindingLabel(f);
+  const kindCls = ovFindingKindClass(f);
   return `<div class="item${d ? ' done' : ''}" id="item-${esc(f.id)}"><div class="head"><span class="sev ${esc(f.severity)}">${esc(f.severity)}</span>
     <span class="title">${esc(f.track || f.tool)}</span><span class="where">${esc(f.where || '')}</span>
+    ${kindLabel ? `<span class="tag${kindCls}">${esc(kindLabel)}</span>` : ''}
     <span class="tag">${esc(f.tool)} · ${esc(f.applies)}</span><span class="tag">${esc(f.id)}</span>
     ${f.protected ? '<span class="tag prot">protected: ask again</span>' : ''}</div>
     <div>${esc(f.problem)}</div>
@@ -468,6 +500,58 @@ def like_runs(like, findings, role_of):
     return runs, order
 
 
+def _is_phase_sum(f):
+    fid = str(f.get("id") or "").lower()
+    if fid.startswith("phase-sum-"):
+        return True
+    if str(f.get("kind") or "").lower() != "phase":
+        return False
+    txt = str(f.get("problem") or "").lower()
+    return "summed mix" in txt or "phase cancellation" in txt or "sum-deficit" in txt
+
+
+def finding_label(f):
+    """Human-readable card badge label for findings whose kind benefits from explicit wording."""
+    kind = str(f.get("kind") or "").lower()
+    fid = str(f.get("id") or "").lower()
+    if kind == "buried" or fid.startswith("buried-"):
+        return "Buried part"
+    if _is_phase_sum(f):
+        return "Phase sum deficit"
+    if kind == "phase":
+        return "Phase alignment"
+    if kind == "masking":
+        return "Frequency masking"
+    if kind == "plosive":
+        return "Plosive"
+    return ""
+
+
+def _enrich_extra(f, extra, teach_on=True):
+    """Add crisp kind_label and tailored practice/why copy for buried parts and phase sum-deficits."""
+    lbl = finding_label(f)
+    if lbl:
+        extra["kind_label"] = lbl
+    kind = str(f.get("kind") or "").lower()
+    fid = str(f.get("id") or "").lower()
+    if kind == "buried" or fid.startswith("buried-"):
+        extra["practice"] = "carve 2-3 dB from the louder covering track around the masked band, or lift the buried part slightly in context"
+        if teach_on:
+            extra["why"] = (
+                "When a louder part dominates the same frequency range as a quieter lead or melody, the quieter part "
+                "gets buried and loses definition. Carving a small dip in the louder track (or lifting the buried "
+                "part) lets both sit together cleanly without turning the whole mix up."
+            )
+    elif _is_phase_sum(f):
+        extra["practice"] = "solo the overlapping tracks in that band, check in mono, and test flipping polarity or nudging timing by a few ms until the sum gets fuller"
+        if teach_on:
+            extra["why"] = (
+                "When overlapping tracks (such as kick and bass or layered mics) arrive out of phase in the same band, "
+                "their waves partially cancel in the summed mix, thinning out punch and low-end weight."
+            )
+    return extra
+
+
 def oversight_payload(sd, findings=None, prefs=None, like="map"):
     """Everything the oversight pieces need, for the page and for the app:
 
@@ -491,7 +575,7 @@ def oversight_payload(sd, findings=None, prefs=None, like="map"):
         findings = O.load_findings_doc(sd)["findings"]
     role_of = O.roles(sd)
     teach = O.teach_on(prefs)
-    extras = {f["id"]: O.extras(f, prefs, role_of, teach_on=teach) for f in findings}
+    extras = {f["id"]: _enrich_extra(f, O.extras(f, prefs, role_of, teach_on=teach), teach_on=teach) for f in findings}
     mq = O.max_questions(prefs)
     ask, batch, info = O.budget(findings, mq)
     budget = None
