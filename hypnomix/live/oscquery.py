@@ -15,7 +15,9 @@ Design invariant (269 MB tree safety):
 """
 from __future__ import annotations
 
+import ipaddress
 import json
+import math
 import socket
 import struct
 import urllib.error
@@ -42,6 +44,49 @@ class ResponseTooLargeError(OSCQueryError):
     """Raised when an OSCQuery HTTP response exceeds max_bytes."""
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Block HTTP redirects to prevent redirect-based SSRF."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise OSCQueryError(f"Refusing HTTP {code} redirect from LiveOSCQuery endpoint")
+
+
+def _validate_port(port: Any, label: str = "port") -> int:
+    if isinstance(port, bool) or not isinstance(port, int) or not (1 <= port <= 65535):
+        raise ValueError(f"{label} must be an integer in 1..65535, got {port!r}")
+    return port
+
+
+def _validate_host(host: str, *, allow_remote: bool = False) -> tuple[str, bool]:
+    """Validate host string against URL/header injection and (by default) non-loopback SSRF.
+
+    Returns ``(clean_host, is_ipv6)``.
+    """
+    if not isinstance(host, str):
+        raise ValueError(f"host must be a string, got {type(host).__name__}")
+    clean = host.strip()
+    if clean.startswith("[") and clean.endswith("]"):
+        clean = clean[1:-1]
+    if not clean or any(ch in clean for ch in " \t\r\n/@?#:;\\") and ":" not in clean:
+        raise ValueError(f"Invalid LiveOSCQuery host: {host!r}")
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch in " \t/@?#\\;" for ch in clean):
+        raise ValueError(f"Invalid LiveOSCQuery host: {host!r}")
+    is_ipv6 = False
+    is_loopback = clean.lower() == "localhost"
+    try:
+        ip = ipaddress.ip_address(clean)
+        is_ipv6 = ip.version == 6
+        is_loopback = ip.is_loopback
+    except ValueError:
+        if ":" in clean:
+            raise ValueError(f"Invalid LiveOSCQuery host: {host!r}") from None
+    if not allow_remote and not is_loopback:
+        raise OSCQueryError(
+            f"Refusing non-loopback LiveOSCQuery host {host!r} (pass allow_remote=True to allow remote hosts)"
+        )
+    return clean, is_ipv6
+
+
 def _pad4(data: bytes) -> bytes:
     rem = len(data) % 4
     return data + (b"\x00" * (4 - rem)) if rem else data + b"\x00\x00\x00\x00"
@@ -49,8 +94,8 @@ def _pad4(data: bytes) -> bytes:
 
 def encode_osc_message(address: str, *args: Any) -> bytes:
     """Encode an OSC 1.0 message (address + type tags + big-endian arguments)."""
-    if not address.startswith("/"):
-        raise ValueError(f"OSC address must start with '/': {address!r}")
+    if not isinstance(address, str) or not address.startswith("/") or "\x00" in address:
+        raise ValueError(f"OSC address must start with '/' and contain no NUL bytes: {address!r}")
     addr_bytes = _pad4(address.encode("utf-8"))
     tags = [","]
     payload = bytearray()
@@ -58,12 +103,18 @@ def encode_osc_message(address: str, *args: Any) -> bytes:
         if isinstance(arg, bool):
             tags.append("T" if arg else "F")
         elif isinstance(arg, int):
+            if not (-2147483648 <= arg <= 2147483647):
+                raise ValueError(f"OSC int32 argument out of range: {arg!r}")
             tags.append("i")
             payload.extend(struct.pack(">i", arg))
         elif isinstance(arg, float):
+            if not math.isfinite(arg):
+                raise ValueError(f"OSC float32 argument must be finite: {arg!r}")
             tags.append("f")
             payload.extend(struct.pack(">f", arg))
         elif isinstance(arg, str):
+            if "\x00" in arg:
+                raise ValueError("OSC string argument must not contain NUL bytes")
             tags.append("s")
             payload.extend(_pad4(arg.encode("utf-8")))
         else:
@@ -95,27 +146,61 @@ class LiveOSCQuery:
         osc_port: int | None = None,
         timeout: float = DEFAULT_TIMEOUT,
         max_bytes: int = DEFAULT_MAX_BYTES,
+        *,
+        allow_remote: bool = False,
     ) -> None:
-        self.host = host
-        self.http_port = int(http_port)
-        self._osc_port: int | None = int(osc_port) if osc_port is not None else None
+        self.host, self._is_ipv6 = _validate_host(host, allow_remote=allow_remote)
+        self.http_port = _validate_port(http_port, "http_port")
+        self._osc_port: int | None = _validate_port(osc_port, "osc_port") if osc_port is not None else None
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError(f"timeout must be a positive finite number, got {timeout!r}")
+        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1:
+            raise ValueError(f"max_bytes must be a positive integer, got {max_bytes!r}")
         self.timeout = float(timeout)
         self.max_bytes = int(max_bytes)
         self._host_info_cache: dict[str, Any] | None = None
-        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler())
 
     @property
     def base_url(self) -> str:
-        return f"http://{self.host}:{self.http_port}"
+        host_part = f"[{self.host}]" if self._is_ipv6 else self.host
+        return f"http://{host_part}:{self.http_port}"
 
     def _http_get_json(self, path_and_query: str) -> dict[str, Any]:
         url = f"{self.base_url}{path_and_query}"
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         try:
             with self._opener.open(req, timeout=self.timeout) as resp:
-                raw = resp.read(self.max_bytes + 1)
+                cl_hdr = resp.headers.get("Content-Length") if resp.headers is not None else None
+                if cl_hdr is not None:
+                    try:
+                        cl_val = int(cl_hdr.strip())
+                    except ValueError:
+                        cl_val = -1
+                    if cl_val > self.max_bytes:
+                        raise ResponseTooLargeError(
+                            f"Response for {path_and_query} advertised Content-Length {cl_val} > max_bytes ({self.max_bytes}). "
+                            "Query a narrower subtree (e.g. a single track or device)."
+                        )
+                buf = bytearray()
+                limit = self.max_bytes + 1
+                while len(buf) < limit:
+                    chunk = resp.read(min(65536, limit - len(buf)))
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                raw = bytes(buf)
+        except ResponseTooLargeError:
+            raise
         except urllib.error.HTTPError as exc:
-            raise OSCQueryError(f"HTTP {exc.code} for {url}") from exc
+            code = exc.code
+            try:
+                exc.close()
+            except Exception:
+                pass
+            raise OSCQueryError(f"HTTP {code} for {url}") from exc
+        except OSCQueryError:
+            raise
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise OSCQueryError(f"Cannot reach LiveOSCQuery at {url}: {exc}") from exc
 
@@ -125,9 +210,12 @@ class LiveOSCQuery:
                 "Query a narrower subtree (e.g. a single track or device)."
             )
         try:
-            return json.loads(raw.decode("utf-8"))
+            parsed = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise OSCQueryError(f"Invalid JSON from {url}: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise OSCQueryError(f"Expected JSON object from {url}, got {type(parsed).__name__}")
+        return parsed
 
     def host_info(self, refresh: bool = False) -> dict[str, Any]:
         """Fetch /?HOST_INFO and cache the advertised OSC_PORT."""
@@ -135,8 +223,9 @@ class LiveOSCQuery:
             return dict(self._host_info_cache)
         info = self._http_get_json("/?HOST_INFO")
         self._host_info_cache = info
-        if self._osc_port is None and isinstance(info.get("OSC_PORT"), int):
-            self._osc_port = info["OSC_PORT"]
+        port = info.get("OSC_PORT")
+        if self._osc_port is None and isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
+            self._osc_port = port
         return dict(info)
 
     def osc_port(self) -> int:
@@ -145,7 +234,7 @@ class LiveOSCQuery:
         try:
             info = self.host_info()
             port = info.get("OSC_PORT")
-            if isinstance(port, int):
+            if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
                 self._osc_port = port
                 return port
         except OSCQueryError:
@@ -196,14 +285,17 @@ class LiveOSCQuery:
         addr = _normalize_address(address)
         packet = encode_osc_message(addr, *values)
         port = self.osc_port()
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+        family = socket.AF_INET6 if self._is_ipv6 else socket.AF_INET
+        with socket.socket(family, socket.SOCK_DGRAM) as udp:
             udp.sendto(packet, (self.host, port))
 
     # --- High-level Ableton Live helpers (targeted queries only) ---
 
     def get_tempo(self) -> float | None:
         val = self.get_value("/live/tempo")
-        return float(val) if isinstance(val, (int, float)) else None
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+            return float(val)
+        return None
 
     def tempo(self) -> float:
         bpm = self.get_tempo()
@@ -212,6 +304,8 @@ class LiveOSCQuery:
         return bpm
 
     def set_tempo(self, bpm: float) -> None:
+        if isinstance(bpm, bool) or not isinstance(bpm, (int, float)) or not math.isfinite(bpm) or bpm <= 0:
+            raise ValueError(f"bpm must be a positive finite number, got {bpm!r}")
         self.set_value("/live/tempo", float(bpm))
 
     def play(self) -> None:
@@ -224,19 +318,24 @@ class LiveOSCQuery:
         """Read mixer tracks via single GET /tracks (fast, mixer-only, never fetches '/')."""
         try:
             node = self.get_node("/tracks")
-            contents = node.get("CONTENTS") or {}
+            contents = node.get("CONTENTS")
+            if not isinstance(contents, dict):
+                contents = {}
             tracks: list[dict[str, Any]] = []
             for key, sub in sorted(
-                ((k, v) for k, v in contents.items() if k.isdigit() and isinstance(v, dict)),
+                ((k, v) for k, v in contents.items() if isinstance(k, str) and k.isdigit() and isinstance(v, dict)),
                 key=lambda kv: int(kv[0]),
             ):
                 idx_1 = int(key)
                 if idx_1 > max_tracks:
                     break
-                sc = sub.get("CONTENTS") or {}
+                sc = sub.get("CONTENTS")
+                if not isinstance(sc, dict):
+                    sc = {}
 
                 def _first(field: str) -> Any:
-                    v = (sc.get(field) or {}).get("VALUE")
+                    entry = sc.get(field)
+                    v = entry.get("VALUE") if isinstance(entry, dict) else None
                     return v[0] if isinstance(v, list) and v else v
 
                 tracks.append(
@@ -385,7 +484,12 @@ def detect_live_transport(
     host: str = DEFAULT_HOST,
     oscquery_port: int = DEFAULT_HTTP_PORT,
     timeout: float = 0.4,
+    *,
+    allow_remote: bool = False,
 ) -> str:
     """Return 'oscquery' if LiveOSCQuery is answering on oscquery_port, else 'abletonosc'."""
-    client = LiveOSCQuery(host=host, http_port=oscquery_port, timeout=timeout)
+    try:
+        client = LiveOSCQuery(host=host, http_port=oscquery_port, timeout=timeout, allow_remote=allow_remote)
+    except (OSCQueryError, ValueError):
+        return "abletonosc"
     return "oscquery" if client.is_available() else "abletonosc"

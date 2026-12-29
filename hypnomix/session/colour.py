@@ -1283,7 +1283,14 @@ def main():
     if a.mix:
         import soundfile as sf
         import librosa
-        m, msr = sf.read(a.mix, dtype="float32", always_2d=True)
+        try:
+            m, msr = sf.read(a.mix, dtype="float32", always_2d=True)
+        except Exception as e:
+            why = str(e).strip().splitlines()[-1][:120] if str(e).strip() else type(e).__name__
+            sys.exit(f"--mix {Path(a.mix).name}: could not be read ({why})")
+        if not len(m):
+            sys.exit(f"--mix {Path(a.mix).name}: holds no audio")
+        m = np.nan_to_num(m, nan=0.0, posinf=0.0, neginf=0.0)
         mix = librosa.resample(m.mean(axis=1), orig_sr=msr, target_sr=SR) if msr != SR else m.mean(axis=1)
         mix = np.pad(mix, (0, max(0, N - len(mix))))[:N]
     else:
@@ -1351,6 +1358,8 @@ def main():
             ATOMIC.write_text(Path(sd) / "ab" / "ab.json", json.dumps(manifest, indent=1), backup=False)
 
     if a.apply:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in str(a.apply)):
+            sys.exit("invalid characters in --apply output path")
         out = Path(a.apply)
         want = {x.strip() for x in (a.ids or "").split(",") if x.strip()}
         if not want:

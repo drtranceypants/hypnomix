@@ -115,7 +115,9 @@ FROM_TOOLS = ("chop", "granulate")          # tools whose --bars make the audio 
 # ================================================================ small helpers
 def _safe(text):
     s = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", str(text)).strip(" .-_")
-    return s or "part"
+    if not s or s in (".", ".."):
+        return "part"
+    return s
 
 
 def _stem_role(stem):
@@ -1247,10 +1249,19 @@ def ardour_plan(song, pieces, tm, run, loaded=None):
     if sources is None:
         sources = ET.SubElement(root, "Sources")
 
-    sess_name = root.get("name") or orig.stem
+    raw_sess = root.get("name") or orig.stem
+    sess_name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", str(raw_sess)).strip(" .")
+    if not sess_name or sess_name in (".", "..") or ".." in Path(sess_name).parts:
+        sess_name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", str(orig.stem)).strip(" .") or "Session"
     sess_path = _free(orig.with_name(f"{orig.stem} {SESSION_TAG}.ardour"))
-    audio_dir = orig.parent / "interchange" / sess_name / "audiofiles"
-    midi_dir = orig.parent / "interchange" / sess_name / "midifiles"
+    interchange_root = (orig.parent / "interchange").resolve()
+    audio_dir = (orig.parent / "interchange" / sess_name / "audiofiles").resolve()
+    midi_dir = (orig.parent / "interchange" / sess_name / "midifiles").resolve()
+    for d in (audio_dir, midi_dir):
+        try:
+            d.relative_to(interchange_root)
+        except ValueError:
+            raise CreateError(f"{orig.name}: refusing unsafe session interchange folder {raw_sess!r}") from None
     ctx = AE.Ctx(proj)
     bpm = float(proj.tempo) if (proj.tempo and math.isfinite(float(proj.tempo)) and float(proj.tempo) > 0) else 120.0
     counter = [_ardour_max_id(root)]
@@ -1287,7 +1298,11 @@ def ardour_plan(song, pieces, tm, run, loaded=None):
             if not smf_notes:
                 skipped.append((x, "no MIDI notes fell inside the session range"))
                 continue
-            dest = _free(midi_dir / x.copy_name, midi_taken)
+            dest = _free(midi_dir / Path(x.copy_name).name, midi_taken)
+            try:
+                dest.resolve().relative_to(midi_dir)
+            except ValueError:
+                raise CreateError(f"refusing unsafe MIDI output name {x.copy_name!r}") from None
             midi_taken.add(dest.name.lower())
             sid = str(next_id())
             ET.SubElement(sources, "Source", {
@@ -1327,7 +1342,11 @@ def ardour_plan(song, pieces, tm, run, loaded=None):
                 "file": f"interchange/{sess_name}/midifiles/{dest.name}",
             }
         else:
-            dest = _free(audio_dir / x.copy_name, audio_taken)
+            dest = _free(audio_dir / Path(x.copy_name).name, audio_taken)
+            try:
+                dest.resolve().relative_to(audio_dir)
+            except ValueError:
+                raise CreateError(f"refusing unsafe audio output name {x.copy_name!r}") from None
             audio_taken.add(dest.name.lower())
             try:
                 chans = max(1, min(2, int(sf.info(str(x.path)).channels)))
