@@ -31,6 +31,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -106,6 +107,25 @@ def is_apple_silicon() -> bool:
     return sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64")
 
 
+_GPU_PROBE_TTL = 60.0                  # seconds one nvidia-smi / vulkaninfo answer is kept
+_GPU_PROBES: dict[tuple[Any, ...], tuple[float, bool]] = {}
+_GPU_PROBES_LOCK = threading.Lock()
+
+
+def _cached_probe(key: tuple[Any, ...], probe: Any) -> bool:
+    """`probe()` at most once per _GPU_PROBE_TTL for `key`. Every status poll asked both backends, and each asked
+    nvidia-smi and vulkaninfo (3 s timeout each): up to 4 processes and ~12 s per poll on a PC without a GPU."""
+    now = time.monotonic()
+    with _GPU_PROBES_LOCK:
+        hit = _GPU_PROBES.get(key)
+        if hit is not None and now - hit[0] < _GPU_PROBE_TTL:
+            return hit[1]
+    value = bool(probe())
+    with _GPU_PROBES_LOCK:
+        _GPU_PROBES[key] = (now, value)
+    return value
+
+
 def has_cuda_gpu(min_vram_mb: int = 7500) -> bool:
     """True on Windows/Linux machines with an NVIDIA CUDA GPU meeting the 8 GB VRAM real-time threshold."""
     if sys.platform == "darwin":
@@ -113,6 +133,10 @@ def has_cuda_gpu(min_vram_mb: int = 7500) -> bool:
     nvsmi = shutil.which("nvidia-smi")
     if not nvsmi:
         return False
+    return _cached_probe(("cuda", nvsmi, min_vram_mb), lambda: _probe_cuda(nvsmi, min_vram_mb))
+
+
+def _probe_cuda(nvsmi: str, min_vram_mb: int) -> bool:
     try:
         r = subprocess.run(
             [nvsmi, "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
@@ -137,6 +161,10 @@ def has_vulkan_gpu() -> bool:
     if sys.platform == "darwin":
         return False
     vkinfo = shutil.which("vulkaninfo")
+    return _cached_probe(("vulkan", vkinfo, sys.platform), lambda: _probe_vulkan(vkinfo))
+
+
+def _probe_vulkan(vkinfo: str | None) -> bool:
     if vkinfo:
         try:
             r = subprocess.run(
@@ -502,6 +530,22 @@ def _parse_daemon_body(raw: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {"value": data}
 
 
+def _http_error_reply(exc: urllib.error.HTTPError) -> tuple[int, dict[str, Any] | None]:
+    """The daemon's error answer; its connection is closed here, not left for the garbage collector."""
+    try:
+        try:
+            raw = exc.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw.strip() else {}
+        except Exception:
+            data = {"error": str(exc)}
+        return int(exc.code), data if isinstance(data, dict) else {"error": str(exc)}
+    finally:
+        try:
+            exc.close()
+        except Exception:
+            pass
+
+
 def _daemon_http_get(path: str, timeout: float = HTTP_TIMEOUT) -> tuple[int, dict[str, Any] | None]:
     url = f"{daemon_base_url()}{path}"
     req = urllib.request.Request(url, method="GET")
@@ -510,12 +554,7 @@ def _daemon_http_get(path: str, timeout: float = HTTP_TIMEOUT) -> tuple[int, dic
             raw = resp.read().decode("utf-8", errors="replace")
             return int(resp.status), _parse_daemon_body(raw)
     except urllib.error.HTTPError as exc:
-        try:
-            raw = exc.read().decode("utf-8", errors="replace")
-            data = json.loads(raw) if raw.strip() else {}
-        except Exception:
-            data = {"error": str(exc)}
-        return int(exc.code), data if isinstance(data, dict) else {"error": str(exc)}
+        return _http_error_reply(exc)
     except Exception:
         return 0, None
 
@@ -538,12 +577,7 @@ def _daemon_http_post(
             raw = resp.read().decode("utf-8", errors="replace")
             return int(resp.status), _parse_daemon_body(raw)
     except urllib.error.HTTPError as exc:
-        try:
-            raw = exc.read().decode("utf-8", errors="replace")
-            data = json.loads(raw) if raw.strip() else {}
-        except Exception:
-            data = {"error": str(exc)}
-        return int(exc.code), data if isinstance(data, dict) else {"error": str(exc)}
+        return _http_error_reply(exc)
     except Exception:
         return 0, None
 
@@ -586,6 +620,9 @@ def _parse_prompt(val: Any) -> str:
     cleaned = val.strip()
     if len(cleaned) > 512:
         raise ValueError("prompt is too long (max 512 characters)")
+    if any(ord(ch) < 32 and ch not in "\t\n\r" or ord(ch) == 127 for ch in cleaned):
+        # a NUL can not go on a command line (Popen raises ValueError) and, once saved, broke every later start
+        raise ValueError("prompt contains control characters")
     return cleaned[:255]
 
 
@@ -1066,7 +1103,7 @@ def ensure_started(
                     start_new_session=True,
                     **tools.no_window_kwargs(),
                 )
-            except OSError as exc:
+            except (OSError, ValueError) as exc:        # ValueError: an argument Popen can not pass on
                 _close_daemon_log(log_fh)
                 _LAST_ERROR = f"Failed to launch hypnomix-mrt3d: {exc}"
                 return get_status()
@@ -1667,6 +1704,19 @@ _MRT_CLI_ROLES: dict[int, str] = {
 }
 
 
+def _unique_suffix() -> str:
+    """Milliseconds plus a random part: two renders started in the same millisecond never share a file."""
+    return f"{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
+
+
+def _drop_partial(path: Path) -> None:
+    """A render that failed or timed out leaves no half-written WAV behind."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def render_accompaniment(body: Any) -> tuple[int, dict[str, Any]]:
     """Render offline bar-aligned MRT3 accompaniment via `mrt-generate` (mrt.cpp v0.5.0).
 
@@ -1683,6 +1733,7 @@ def render_accompaniment(body: Any) -> tuple[int, dict[str, Any]]:
     in_path = _env_path(raw_in)
     if not in_path.is_file():
         return 404, {"ok": False, "error": f"input audio file not found: {raw_in}"}
+    in_path = in_path.resolve()          # absolute: a relative name such as "-x.wav" is never read as an option
 
     try:
         cfg_patch = _validate_config_patch(body)
@@ -1739,7 +1790,7 @@ def render_accompaniment(body: Any) -> tuple[int, dict[str, Any]]:
     out_dir.mkdir(parents=True, exist_ok=True)
     safe_stem = "".join(ch if (ch.isalnum() or ch in "-_") else "_" for ch in in_path.stem)[:48] or "clip"
     safe_role = cli_role.replace("+", "_")
-    out_path = out_dir / f"{safe_stem}_hypnojam_{safe_role}_{int(time.time() * 1000)}.wav"
+    out_path = out_dir / f"{safe_stem}_hypnojam_{safe_role}_{_unique_suffix()}.wav"
 
     comp = compute_backend()
     style_g = max(-1.0, min(4.0, float(merged["style_strength"])))
@@ -1774,12 +1825,15 @@ def render_accompaniment(body: Any) -> tuple[int, dict[str, Any]]:
             **tools.no_window_kwargs(),
         )
     except subprocess.TimeoutExpired:
+        _drop_partial(out_path)
         return 504, {"ok": False, "error": "HypnoJam offline render timed out."}
     except OSError as exc:
+        _drop_partial(out_path)
         return 500, {"ok": False, "error": f"Failed to run mrt-generate: {exc}"}
 
     elapsed_s = round(time.monotonic() - t0, 3)
     if proc.returncode != 0 or not out_path.is_file():
+        _drop_partial(out_path)
         tail = (proc.stderr or proc.stdout or "").strip()[-400:]
         return 500, {
             "ok": False,
@@ -1860,6 +1914,7 @@ def generate_from_midi(body: Any) -> tuple[int, dict[str, Any]]:
         continue_path = _env_path(raw_cont)
         if not continue_path.is_file():
             return 404, {"ok": False, "error": f"continue audio file not found: {raw_cont}"}
+        continue_path = continue_path.resolve()
 
     notes_lines: list[str] = []
     raw_notes = body.get("notes")
@@ -1872,10 +1927,10 @@ def generate_from_midi(body: Any) -> tuple[int, dict[str, Any]]:
             st = _safe_float_or_none(item.get("start"))
             dur = _safe_float_or_none(item.get("duration"))
             pitch = item.get("pitch")
-            if st is None or st < 0.0:
-                return 400, {"ok": False, "error": f"notes[{idx}].start must be >= 0"}
-            if dur is None or dur <= 0.0:
-                return 400, {"ok": False, "error": f"notes[{idx}].duration must be > 0"}
+            if st is None or st < 0.0 or st > 3600.0:
+                return 400, {"ok": False, "error": f"notes[{idx}].start must be between 0 and 3600 seconds"}
+            if dur is None or dur <= 0.0 or dur > 3600.0:
+                return 400, {"ok": False, "error": f"notes[{idx}].duration must be > 0 and at most 3600 seconds"}
             if isinstance(pitch, bool) or not isinstance(pitch, int) or pitch < 0 or pitch > 127:
                 return 400, {"ok": False, "error": f"notes[{idx}].pitch must be an integer 0..127"}
             notes_lines.append(f"{st:.4f} {dur:.4f} {pitch}")
@@ -1894,7 +1949,7 @@ def generate_from_midi(body: Any) -> tuple[int, dict[str, Any]]:
     mrt2_gguf, codec_gguf = mrt2
     out_dir = _hypnomix_home() / "hypnojam-renders"
     out_dir.mkdir(parents=True, exist_ok=True)
-    ts = int(time.time() * 1000)
+    ts = _unique_suffix()
     out_path = out_dir / f"mrt2_generate_{ts}.wav"
     notes_tmp: Path | None = None
 
@@ -1934,8 +1989,10 @@ def generate_from_midi(body: Any) -> tuple[int, dict[str, Any]]:
             **tools.no_window_kwargs(),
         )
     except subprocess.TimeoutExpired:
+        _drop_partial(out_path)
         return 504, {"ok": False, "error": "HypnoJam MRT2 MIDI render timed out."}
     except OSError as exc:
+        _drop_partial(out_path)
         return 500, {"ok": False, "error": f"Failed to run mrt-generate --generate: {exc}"}
     finally:
         if notes_tmp is not None:
@@ -1946,6 +2003,7 @@ def generate_from_midi(body: Any) -> tuple[int, dict[str, Any]]:
 
     elapsed_s = round(time.monotonic() - t0, 3)
     if proc.returncode != 0 or not out_path.is_file():
+        _drop_partial(out_path)
         tail = (proc.stderr or proc.stdout or "").strip()[-400:]
         return 500, {
             "ok": False,

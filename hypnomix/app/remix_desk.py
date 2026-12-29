@@ -72,6 +72,7 @@ LOST_SECONDS = 180                  # marked as started and nothing more: the ap
 SILENT_SECONDS = 3 * 3600           # an agent that has not reported for this long is taken for gone
 PAUSES = (60, 120, 300, 900, 1800, 3600)
 KEPT_DAYS = 30
+MAX_ANSWERS = 2000                 # answers kept for Idempotency-Key repeats: the oldest go first
 SHOWN = ("id", "kind", "status", "slug", "song", "letter", "remixName", "version", "note", "comments", "createdAt", "claimedAt", "doneAt",
          "progress", "progressAt", "resultLetter", "resultVersion", "resultNote", "error")
 
@@ -579,7 +580,8 @@ class Desk:
         if not key:
             with self._lock():
                 return self._write(method, parts, query, body, kind)
-        kept = self.home / "answers" / (hashlib.sha256(f"{method} {route} {key}".encode("utf-8", "replace")).hexdigest() + ".json")
+        who = f"phone {self._asker.device}" if self._phone else "this computer"   # two phones that pick one key never share an answer
+        kept = self.home / "answers" / (hashlib.sha256(f"{method} {route} {key} {who}".encode("utf-8", "replace")).hexdigest() + ".json")
         with self._lock():                                          # a repeat that comes while the first one runs waits here
             old = AT.load_json(kept, None, warn=False)
             if old:
@@ -589,7 +591,9 @@ class Desk:
             try:
                 status, out = self._write(method, parts, query, body, kind)
             except Refused as r:
-                if "Retry-After" not in r.headers:                  # "try again later" is not the last word on this key
+                # "try again later" is not the last word on this key; a request that was refused as asked (no such route,
+                # a bad body) changed nothing, so sending it again gives the same answer and nothing is kept for it
+                if "Retry-After" not in r.headers and r.status not in (400, 404):
                     self._keep(kept, r.status, {"error": r.message})
                 raise
             self._keep(kept, status, out)
@@ -599,6 +603,12 @@ class Desk:
     def _keep(path, status, out):
         paths.private_dir(path.parent)
         AT.write_text(path, json.dumps([status, out]), backup=False)
+        try:                                                        # a new key on every request can not fill the disk
+            kept = sorted(os.scandir(path.parent), key=lambda e: e.stat().st_mtime)
+            for e in kept[:max(0, len(kept) - MAX_ANSWERS)]:
+                os.unlink(e.path)
+        except OSError:
+            pass
 
     def _read(self, parts, name):
         if parts == ["manifest.json"]:

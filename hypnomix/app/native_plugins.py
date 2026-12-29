@@ -7,8 +7,9 @@ ever deleted without a backup, no quarantine marks are touched, and an older app
 ones. What was installed (and which version) is remembered in ~/.hypnomix/native-plugins.json, so a newer app can offer
 the update through plugin_updates.
 
-Big add-ons (HypnoJam's engine and model, about 25 GB) are never inside the app: they are listed as an optional download,
-fetched only on a click, with progress, Cancel, resume and a SHA-256 check (see the "optional" half of this file).
+Big add-ons (HypnoJam's engine and model, about 1.9 GB) are never inside the app: they are listed as an optional download,
+fetched only on a click, with progress, Cancel, resume and a SHA-256 check (see the "optional" half of this file). An entry
+with "via_extra" is fetched by Setup > Extras (hypnomix/extras.py) instead, and its row says where to get it.
 """
 import hashlib, json, os, platform, re, shutil, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from pathlib import Path
@@ -434,14 +435,28 @@ def _present(entry):
     return bool(fs) and all((_root() / f["path"]).is_file() and (_root() / f["path"]).stat().st_size == f["size"] for f in fs)
 
 
+def _via_extra_message(o):
+    """Where an entry fetched by Setup > Extras is downloaded ("" when it names no extra this version has)."""
+    name = o.get("via_extra")
+    if not isinstance(name, str) or not name:
+        return ""
+    try:
+        from hypnomix import extras
+        title = extras.EXTRAS[name]["title"]
+    except Exception:
+        return ""
+    return f"Download it in Setup > Extras > {title}."
+
+
 def _optional_view(o):
     fs = _files(o)
     ok = platform_supported(o.get("platform"))
+    unpublished = _via_extra_message(o) or "Not published yet: it will appear here once the project posts it."
     return dict(supported=ok, unsupported_reason=unsupported_reason(o.get("platform")),
                 id=o["id"], name=o.get("name", o["id"]), description=o.get("description", ""), size_text=o.get("size_text", ""),
                 size=sum(f["size"] for f in fs), published=bool(fs), installed=_present(o),
                 checked=False,                                          # never ticked for the person
-                message=unsupported_reason(o.get("platform")) if not ok else "" if fs else "Not published yet: it will appear here once the project posts it.")
+                message=unsupported_reason(o.get("platform")) if not ok else "" if fs else unpublished)
 
 
 def _fmt_gb(n):

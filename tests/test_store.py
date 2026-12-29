@@ -69,7 +69,7 @@ class Catalogue(unittest.TestCase):
         self.assertGreater(tuple(map(int, data["version"].split("."))), (2026, 11, 26))
         self.assertGreater(len(data["items"]), 26)
         # the article names every format the filter offers (the page builds the filter from these) and no vendor is a person's handle
-        article = open(Path(__file__).resolve().parent.parent / "hypnomix/app/wiki/articles/18-store.html", encoding="utf-8").read()
+        article = (Path(__file__).resolve().parent.parent / "hypnomix/app/wiki/articles/18-store.html").read_text(encoding="utf-8")
         for f in {f for it in data["items"] for f in it.get("formats", [])}:
             self.assertIn(f, article.split("and licence")[0].split("format (")[-1], f)
         self.assertNotIn("TheWaveWarden", {it.get("vendor") for it in data["items"]})

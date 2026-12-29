@@ -998,8 +998,10 @@ def _write_clip_excerpt(
     folder.mkdir(parents=True, exist_ok=True)
     dest = folder / f"{sources[0].stem}.wav"
     subtype = infos[0].subtype if infos[0].subtype in ("PCM_16", "PCM_24", "FLOAT") else "FLOAT"
-    readers = [sf.SoundFile(str(p)) for p in sources]
+    readers = []
     try:
+        for p in sources:                     # opened one by one inside the try: a second file that fails to open
+            readers.append(sf.SoundFile(str(p)))   # never leaves the first one open (and locked, on Windows)
         channels = len(readers) if len(readers) > 1 else infos[0].channels
         with sf.SoundFile(str(dest), "w", samplerate=sr, channels=channels, subtype=subtype, format="WAV") as out:
             for r in readers:

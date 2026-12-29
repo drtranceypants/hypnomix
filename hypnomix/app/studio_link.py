@@ -61,6 +61,7 @@ BASE = "/api/link/v1/"
 LINK_VERSION = 1
 MAX_BODY = 4096
 MAX_CONNECTIONS = 32
+MAX_PER_ADDRESS = 8               # open connections from one other device: one device on the Wi-Fi can not take every slot
 MAX_DEVICES = 32
 IDLE_SECONDS = 20
 READ_SECONDS = 10
@@ -611,6 +612,7 @@ class LinkServer(LocalServer):
         self.pairing, self.desktop, self.desk, self.watchdog = pairing, desktop, desk, watchdog
         self._room = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self._live, self._live_lock, self._closed = set(), threading.Lock(), False
+        self._per_address = {}                                          # address -> open connections (not counted: this computer)
         super().__init__(address, Handler)
         threading.Thread(target=self.serve_forever, args=(0.1,), name="studio-link", daemon=True).start()
 
@@ -618,18 +620,34 @@ class LinkServer(LocalServer):
         return shareable(client_address[0]) or client_address[0].startswith("127.")
 
     def process_request(self, request, client_address):
-        if not self._room.acquire(blocking=False):
-            return self.shutdown_request(request)
+        host = client_address[0]
+        counted = not host.startswith("127.")
         with self._live_lock:
-            self._live.add(request)
+            if counted and self._per_address.get(host, 0) >= MAX_PER_ADDRESS:
+                full = True
+            else:
+                full = not self._room.acquire(blocking=False)
+            if not full:
+                self._live.add(request)
+                if counted:
+                    self._per_address[host] = self._per_address.get(host, 0) + 1
+        if full:
+            return self.shutdown_request(request)
         super().process_request(request, client_address)
 
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
         finally:
+            host = client_address[0]
             with self._live_lock:
                 self._live.discard(request)
+                if not host.startswith("127."):
+                    left = self._per_address.get(host, 0) - 1
+                    if left > 0:
+                        self._per_address[host] = left
+                    else:
+                        self._per_address.pop(host, None)        # never grows with addresses that have gone
             self._room.release()
 
     def handle_error(self, request, client_address):
