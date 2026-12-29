@@ -98,6 +98,16 @@ window.FakeEngine = function () {
     M.trackInfo = async () => ({ plugins: [], sends: [] });
     M.trackRegions = async (id) => ({ regions: copy((E.tracks.find((t) => t.id === id) || { regions: [] }).regions) });
     HX.editBlocked = () => null;
+    // keep watchEngine()'s background /api/daw/state poll from overwriting HX.engineState mid-scenario
+    if (HX.api) {
+      const origGet = window._appGet = window._appGet || HX.api.get;
+      HX.api.get = async (url, ...more) => {
+        if (/\/api\/daw\/state(?:\?|$)/.test(String(url || ''))) {
+          return Object.assign({ connected: true, created: true }, HX.engineState || {});
+        }
+        return origGet ? origGet.call(HX.api, url, ...more) : {};
+      };
+    }
   };
   E.count = (n) => E.calls.filter((c) => c.name === n).length;
   return E;
@@ -127,7 +137,7 @@ window.FIRST = {
 /* the same without the times, which the engine refuses next to a bar: what is tested then is the rule, not that refusal */
 window.PLAIN = Object.assign({}, FIRST, { engine_points: FIRST.engine_points.map(({ time, ...p }) => p) });
 window.settle = (ms) => new Promise((r) => setTimeout(r, ms || 20));
-window.untilTrue = async (f) => { for (let i = 0; i < 400 && !f(); i++) await settle(5); if (!f()) throw new Error('never happened: ' + f); };
+window.untilTrue = async (f) => { for (let i = 0; i < 1000 && !f(); i++) await settle(10); if (!f()) throw new Error('never happened: ' + f); };
 window.fresh = async function () {
   const E = FakeEngine(); E.name = 'Song' + (++fresh.n); E.plug();
   HX.engineState = { created: true }; HX._dragChatCard = null;

@@ -206,6 +206,18 @@ def build_session(root):
         ids = _track_ids(eng)
         eng.tool("plugin_add", {"id": ids["Muted"], "uniqueId": BLOCKED_ID})
         eng.tool("track_set_mute", {"id": ids["Muted"], "value": True})
+        # track_set_mute is queued asynchronously by the engine (daw_assist.SETTLES); confirm it settled before saving
+        mute_deadline = time.monotonic() + 10.0
+        muted_ok = False
+        while time.monotonic() < mute_deadline:
+            mi = eng.tool("track_get_info", {"id": ids["Muted"]}) or {}
+            if bool(mi.get("mute") or mi.get("muted")):
+                muted_ok = True
+                break
+            eng.tool("track_set_mute", {"id": ids["Muted"], "value": True})
+            time.sleep(0.1)
+        if not muted_ok:
+            raise RuntimeError(f"Muted track did not settle mute=True before session_save: {mi}")
         eng.tool("plugin_add", {"id": ids["Master"], "uniqueId": BLOCKED_ID})
         for name in ("Keys", "Pads"):
             eng.tool("tracks_add", {"type": "midi", "name": name, "count": 1})
