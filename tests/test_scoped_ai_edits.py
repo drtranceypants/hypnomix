@@ -1095,8 +1095,9 @@ eval(src);
         for cls in (".hx-aai-scope-pill", ".hx-aai-try3", ".hx-scoped-bar", ".hx-scoped-reach.is-clean", ".hx-scoped-reach.is-warn"):
             self.assertIn(cls, css)
         self.assertIn("width: max-content;", css)
-        self.assertIn("max-width: min(760px, calc(100vw - 24px));", css)
+        self.assertIn("max-width: min(860px, calc(100vw - 24px));", css)
         self.assertIn("bottom: 52px;", css)
+        self.assertIn("body.hx-has-scoped-bar .toast", css)
 
     @needs_node
     def test_peaks_stripping_safe_label_auto_verify_engine_sync_and_manual_edit_guard(self):
@@ -1232,17 +1233,24 @@ global.fetch = async (url, opts) => {{
     return {{ ok: true, status: 200, json: async () => ({{ ok: true, mark_id: 'm_auto', scope: bodyObj.scope, ab_mode: 'before', variants: [], undone: [] }}) }};
   }}
   if (url.endsWith('/verify')) {{
+    const tr3 = bodyObj && bodyObj.after_state && Array.isArray(bodyObj.after_state.tracks)
+      ? bodyObj.after_state.tracks.find((t) => t.id === 'tr_3')
+      : null;
+    const tr3Dirty = !!(tr3 && Number(tr3.faderDb) !== -3.0);
+    const reach = tr3Dirty
+      ? {{ ok: false, violations: [{{ kind: 'track_out_of_scope', detail: 'Track tr_3 faderDb changed' }}], summary: '1 out-of-scope' }}
+      : {{ ok: true, violations: [], summary: 'Scope clean' }};
     return {{
       ok: true,
       status: 200,
       json: async () => ({{
         ok: true,
         mark_id: 'm_auto',
-        slot: 1,
+        slot: bodyObj && bodyObj.variant_slot ? bodyObj.variant_slot : 1,
         ab_mode: 'after',
-        active_variant: 1,
-        variants: [{{ slot: 1, label: 'Take 1', reach_check: {{ ok: true, violations: [] }} }}],
-        reach_check: {{ ok: true, violations: [], summary: 'Scope clean' }},
+        active_variant: bodyObj && bodyObj.variant_slot ? bodyObj.variant_slot : 1,
+        variants: [{{ slot: 1, label: 'Take 1', reach_check: reach }}],
+        reach_check: reach,
       }}),
     }};
   }}
@@ -1323,8 +1331,19 @@ eval(fs.readFileSync({json.dumps(str(ASK_AI_JS))}, 'utf8'));
   await new Promise((r) => setTimeout(r, 120));
   out.verifyCallsAfterAutoHook = fetchLog.filter((f) => f.url.endsWith('/verify')).length;
   out.reachTextAfterAuto = document.getElementById('hxScopedReachBadge').textContent;
-  out.checkNowGoneAfterVerify = document.getElementById('hxScopedCheckBtn') === null;
+  out.checkNowVisibleAfterVerify = document.getElementById('hxScopedCheckBtn') !== null;
   out.abEnabledAfterVerify = !document.getElementById('hxScopedAbBtn').disabled;
+  out.bodyHasScopedClassWhileActive = body.classList.contains('hx-has-scoped-bar');
+
+  // 4b. Second AI card under the SAME mark touches out-of-scope tr_3 -> MUST re-verify into active slot!
+  HX.S.session.tracks[3].faderDb = -9.0;
+  HX.emit('edit', {{ label: 'Assistant: Card 2 stray fader', source: 'assistant', ops: [] }});
+  await new Promise((r) => setTimeout(r, 120));
+  const verifyReqs = fetchLog.filter((f) => f.url.endsWith('/verify'));
+  out.verifyCallsAfterSecondCard = verifyReqs.length;
+  out.secondVerifySlot = verifyReqs.length >= 2 ? verifyReqs[1].body.variant_slot : null;
+  out.reachTextAfterSecondCard = document.getElementById('hxScopedReachBadge').textContent;
+  out.reachWarnAfterSecondCard = document.getElementById('hxScopedReachBadge').classList.contains('is-warn');
 
   // 5. Toggle A/B syncs via HX.commit + MCP engine calls AND preserves live peaks & references!
   await HX.scopedEdits.toggleAB();
@@ -1347,6 +1366,7 @@ eval(fs.readFileSync({json.dumps(str(ASK_AI_JS))}, 'utf8'));
   const rejConfirm = await HX.scopedEdits.reject();
   out.secondRejectRestored = !!rejConfirm.restored;
   out.activeAfterConfirm = HX.scopedEdits.getState().active;
+  out.bodyHasScopedClassAfterClose = body.classList.contains('hx-has-scoped-bar');
   out.faderRestored = HX.S.session.tracks[0].faderDb;
   out.peaksStillPreserved = HX.S.session.tracks[0].clips[0].peaks === heavyPeaks;
 
@@ -1367,8 +1387,14 @@ eval(fs.readFileSync({json.dumps(str(ASK_AI_JS))}, 'utf8'));
         self.assertTrue(res["abDisabledWhileAwaiting"])
         self.assertEqual(res["verifyCallsAfterAutoHook"], 1)
         self.assertEqual(res["reachTextAfterAuto"], "Scope clean")
-        self.assertTrue(res["checkNowGoneAfterVerify"])
+        self.assertTrue(res["checkNowVisibleAfterVerify"])
         self.assertTrue(res["abEnabledAfterVerify"])
+        self.assertTrue(res["bodyHasScopedClassWhileActive"])
+        self.assertEqual(res["verifyCallsAfterSecondCard"], 2)
+        self.assertEqual(res["secondVerifySlot"], 1)
+        self.assertEqual(res["reachTextAfterSecondCard"], "1 out-of-scope")
+        self.assertTrue(res["reachWarnAfterSecondCard"])
+        self.assertFalse(res["bodyHasScopedClassAfterClose"])
         self.assertTrue(res["sameTracksArray"])
         self.assertTrue(res["sameTrack0Obj"])
         self.assertTrue(res["sameClip0Obj"])

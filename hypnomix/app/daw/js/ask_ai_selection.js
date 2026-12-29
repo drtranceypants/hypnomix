@@ -1289,6 +1289,9 @@
       reviewBarEl.remove();
     }
     reviewBarEl = null;
+    if (document && document.body && document.body.classList && typeof document.body.classList.remove === 'function') {
+      document.body.classList.remove('hx-has-scoped-bar');
+    }
   }
 
   function renderReviewBar() {
@@ -1326,13 +1329,16 @@
     abBtn.disabled = !hasVariants;
     if (isAfter) abBtn.classList.add('is-on');
 
-    const checkBtn = scopedState.awaitingEdit
-      ? h('button.hx-scoped-btn#hxScopedCheckBtn', {
-        type: 'button',
-        title: 'Run Reach Check against the current session now',
-        onclick: () => { scopedEdits.verify(); },
-      }, 'Check Now')
-      : null;
+    const checkBtn = h('button.hx-scoped-btn#hxScopedCheckBtn', {
+      type: 'button',
+      title: 'Run Reach Check against the current session now',
+      onclick: () => {
+        const slot = (!scopedState.awaitingEdit && (!scopedState.try_three || scopedState.variants.length >= 3))
+          ? (scopedState.active_variant || 1)
+          : null;
+        scopedEdits.verify(null, slot ? { variant_slot: slot } : {});
+      },
+    }, 'Check Now');
 
     const rejectLabel = scopedState.rejectConfirmPending
       ? ' Confirm Take Back'
@@ -1395,7 +1401,12 @@
       warnList);
 
     reviewBarEl = bar;
-    if (document.body) document.body.append(bar);
+    if (document.body) {
+      document.body.append(bar);
+      if (document.body.classList && typeof document.body.classList.add === 'function') {
+        document.body.classList.add('hx-has-scoped-bar');
+      }
+    }
     return bar;
   }
 
@@ -1698,16 +1709,25 @@
     return true;
   }
 
-  function scheduleAutoVerify(summary, delayMs) {
+  function scheduleAutoVerify(summary, delayMs, opts) {
     if (!scopedState.active || applyingSnapshot) return;
     if (autoVerifyTimer) clearTimeout(autoVerifyTimer);
+    const o = opts || {};
     autoVerifyTimer = setTimeout(() => {
       autoVerifyTimer = null;
       if (!scopedState.active || applyingSnapshot) return;
       const snap = captureSessionSnapshot();
       if (!hasSnapshotChangedSinceKnown(snap)) return;
-      scopedEdits.verify(snap, { summary: summary || '', silent: true });
+      const vOpts = { summary: summary || '', silent: true };
+      if (o.variant_slot) vOpts.variant_slot = o.variant_slot;
+      scopedEdits.verify(snap, vOpts);
     }, delayMs == null ? 60 : delayMs);
+  }
+
+  function autoVerifySlotForAssistant() {
+    if (scopedState.awaitingEdit) return null;
+    if (scopedState.try_three && scopedState.variants.length < 3) return null;
+    return scopedState.active_variant || 1;
   }
 
   let scopedAutoHooksBound = false;
@@ -1719,15 +1739,14 @@
       const src = entry && entry.source;
       if (src === 'scoped-edit') return;
       const isAssistantEdit = src === 'assistant';
-      if (scopedState.awaitingEdit || (isAssistantEdit && scopedState.try_three && scopedState.variants.length < 3)) {
-        scheduleAutoVerify(entry && entry.label ? String(entry.label) : '', 40);
+      if (scopedState.awaitingEdit || isAssistantEdit) {
+        const slot = isAssistantEdit ? autoVerifySlotForAssistant() : null;
+        scheduleAutoVerify(entry && entry.label ? String(entry.label) : '', 40, slot ? { variant_slot: slot } : null);
         return;
       }
-      if (!isAssistantEdit) {
-        scopedState.userEditedSinceMark = true;
-        scopedState.rejectConfirmPending = false;
-        renderReviewBar();
-      }
+      scopedState.userEditedSinceMark = true;
+      scopedState.rejectConfirmPending = false;
+      renderReviewBar();
     });
     HX.on('assistant', (ev) => {
       if (!scopedState.active || applyingSnapshot || !ev) return;
@@ -1736,13 +1755,13 @@
         || ev.what === 'reply'
         || ev.what === 'turn-complete';
       if (!completed) return;
-      if (scopedState.awaitingEdit || (scopedState.try_three && scopedState.variants.length < 3)) {
-        scheduleAutoVerify('', 120);
-      }
+      const slot = autoVerifySlotForAssistant();
+      scheduleAutoVerify('', 120, slot ? { variant_slot: slot } : null);
     });
     const onSessionRefresh = () => {
-      if (!scopedState.active || !scopedState.awaitingEdit || applyingSnapshot) return;
-      scheduleAutoVerify('', 80);
+      if (!scopedState.active || applyingSnapshot || scopedState.userEditedSinceMark) return;
+      const slot = autoVerifySlotForAssistant();
+      scheduleAutoVerify('', 80, slot ? { variant_slot: slot } : null);
     };
     HX.on('session-light', onSessionRefresh);
     HX.on('session', onSessionRefresh);

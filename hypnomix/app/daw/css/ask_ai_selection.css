@@ -436,7 +436,7 @@
   transform: translateX(-50%);
   z-index: 1042;
   width: max-content;
-  max-width: min(760px, calc(100vw - 24px));
+  max-width: min(860px, calc(100vw - 24px));
   background: var(--bg1, #181a20);
   color: var(--tx0, #f3f5f8);
   border: 1px solid var(--line2, #3c4250);
@@ -447,6 +447,11 @@
   flex-direction: column;
   gap: 6px;
   box-sizing: border-box;
+}
+
+body.hx-has-scoped-bar .toast,
+body.hx-has-scoped-bar #toast {
+  bottom: 144px !important;
 }
 
 .hx-scoped-row {
