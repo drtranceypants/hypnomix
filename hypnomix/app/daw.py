@@ -6483,23 +6483,57 @@ def _normalize_session_root_dir(raw_root):
     return None
 
 
+def _dir_has_symlink_component(path, stop_at=None):
+    """True if path (or any component below stop_at) is a symlink or Windows reparse point."""
+    p = Path(path)
+    stop = Path(stop_at) if stop_at is not None else None
+    cur = p
+    chain = []
+    while True:
+        chain.append(cur)
+        if stop is not None and cur == stop:
+            break
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    for comp in reversed(chain):
+        if stop is not None and comp == stop:
+            continue
+        try:
+            st = os.lstat(comp)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+        if stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0):
+            return True
+    return False
+
+
 def _audio_to_midi_managed_dirs():
-    """Return HypnoMix's own managed clip/pad temp directories (only specific subdirs, never raw tempdir)."""
+    """Return HypnoMix's own managed clip/pad temp directories (only real non-symlink subdirs, never raw tempdir)."""
     dirs = []
-    tmp_root = Path(tempfile.gettempdir())
+    tmp_root = Path(os.path.realpath(tempfile.gettempdir()))
     candidates = [
-        tmp_root / "hypnodaw" / "clip_files",
-        tmp_root / "hypnodaw_pad_instruments",
+        (tmp_root, tmp_root / "hypnodaw" / "clip_files"),
+        (tmp_root, tmp_root / "hypnodaw_pad_instruments"),
     ]
     app_home = os.environ.get("HYPNOMIX_APP_HOME")
     if app_home:
-        candidates.append(Path(app_home).expanduser() / "clip_files")
-    for cand in candidates:
+        ah = Path(app_home).expanduser()
+        if ah.is_dir():
+            ah_real = Path(os.path.realpath(ah))
+            candidates.append((ah_real, ah_real / "clip_files"))
+    for base, cand in candidates:
         try:
-            if cand.is_dir():
-                real = Path(os.path.realpath(cand))
-                if real not in dirs:
-                    dirs.append(real)
+            if _dir_has_symlink_component(cand, stop_at=base):
+                continue
+            st = os.lstat(cand)
+            if not stat.S_ISDIR(st.st_mode):
+                continue
+            real = Path(os.path.realpath(cand))
+            if real.is_relative_to(base) and real not in dirs:
+                dirs.append(real)
         except OSError:
             continue
     return dirs
@@ -6626,6 +6660,15 @@ def _load_wav_samples(wav_path):
             arr = arr.reshape(-1, nch).mean(axis=1)
         return arr, sr
     except (wave.Error, EOFError):
+        try:
+            import soundfile as sf
+            info = sf.info(str(p))
+            if info.frames > MAX_AUDIO_TO_MIDI_FRAMES:
+                raise ValueError("audio file exceeds maximum supported frame count")
+        except ValueError:
+            raise
+        except Exception:
+            pass
         from hypnomix.core import dsp
         try:
             y, sr = dsp.load(str(p))
@@ -6732,14 +6775,19 @@ def slice_pad_instrument_post(body):
         return 400, {"error": f"invalid numeric parameter: {e}"}
 
     out_root = None
+    out_base = None
     active_sess = ENGINE.session or (str(Path(ENGINE.new[0]) / ENGINE.new[1]) if ENGINE.new else None)
     if active_sess:
         sp = Path(active_sess).resolve()
         sess_base = sp.parent if sp.is_file() else sp
         if sess_base.is_dir():
-            out_root = sess_base / "pad_instruments"
+            out_base = Path(os.path.realpath(sess_base))
+            out_root = out_base / "pad_instruments"
     if out_root is None:
-        out_root = Path(tempfile.gettempdir()) / "hypnodaw_pad_instruments"
+        out_base = Path(os.path.realpath(tempfile.gettempdir()))
+        out_root = out_base / "hypnodaw_pad_instruments"
+    if _dir_has_symlink_component(out_root, stop_at=out_base):
+        return 400, {"error": "pad instrument output directory cannot be a symbolic link"}
     out_root.mkdir(parents=True, exist_ok=True)
 
     resolved_path = None

@@ -278,6 +278,28 @@ class TestDawAudioToMidiEndpoint(unittest.TestCase):
                 self.assertEqual(c_big, 400, b_big)
                 self.assertIn("size", b_big.get("error", "").lower())
 
+            # Symlinked managed dir under HYPNOMIX_APP_HOME is ignored (cannot escape to outside_dir)
+            if has_symlink:
+                fake_home = root / "app_home"
+                fake_home.mkdir()
+                os.symlink(str(other_dir), str(fake_home / "clip_files"))
+                with mock.patch.dict(os.environ, {"HYPNOMIX_APP_HOME": str(fake_home)}), \
+                        mock.patch.object(daw.ENGINE, "session", str(sess_file)):
+                    c_mdir, _ = daw.audio_to_midi_post({
+                        "action": "convert", "mode": "melody", "bpm": 120.0, "path": str(out_wav),
+                    })
+                    self.assertIn(c_mdir, (400, 404))
+
+            # 24-bit WAV exceeding frame cap is rejected via soundfile.info BEFORE dsp.load decodes it
+            import soundfile as sf
+            from hypnomix.core import dsp
+            wav24 = sess_dir / "audio" / "hi24.wav"
+            sf.write(str(wav24), sig.astype(np.float32), sr, subtype="PCM_24")
+            with mock.patch.object(daw, "MAX_AUDIO_TO_MIDI_FRAMES", 100), \
+                    mock.patch.object(dsp, "load", side_effect=AssertionError("dsp.load should not run")):
+                with self.assertRaises(ValueError):
+                    daw._load_wav_samples(wav24)
+
     def test_studio_ui_wiring(self):
         root = Path(__file__).resolve().parents[1]
         index_html = (root / "hypnomix/app/daw/index.html").read_text(encoding="utf-8")

@@ -37,6 +37,16 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
+## What's new in v2.3.2
+
+`v2.3.2` adds multi-instrument + drum Audio-to-MIDI (**Dettato**), zero-config **LiveOSCQuery** auto-detection for Ableton Live 12.1+, deeper masking/phase findings, REAPER & HypnoDAW MIDI doubling and Workshop landing, plus a deep speed, reliability, and security hardening pass (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **Dettato multi-instrument + drum Audio-to-MIDI (`Setup → Extras`, Apache-2.0, Python 3.10+):** right-click any audio clip and pick **Split by Instrument (Dettato)** to transcribe polyphonic instruments and drums together in a single pass onto per-instrument MIDI tracks (reversible with one Undo).
+- **Auto-detected LiveOSCQuery (MIT, port 7120):** connects automatically to Ableton Live 12.1+ when LiveOSCQuery is running (with root-tree and 2 MiB safety guards, falling back seamlessly to AbletonOSC), shown in `hypnomix doctor` and the app's Live tab.
+- **Buried parts & phase sum-deficit checks (`buried-*`, `phase-sum-*`):** `scan` and `masking` ignore reverb/delay/aux returns, flag buried leads and correlated phase sum loss, and render dedicated badges in Review plus DAW-specific checklists in `handoff`.
+- **REAPER & HypnoDAW parity:** `hypnomix colour --family double` now writes muted MIDI doubling tracks into `.rpp` and `.ardour` snapshots, and `hypnomix land --to ardour` lands Workshop parts directly into new HypnoDAW snapshots.
+- **Faster, steadier, safer:** 7.4× faster `session/render` import, 3× fewer STFT passes in `masking`, 60 s GPU-probe caching in HypnoJam, NumPy `<2.6` / Numba compatibility fix, macOS WebKit zoom overflow fix (`0 px` overflow at 70/100/130%), and strict session-path / symlink / unlock / Studio Link / Remix Desk security hardening.
+
 ## What's new in v2.3.1
 
 `v2.3.1` ships the working local **HypnoJam** AI bandmate engine via `mrt.cpp` v0.5.0 (MIT) + Magenta RealTime 3 (CC-BY-4.0 weights) plus Silent Guide Track routing and MRT2 MIDI-to-audio support (see [CHANGELOG.md](CHANGELOG.md)):
@@ -593,7 +603,7 @@ The engine's source is public at https://github.com/drtranceypants/hypnomix-daw.
 
 **The easy way: download an installer.** Every installer carries its own Python, ffmpeg and Rubber Band (the official GPL program, run on its own; its licence and source are in the app's `licenses/rubberband` folder and attached to every release), so there is nothing else to set up.
 
-**HypnoMix's own plug-ins come inside the app.** HypnoBass, HypnoBoard, HypnoHarmony, HypnoJam (Apple-silicon Mac only), HypnoMaster, HypnoChannel, HypnoVocal, HypnoBalance, HypnoSampler, HypnoDrumGate, HypnoShimmer and The Hypnotizer (CLAP and VST3 on Mac and Windows, plus Audio Unit on a Mac; source in [`native/`](native/)) are inside every installer. The first time the app opens after Setup it asks **Install the HypnoMix plug-ins (recommended)**: **Install all**, **Install chosen** or **Not now** (the same list is in Setup, Extras). They are copied into your own plug-in folders, so no password is needed, and anything with the same name is saved to `~/.hypnomix/plugin-backups/` first. Restart your music program afterwards so it finds them. HypnoJam's AI engine and model (about 25 GB) are not in the installer and are not released yet; once published, they will appear as an optional download in Setup → Extras. To build them yourself: `tools/build_native_plugins.sh` (Mac) or `tools\build_native_plugins.ps1` (Windows).
+**HypnoMix's own plug-ins come inside the app.** HypnoBass, HypnoBoard, HypnoHarmony, HypnoJam (Apple-silicon Mac only), HypnoMaster, HypnoChannel, HypnoVocal, HypnoBalance, HypnoSampler, HypnoDrumGate, HypnoShimmer and The Hypnotizer (CLAP and VST3 on Mac and Windows, plus Audio Unit on a Mac; source in [`native/`](native/)) are inside every installer. The first time the app opens after Setup it asks **Install the HypnoMix plug-ins (recommended)**: **Install all**, **Install chosen** or **Not now** (the same list is in Setup, Extras). They are copied into your own plug-in folders, so no password is needed, and anything with the same name is saved to `~/.hypnomix/plugin-backups/` first. Restart your music program afterwards so it finds them. HypnoJam's AI engine and model (about 1.9 GB, `mrt.cpp` + Magenta RealTime 3) are not bundled in the installer; download them on demand from **Setup → Extras → HypnoJam AI Bandmate** (Apple Silicon Metal, Windows CUDA/Vulkan, or Linux Vulkan). To build the native plug-ins yourself: `tools/build_native_plugins.sh` (Mac) or `tools\build_native_plugins.ps1` (Windows).
 
 | platform | **HypnoDAW** (Full Free Desktop DAW) | **HypnoMix** (Plugin Suite & DAW Companion, pure MIT) |
 |---|---|---|

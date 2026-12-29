@@ -3,6 +3,73 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [2.3.2] - 2026-12-29
+
+### Added
+- **Multi-instrument + drum Audio-to-MIDI via Dettato (Apache-2.0, optional extra `dettato`, Python 3.10+):** installable
+  from **Setup → Extras** (`hypnomix[dettato]`). Transcribes polyphonic instruments and drums together in a single neural
+  inference pass (`mode="multitrack"`), with **Split by Instrument (Dettato)** in HypnoDAW's clip menu and Clip Inspector
+  creating per-instrument MIDI tracks (including channel-10 `is_drum_mode` drums) in one reversible Undo step, plus
+  instrument breakdown toasts and automatic fallback when Dettato is not installed.
+- **Auto-detected LiveOSCQuery transport (MIT, port 7120):** `hypnomix/live/oscquery.py` adds a zero-dependency
+  targeted-subtree client for Ableton Live 12.1+'s LiveOSCQuery with root `/` fetch protection (`RootTreeGuardError`),
+  a 2 MiB streaming response cap (`ResponseTooLargeError`), loopback/DNS/redirect guards, automatic detection alongside
+  AbletonOSC in `connect_live()` and `hypnomix live status`, plus visibility in `hypnomix doctor` and the app's Live tab.
+- **Masking & phase sum-deficit upgrades (`buried-*` and `phase-sum-*`):** `hypnomix masking` and `hypnomix scan` now
+  exclude return/reverb/delay/aux stems from clash false positives, detect leads buried under louder parts (`buried-*`),
+  and flag correlated stereo sum-deficit phase cancellations (`phase-sum-*`), with DAW-specific steps in `handoff`
+  (Ableton Live, REAPER, HypnoDAW) and dedicated **Buried part** / **Phase sum deficit** badges in both standalone
+  `REVIEW.html` and the in-app Review view.
+- **`hypnomix colour --family double` for REAPER (`.rpp`) & HypnoDAW (`.ardour`):** writes a switched-off MIDI doubling
+  track directly into REAPER projects (`<SOURCE MIDI>`) and HypnoDAW sessions (`interchange/<session>/midifiles/*.mid`)
+  in a new snapshot beside your project (never in place).
+- **`hypnomix land --to ardour|hypnodaw`:** Workshop parts can now land directly into a new HypnoDAW (`.ardour`) snapshot
+  with MIDI and audio placed under `interchange/<session>/` (structure-checked and read back via `project.load`).
+
+### Performance
+- **7.4× faster `session/render` import (`669 ms → 90 ms`):** lazy-loaded `scipy.signal` on first resample instead of
+  module import.
+- **3× fewer STFT/FFT passes in `masking` / `scan`:** shared `compute_band_frames()` across collision, buried-part, and
+  phase-sum analysis.
+- **Up to 12 s faster HypnoJam status polling on Windows/Linux:** cached GPU probe subprocess results (`nvidia-smi` /
+  `vulkaninfo`) for 60 s.
+- **Single-pass Dettato multi-track transcription:** halves inference time on mixed melodic + drum clips by returning both
+  in one model pass instead of two.
+
+### Fixed & Hardened
+- **NumPy 2.6 / Numba compatibility (`pyproject.toml`):** capped `numpy>=1.23,<2.6` until Numba supports NumPy 2.6
+  (NumPy 2.6.0 removed `np.row_stack`, causing resolvers to backtrack to `numba 0.63.0b1` and break `librosa`), and
+  pinned Playwright CI jobs to Python 3.12.
+- **macOS WKWebView 100% zoom horizontal overflow (`1615 > 1444`):** `app.js` now runs `syncTransportOverflow(true)`
+  synchronously on `scale`, `theme`, and `emulator` changes so `#transport` buttons never overhang after `70% → 100%`
+  zoom transitions.
+- **Security & confinement hardening:**
+  - Confined `/api/daw/audio-to-midi` and `/api/daw/slice-pad-instrument` to the open session and non-symlinked managed
+    directories with file-size (256 MB) and frame-count caps (including 24-bit WAV pre-decode header checks).
+  - Confined `/api/daw/amp-modeler/tone-match` `audio_path` to the open song folder and validated sample rates before
+    reading audio.
+  - Hardened `colour_ardour` and `land` `.ardour` media paths with component-level `lstat` symlink/reparse checks so an
+    adversarial `<Session name>` or symlinked `interchange/` cannot write outside the session folder.
+  - Made `access.py` `issue_unlock_code` atomic under `_LOCK` (preventing concurrent-load eviction), allowed the owner's
+    full token to bypass the 5-guess unlock rate limit over HTTP, limited Studio Link to 8 concurrent connections per
+    remote device (with counter/semaphore release on thread-start failure), scoped Remix Desk `Idempotency-Key` storage
+    per device (caching 2xx only, capped at 2000 files), and fixed a background-thread `StopIteration` in `remix_desk.py`.
+- **Stem batch & HypnoJam reliability:** fixed corrupted batch JSON recovery, `~nosuchuser` 400 handling, pre-read 200-clip
+  folder cap, paused-batch lock release, stuck resume state, NUL-byte prompt rejection, partial WAV cleanup on render
+  failure/timeout, and absolute-path CLI invocation in `daw_hypnojam.py`.
+- **Accurate HypnoJam copy:** updated `native/plugins.json`, store catalogue, `README.md`, `daw_hypnojam.py`, and Wiki
+  pages (`18-setup.html`, `26-features.html`, `20-install.html`, `18-daw.html`) to reflect the shipped 1.9 GB optional
+  `Setup → Extras` download instead of the older "25 GB / not released yet" text.
+- **Eliminated all Python 3.12+ `SyntaxWarning` escape sequences** across `hypnomix/`, `tests/`, and `tools/`.
+
+### Tested / Not yet tried
+- Verified on Apple Silicon (`MacBook-Pro.local`) with real Dettato MPS transcription (`12.56 s` warm on a 20 s song,
+  splitting guitar + drums), native `WKWebView` & real Google Chrome (`1440×900` & `1280×800`, 0 px overflow, 0 errors),
+  independent cross-model security/code audits (`Grok 4.7 High` GO + `Gemini Neon High` Chrome QA), and full macOS +
+  Windows CI.
+- Not yet tried by hand: opening the newly generated REAPER/HypnoDAW `colour --family double` and `land --to ardour`
+  snapshots in live REAPER/HypnoDAW, or driving a live Ableton Live 12.1+ session over LiveOSCQuery.
+
 ## [2.3.1] - 2026-12-27
 
 ### Added

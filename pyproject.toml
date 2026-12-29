@@ -1,6 +1,6 @@
 [project]
 name = "hypnomix"
-version = "2.3.1"
+version = "2.3.2"
 description = "A free studio and song helper: record, write parts, remix, mix and master in HypnoDAW, or beside Ableton Live, REAPER and other DAWs. By clicking, by command, or with an AI agent."
 readme = "README.md"
 license = { text = "MIT" }
