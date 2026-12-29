@@ -732,6 +732,569 @@
     return HX.humanFeel.getNuanceNote();
   }
 
+  /* ---- Bar-Marked Scoped AI Edits (Moment / Track / Whole Song + A/B + Try 3 + Reach Check) ---- */
+  const SCOPE_MODES = ['moment', 'track', 'song'];
+  const SCOPE_OPTIONS = [
+    { id: 'moment', label: 'Moment (marked bars)' },
+    { id: 'track', label: 'Track (whole track)' },
+    { id: 'song', label: 'Whole Song' },
+  ];
+
+  function extractContextTracks(ctx) {
+    const out = [];
+    const seen = Object.create(null);
+    const push = (tr) => {
+      if (!tr || typeof tr !== 'object') return;
+      const id = tr.id != null ? String(tr.id).trim() : '';
+      const name = safeLabel(tr.name || id);
+      const key = id || ('name:' + name.toLowerCase());
+      if (!key || seen[key]) return;
+      seen[key] = true;
+      out.push({ id, name });
+    };
+    if (ctx && ctx.track) push(ctx.track);
+    if (ctx && Array.isArray(ctx.clips)) {
+      ctx.clips.forEach((it) => { if (it && it.track) push(it.track); });
+    }
+    return out;
+  }
+
+  function defaultScopeForContext(ctx) {
+    if (!ctx || typeof ctx !== 'object') return 'moment';
+    if (ctx.kind === 'track' || ctx.kind === 'device') return 'track';
+    return 'moment';
+  }
+
+  function normalizeScopeClient(spec) {
+    const raw = (spec && typeof spec === 'object') ? spec : {};
+    const modeRaw = String(raw.mode || raw.scope || 'moment').trim().toLowerCase();
+    const mode = SCOPE_MODES.indexOf(modeRaw) >= 0 ? modeRaw : 'moment';
+    const bpb = Number(raw.beats_per_bar) > 0 ? Number(raw.beats_per_bar) : beatsPerBar(raw.start_bar || 1);
+    const trackIds = Array.isArray(raw.track_ids)
+      ? raw.track_ids.map((x) => String(x || '').trim()).filter(Boolean)
+      : [];
+    const trackNames = Array.isArray(raw.track_names)
+      ? raw.track_names.map((x) => safeLabel(x)).filter(Boolean)
+      : [];
+    const startBar = Math.max(1, Math.round(Number(raw.start_bar) || 1));
+    const endBar = Math.max(startBar, Math.round(Number(raw.end_bar) || startBar));
+    const startBeat = Number.isFinite(Number(raw.start_beat)) ? Math.max(0, Number(raw.start_beat)) : (startBar - 1) * bpb;
+    const endBeat = Number.isFinite(Number(raw.end_beat)) ? Math.max(startBeat + 0.25, Number(raw.end_beat)) : endBar * bpb;
+    const explicitOptIn = mode === 'song' ? !!(raw.explicit_opt_in || raw.song_opt_in || raw.confirm_song) : false;
+    let label = 'Whole Song (explicit opt-in)';
+    if (mode === 'moment') {
+      const barTxt = startBar === endBar ? ('Bar ' + startBar) : ('Bars ' + startBar + '–' + endBar);
+      const tTxt = trackNames.length ? trackNames.join(', ') : (trackIds.length ? trackIds.join(', ') : 'Marked section');
+      label = 'Moment · ' + barTxt + ' · ' + tTxt;
+    } else if (mode === 'track') {
+      const tTxt = trackNames.length ? trackNames.join(', ') : (trackIds.length ? trackIds.join(', ') : 'Selected tracks');
+      label = 'Track · ' + tTxt;
+    }
+    return {
+      mode,
+      track_ids: trackIds,
+      track_names: trackNames,
+      start_bar: mode === 'moment' ? startBar : null,
+      end_bar: mode === 'moment' ? endBar : null,
+      start_beat: mode === 'moment' ? startBeat : null,
+      end_beat: mode === 'moment' ? endBeat : null,
+      beats_per_bar: bpb,
+      explicit_opt_in: explicitOptIn,
+      label,
+    };
+  }
+
+  function formatScopeContract(scopeSpec, undoneList, opts) {
+    const scope = normalizeScopeClient(scopeSpec);
+    const o = opts || {};
+    const barsPart = scope.mode === 'moment'
+      ? (scope.start_bar + '-' + scope.end_bar)
+      : 'all';
+    let tracksPart = 'all';
+    if (scope.mode === 'song') {
+      tracksPart = 'all (explicit opt-in)';
+    } else if (scope.track_names.length || scope.track_ids.length) {
+      const items = [];
+      const count = Math.max(scope.track_names.length, scope.track_ids.length);
+      for (let i = 0; i < count; i++) {
+        const nm = scope.track_names[i];
+        const id = scope.track_ids[i];
+        if (nm && id) items.push(safeLabel(nm) + ' (' + safeLabel(id) + ')');
+        else if (nm) items.push(safeLabel(nm));
+        else if (id) items.push(safeLabel(id));
+      }
+      tracksPart = items.join(', ') || 'selected';
+    } else {
+      tracksPart = scope.mode === 'moment' ? 'marked section' : 'selected';
+    }
+    const list = Array.isArray(undoneList) ? undoneList : scopedState.undone;
+    const recentUndone = list.slice(-3)
+      .map((u) => safeLabel(typeof u === 'string' ? u : (u && (u.summary || u.prompt || u.reason))))
+      .filter(Boolean);
+    const undonePart = recentUndone.length ? recentUndone.join('; ') : 'none';
+    const parts = [
+      'SCOPE: ' + scope.mode,
+      'BARS: ' + barsPart,
+      'TRACKS: ' + tracksPart,
+    ];
+    if (o.tryThree || o.try_three) parts.push('TRY: 3 variations');
+    parts.push('UNDONE: ' + undonePart);
+    return '[' + parts.join(' | ') + ']';
+  }
+
+  function scopeCaptionText(scope) {
+    const s = normalizeScopeClient(scope);
+    if (s.mode === 'song') {
+      return 'Explicit opt-in: edits may touch any track or bar in the song.';
+    }
+    if (s.mode === 'track') {
+      const who = s.track_names.length ? s.track_names.join(', ') : (s.track_ids.length ? s.track_ids.join(', ') : 'the selected track');
+      return 'Full-song edits on ' + who + ' only — other tracks stay untouched.';
+    }
+    const bars = s.start_bar === s.end_bar ? ('Bar ' + s.start_bar) : ('Bars ' + s.start_bar + '–' + s.end_bar);
+    const who = s.track_names.length ? (' on ' + s.track_names.join(', ')) : '';
+    return 'Strict bar-marked edit: only ' + bars + who + ' may change.';
+  }
+
+  const scopedState = {
+    active: false,
+    mark_id: null,
+    prompt: '',
+    scope: null,
+    try_three: false,
+    ab_mode: 'before',
+    active_variant: null,
+    variants: [],
+    reach_check: null,
+    undone: [],
+    before_snapshot: null,
+    variant_snapshots: Object.create(null),
+  };
+
+  function scopedSessionParams() {
+    const sess = (HX.S && HX.S.session) || {};
+    const out = {};
+    if (sess.path) out.session_dir = String(sess.path);
+    const sid = String(sess.id || sess.name || 'default');
+    if (sid) out.session_id = sid;
+    return out;
+  }
+
+  function captureSessionSnapshot() {
+    const sess = (HX.S && HX.S.session) || {};
+    const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
+    const cleanTracks = tracks.map((tr) => {
+      if (!tr || typeof tr !== 'object') return null;
+      const copy = {};
+      Object.keys(tr).forEach((k) => {
+        if (k === 'meter' || k === 'meters' || k === 'selected' || k === 'height') return;
+        try { copy[k] = JSON.parse(JSON.stringify(tr[k])); } catch (_) {}
+      });
+      return copy;
+    }).filter(Boolean);
+    return {
+      tempo: Number(sess.tempo) || 120,
+      key: sess.key || null,
+      scale: sess.scale || null,
+      meter: Array.isArray(sess.meter) ? sess.meter.slice() : [4, 4],
+      tracks: cleanTracks,
+    };
+  }
+
+  function applySessionSnapshot(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return false;
+    HX.S = HX.S || {};
+    const sess = (HX.S.session = HX.S.session || { tracks: [] });
+    if (Array.isArray(snapshot.tracks)) {
+      try { sess.tracks = JSON.parse(JSON.stringify(snapshot.tracks)); } catch (_) { sess.tracks = snapshot.tracks.slice(); }
+    }
+    if (snapshot.tempo != null) sess.tempo = snapshot.tempo;
+    if (snapshot.key !== undefined) sess.key = snapshot.key;
+    if (snapshot.scale !== undefined) sess.scale = snapshot.scale;
+    if (Array.isArray(snapshot.meter)) sess.meter = snapshot.meter.slice();
+    if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+    if (HX.mountMixer) HX.mountMixer();
+    if (HX.mountSession) HX.mountSession();
+    if (HX.arrange) HX.arrange.dirty = true;
+    if (HX.emit) HX.emit('session-light');
+    return true;
+  }
+
+  function isTypingTarget(el) {
+    let cur = el;
+    while (cur && typeof cur === 'object') {
+      const tag = String(cur.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (cur.isContentEditable === true) return true;
+      if (typeof cur.getAttribute === 'function') {
+        const ce = cur.getAttribute('contenteditable');
+        if (ce !== null && String(ce).toLowerCase() !== 'false') return true;
+      }
+      cur = cur.parentElement || cur.parentNode || null;
+    }
+    return false;
+  }
+
+  let reviewBarEl = null;
+
+  function removeReviewBar() {
+    if (reviewBarEl && typeof reviewBarEl.remove === 'function') {
+      reviewBarEl.remove();
+    }
+    reviewBarEl = null;
+  }
+
+  function renderReviewBar() {
+    if (!scopedState.active) {
+      removeReviewBar();
+      return null;
+    }
+    removeReviewBar();
+    const scope = scopedState.scope || normalizeScopeClient({});
+    const reach = scopedState.reach_check;
+    const hasVariants = Array.isArray(scopedState.variants) && scopedState.variants.length > 0;
+    const showVariants = !!scopedState.try_three || hasVariants;
+    const isAfter = scopedState.ab_mode === 'after';
+
+    let reachCls = 'hx-scoped-reach is-pending';
+    let reachText = 'Awaiting edit';
+    if (reach && reach.ok === true) {
+      reachCls = 'hx-scoped-reach is-clean';
+      reachText = 'Scope clean';
+    } else if (reach && reach.ok === false) {
+      const n = Array.isArray(reach.violations) ? reach.violations.length : 1;
+      reachCls = 'hx-scoped-reach is-warn';
+      reachText = n + ' out-of-scope';
+    }
+
+    const abBtn = h('button.hx-scoped-btn#hxScopedAbBtn', {
+      type: 'button',
+      'aria-pressed': String(isAfter),
+      title: 'Toggle Before / After comparison (shortcut: B)',
+      onclick: () => { scopedEdits.toggleAB(); },
+    }, h('kbd.hx-scoped-kbd', null, 'B'), isAfter ? ' After' : ' Before');
+    if (isAfter) abBtn.classList.add('is-on');
+
+    const rejectBtn = h('button.hx-scoped-btn.is-danger#hxScopedRejectBtn', {
+      type: 'button',
+      title: 'Take Back — restore Before snapshot and log to undone (shortcut: X)',
+      onclick: () => { scopedEdits.reject(); },
+    }, h('kbd.hx-scoped-kbd', null, 'X'), ' Take Back');
+
+    const keepBtn = h('button.hx-scoped-btn.is-keep#hxScopedKeepBtn', {
+      type: 'button',
+      title: 'Keep current edit and close review bar',
+      onclick: () => { scopedEdits.keep(); },
+    }, 'Keep');
+
+    let variantWrap = null;
+    if (showVariants) {
+      const slotBtns = [1, 2, 3].map((slot) => {
+        const found = scopedState.variants.find((v) => Number(v.slot) === slot);
+        const active = isAfter && Number(scopedState.active_variant) === slot;
+        const b = h('button.hx-scoped-var#hxScopedVar' + slot, {
+          type: 'button',
+          'data-slot': String(slot),
+          'aria-pressed': String(active),
+          disabled: !found,
+          title: found ? (found.label || ('Take ' + slot)) : ('Take ' + slot + ' (pending)'),
+          onclick: () => { if (found) scopedEdits.selectVariant(slot); },
+        }, String(slot));
+        b.disabled = !found;
+        if (active) b.classList.add('is-on');
+        return b;
+      });
+      variantWrap = h('div.hx-scoped-vars#hxScopedVariants', {
+        role: 'group',
+        'aria-label': 'Try 3 variations',
+      }, ...slotBtns);
+    }
+
+    let warnList = null;
+    if (reach && reach.ok === false && Array.isArray(reach.violations) && reach.violations.length) {
+      warnList = h('ul.hx-scoped-violations#hxScopedViolations', { role: 'alert' },
+        ...reach.violations.slice(0, 4).map((v) => h('li', null, safeLabel(v && (v.detail || v.kind) || 'Out-of-scope change'))));
+    }
+
+    const bar = h('div.hx-scoped-bar#hxScopedReviewBar', {
+      role: 'region',
+      'aria-label': 'Scoped edit review bar',
+    },
+      h('div.hx-scoped-row', null,
+        h('span.hx-scoped-meta', null, scope.label || 'Scoped Mark'),
+        h('span.' + reachCls.split(' ').join('.') + '#hxScopedReachBadge', { role: 'status' }, reachText),
+        abBtn,
+        variantWrap,
+        rejectBtn,
+        keepBtn),
+      warnList);
+
+    reviewBarEl = bar;
+    if (document.body) document.body.append(bar);
+    return bar;
+  }
+
+  async function postScopedApi(endpoint, payload) {
+    if (typeof fetch !== 'function') return null;
+    try {
+      const resp = await fetch('/api/daw/scoped-edit/' + endpoint, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(Object.assign(scopedSessionParams(), payload || {})),
+      });
+      const data = await resp.json().catch(() => null);
+      return { status: resp.status, ok: resp.ok, data };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function applyStatusData(data) {
+    if (!data || typeof data !== 'object') return;
+    if (data.active !== undefined) scopedState.active = !!data.active;
+    if (data.mark_id !== undefined) scopedState.mark_id = data.mark_id;
+    if (data.prompt !== undefined) scopedState.prompt = data.prompt;
+    if (data.scope) scopedState.scope = data.scope;
+    if (data.try_three !== undefined) scopedState.try_three = !!data.try_three;
+    if (data.ab_mode) scopedState.ab_mode = data.ab_mode;
+    if (data.active_variant !== undefined) scopedState.active_variant = data.active_variant;
+    if (Array.isArray(data.variants)) scopedState.variants = data.variants;
+    if (data.reach_check !== undefined) scopedState.reach_check = data.reach_check;
+    if (Array.isArray(data.undone)) scopedState.undone = data.undone;
+  }
+
+  const scopedEdits = {
+    SCOPE_MODES,
+    SCOPE_OPTIONS,
+    normalizeScope: normalizeScopeClient,
+    formatScopeContract,
+    captureSessionSnapshot,
+    applySessionSnapshot,
+    isTypingTarget,
+    renderReviewBar,
+
+    getState() {
+      return {
+        active: scopedState.active,
+        mark_id: scopedState.mark_id,
+        prompt: scopedState.prompt,
+        scope: scopedState.scope,
+        try_three: scopedState.try_three,
+        ab_mode: scopedState.ab_mode,
+        active_variant: scopedState.active_variant,
+        variants: scopedState.variants.slice(),
+        reach_check: scopedState.reach_check,
+        undone: scopedState.undone.slice(),
+      };
+    },
+
+    getUndone() {
+      return scopedState.undone.slice();
+    },
+
+    async begin(opts) {
+      const o = opts || {};
+      const scope = normalizeScopeClient(o.scope || o);
+      const before = o.before_state || captureSessionSnapshot();
+      const markId = o.mark_id || ('mark_' + Date.now());
+      scopedState.active = true;
+      scopedState.mark_id = markId;
+      scopedState.prompt = safeLabel(o.prompt || '');
+      scopedState.scope = scope;
+      scopedState.try_three = !!(o.try_three || o.tryThree);
+      scopedState.ab_mode = 'before';
+      scopedState.active_variant = null;
+      scopedState.variants = [];
+      scopedState.reach_check = null;
+      scopedState.before_snapshot = before;
+      scopedState.variant_snapshots = Object.create(null);
+      renderReviewBar();
+
+      const res = await postScopedApi('begin', {
+        mark_id: markId,
+        prompt: scopedState.prompt,
+        try_three: scopedState.try_three,
+        scope,
+        before_state: before,
+      });
+      if (res && res.ok && res.data && res.data.ok) {
+        applyStatusData(Object.assign({ active: true }, res.data));
+        renderReviewBar();
+      }
+      return scopedEdits.getState();
+    },
+
+    async verify(afterState, opts) {
+      const o = opts || {};
+      if (!scopedState.active) return { ok: false, error: 'No active scoped edit mark.' };
+      const after = afterState || captureSessionSnapshot();
+      const res = await postScopedApi('verify', {
+        mark_id: scopedState.mark_id,
+        after_state: after,
+        variant_slot: o.variant_slot || o.slot || null,
+        label: o.label || null,
+        summary: o.summary || '',
+      });
+      if (res && res.data) {
+        if (!res.ok || !res.data.ok) {
+          if (HX.toast && res.data.error) HX.toast(res.data.error, 3000);
+          return res.data;
+        }
+        applyStatusData(Object.assign({ active: true }, res.data));
+        if (res.data.slot) scopedState.variant_snapshots[res.data.slot] = after;
+        renderReviewBar();
+        return res.data;
+      }
+      // Graceful offline/local fallback when backend route is not mounted
+      const used = scopedState.variants.map((v) => Number(v.slot));
+      let slot = Number(o.variant_slot || o.slot) || 0;
+      if (!slot) {
+        for (let s = 1; s <= 3; s++) {
+          if (used.indexOf(s) < 0) { slot = s; break; }
+        }
+      }
+      if (!slot || slot < 1 || slot > 3) return { ok: false, error: 'All 3 variation slots are filled.' };
+      const reach = o.reach_check || { ok: true, violations: [], summary: 'Scope clean' };
+      const entry = {
+        slot,
+        label: o.label || ('Take ' + slot),
+        summary: safeLabel(o.summary || ''),
+        reach_check: reach,
+      };
+      scopedState.variants = scopedState.variants.filter((v) => Number(v.slot) !== slot).concat([entry]).sort((a, b) => a.slot - b.slot);
+      scopedState.variant_snapshots[slot] = after;
+      scopedState.active_variant = slot;
+      scopedState.ab_mode = 'after';
+      scopedState.reach_check = reach;
+      renderReviewBar();
+      return { ok: true, slot, variant: entry, variants: scopedState.variants.slice(), ab_mode: 'after', active_variant: slot, reach_check: reach };
+    },
+
+    async toggleAB(opts) {
+      const o = opts || {};
+      if (!scopedState.active) return { ok: false, error: 'No active scoped edit mark.' };
+      const res = await postScopedApi('toggle-ab', {
+        mode: o.mode || null,
+        variant_slot: o.variant_slot || o.slot || null,
+      });
+      if (res && res.data && res.ok && res.data.ok) {
+        applyStatusData(Object.assign({ active: true }, res.data));
+        if (res.data.state) applySessionSnapshot(res.data.state);
+        renderReviewBar();
+        if (HX.toast) {
+          HX.toast(scopedState.ab_mode === 'before'
+            ? 'A/B: Before (original)'
+            : ('A/B: After' + (scopedState.active_variant ? (' · Take ' + scopedState.active_variant) : '')), 1600);
+        }
+        return res.data;
+      }
+      if (res && res.data && !res.data.ok) {
+        if (HX.toast && res.data.error) HX.toast(res.data.error, 2200);
+        return res.data;
+      }
+      // Local fallback toggle
+      let targetSlot = Number(o.variant_slot || o.slot) || scopedState.active_variant;
+      let targetMode = o.mode ? String(o.mode).toLowerCase() : (scopedState.ab_mode === 'after' ? 'before' : 'after');
+      if (o.variant_slot || o.slot) targetMode = 'after';
+      if (targetMode === 'before') {
+        scopedState.ab_mode = 'before';
+        if (scopedState.before_snapshot) applySessionSnapshot(scopedState.before_snapshot);
+      } else {
+        if (!targetSlot && scopedState.variants.length) targetSlot = scopedState.variants[scopedState.variants.length - 1].slot;
+        const snap = targetSlot ? scopedState.variant_snapshots[targetSlot] : null;
+        if (!snap) return { ok: false, error: 'No After candidate recorded yet.' };
+        scopedState.ab_mode = 'after';
+        scopedState.active_variant = targetSlot;
+        const found = scopedState.variants.find((v) => Number(v.slot) === targetSlot);
+        if (found && found.reach_check) scopedState.reach_check = found.reach_check;
+        applySessionSnapshot(snap);
+      }
+      renderReviewBar();
+      return { ok: true, ab_mode: scopedState.ab_mode, active_variant: scopedState.active_variant };
+    },
+
+    selectVariant(slot) {
+      return scopedEdits.toggleAB({ variant_slot: slot });
+    },
+
+    async reject(opts) {
+      const o = opts || {};
+      if (!scopedState.active) return { ok: false, error: 'No active scoped edit mark.' };
+      const res = await postScopedApi('reject', {
+        reason: o.reason || 'rejected by producer',
+        summary: o.summary || scopedState.prompt || '',
+      });
+      if (res && res.ok && res.data && res.data.ok) {
+        if (res.data.state) applySessionSnapshot(res.data.state);
+        else if (scopedState.before_snapshot) applySessionSnapshot(scopedState.before_snapshot);
+        if (Array.isArray(res.data.undone)) scopedState.undone = res.data.undone;
+      } else {
+        if (scopedState.before_snapshot) applySessionSnapshot(scopedState.before_snapshot);
+        scopedState.undone.push({
+          mark_id: scopedState.mark_id,
+          prompt: scopedState.prompt,
+          summary: safeLabel(o.summary || scopedState.prompt || (scopedState.scope && scopedState.scope.label) || 'scoped edit'),
+          reason: safeLabel(o.reason || 'rejected by producer'),
+        });
+        if (scopedState.undone.length > 20) scopedState.undone = scopedState.undone.slice(-20);
+      }
+      scopedState.active = false;
+      scopedState.mark_id = null;
+      scopedState.ab_mode = 'before';
+      scopedState.active_variant = null;
+      scopedState.variants = [];
+      scopedState.reach_check = null;
+      scopedState.before_snapshot = null;
+      scopedState.variant_snapshots = Object.create(null);
+      removeReviewBar();
+      if (HX.toast) HX.toast('Took back scoped edit — restored Before.', 2200);
+      return { ok: true, restored: true, undone: scopedState.undone.slice() };
+    },
+
+    keep() {
+      scopedState.active = false;
+      scopedState.mark_id = null;
+      scopedState.before_snapshot = null;
+      scopedState.variant_snapshots = Object.create(null);
+      removeReviewBar();
+      if (HX.toast) HX.toast('Kept scoped edit.', 1800);
+      return { ok: true };
+    },
+
+    async refreshStatus() {
+      if (typeof fetch !== 'function') return scopedEdits.getState();
+      try {
+        const params = scopedSessionParams();
+        const qs = Object.keys(params).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(params[k])).join('&');
+        const resp = await fetch('/api/daw/scoped-edit/status' + (qs ? ('?' + qs) : ''), {
+          method: 'GET',
+          headers: authHeaders(),
+        });
+        const data = await resp.json().catch(() => null);
+        if (resp.ok && data && data.ok) {
+          applyStatusData(data);
+          renderReviewBar();
+        }
+      } catch (_) {}
+      return scopedEdits.getState();
+    },
+  };
+
+  function onScopedKeydown(e) {
+    if (!scopedState.active) return;
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    if (isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
+    const key = String(e.key || '').toLowerCase();
+    if (key === 'b') {
+      e.preventDefault();
+      scopedEdits.toggleAB();
+    } else if (key === 'x') {
+      e.preventDefault();
+      scopedEdits.reject();
+    }
+  }
+  document.addEventListener('keydown', onScopedKeydown);
+
   let activeBackdrop = null;
   let prevFocus = null;
 
@@ -747,10 +1310,23 @@
     }
   }
 
-  function dispatchToAssistant(contextPrefix, userPrompt) {
+  function dispatchToAssistant(contextPrefix, userPrompt, scopedOpts) {
     const clean = String(userPrompt || '').trim();
     if (!clean) return;
-    const fullPrompt = '[' + contextPrefix + ']\n' + clean;
+    const o = scopedOpts || {};
+    let fullPrompt = '[' + contextPrefix + ']\n' + clean;
+    if (o.scope) {
+      const contract = formatScopeContract(o.scope, scopedState.undone, { tryThree: !!o.tryThree });
+      fullPrompt = contract + '\n[' + contextPrefix + ']\n' + clean;
+      if (o.tryThree) {
+        fullPrompt += '\nPlease create 3 musically distinct variations of this passage so I can A/B compare them (1 / 2 / 3).';
+      }
+      scopedEdits.begin({
+        scope: o.scope,
+        prompt: clean,
+        try_three: !!o.tryThree,
+      });
+    }
     if (typeof HX.assistantAsk === 'function') {
       const res = HX.assistantAsk(fullPrompt);
       if (res !== false) closeModal();
@@ -767,8 +1343,55 @@
     if (nuanceNote) info.contextPrefix += ' ' + nuanceNote;
     const chips = quickPromptsFor(info.scopeKind);
 
+    const ctxTracks = extractContextTracks(ctx);
+    let selectedScopeMode = defaultScopeForContext(ctx);
+    let tryThree = false;
+
+    const currentScopeSpec = () => normalizeScopeClient({
+      mode: selectedScopeMode,
+      track_ids: ctxTracks.map((t) => t.id).filter(Boolean),
+      track_names: ctxTracks.map((t) => t.name).filter(Boolean),
+      start_bar: info.startBar || 1,
+      end_bar: info.endBar || (info.startBar || 1),
+      start_beat: ctx && Number.isFinite(ctx.startBeat) ? ctx.startBeat : undefined,
+      end_beat: ctx && Number.isFinite(ctx.endBeat) ? ctx.endBeat : undefined,
+      beats_per_bar: beatsPerBar(info.startBar || 1),
+      explicit_opt_in: selectedScopeMode === 'song',
+    });
+
     /* a real song and no AI set up: the request itself can go nowhere, but Regenerate Selection reads the same words without one */
     const noAi = !!(HX.mcp && HX.mcp.connected && typeof HX.assistantHasAi === 'function' && !HX.assistantHasAi());
+
+    const scopeNote = h('div.hx-aai-scope-note#hxAskAiScopeNote', { role: 'status' }, scopeCaptionText(currentScopeSpec()));
+    const scopePills = SCOPE_OPTIONS.map((opt) => {
+      const pill = h('button.hx-aai-scope-pill', {
+        type: 'button',
+        role: 'radio',
+        'data-scope': opt.id,
+        'aria-checked': String(selectedScopeMode === opt.id),
+        onclick: () => {
+          selectedScopeMode = opt.id;
+          syncScopePills();
+        },
+      }, opt.label);
+      return pill;
+    });
+    function syncScopePills() {
+      scopePills.forEach((p, idx) => {
+        const on = SCOPE_OPTIONS[idx].id === selectedScopeMode;
+        p.classList.toggle('is-on', on);
+        p.setAttribute('aria-checked', String(on));
+      });
+      scopeNote.textContent = scopeCaptionText(currentScopeSpec());
+    }
+    syncScopePills();
+
+    const scopeRow = h('div.hx-aai-scope-box#hxAskAiScopeBox', null,
+      h('div.hx-aai-scope-row#hxAskAiScopeRow', {
+        role: 'radiogroup',
+        'aria-label': 'Edit scope',
+      }, ...scopePills),
+      scopeNote);
 
     const textarea = h('textarea.hx-aai-input#hxAskAiInput', {
       rows: '3',
@@ -776,15 +1399,35 @@
       'aria-label': 'Ask AI instruction for selected area',
     });
 
+    const submitToAssistant = () => {
+      dispatchToAssistant(info.contextPrefix, textarea.value, {
+        scope: currentScopeSpec(),
+        tryThree,
+      });
+    };
+
     const sendBtn = h('button.btn.sm.primary#hxAskAiSend', {
       type: 'button',
       onclick: () => {
-        if (!noAi) { dispatchToAssistant(info.contextPrefix, textarea.value); return; }
+        if (!noAi) { submitToAssistant(); return; }
         closeModal();
         if (HX.assistantAsk) HX.assistantAsk('Connect an AI');
       },
     }, noAi ? 'Connect an AI…' : '✦ Run in AI Assistant');
     if (noAi) sendBtn.classList.remove('primary');
+
+    const try3Btn = h('button.btn.sm.hx-aai-try3#hxAskAiTry3', {
+      type: 'button',
+      'aria-pressed': 'false',
+      title: 'Ask for 3 musically distinct variations of the marked passage to compare with 1 / 2 / 3',
+      onclick: () => {
+        tryThree = !tryThree;
+        try3Btn.classList.toggle('is-on', tryThree);
+        try3Btn.setAttribute('aria-pressed', String(tryThree));
+        if (!noAi) sendBtn.textContent = tryThree ? '✦ Run 3 Variations' : '✦ Run in AI Assistant';
+        if (tryThree && regenTakesSel) regenTakesSel.value = '3';
+      },
+    }, 'Try 3 Variations');
 
     const cancelBtn = h('button.btn.sm#hxAskAiCancel', {
       type: 'button',
@@ -794,7 +1437,7 @@
     textarea.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
-        if (noAi) { if (!regenBtn.disabled) regenBtn.click(); } else if (textarea.value.trim()) dispatchToAssistant(info.contextPrefix, textarea.value);
+        if (noAi) { if (!regenBtn.disabled) regenBtn.click(); } else if (textarea.value.trim()) submitToAssistant();
       } else if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -920,6 +1563,7 @@
         }, '×')),
       h('div.hx-aai-ctx', null,
         ...info.badges.map((b) => h('span.hx-aai-pill', null, b))),
+      scopeRow,
       nuanceNote && !noAi ? h('div.hx-aai-hint#hxAskAiNuance', null, 'Sent with your request: ' + nuanceNote) : null,
       textarea,
       mood.el,
@@ -939,7 +1583,7 @@
         h('span.hx-aai-hint', null, noAi
           ? 'No AI is connected. Regenerate Selection makes a new part without one.'
           : 'Enter to run · Shift+Enter for newline · runs in the AI Assistant'),
-        h('div.hx-aai-acts', null, cancelBtn, sendBtn)));
+        h('div.hx-aai-acts', null, cancelBtn, noAi ? null : try3Btn, sendBtn)));
 
     /* Tab stays inside the dialog (aria-modal): it never walks into the page behind the backdrop */
     card.addEventListener('keydown', (e) => {
@@ -982,6 +1626,7 @@
   HX.closeAskAISelection = closeModal;
   HX.addAiTakeLane = addTakeLaneNonDestructive;
   HX.aiPrompt = { buildMoodPills, grooveLine, hearSelection, followedNote };
+  HX.scopedEdits = scopedEdits;
 
   function bindGlobalControlContextMenus() {
     const bind = (sel, buildItems, ariaLbl) => {

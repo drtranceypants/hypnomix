@@ -5817,6 +5817,12 @@ def _human_first_get(path, q, headers, host_context, client_addr):
     if _under(path, "/api/daw/amp-modeler"):
         from hypnomix.app import daw_amp_modeler as DAM
         return DAM.handle("GET", path, q if isinstance(q, dict) else {})
+    if _under(path, "/api/daw/scoped-edit"):
+        from hypnomix.app import daw_scoped_edits as DSE
+        return DSE.handle_get(path, q, engine=ENGINE)
+    if _under(path, "/api/daw/restoration"):
+        from hypnomix.app import daw_restoration as DR
+        return DR.handle_get(path, engine=ENGINE, q=q)
     if _under(path, "/api/daw/collab"):
         from hypnomix.app import daw_collab_bridge as DCB
         m = DCB.STEM_PATH_RE.fullmatch(path)
@@ -5858,6 +5864,12 @@ def _human_first_post(path, body, headers, host_context, client_addr):
     if _under(path, "/api/daw/amp-modeler"):
         from hypnomix.app import daw_amp_modeler as DAM
         return DAM.handle("POST", path, payload)
+    if _under(path, "/api/daw/scoped-edit"):
+        from hypnomix.app import daw_scoped_edits as DSE
+        return DSE.handle_post(path, payload, engine=ENGINE)
+    if _under(path, "/api/daw/restoration"):
+        from hypnomix.app import daw_restoration as DR
+        return DR.handle_post(path, payload, engine=ENGINE)
     if _under(path, "/api/daw/collab"):
         from hypnomix.app import daw_collab_bridge as DCB
         return DCB.handle_post(path, body if isinstance(body, (bytes, bytearray)) else payload, ENGINE,
