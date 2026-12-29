@@ -25,7 +25,8 @@ def _run_node(case: unittest.TestCase, code: str) -> dict:
     if not shutil.which("node"):
         case.skipTest("node is not installed")
     res = subprocess.run(
-        ["node", "-e", code],
+        ["node", "-"],
+        input=code,
         capture_output=True,
         text=True,
         encoding="utf-8",
