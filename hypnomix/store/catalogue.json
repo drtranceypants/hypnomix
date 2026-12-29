@@ -4277,14 +4277,14 @@
       ],
       "macos_arm64": true,
       "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
-      "about": "A live AI bandmate that listens to what you play, with a model on your own computer. Its engine is not released yet, so it makes no sound in this version.",
+      "about": "A live AI bandmate that listens to what you play, with a model on your own computer. Its engine and model (about 1.9 GB) are a free optional download in Setup, then Extras.",
       "source": {
         "type": "page",
         "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
       },
       "method": "page",
       "size": "2 MB",
-      "note": "First-party: made by HypnoMix and installed with the HypnoMix app (Setup, then Extras), not downloaded on its own; the MIT licence is HypnoMix's own. The plug-in alone makes no sound: its engine and model are not released yet.",
+      "note": "First-party: made by HypnoMix and installed with the HypnoMix app (Setup, then Extras), not downloaded on its own; the MIT licence is HypnoMix's own. The plug-in alone makes no sound: it needs its engine and model, a separate download of about 1.9 GB in Setup, then Extras.",
       "category": "instrument",
       "plugin_type": "Instrument & Sampler",
       "tags": [
