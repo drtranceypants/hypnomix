@@ -6,7 +6,8 @@ readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
 dependencies = [
-  "numpy>=1.23",
+  # Cap numpy<2.6 until numba supports NumPy 2.6 (2.6.0 removed np.row_stack and causes resolvers to backtrack to numba 0.63.0b1)
+  "numpy>=1.23,<2.6",
   "scipy>=1.9",
   "soundfile>=0.12",
   "sounddevice>=0.4.6",

@@ -647,7 +647,7 @@ jobs:
         id: pw
         shell: bash
         run: |
-          v="$(uv run --no-project --with playwright python -c "import importlib.metadata as m; print(m.version('playwright'))")"
+          v="$(uv run --no-project --python 3.12 --with playwright python -c "import importlib.metadata as m; print(m.version('playwright'))")"
           echo "Playwright $v"
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright's browsers
@@ -662,9 +662,9 @@ jobs:
           export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
             if [ "$RUNNER_OS" = "macOS" ]; then
-              uv run --no-project --with playwright --with pytest python -m playwright install chromium webkit
+              uv run --no-project --python 3.12 --with playwright --with pytest python -m playwright install chromium webkit
             else
-              uv run --no-project --with playwright --with pytest python -m playwright install chromium
+              uv run --no-project --python 3.12 --with playwright --with pytest python -m playwright install chromium
             fi
           fi
           # with the package and its main dependencies: the app server needs its own dependencies (numpy and the rest), or every
@@ -672,7 +672,7 @@ jobs:
           # -p tests._browserjob prints each file's seconds at the end (HX_FILE_SECONDS) for tools/browser_groups.py; `python -m
           # pytest` puts the checkout on the import path so it can be loaded
           # [assistant]: the chat tests stand in for the Anthropic and OpenAI clients, so both libraries have to be there
-          uv run --no-project --with-editable ".[assistant]" --with playwright --with pytest python -m pytest -q -rs -p tests._browserjob ${{ matrix.files }}
+          uv run --no-project --python 3.12 --with-editable ".[assistant]" --with playwright --with pytest python -m pytest -q -rs -p tests._browserjob ${{ matrix.files }}
 
   unittest-shuffle:
     # Nightly (and by hand): the suite with its files dealt into groups in a random order (header), on Windows, 3.12.
