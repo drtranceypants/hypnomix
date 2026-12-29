@@ -543,15 +543,38 @@ class FilesTest(Base):
         self.assertIn("HypnoDAW", page)
         self.assertEqual(sf.read(f / wav[0])[0].shape, self.w["stereo"].shape)
 
-    def test_an_ardour_session_gets_the_files_and_a_note_and_no_session(self):
+    def test_an_ardour_session_writes_a_new_snapshot_with_midi_and_audio_tracks(self):
         import test_ardour
+        from hypnomix import project as PJ
         d = self.tmp / "ard"
         d.mkdir()
-        (d / "Song.ardour").write_text(test_ardour.SESSION, encoding="utf-8")
-        text = self.run_land(self.w["runs"]["bass"], "--sheet", self.sheet, "--song", d / "Song.ardour", "--out", self.out)
-        self.assertIn("HypnoDAW: no session is written", text)
+        snap = d / "Song.ardour"
+        snap.write_text(test_ardour.SESSION, encoding="utf-8")
+        orig_bytes = snap.read_bytes()
+
+        # Report-first writes nothing to the session folder
+        report_txt = self.run_land(self.w["runs"]["bass"], self.w["runs"]["cloud"], "--sheet", self.sheet, "--song", snap)
+        self.assertIn("HypnoDAW", report_txt)
         self.assertEqual(list(d.glob("*hypnomix*")), [])
+
+        # --out writes a new switched-off snapshot beside Song.ardour with MIDI + audio interchange files
+        text = self.run_land(self.w["runs"]["bass"], self.w["runs"]["cloud"], "--sheet", self.sheet, "--song", snap, "--out", self.out)
+        self.assertIn("HypnoDAW: Song (hypnomix land).ardour", text)
+        self.assertIn("read back from the file", text)
+        new_snap = d / "Song (hypnomix land).ardour"
+        self.assertTrue(new_snap.is_file())
+        self.assertEqual(snap.read_bytes(), orig_bytes)
         self.assertTrue((self.out / "land-1" / "import-notes.txt").is_file())
+
+        p = PJ.load(new_snap)
+        landed = [t for t in p.tracks if "(hypnomix)" in t.name]
+        self.assertEqual(len(landed), 2)
+        self.assertTrue(all(t.muted for t in landed))
+        self.assertEqual({t.kind for t in landed}, {"midi", "audio"})
+
+        # --to files still opts out of writing a snapshot
+        text_files = self.run_land(self.w["runs"]["bass"], "--sheet", self.sheet, "--song", snap, "--out", self.out, "--to", "files")
+        self.assertIn("Session: not written (--to files).", text_files)
 
     def test_no_song_and_no_sheet_still_makes_the_files(self):
         text = self.run_land(self.w["runs"]["bass"], "--out", self.out)

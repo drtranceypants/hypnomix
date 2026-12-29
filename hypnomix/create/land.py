@@ -86,8 +86,8 @@ from hypnomix.create import CreateError, notes as N, out as O, params as P, shee
 from hypnomix.create.timemap import TimeMap
 
 PARAMS = {
-    "to": P.Param("auto", kind="choice", choices=("auto", "files", "reaper", "live"),
-                  help="where to put the parts: auto = files, plus the song's own DAW when the song is a REAPER project or a Live set"),
+    "to": P.Param("auto", kind="choice", choices=("auto", "files", "reaper", "live", "ardour", "hypnodaw"),
+                  help="where to put the parts: auto = files, plus the song's own DAW when the song is a REAPER project, Live set, or HypnoDAW session"),
     "take": P.Param("", kind="str", help="which takes of a tool's run folder: 2 or 2,3 or all (empty: the takes marked kept, else take 1)"),
     "role": P.Param("", kind="str", help="what to call the parts, in order, separated by commas (track name: '<role> (hypnomix)'); "
                                          "empty: the name the part came with"),
@@ -1205,6 +1205,243 @@ def _copy_new(src, dest):
         shutil.copyfileobj(a, b, 1 << 20)
 
 
+# ================================================================ HypnoDAW (.ardour)
+def _ardour_max_id(root):
+    vals = [int(x.get("id")) for x in root.iter() if (x.get("id") or "").isascii() and (x.get("id") or "").isdigit()]
+    top = root.get("id-counter") or "0"
+    return max(vals + [int(top) if top.isascii() and top.isdigit() else 0])
+
+
+def _ardour_next_order(routes):
+    mx = 0
+    for rt in routes.findall("Route"):
+        pi = rt.find("PresentationInfo")
+        if pi is None:
+            continue
+        flags = pi.get("flags") or ""
+        if "MasterOut" in flags or "MonitorOut" in flags:
+            continue
+        ord_s = pi.get("order") or ""
+        if ord_s.isascii() and ord_s.isdigit():
+            mx = max(mx, int(ord_s))
+    return mx + 1
+
+
+def ardour_plan(song, pieces, tm, run, loaded=None):
+    """Plan a new HypnoDAW (.ardour) snapshot beside `song` with one switched-off track per landed part.
+    Nothing is written to disk here; `ardour_write` writes the interchange files and snapshot."""
+    import copy
+    import xml.etree.ElementTree as ET
+    import soundfile as sf
+    from hypnomix import project as PJ
+    from hypnomix.project import als2ardour as A2A, ardour_edit as AE
+
+    orig = PJ.ardour_session(song) or Path(song)
+    proj = loaded if loaded is not None else PJ.load(orig)
+    root = copy.deepcopy(proj.native)
+    routes = root.find("Routes")
+    pls = root.find("Playlists")
+    if routes is None or pls is None:
+        raise CreateError(f"{orig.name}: this HypnoDAW session has no Routes or Playlists element")
+    sources = root.find("Sources")
+    if sources is None:
+        sources = ET.SubElement(root, "Sources")
+
+    sess_name = root.get("name") or orig.stem
+    sess_path = _free(orig.with_name(f"{orig.stem} {SESSION_TAG}.ardour"))
+    audio_dir = orig.parent / "interchange" / sess_name / "audiofiles"
+    midi_dir = orig.parent / "interchange" / sess_name / "midifiles"
+    ctx = AE.Ctx(proj)
+    bpm = float(proj.tempo) if (proj.tempo and math.isfinite(float(proj.tempo)) and float(proj.tempo) > 0) else 120.0
+    counter = [_ardour_max_id(root)]
+
+    def next_id():
+        counter[0] += 1
+        return counter[0]
+
+    order = _ardour_next_order(routes)
+    midi_taken, audio_taken = set(), set()
+    midi_writes, audio_copies, placed, skipped, added, notes = [], [], [], [], [], []
+    ver_str = str(ctx.version)
+
+    for x in pieces:
+        if x.sec0 is None:
+            skipped.append((x, "no bar lines to place it by: give --sheet or --song"))
+            continue
+        name = x.track
+        rt_id = str(next_id())
+        pl_id = str(next_id())
+        if x.kind == "mid":
+            start_beat = max(0.0, float(x.sec0) * bpm / 60.0)
+            end_beat = max(start_beat + 0.25, float(x.sec1) * bpm / 60.0)
+            len_beats = end_beat - start_beat
+            smf_notes = []
+            for n in x.part.notes:
+                s_sec = float(tm.sec(n.start_beat))
+                e_sec = float(tm.sec(n.end))
+                sb = max(0.0, (s_sec - float(x.sec0)) * bpm / 60.0)
+                if sb >= len_beats - 1e-9:
+                    continue
+                eb = min(len_beats, max(sb + 1.0 / 32.0, (e_sec - float(x.sec0)) * bpm / 60.0))
+                smf_notes.append((sb, eb - sb, min(127, max(0, int(n.pitch))), min(127, max(1, int(n.vel)))))
+            if not smf_notes:
+                skipped.append((x, "no MIDI notes fell inside the session range"))
+                continue
+            dest = _free(midi_dir / x.copy_name, midi_taken)
+            midi_taken.add(dest.name.lower())
+            sid = str(next_id())
+            ET.SubElement(sources, "Source", {
+                "name": dest.name, "take-id": "", "type": "midi",
+                "flags": "Writable,CanRename", "id": sid, "origin": "",
+            })
+            pl = ET.SubElement(pls, "Playlist", {
+                "id": pl_id, "name": name, "type": "midi", "frozen": "0", "combine-ops": "0",
+                "pgroup-id": "", "shared-with-ids": "", "orig-track-id": rt_id,
+            })
+            rg_attrs = {
+                "id": str(next_id()), "name": name.replace(f" {TAG}", ""), "muted": "0", "opaque": "0",
+                "start": "b0", "type": "midi", "source-0": sid, "master-source-0": sid,
+                "layering-index": "0", "first-edit": "nothing",
+            }
+            if ctx.version >= 7000:
+                ticks = A2A.TICKS
+                rg_attrs["length"] = f"b{int(round(len_beats * ticks))}@b{int(round(start_beat * ticks))}"
+            else:
+                rg_attrs["length"] = ctx.fmt(float(x.sec1) - float(x.sec0))
+                rg_attrs["position"] = ctx.fmt(float(x.sec0))
+            ET.SubElement(pl, "Region", rg_attrs)
+            rt = ET.SubElement(routes, "Route", {
+                "version": ver_str, "id": rt_id, "name": name, "default-type": "midi", "midi-playlist": pl_id,
+            })
+            ET.SubElement(rt, "PresentationInfo", {"order": str(order), "flags": "MidiTrack,OrderSet"})
+            ET.SubElement(rt, "MuteMaster", {"muted": "1"})
+            ET.SubElement(rt, "Controllable", {"name": "mute", "id": str(next_id()), "value": "1"})
+            amp = ET.SubElement(rt, "Processor", {"id": str(next_id()), "name": "Amp", "active": "1", "type": "amp"})
+            ET.SubElement(amp, "Controllable", {"name": "gaincontrol", "id": str(next_id()), "value": "1"})
+            order += 1
+            midi_writes.append((x, dest, smf_notes, len_beats))
+            x.placed["ardour"] = {
+                "start_sec": float(x.sec0),
+                "length_sec": float(x.sec1) - float(x.sec0),
+                "notes": len(smf_notes),
+                "file": f"interchange/{sess_name}/midifiles/{dest.name}",
+            }
+        else:
+            dest = _free(audio_dir / x.copy_name, audio_taken)
+            audio_taken.add(dest.name.lower())
+            try:
+                chans = max(1, min(2, int(sf.info(str(x.path)).channels)))
+            except Exception:
+                chans = 1
+            sids = []
+            for ch in range(chans):
+                sid = str(next_id())
+                ET.SubElement(sources, "Source", {
+                    "name": dest.name, "type": "audio", "flags": "", "id": sid,
+                    "captured-for": name, "channel": str(ch), "origin": "",
+                })
+                sids.append(sid)
+            pl = ET.SubElement(pls, "Playlist", {
+                "id": pl_id, "name": name, "type": "audio", "frozen": "0", "combine-ops": "0",
+                "pgroup-id": "", "shared-with-ids": "", "orig-track-id": rt_id,
+            })
+            rg_attrs = {
+                "id": str(next_id()), "name": name.replace(f" {TAG}", ""), "muted": "0", "opaque": "1",
+                "start": ctx.fmt(0.0), "type": "audio", "layering-index": "0",
+                "scale-amplitude": "1", "envelope-active": "0", "fade-in-active": "0", "fade-out-active": "0",
+            }
+            if ctx.version >= 7000:
+                rg_attrs["length"] = f"{ctx.fmt(float(x.seconds))}@{ctx.fmt(float(x.sec0))}"
+            else:
+                rg_attrs["length"] = ctx.fmt(float(x.seconds))
+                rg_attrs["position"] = ctx.fmt(float(x.sec0))
+            for ch, sid in enumerate(sids):
+                rg_attrs[f"source-{ch}"] = sid
+                rg_attrs[f"master-source-{ch}"] = sid
+            ET.SubElement(pl, "Region", rg_attrs)
+            rt = ET.SubElement(routes, "Route", {
+                "version": ver_str, "id": rt_id, "name": name, "default-type": "audio", "audio-playlist": pl_id,
+            })
+            ET.SubElement(rt, "PresentationInfo", {"order": str(order), "flags": "AudioTrack,OrderSet"})
+            ET.SubElement(rt, "MuteMaster", {"muted": "1"})
+            ET.SubElement(rt, "Controllable", {"name": "mute", "id": str(next_id()), "value": "1"})
+            amp = ET.SubElement(rt, "Processor", {"id": str(next_id()), "name": "Amp", "active": "1", "type": "amp"})
+            ET.SubElement(amp, "Controllable", {"name": "gaincontrol", "id": str(next_id()), "value": "1"})
+            order += 1
+            audio_copies.append((x, dest))
+            x.placed["ardour"] = {
+                "start_sec": float(x.sec0),
+                "length_sec": float(x.seconds),
+                "file": f"interchange/{sess_name}/audiofiles/{dest.name}",
+            }
+        added.append(name)
+        placed.append(x)
+
+    root.set("id-counter", str(counter[0]))
+    return {
+        "kind": "ardour", "src": orig, "path": sess_path, "sess_name": sess_name, "root": root,
+        "placed": placed, "skipped": skipped, "midi_writes": midi_writes, "audio_copies": audio_copies,
+        "added": added, "notes": notes, "bpm": bpm,
+    }
+
+
+def ardour_write(info, run):
+    """Write interchange MIDI/audio files and the new .ardour snapshot, then run ardour_edit.check."""
+    import xml.etree.ElementTree as ET
+    from hypnomix.project import als2ardour as A2A, ardour_edit as AE
+
+    for _x, dest, smf_notes, len_beats in info["midi_writes"]:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        run.outside(f"midifiles - {dest.name}", "mid", dest,
+                    lambda p, n=smf_notes, l=len_beats: A2A.write_smf(p, n, l),
+                    {"beside": info["src"].name, "in": f"interchange/{info['sess_name']}/midifiles"})
+    for x, dest in info["audio_copies"]:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        run.outside(f"audiofiles - {dest.name}", "wav", dest,
+                    lambda p, s=x.path: _copy_new(s, p),
+                    {"beside": info["src"].name, "in": f"interchange/{info['sess_name']}/audiofiles"})
+    ET.indent(info["root"], space="  ")
+    xml_text = ET.tostring(info["root"], encoding="unicode", xml_declaration=True) + "\n"
+    _write_new_text(info["path"], xml_text)
+    errs = AE.check(info["src"], info["path"], added_tracks=info["added"])
+    if errs:
+        broken = _free(info["path"].with_name(f"{info['path'].stem} (BROKEN, do not open).ardour"))
+        info["path"].replace(broken)
+        return False, "; ".join(errs), broken.name
+    return True, "structure OK", ""
+
+
+def ardour_readback(info):
+    """Read the written .ardour snapshot back through hypnomix.project.load and verify each added track."""
+    from hypnomix import project as PJ
+    from hypnomix.ears import midi as EM
+
+    p = PJ.load(info["path"])
+    by_name = {t.name: t for t in p.tracks}
+    found = [by_name[n] for n in info["added"] if n in by_name]
+    out = [(len(found) == len(info["placed"]),
+            f"hypnomix's project reader finds {len(found)} new track{'s' if len(found) != 1 else ''}")]
+    for x in info["placed"]:
+        t = by_name.get(x.track)
+        want = x.placed["ardour"]
+        c = t.clips[0] if (t is not None and len(t.clips) == 1) else None
+        ok = t is not None and t.muted and c is not None
+        what = f"'{x.track}': switched off, one region"
+        if c is not None:
+            ok = ok and abs(c.start - want["start_sec"]) < 0.05 and abs(c.length - want["length_sec"]) < 0.05
+            what += f" at {c.start:.3f} s, {c.length:.3f} s long"
+            src_file = info["src"].parent / want["file"]
+            if x.kind == "mid":
+                parsed = EM._parse_smf_notes(src_file, default_bpm=info["bpm"]) if src_file.is_file() else []
+                ok = ok and t.kind == "midi" and src_file.is_file() and len(parsed) == want["notes"]
+                what += f", {len(parsed)} notes in {src_file.name} (expected {want['notes']})"
+            else:
+                ok = ok and t.kind == "audio" and src_file.is_file()
+                what += f", audio file {'found' if src_file.is_file() else 'NOT found'}"
+        out.append((bool(ok), what))
+    return out
+
+
 # ================================================================ the notes for people
 def import_text(pieces, song, kind, tm_note):
     """import-notes.txt: where each file belongs and how to bring it in. Plain words."""
@@ -1349,12 +1586,14 @@ def main(argv=None):
     daw = _daw_of(song)
     if song is not None and daw == "other" and Path(song).is_file() and Path(song).suffix.lower() not in AUDIO_EXT:
         raise CreateError(f"{Path(song).name}: not a Live set, a REAPER project, a HypnoDAW session, or an audio file")
-    from_nothing = song is None and sheet is not None and to_session("reaper", values["to"])        # a new project from the sheet alone
-    if values["to"] in ("reaper", "live") and daw != values["to"] and not (from_nothing and values["to"] == "reaper"):
-        raise CreateError(f"--to {values['to']} needs --song to be a {'REAPER project (.rpp)' if values['to'] == 'reaper' else 'Live set (.als)'}"
+    to = "ardour" if values["to"] == "hypnodaw" else values["to"]
+    from_nothing = song is None and sheet is not None and to_session("reaper", to)        # a new project from the sheet alone
+    if to in ("reaper", "live", "ardour") and daw != to and not (from_nothing and to == "reaper"):
+        want_label = {"reaper": "REAPER project (.rpp)", "live": "Live set (.als)", "ardour": "HypnoDAW session (.ardour)"}[to]
+        raise CreateError(f"--to {values['to']} needs --song to be a {want_label}"
                           + (f", but it is {Path(song).name}" if song is not None else "")
                           + (" (or, for REAPER, a lead sheet with no song: land then makes a new project from the sheet)"
-                             if values["to"] == "reaper" and song is None else ""))
+                             if to == "reaper" and song is None else ""))
     tm, tm_note, tm_song = None, "", None
     if sheet is not None:
         tm = S.timemap(sheet)
@@ -1384,35 +1623,43 @@ def main(argv=None):
     # ---- the parts
     pieces = collect(a.inputs, values, notes)
     taken, loaded = [], None
-    if daw == "reaper" and to_session("reaper", values["to"]):
+    if daw == "reaper" and to_session("reaper", to):
         from hypnomix.project import rpp
         try:
             loaded = rpp.load(song)
         except (ValueError, OSError) as e:
             raise CreateError(f"can't read '{Path(song).name}' as a REAPER project: {e}")
         taken = [t.get("NAME", default="") or "" for t in loaded.chunks("TRACK")]
-    elif daw == "live" and to_session("live", values["to"]):
+    elif daw == "live" and to_session("live", to):
         from hypnomix.session import automation as aa
         try:
             loaded = aa.load(song)
         except Exception as e:
             raise CreateError(f"can't read '{Path(song).name}' as a Live set: {str(e).splitlines()[0] if str(e) else type(e).__name__}")
         taken = [_tname(t) for t in loaded.getroot().find(".//Tracks")]
+    elif daw == "ardour" and to_session("ardour", to):
+        from hypnomix import project as PJ
+        orig_ard = PJ.ardour_session(song) or Path(song)
+        try:
+            loaded = PJ.load(orig_ard)
+        except Exception as e:
+            raise CreateError(f"can't read '{Path(song).name}' as a HypnoDAW session: {str(e).splitlines()[0] if str(e) else type(e).__name__}")
+        taken = [t.name for t in loaded.tracks]
     name_pieces(pieces, values, taken)
     plan(pieces, tm, values, sheet, notes)
     file_names(pieces)
     for n in notes:
         run.warn(n)
 
-    to = values["to"]
     do_reaper = daw == "reaper" and to in ("auto", "reaper") and tm is not None
     do_live = daw == "live" and to in ("auto", "live") and tm is not None
+    do_ardour = daw == "ardour" and to in ("auto", "ardour") and tm is not None
     do_new = from_nothing and tm is not None
 
     # ---- plan the sessions in memory FIRST: a refusal (a newer Live, a project that fails its own check) happens before anything is written,
     # and the report can say, before anything is written, which parts a session cannot take
     sessions = {}
-    reaper_info = live_info = new_info = facts = None
+    reaper_info = live_info = ardour_info = new_info = facts = None
     if do_new:
         new_info = reaper_new_plan(pieces, tm, sheet, str(sheet.get("name") or "song"))
         for n in new_info["notes"]:
@@ -1449,10 +1696,18 @@ def main(argv=None):
                             "opened_in_live": False}
         if not live_info["placed"]:
             run.warn("nothing could be placed in the Live set, so no set was written")
+    if do_ardour:
+        ardour_info = ardour_plan(song, pieces, tm, run, loaded)
+        sessions["ardour"] = {"file": ardour_info["path"].name, "tracks": len(ardour_info["placed"]),
+                              "skipped": [{"part": x.track, "file": x.copy_name, "why": w} for x, w in ardour_info["skipped"]], "checks": []}
+        if not ardour_info["placed"]:
+            run.warn("nothing could be placed in the HypnoDAW session, so no snapshot was written")
 
     # ---- say what it is (the session's place first: it is the one thing land writes outside --out)
     run.title(f"{len(pieces)} part{'s' if len(pieces) != 1 else ''}" + (f" for {Path(song).name}" if song is not None else ""))
-    for info, what, extra in ((reaper_info, "REAPER project", ""), (live_info, "Live set", " (its audio goes in Samples/Imported beside it)")):
+    for info, what, extra in ((reaper_info, "REAPER project", ""),
+                              (live_info, "Live set", " (its audio goes in Samples/Imported beside it)"),
+                              (ardour_info, "HypnoDAW session snapshot", " (its media goes in interchange/ inside the session folder)")):
         if info is not None and info["placed"]:
             run.say(f"The new {what} is written BESIDE the original, not in --out: {Path(info['path']).resolve()}{extra}. This is the one place land writes "
                     f"outside --out; it is never written over anything (a name that exists gets the next free number).")
@@ -1462,6 +1717,7 @@ def main(argv=None):
     lost = {id(x): "the REAPER project" for info, w in ((reaper_info, "REAPER project"), (new_info, "new REAPER project")) if info is not None
             for x, _ in info["skipped"]}
     lost.update({id(x): "the Live set" for x, _ in (live_info["skipped"] if live_info is not None else [])})
+    lost.update({id(x): "the HypnoDAW session" for x, _ in (ardour_info["skipped"] if ardour_info is not None else [])})
     run.say("Parts")
     for l in _table(pieces, lost):
         run.say(l)
@@ -1544,6 +1800,34 @@ def main(argv=None):
                 run.outside(f"Samples-Imported - {dest.name}", "wav", dest, None, {"beside": Path(song).name, "in": "Samples/Imported"})
             run.outside(live_info["path"].name, "als", live_info["path"], None,
                         {"beside": Path(song).name, "new tracks": len(live_info["placed"]), "switched off": True})
+    # ---- HypnoDAW (.ardour): interchange media + new snapshot with structure check + read-back
+    if ardour_info is not None and ardour_info["placed"]:
+        if run.writing:
+            ok, detail, broken_name = ardour_write(ardour_info, run)
+            sessions["ardour"]["checks"].append({"ok": ok, "what": "the structure check (ardour_edit.check) on the new snapshot",
+                                                 "detail": detail})
+            if not ok:
+                raise CreateError(f"the new HypnoDAW snapshot failed its structure check ({detail}) and was renamed '{broken_name}': "
+                                  "keep your original and please report this")
+            rb = ardour_readback(ardour_info)
+            sessions["ardour"]["read_back"] = [{"ok": ok2, "what": t} for ok2, t in rb]
+            for ok2, t in rb:
+                if not ok2:
+                    raise CreateError(f"the HypnoDAW snapshot that was written does not read back as planned ({t}): the file is "
+                                      f"{ardour_info['path'].name}; keep your original and please report this")
+            run._record(ardour_info["path"].name, "ardour", None, O.file_hash(ardour_info["path"]),
+                        {"beside": ardour_info["src"].name, "new tracks": len(ardour_info["placed"]), "switched off": True}, ardour_info["path"])
+            O._write_json_file(run.folder() / (ardour_info["path"].name + ".prov.json"),
+                               run._prov(ardour_info["path"].name, None, O.file_hash(ardour_info["path"]), "ardour"))
+        else:
+            for _x, dest, *_ in ardour_info["midi_writes"]:
+                run.outside(f"midifiles - {dest.name}", "mid", dest, None,
+                            {"beside": ardour_info["src"].name, "in": f"interchange/{ardour_info['sess_name']}/midifiles"})
+            for _x, dest in ardour_info["audio_copies"]:
+                run.outside(f"audiofiles - {dest.name}", "wav", dest, None,
+                            {"beside": ardour_info["src"].name, "in": f"interchange/{ardour_info['sess_name']}/audiofiles"})
+            run.outside(ardour_info["path"].name, "ardour", ardour_info["path"], None,
+                        {"beside": ardour_info["src"].name, "new tracks": len(ardour_info["placed"]), "switched off": True})
     # ---- the sentences for people
     sess_lines = []
     if new_info and new_info["placed"]:
@@ -1588,9 +1872,21 @@ def main(argv=None):
             sess_lines.append(f"    read back from the file: {r['what']}")
         sess_lines.append("    THE LIVE PATH HAS NOT BEEN OPENED IN LIVE: it is structure-checked"
                           + (" (passed)" if run.writing else " when it is written") + ", but only Live can say it opens. Keep the original until it has.")
-    if daw in ("reaper", "live") and to == "files":
+    if ardour_info and ardour_info["placed"]:
+        sess_lines.append(f"HypnoDAW: {ardour_info['path'].name} beside {ardour_info['src'].name}: {len(ardour_info['placed'])} new switched-off track"
+                          f"{'s' if len(ardour_info['placed']) != 1 else ''}")
+        for x in ardour_info["placed"]:
+            p_a = x.placed["ardour"]
+            sess_lines.append(f"    {x.track}: " + (f"MIDI track with {p_a['notes']} notes at {p_a['start_sec']:.3f} s ({p_a['file']})"
+                                                    if x.kind == "mid" else
+                                                    f"audio track at {p_a['start_sec']:.3f} s ({p_a['file']})"))
+        if any(x.kind == "mid" for x in ardour_info["placed"]):
+            sess_lines.append("    (no instrument is on the MIDI tracks: load a HypnoDAW instrument on them)")
+        for r in sessions["ardour"].get("read_back", []):
+            sess_lines.append(f"    read back from the file: {r['what']}")
+    if daw in ("reaper", "live", "ardour") and to == "files":
         sess_lines.append("Session: not written (--to files).")
-    if daw == "ardour":
+    if daw == "ardour" and ardour_info is None and to != "files":
         sess_lines.append("HypnoDAW: no session is written. Follow import-notes.txt: Session > Import, with each file at the bar it names.")
     if daw == "other" and song is not None:
         sess_lines.append("Only the files are made for this song: import-notes.txt says where each belongs.")
@@ -1604,7 +1900,7 @@ def main(argv=None):
             run.say("  " + l)
     # ---- what a session could not take: said here in full, never only in the notes
     for info, what, daw_name in ((reaper_info, "the REAPER project", "REAPER"), (new_info, "the new REAPER project", "REAPER"),
-                                 (live_info, "the Live set", "Live")):
+                                 (live_info, "the Live set", "Live"), (ardour_info, "the HypnoDAW session", "HypnoDAW")):
         if info is None or not info["skipped"]:
             continue
         where = str(run.folder()) if run.writing else "the land-<n> folder that --out makes"

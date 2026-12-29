@@ -267,11 +267,11 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   project or a HypnoDAW session, or typed; questions you answer; approval; a click to check the bar lines), `chords`, `feel` and `humanise` (the shared feel layer:
   measured, never quantised, white jitter only); `drums`, `part` (bass, pad, comp, arp, counter-melody, hook) and `pulse` (MIDI takes and sketches);
   `granulate`, `chop`, `sampler`, `stack`, `reverb`, `echo`, `degrade`, `loopbox` and `recipe` (audio, level-matched, true-peak safe); `hear` (a part in your
-  song at a matched level, with a click) and `land` (new files, or a new REAPER project or Live set beside yours, never in place); the Workshop tab in the app;
+  song at a matched level, with a click) and `land` (new files, or a new REAPER project, Live set, or HypnoDAW `.ardour` snapshot beside yours, never in place); the Workshop tab in the app;
   `askpart` (the Assistant asks for a part in plain words, the rules write every note); three real-time REAPER effects (`hypnomix_grain`, `hypnomix_echo`,
   `hypnomix_reverb`). The Workshop group of the command list holds 18 of them. Everything is made by rule: no AI model, no downloaded sound.
 - **Feel and variety:** `timing`, `tighten`, `tempomap`, `loops`, `breathe`, `variations`, `borrow`, `motion`, and
-  `colour` (Live sets, REAPER projects and HypnoDAW sessions; `double`, a new switched-off MIDI track with Live's Drift doubling a melodic line from `midi`, is Live sets only and was tested on synthetic data and `hypnomix check`, not yet opened in Live or judged by ear; REAPER chains use stock JSFX, checked by unit tests and structure checks only, loading them in a running REAPER is still to do; Studio snapshots verified by unit tests and read-back, not yet opened in a released DAW). `tighten` also reads REAPER projects and writes stretch markers into a new project (unit-tested on synthetic data only: a run in REAPER is still to do, and it is not judged by ear).
+  `colour` (Live sets, REAPER projects and HypnoDAW sessions; `double`, a new switched-off MIDI track doubling a melodic line from `midi`, now writes into Live sets with Drift, REAPER projects with `<SOURCE MIDI>`, and HypnoDAW sessions with `interchange/.../midifiles/*.mid`, all structure-checked on synthetic data; REAPER chains use stock JSFX, checked by unit tests and structure checks only, loading them in a running REAPER is still to do; Studio snapshots verified by unit tests and read-back, not yet opened in a released DAW). `tighten` also reads REAPER projects and writes stretch markers into a new project (unit-tested on synthetic data only: a run in REAPER is still to do, and it is not judged by ear).
 - **Engineer and master:** `automix`, `balance`, `master`, `chain` (Live, REAPER, and with `--ardour` the HypnoDAW session), `rebalance`, `tonal`, `harsh`,
   `masking` (an approved cut is written as an EQ Eight band in Live or a ReaEQ band in REAPER, in a new file),
   `match`, `reference`, and `--plan` for `prep`, `automix` and `master`.
@@ -358,7 +358,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    Live and judged by ear; a session made by `import` from each file type, opened in a released DAW; the REAPER windows clicked through by
    hand, and on Windows; an MPE clip played on a controller after the glide fix; and take lanes, cue slots, the A/B
    session and the meters on real audio hardware, judged by ear.
-2. **`colour --family double` beyond Live:** the instrument doubling a line (from `midi`) is written into Live sets only; REAPER and HypnoDAW sessions come later.
+2. **`colour --family double` beyond Live (built; needs real-DAW listening):** now writes muted MIDI doubling tracks into Live sets (Drift), REAPER `.rpp` projects (`<SOURCE MIDI>`), and HypnoDAW `.ardour` snapshots (`interchange/.../midifiles/*.mid`), structure-checked on synthetic data; opening in each DAW and judging by ear is next.
 3. **HypnoDAW, hands-on:** Done in 1.1.0 (beta): Studio engines for Intel Macs and Windows x64. DAW mode needs the engine add-on. Its engine (0.5.0) is for Apple-silicon Macs,
    with the beta for Intel Macs and Windows. With it, the app drives the open HypnoDAW session (regions, mixer, plug-ins, the review loop) and
    `chain --ardour` builds both mastering and mix chains there (ACE EQ, compressor, expander, delay, reverb, effects buses and sends); next is opening it on more real songs. Intel Macs get the normal installer (macOS 11 or later), and HypnoDAW on Intel is beta.
@@ -373,7 +373,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    report, `hear` and `land` steps.
 7. **Real-time devices for Live.** The grain, echo and reverb exist as REAPER effects. Next: Max for Live versions of them, and a Live path for `land` that has been
    opened in Live (the set `land` writes has been checked by re-reading it, never opened in Live).
-8. **More DAWs for `land`.** Today it writes files and import notes for any DAW, a new REAPER project and a new Live set. Next: a HypnoDAW session.
+8. **More DAWs for `land` (HypnoDAW built; needs real-DAW open check):** `land` now writes files and import notes for any DAW, a new REAPER project, a new Live set, and a new HypnoDAW `.ardour` snapshot (with MIDI and audio placed under `interchange/<session>/`, structure-checked and read back through `project.load`). Opening the written HypnoDAW and Live sessions in the DAWs is next.
 
 
 ## (c) Later
@@ -419,7 +419,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
 | A commercial DAW with a closed binary project | yes, read-only (`import`), and live from the open app (beta: `logic read`) | audio folders; fader, pan and mute in the open app (beta: `logic set`, approved, read back, never saved) | in progress (beta): `hypnomix logic` through the logic-pro-mcp server |
 | A pattern-based commercial DAW with a controller scripting API | audio folders only today | audio folders only today | later (the flstudio-mcp controller script) |
 
-`land` (the Workshop tools) writes files and import notes for any DAW, a new `.rpp` beside a REAPER project and a new `.als` beside a Live set (the Live path has not been opened in Live).
+`land` (the Workshop tools) writes files and import notes for any DAW, a new `.rpp` beside a REAPER project, a new `.als` beside a Live set, and a new `.ardour` snapshot beside a HypnoDAW session (the Live and HypnoDAW snapshots are structure-checked and read back, not yet opened by hand in the DAWs).
 
 For any DAW, `hypnomix scan FOLDER` on exported tracks works today: review, `fix` writes repaired copies, and
 `handoff` turns what must happen in the DAW into a checklist in that DAW's words (with markers: a MIDI file and a
