@@ -264,6 +264,9 @@
     add('act:stripSilence', 'Edit', 'Strip Silence & Dynamic Split', 'Detect and remove silent gaps from the selected audio clip with threshold, padding, and auto-fades', '⌃X', 'strip silence dynamic split gate breaths trim gaps', () => {
       if (HX.stripSilence && typeof HX.stripSilence.open === 'function') HX.stripSilence.open();
     });
+    add('act:audioRestoration', 'Edit', 'Audio Restoration (Clip Fix, De-Click, De-Hiss, De-Reverb)', 'Inspect and non-destructively repair clipped peaks, clicks/pops, hiss, plosives, and room reverb on a clip', '', 'restore restoration clip fix declip declick dehiss deplosive dereverb cleanup noise repair', () => {
+      if (HX.restoration && typeof HX.restoration.open === 'function') HX.restoration.open();
+    });
     add('act:arrangeSections', 'Arrange', 'Arrangement Sections Track (Arranger)', 'Reorder, duplicate, and loop-jump song sections (Intro, Verse, Chorus, Drop, Outro)', '⌥⇧A', 'arranger track song structure sections reorder verse chorus', () => {
       if (HX.arrangeSections && typeof HX.arrangeSections.toggle === 'function') HX.arrangeSections.toggle();
     });

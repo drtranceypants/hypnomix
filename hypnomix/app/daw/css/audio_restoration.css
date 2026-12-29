@@ -1,0 +1,315 @@
+/* HypnoDAW · Audio Restoration drawer.
+   The drawer paints its own surfaces, so contrast does not depend on the page behind it.
+   Checked pairs (WCAG AA, white or near-black on a solid fill):
+     dark panel #f4f6fb on #1b1e27, secondary #d5dbe6 on #1b1e27
+     light / paper #1c1916 on #f7f4ee, secondary #3f3832 on #f7f4ee
+     high contrast #ffffff on #000000
+     pills #ffffff on #8e1e30 and #ffffff on #0f5132
+     action #1a1204 on #e6b15a (dark), #ffffff on #8a4b12 (light), #000000 on #ffbf00 (contrast)
+*/
+
+.hx-restore-back {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 947;
+  background: rgba(8, 10, 14, 0.72);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 18px;
+}
+
+.hx-restore {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 36px);
+  overflow: auto;
+  z-index: 948;
+  background: #1b1e27;
+  color: #f4f6fb;
+  border: 1px solid #8b93a7;
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  padding: 14px 14px 16px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.hx-restore-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.hx-restore-title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.25;
+  font-weight: 700;
+  color: #f4f6fb;
+}
+
+.hx-restore-sub,
+.hx-restore-note,
+.hx-restore-status {
+  margin: 0;
+  color: #d5dbe6;
+  font-size: 13px;
+}
+
+.hx-restore-sub { flex: 1 1 220px; }
+
+.hx-restore-close,
+.hx-restore-preview,
+.hx-restore-apply {
+  min-height: 32px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #8b93a7;
+  background: #2a3040;
+  color: #f4f6fb;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.hx-restore-apply {
+  background: #e6b15a;
+  border-color: #e6b15a;
+  color: #1a1204;
+}
+
+.hx-restore-close:hover,
+.hx-restore-preview:hover,
+.hx-restore-apply:hover {
+  filter: brightness(1.06);
+}
+
+.hx-restore-close:focus,
+.hx-restore-preview:focus,
+.hx-restore-apply:focus,
+.hx-restore-check:focus,
+.hx-restore-slider:focus {
+  outline: 2px solid #f4f6fb;
+  outline-offset: 2px;
+}
+
+.hx-restore-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.hx-restore-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 96px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+}
+
+.hx-restore-pill.is-hot {
+  background: #8e1e30;
+  color: #ffffff;
+  border-color: #8e1e30;
+}
+
+.hx-restore-pill.is-ok {
+  background: #0f5132;
+  color: #ffffff;
+  border-color: #0f5132;
+}
+
+.hx-restore-pill-name { font-size: 12px; font-weight: 650; color: #ffffff; }
+.hx-restore-pill-value { font-size: 12px; color: #ffffff; }
+
+.hx-restore-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.hx-restore-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: #12151c;
+  color: #f4f6fb;
+  border: 1px solid #3c4458;
+}
+
+.hx-restore-check {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #e6b15a;
+}
+
+.hx-restore-name { font-weight: 650; color: #f4f6fb; }
+.hx-restore-hint { color: #d5dbe6; font-size: 12px; }
+
+.hx-restore-level {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.hx-restore-level-label,
+.hx-restore-intensity {
+  font-weight: 650;
+  color: #f4f6fb;
+}
+
+.hx-restore-slider {
+  flex: 1 1 140px;
+  min-width: 120px;
+  height: 24px;
+  accent-color: #e6b15a;
+}
+
+.hx-restore-ticks { color: #d5dbe6; font-size: 12px; }
+
+.hx-restore-note { margin-bottom: 10px; }
+
+.hx-restore-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.hx-restore-status { min-height: 1.4em; }
+
+:root[data-theme="light"] .hx-restore,
+:root[data-theme="paper"] .hx-restore {
+  background: #f7f4ee;
+  color: #1c1916;
+  border-color: #5e564c;
+}
+
+:root[data-theme="light"] .hx-restore-title,
+:root[data-theme="paper"] .hx-restore-title,
+:root[data-theme="light"] .hx-restore-name,
+:root[data-theme="paper"] .hx-restore-name,
+:root[data-theme="light"] .hx-restore-level-label,
+:root[data-theme="paper"] .hx-restore-level-label,
+:root[data-theme="light"] .hx-restore-intensity,
+:root[data-theme="paper"] .hx-restore-intensity {
+  color: #1c1916;
+}
+
+:root[data-theme="light"] .hx-restore-sub,
+:root[data-theme="paper"] .hx-restore-sub,
+:root[data-theme="light"] .hx-restore-note,
+:root[data-theme="paper"] .hx-restore-note,
+:root[data-theme="light"] .hx-restore-status,
+:root[data-theme="paper"] .hx-restore-status,
+:root[data-theme="light"] .hx-restore-hint,
+:root[data-theme="paper"] .hx-restore-hint,
+:root[data-theme="light"] .hx-restore-ticks,
+:root[data-theme="paper"] .hx-restore-ticks {
+  color: #3f3832;
+}
+
+:root[data-theme="light"] .hx-restore-row,
+:root[data-theme="paper"] .hx-restore-row {
+  background: #fffdf8;
+  color: #1c1916;
+  border-color: #8a8175;
+}
+
+:root[data-theme="light"] .hx-restore-close,
+:root[data-theme="paper"] .hx-restore-close,
+:root[data-theme="light"] .hx-restore-preview,
+:root[data-theme="paper"] .hx-restore-preview {
+  background: #fffdf8;
+  color: #1c1916;
+  border-color: #5e564c;
+}
+
+:root[data-theme="light"] .hx-restore-apply,
+:root[data-theme="paper"] .hx-restore-apply {
+  background: #8a4b12;
+  border-color: #8a4b12;
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .hx-restore-close:focus,
+:root[data-theme="paper"] .hx-restore-close:focus,
+:root[data-theme="light"] .hx-restore-preview:focus,
+:root[data-theme="paper"] .hx-restore-preview:focus,
+:root[data-theme="light"] .hx-restore-apply:focus,
+:root[data-theme="paper"] .hx-restore-apply:focus,
+:root[data-theme="light"] .hx-restore-check:focus,
+:root[data-theme="paper"] .hx-restore-check:focus,
+:root[data-theme="light"] .hx-restore-slider:focus,
+:root[data-theme="paper"] .hx-restore-slider:focus {
+  outline-color: #1c1916;
+}
+
+:root[data-theme="high-contrast"] .hx-restore {
+  background: #000000;
+  color: #ffffff;
+  border-color: #ffffff;
+  border-width: 2px;
+}
+
+:root[data-theme="high-contrast"] .hx-restore-title,
+:root[data-theme="high-contrast"] .hx-restore-sub,
+:root[data-theme="high-contrast"] .hx-restore-note,
+:root[data-theme="high-contrast"] .hx-restore-status,
+:root[data-theme="high-contrast"] .hx-restore-name,
+:root[data-theme="high-contrast"] .hx-restore-hint,
+:root[data-theme="high-contrast"] .hx-restore-level-label,
+:root[data-theme="high-contrast"] .hx-restore-intensity,
+:root[data-theme="high-contrast"] .hx-restore-ticks {
+  color: #ffffff;
+}
+
+:root[data-theme="high-contrast"] .hx-restore-row {
+  background: #000000;
+  color: #ffffff;
+  border-color: #ffffff;
+}
+
+:root[data-theme="high-contrast"] .hx-restore-close,
+:root[data-theme="high-contrast"] .hx-restore-preview {
+  background: #000000;
+  color: #ffffff;
+  border-color: #ffffff;
+}
+
+:root[data-theme="high-contrast"] .hx-restore-apply {
+  background: #ffbf00;
+  border-color: #ffbf00;
+  color: #000000;
+}
+
+:root[data-theme="high-contrast"] .hx-restore-close:focus,
+:root[data-theme="high-contrast"] .hx-restore-preview:focus,
+:root[data-theme="high-contrast"] .hx-restore-apply:focus,
+:root[data-theme="high-contrast"] .hx-restore-check:focus,
+:root[data-theme="high-contrast"] .hx-restore-slider:focus {
+  outline-color: #ffbf00;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hx-restore-close,
+  .hx-restore-preview,
+  .hx-restore-apply {
+    transition: none;
+  }
+}
