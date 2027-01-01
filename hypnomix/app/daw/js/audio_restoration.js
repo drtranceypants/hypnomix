@@ -175,13 +175,6 @@
     return { clip: (op && op.clip) || null, track: (op && op.track) || null };
   }
 
-  function mcpHas(name) {
-    var mcp = HX.mcp;
-    if (!mcp) return false;
-    if (typeof mcp.has === 'function') return !!mcp.has(name);
-    return Array.isArray(mcp.tools) && mcp.tools.indexOf(name) >= 0;
-  }
-
   var handler = {
     storeOwned: true,
     get: function (op) { var f = opClip(op); return f.clip ? sourceOf(f.clip) : op.before; },
@@ -202,9 +195,6 @@
       var path = v && v.path;
       if (!clip || !path) return null;
       if (typeof HX.swapClipAudio === 'function') return HX.swapClipAudio(f.track, clip, path, op);
-      if (HX.mcp && HX.mcp.connected && clip.real !== false && mcpHas('region_replace_source')) {
-        return HX.mcp.call('region_replace_source', { regionId: clip.id, path: path });
-      }
       if (typeof HX.refreshClipAudio === 'function') return HX.refreshClipAudio(clip, path, f.track);
       if (typeof HX.log === 'function') HX.log('mock', 'clip_audio_source ' + JSON.stringify({ regionId: clip.id, path: path }));
       return null;
