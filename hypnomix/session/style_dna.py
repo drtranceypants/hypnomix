@@ -168,11 +168,17 @@ def _parse_als(path: Path) -> ProjectFingerprint:
         raw = _read_capped(path)                        # an uncompressed set (some tools save them so)
     if len(raw) > MAX_PROJECT_BYTES:
         raise ValueError(f"{path.name} decompresses to more than {MAX_PROJECT_BYTES} bytes")
-    low = raw.lower()
-    if b"<!doctype" in low or b"<!entity" in low:      # no DTDs, no entity expansion (billion laughs, external entities)
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = raw.decode("utf-16")
+    elif raw.startswith(b"\xef\xbb\xbf"):
+        text = raw.decode("utf-8-sig")
+    else:
+        text = raw.decode("utf-8")
+    low = text.lower()
+    if "<!doctype" in low or "<!entity" in low:        # no DTDs, no entity expansion (UTF-8 and UTF-16 both caught)
         raise ValueError(f"{path.name} declares a DOCTYPE or ENTITY; refused")
     del low
-    root = ET.fromstring(raw)
+    root = ET.fromstring(text.encode("utf-8"))
 
     tempo_el = root.find(".//MasterTrack//Tempo/Manual")
     if tempo_el is None:
@@ -627,7 +633,14 @@ DAW_LABELS = {"ableton": "Ableton Live (.als)", "reaper": "REAPER (.rpp)", "flp"
 
 def _md(s: Any) -> str:
     """Text safe inside a Markdown table cell or list item."""
-    return _clean(str(s), 160).replace("|", "/").replace("`", "'").replace("<", "(")
+    return (
+        _clean(str(s), 160)
+        .replace("|", "/")
+        .replace("`", "'")
+        .replace("<", "(")
+        .replace("[", "(")
+        .replace("]", ")")
+    )
 
 
 def _pct(n: int, total: int) -> str:

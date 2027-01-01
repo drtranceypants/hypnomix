@@ -33,7 +33,7 @@ def _max_files(body):
         raise ValueError("max_files must be a number")
     try:
         n = int(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError("max_files must be a number") from None
     return max(1, min(n, HARD_MAX_FILES))
 

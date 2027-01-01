@@ -448,19 +448,22 @@ def parse_abc_score(abc_text: str, *, max_chars: int = MAX_ABC_CHARS) -> dict[st
                 voice.last_note, voice.pending_tie = [], []
             elif g("bar") is not None:
                 voice.bar_acc = {}
+                voice.last_note = []
             elif g("broken") is not None:
                 depth = len(g("broken"))
                 short = Fraction(1, 2 ** depth)
                 long_ = 2 - short
                 first, second = (long_, short) if g("broken")[0] == ">" else (short, long_)
                 prev = voice.last_note
-                if prev:
+                if prev and voice.broken is None:
                     extra = voice.last_dur * (first - 1)
-                    for n in prev:
-                        n["_dur"] += extra
-                        n["_end"] += extra
-                    voice.cursor += extra
-                    voice.broken = second
+                    if all(n["_dur"] + extra > 0 for n in prev) and voice.cursor + extra >= 0:
+                        for n in prev:
+                            n["_dur"] += extra
+                            n["_end"] += extra
+                        voice.cursor += extra
+                        voice.broken = second
+                    voice.last_note = []
             elif g("tuplet") is not None:
                 p = int(g("tuplet"))
                 q = {2: 3, 3: 2, 4: 3, 6: 2, 8: 3}.get(p, 2)
@@ -477,6 +480,7 @@ def parse_abc_score(abc_text: str, *, max_chars: int = MAX_ABC_CHARS) -> dict[st
     has_content = bool(melody or chord_events)
     total = max(end, Fraction(4)) if has_content else Fraction(0)
 
+    melody = [n for n in melody if n["_dur"] > 0 and n["_start"] >= 0]
     melody.sort(key=lambda n: (n["_start"], n["pitch"]))
     melody_out = [{"pitch": n["pitch"], "start_beat": round(float(n["_start"]), 4),
                    "duration_beats": round(float(n["_dur"]), 4), "velocity": n["velocity"]} for n in melody]

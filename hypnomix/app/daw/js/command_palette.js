@@ -234,55 +234,30 @@
     if (HX.stemSeparate && typeof HX.stemSeparate.separateClip === 'function') {
       onClip('act:clipStems4', 'Split Clip into 4 Stems', 'Vocals, drums, bass and other, each on its own track', 'separate stems vocals drums bass instrumental acapella', 'to split it into stems',
         (t, c) => HX.stemSeparate.separateClip(t, c, '4stem'));
-      onClip('act:clipStems6', 'Split Clip into 6 Stems', 'Vocals, drums, bass, guitar, piano and other, each on its own track', 'separate stems vocals drums bass guitar piano', 'to split it into stems',
+      onClip('act:clipStems6', 'Split Clip into 6 Stems', 'Vocals, drums, bass, guitar, piano and other, each on its own track', 'clip actions split stems 6-stem separate vocals drums bass guitar piano', 'to split it into stems',
         (t, c) => HX.stemSeparate.separateClip(t, c, '6stem'));
     }
     if (HX.sliceMidi && typeof HX.sliceMidi.convertClip === 'function') {
       [['melody', 'Melody', 'one line of notes'], ['harmony', 'Harmony', 'chords and several notes at once'], ['drums', 'Drums', 'kick, snare and hats']].forEach(([mode, name, sub]) => {
-        onClip('act:clipTo' + name, 'Audio to MIDI: ' + name, 'Writes ' + sub + ' on a new MIDI track', 'convert transcribe notes audio to midi ' + mode, 'to turn it into MIDI',
+        onClip('act:clipTo' + name, 'Audio to MIDI: ' + name, 'Writes ' + sub + ' on a new MIDI track', 'clip actions convert transcribe notes audio to midi ' + mode, 'to turn it into MIDI',
           (t, c) => HX.sliceMidi.convertClip(t, c, mode));
       });
-      onClip('act:clipSlice', 'Slice Clip to MIDI Track', 'Cuts at the hits and puts the slices on pads', 'chop slices sampler pads simpler transients', 'to slice it',
+      onClip('act:clipSlice', 'Slice Clip to MIDI Track', 'Cuts at the hits and puts the slices on pads', 'clip actions chop slices sampler pads simpler transients', 'to slice it',
         (t, c) => HX.sliceMidi.sliceClip(t, c, 'transients'));
     }
     if (typeof HX.openAiArranger === 'function') {
-      onClip('act:clipRemix', 'Remix This Clip…', 'Plays the clip again in another style, with the music model on your computer', 'ai arranger remix style replay local', 'to remix it',
+      onClip('act:clipRemix', 'Remix This Clip…', 'Plays the clip again in another style, with the music model on your computer', 'clip actions ai arranger remix style replay local', 'to remix it',
         () => { HX.openAiArranger('remix'); });
-    }
-    if (typeof HX.openHypnoJam === 'function') {
-      add('act:hypnoJam', 'AI', 'AI Jam Track — HypnoJam…', 'An AI player that joins in while you play', '', 'jam from here live accompaniment bandmate hypnojam', () => { HX.openHypnoJam(); });
-    }
-    /* Clip Actions: one group for the selected clip, each calling the same function as its right-click menu or Tools ▾ item. */
-    const onClipAction = (id, title, subtitle, keywords, what, run) => {
-      add(id, 'Clip Actions', title, subtitle, '', 'clip actions selected audio ' + keywords, () => {
-        const f = selectedAudio(what);
-        if (!f) return;
-        Promise.resolve(run(f.track, f.clip)).catch((e) => { if (HX.toast) HX.toast(String((e && e.message) || e), 4000); });
-      });
-    };
-    if (HX.restoration && typeof HX.restoration.open === 'function') {
-      onClipAction('act:clipRestore', 'Restore This Clip… (Audio Restoration)', 'Clip fix, de-click, de-hiss and de-reverb for the selected audio clip, without changing the original', 'restore restoration repair declip declick dehiss dereverb cleanup', 'to restore it',
-        (t, c) => HX.restoration.open({ clip: c, track: t }));
-    }
-    if (HX.stemSeparate && typeof HX.stemSeparate.separateClip === 'function') {
-      onClipAction('act:clipSplitStems6', 'Split Stems (6-Stem: Drums/Bass/Vocals/Guitar/Piano/Other)', 'Separates the selected audio clip into 6 stems, each on its own track', 'split stems 6-stem separate vocals drums bass guitar piano', 'to split it into stems',
-        (t, c) => HX.stemSeparate.separateClip(t, c, '6stem'));
-    }
-    if (HX.sliceMidi && typeof HX.sliceMidi.convertClip === 'function') {
-      onClipAction('act:clipAudioToMidi', 'Audio to MIDI (Selected Clip)', 'Writes the notes and chords of the selected audio clip on a new MIDI track', 'audio to midi transcribe convert notes chords harmony', 'to turn it into MIDI',
-        (t, c) => HX.sliceMidi.convertClip(t, c, 'harmony'));
     }
     const arrangerOpen = HX.aiArranger && typeof HX.aiArranger.open === 'function' ? HX.aiArranger.open
       : (typeof HX.openAiArranger === 'function' ? HX.openAiArranger : null);
     if (arrangerOpen) {
-      add('act:clipReplacePart', 'Clip Actions', 'Replace Part… (AI Arranger: Redo a Section)', 'Opens the AI Arranger on Redo a section, for the loop range: the model on your computer, or Lyria 4 with your own key', '', 'clip actions replace part redo section ai arranger lyria inpaint rewrite', () => {
+      add('act:clipReplacePart', 'Clip', 'Replace Part… (AI Arranger: Redo a Section)', 'Opens the AI Arranger on Redo a section, for the loop range: the model on your computer, or Lyria 4 with your own key', '', 'clip actions replace part redo section ai arranger lyria inpaint rewrite', () => {
         arrangerOpen('redo');
       });
     }
     if (typeof HX.openHypnoJam === 'function') {
-      add('act:clipJamFromHere', 'Clip Actions', 'Jam From Here (HypnoJam)…', 'Opens HypnoJam, the AI player that joins in while you play', '', 'clip actions jam from here hypnojam magenta realtime accompaniment bandmate', () => {
-        HX.openHypnoJam();
-      });
+      add('act:hypnoJam', 'AI', 'AI Jam Track — HypnoJam…', 'An AI player that joins in while you play', '', 'clip actions jam from here live accompaniment bandmate hypnojam', () => { HX.openHypnoJam(); });
     }
     add('act:insertMidi', 'Create', 'Insert Empty MIDI Clip', 'Create a blank MIDI clip at the playhead or selection', '⇧⌘M', 'new midi clip notes', () => {
       if (typeof HX.insertEmptyMidiClip === 'function') HX.insertEmptyMidiClip();
@@ -296,7 +271,7 @@
     add('act:stripSilence', 'Edit', 'Strip Silence & Dynamic Split', 'Detect and remove silent gaps from the selected audio clip with threshold, padding, and auto-fades', '⌃X', 'strip silence dynamic split gate breaths trim gaps', () => {
       if (HX.stripSilence && typeof HX.stripSilence.open === 'function') HX.stripSilence.open();
     });
-    add('act:audioRestoration', 'Edit', 'Audio Restoration (Clip Fix, De-Click, De-Hiss, De-Reverb)', 'Inspect and non-destructively repair clipped peaks, clicks/pops, hiss, plosives, and room reverb on a clip', '', 'restore restoration clip fix declip declick dehiss deplosive dereverb cleanup noise repair', () => {
+    add('act:audioRestoration', 'Edit', 'Audio Restoration (Clip Fix, De-Click, De-Hiss, De-Reverb)', 'Inspect and non-destructively repair clipped peaks, clicks/pops, hiss, plosives, and room reverb on a clip', '', 'clip actions restore restoration clip fix declip declick dehiss deplosive dereverb cleanup noise repair', () => {
       if (!(HX.restoration && typeof HX.restoration.open === 'function')) return;
       /* the selected audio clip, as its right-click menu would pass it; open() finds one itself otherwise */
       const id = HX.S && HX.S.ui && HX.S.ui.clipId;

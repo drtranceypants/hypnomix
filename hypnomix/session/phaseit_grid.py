@@ -13,6 +13,7 @@ import math
 import os
 import sys
 import urllib.request
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -23,9 +24,11 @@ from scipy.signal import resample_poly as _scipy_resample_poly
 
 from hypnomix.core import paths
 
-PHASEIT_ONNX_URL = "https://huggingface.co/alluja/PhaseIt/resolve/main/phaseit.onnx"
+PHASEIT_ONNX_URL = "https://huggingface.co/alluja/PhaseIt/resolve/v1.0.0/phaseit.onnx"
 PHASEIT_ONNX_BYTES = 82314602
 PHASEIT_ONNX_SHA256 = "44b297ffa865ef5661f5e85511294cd00c5cf55909472776e662886c33c6782e"
+MIN_SAMPLE_RATE = 4000
+MAX_SAMPLE_RATE = 384000
 
 SAMPLE_RATE = 22050
 DEFAULT_FPS = 50.0
@@ -122,17 +125,33 @@ def download_phaseit_model(
     target_dir = Path(dest_dir).expanduser() if dest_dir else phaseit_model_dir()
     target_dir.mkdir(parents=True, exist_ok=True)
     dest = target_dir / "phaseit.onnx"
-    tmp = target_dir / f".phaseit.onnx.{os.getpid()}.partial"
+    if dest.is_symlink():
+        raise ValueError(f"refusing to replace symbolic link destination: {dest}")
+    tmp = target_dir / f".phaseit.onnx.{os.getpid()}.{uuid.uuid4().hex[:8]}.partial"
     hasher = hashlib.sha256()
+    max_bytes = PHASEIT_ONNX_BYTES + (1024 * 1024)
     req = urllib.request.Request(PHASEIT_ONNX_URL, headers={"User-Agent": "HypnoMix/2.3"})
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     try:
-        with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as fh:
+        fd = os.open(str(tmp), flags, 0o600)
+        written = 0
+        with os.fdopen(fd, "wb") as fh, urllib.request.urlopen(req, timeout=180) as resp:
             while True:
                 chunk = resp.read(1 << 20)
                 if not chunk:
                     break
+                written += len(chunk)
+                if verify_sha256 and written > max_bytes:
+                    raise ValueError(
+                        f"phaseit.onnx download exceeded expected size cap ({PHASEIT_ONNX_BYTES} bytes)"
+                    )
                 fh.write(chunk)
                 hasher.update(chunk)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
         if verify_sha256:
             digest = hasher.hexdigest().lower()
             if digest != PHASEIT_ONNX_SHA256.lower():
@@ -244,8 +263,8 @@ def _stft_magnitude(x: np.ndarray, n_fft: int, hop_length: int) -> np.ndarray:
 
 
 def _resample_to_phaseit_sr(x: np.ndarray, sr: int) -> np.ndarray:
-    if sr <= 0:
-        raise ValueError(f"sample rate must be positive, got {sr}")
+    if sr < MIN_SAMPLE_RATE or sr > MAX_SAMPLE_RATE:
+        raise ValueError(f"sample rate must be between {MIN_SAMPLE_RATE} and {MAX_SAMPLE_RATE} Hz, got {sr}")
     if sr == SAMPLE_RATE or x.size == 0:
         return x
 
@@ -318,8 +337,8 @@ def decode_phase_oscillators(
     meter_logits: np.ndarray | None = None,
     fps: float = DEFAULT_FPS,
 ) -> PhaseItGrid:
-    """Pure decoder from PhaseIt unit-circle oscillators (z1, z_bar) and optional
-    7-class meter logits into exact beat/downbeat timestamps, bar BPMs, and meter."""
+    """Oscillator zero-crossing decoder from PhaseIt unit-circle oscillators (z1, z_bar)
+    and optional 7-class meter logits into beat/downbeat timestamps, bar BPMs, and meter."""
     beats = _zero_crossings(z1, fps=fps)
     downbeats = _zero_crossings(z_bar, fps=fps)
 
@@ -332,12 +351,22 @@ def decode_phase_oscillators(
     meter_conf = 0.0
     if meter_logits is not None and np.asarray(meter_logits).size:
         ml = np.asarray(meter_logits, dtype=np.float64)
-        mean_logits = ml.mean(axis=0) if ml.ndim == 2 else ml.reshape(-1)
-        shifted = mean_logits - np.max(mean_logits)
-        probs = np.exp(shifted) / np.sum(np.exp(shifted))
-        idx = int(np.argmax(probs))
-        meter = METER_CLASSES[idx] if idx < len(METER_CLASSES) else 4
-        meter_conf = round(float(probs[idx]), 4)
+        if ml.ndim == 2:
+            valid_rows = np.all(np.isfinite(ml), axis=1)
+            mean_logits = ml[valid_rows].mean(axis=0) if np.any(valid_rows) else np.empty(0, dtype=np.float64)
+        else:
+            flat = ml.reshape(-1)
+            mean_logits = flat if np.all(np.isfinite(flat)) else np.empty(0, dtype=np.float64)
+        if mean_logits.size:
+            shifted = mean_logits - np.max(mean_logits)
+            exp_s = np.exp(shifted)
+            denom = float(np.sum(exp_s))
+            if denom > 0.0 and math.isfinite(denom):
+                probs = exp_s / denom
+                idx = int(np.argmax(probs))
+                meter = METER_CLASSES[idx] if idx < len(METER_CLASSES) else 4
+                conf = float(probs[idx])
+                meter_conf = round(conf, 4) if math.isfinite(conf) else 0.0
     elif len(beats) >= 4 and len(downbeats) >= 2 and median_ibi > 0.0:
         bar_spans = [downbeats[i + 1] - downbeats[i] for i in range(len(downbeats) - 1) if downbeats[i + 1] > downbeats[i]]
         if bar_spans:
@@ -445,8 +474,9 @@ def analyze_audio(
         lt = np.asarray(out_map["log_tempo"], dtype=np.float64).reshape(-1)
         lt = lt[np.isfinite(lt)]
         if lt.size:
-            est_bpm = float(np.exp(np.median(lt)))
-            if 20.0 <= est_bpm <= 300.0:
+            # PhaseIt v1.0 outputs log_tempo in log(beats/sec); convert to BPM via 60 * exp(log_tempo).
+            est_bpm = float(60.0 * np.exp(np.median(lt)))
+            if 40.0 <= est_bpm <= 240.0:
                 if grid.bpm_median <= 0.0:
                     grid.bpm_median = round(est_bpm, 2)
                     grid.notes.append("bpm fallback from log_tempo")

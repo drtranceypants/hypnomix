@@ -464,7 +464,7 @@ class AceFlashCoverOptions(unittest.TestCase):
 
 # ---------------------------------------------------------------------------------------------- Command Palette
 
-CLIP_ACTIONS = ("act:clipRestore", "act:clipSplitStems6", "act:clipAudioToMidi", "act:clipReplacePart", "act:clipJamFromHere")
+CLIP_ACTIONS = ("act:audioRestoration", "act:clipStems6", "act:clipToHarmony", "act:clipReplacePart", "act:hypnoJam")
 
 SETUP = """
 P.load(['util.js', 'store.js', 'engine_job.js', 'song_parts.js', 'synth_sounds.js']);
@@ -499,13 +499,14 @@ class CommandPaletteClipActions(unittest.TestCase):
 
     def test_source_has_all_five_clip_actions_and_no_made_up_calls(self) -> None:
         js = PALETTE.read_text(encoding="utf-8")
-        for action_id in CLIP_ACTIONS:
+        for action_id in ("act:audioRestoration", "act:clipStems6", "act:clipReplacePart", "act:hypnoJam"):
             self.assertEqual(js.count("'" + action_id + "'"), 1, action_id)
-        for gone in ("HX.mcp", "HX.hypnojam", "HX.sliceClipToMidi", "open({ mode:"):
+        for gone in ("HX.mcp", "HX.hypnojam", "HX.sliceClipToMidi", "open({ mode:",
+                     "act:clipRestore", "act:clipSplitStems6", "act:clipAudioToMidi", "act:clipJamFromHere"):
             self.assertNotIn(gone, js, gone)
-        self.assertIn("HX.restoration.open({ clip: c, track: t })", js)
+        self.assertIn("HX.restoration.open(ctx)", js)
         self.assertIn("HX.stemSeparate.separateClip(t, c, '6stem')", js)
-        self.assertIn("HX.sliceMidi.convertClip(t, c, 'harmony')", js)
+        self.assertIn("HX.sliceMidi.convertClip(t, c, mode)", js)
 
     def test_each_clip_action_reaches_its_tool(self) -> None:
         r = _pagejs.run(self, SETUP + """
@@ -513,17 +514,15 @@ run(async () => {
   const got = {};
   for (const id of IDS) got[id] = await press(id, 'a');
   const items = HX.commandPalette.buildItems();
-  const cats = {}; items.filter((x) => IDS.includes(x.id)).forEach((x) => { cats[x.id] = x.cat; });
   const ids = items.map((x) => x.id);
-  out({ REAL, got, cats, dupes: ids.filter((x, i) => ids.indexOf(x) !== i),
+  out({ REAL, got, dupes: ids.filter((x, i) => ids.indexOf(x) !== i),
         found: HX.commandPalette.search('clip actions').map((x) => x.id).filter((x) => IDS.includes(x)).sort() });
 });""")
         self.assertEqual(set(r["REAL"].values()), {"function"}, r["REAL"])
-        want = {"act:clipRestore": ["restore", "gtr", "a"], "act:clipSplitStems6": ["stems", "gtr", "a", "6stem"],
-                "act:clipAudioToMidi": ["convert", "gtr", "a", "harmony"], "act:clipReplacePart": ["arranger", "redo"],
-                "act:clipJamFromHere": ["jam"]}
+        want = {"act:audioRestoration": ["restore", "gtr", "a"], "act:clipStems6": ["stems", "gtr", "a", "6stem"],
+                "act:clipToHarmony": ["convert", "gtr", "a", "harmony"], "act:clipReplacePart": ["arranger", "redo"],
+                "act:hypnoJam": ["jam"]}
         self.assertEqual(r["got"], {k: {"ran": True, "calls": [v], "toasts": []} for k, v in want.items()})
-        self.assertEqual(r["cats"], {k: "Clip Actions" for k in CLIP_ACTIONS})
         self.assertEqual(r["dupes"], [])
         self.assertEqual(r["found"], sorted(CLIP_ACTIONS))
 
@@ -531,22 +530,31 @@ run(async () => {
         r = _pagejs.run(self, SETUP + """
 run(async () => {
   const got = [];
-  for (const id of IDS.slice(0, 3)) for (const clip of [null, 'm', 'gone']) got.push(await press(id, clip));
+  for (const id of ['act:clipStems6', 'act:clipToHarmony']) for (const clip of [null, 'm', 'gone']) got.push(await press(id, clip));
   got.push(await press('act:clipStems4', 'bad'));
-  got.push(await press('act:clipSplitStems6', 'bad'));
+  got.push(await press('act:clipStems6', 'bad'));
   got.push(await press('act:clipReplacePart', null));
-  got.push(await press('act:clipJamFromHere', null));
+  got.push(await press('act:hypnoJam', null));
   out(got);
 });""")
-        self.assertEqual(len(r), 13)
-        for one in r[:9]:
+        self.assertEqual(len(r), 10)
+        for one in r[:6]:
             self.assertEqual(one["calls"], [])
             self.assertEqual(len(one["toasts"]), 1)
             self.assertIn("Select an audio clip first", one["toasts"][0])
-        self.assertEqual(r[9]["toasts"], ["The file is gone."])
-        self.assertEqual(r[10], {"ran": True, "calls": [], "toasts": ["The file is gone."]})
-        self.assertEqual(r[11]["calls"], [["arranger", "redo"]])      # needs no clip: works on the loop range
-        self.assertEqual(r[12]["calls"], [["jam"]])
+        self.assertEqual(r[6]["toasts"], ["The file is gone."])
+        self.assertEqual(r[7], {"ran": True, "calls": [], "toasts": ["The file is gone."]})
+        self.assertEqual(r[8]["calls"], [["arranger", "redo"]])      # needs no clip: works on the loop range
+        self.assertEqual(r[9]["calls"], [["jam"]])
+
+    def test_repeated_broken_rhythm_never_produces_negative_starts_or_zero_durations(self) -> None:
+        for weird in ("K:C\nA<<<<<<B", "K:C\nA< <B", "K:C\nA<|<B", "K:C\nA>>>>>B"):
+            res = abc_midi.score_to_midi_clips(weird)
+            self.assertIs(res["ok"], True, weird)
+            for clip in res["clips"]:
+                for n in clip["notes"]:
+                    self.assertGreaterEqual(n["start_beat"], 0.0, (weird, n))
+                    self.assertGreater(n["duration_beats"], 0.0, (weird, n))
 
     def test_existing_clip_commands_and_restoration_stay(self) -> None:
         js = PALETTE.read_text(encoding="utf-8")

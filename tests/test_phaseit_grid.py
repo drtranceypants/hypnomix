@@ -241,7 +241,7 @@ class TestAnalyzeAudio(unittest.TestCase):
                 pbar = np.stack([z_bar.real, z_bar.imag], axis=0)[np.newaxis, :, :].astype(np.float32)
                 meter_logit = np.full((1, 7, t_len), -4.0, dtype=np.float32)
                 meter_logit[:, 3, :] = 6.0  # class 3 -> meter 5
-                log_tempo = np.full((1, t_len), math.log(128.0), dtype=np.float32)
+                log_tempo = np.full((1, t_len), math.log(128.0 / 60.0), dtype=np.float32)
                 beat_logit = np.full((1, t_len), -2.0, dtype=np.float32)
                 beat_logit[:, ::25] = 4.0
                 zeros_2 = np.zeros((1, 2, t_len), dtype=np.float32)
@@ -305,7 +305,7 @@ class TestAnalyzeAudio(unittest.TestCase):
                 flat = np.zeros((1, 2, t_len), dtype=np.float32)
                 ml = np.zeros((1, 7, t_len), dtype=np.float32)
                 ml[:, 2, :] = 5.0
-                lt = np.full((1, t_len), math.log(112.5), dtype=np.float32)
+                lt = np.full((1, t_len), math.log(112.5 / 60.0), dtype=np.float32)
                 return [flat, flat, ml, lt]
 
         fake_ort = types.ModuleType("onnxruntime")
@@ -356,6 +356,25 @@ class TestDownloadAndReadiness(unittest.TestCase):
             self.assertEqual(out.read_bytes(), payload)
             # No leftover partial temp files
             self.assertEqual(list(td_p.glob("*.partial")), [])
+
+    def test_v100_pin_nan_meter_sr_cap_and_symlink_download_refusal(self):
+        self.assertIn("/resolve/v1.0.0/phaseit.onnx", PG.PHASEIT_ONNX_URL)
+        with self.assertRaises(ValueError):
+            PG.extract_multires_mel(np.zeros(64, dtype=np.float32), sr=1)
+        z1, z_bar = _synth_oscillators(bpm=120.0, meter=4, duration_s=4.0)
+        nan_logits = np.full((len(z1), 7), np.nan, dtype=np.float32)
+        grid = PG.decode_phase_oscillators(z1, z_bar, meter_logits=nan_logits)
+        self.assertEqual(grid.meter, 4)
+        self.assertEqual(grid.meter_confidence, 0.0)
+        self.assertTrue(math.isfinite(grid.meter_confidence))
+        with tempfile.TemporaryDirectory(prefix="hypnomix-phaseit-") as td:
+            td_p = Path(td)
+            target = td_p / "other.bin"
+            target.write_bytes(b"keep")
+            (td_p / "phaseit.onnx").symlink_to(target)
+            with self.assertRaises(ValueError):
+                PG.download_phaseit_model(dest_dir=td_p)
+            self.assertEqual(target.read_bytes(), b"keep")
 
     def test_download_sha256_mismatch_rejects_and_cleans_up(self):
         payload = b"CORRUPTED-BYTES"

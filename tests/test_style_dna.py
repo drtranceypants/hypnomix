@@ -494,6 +494,17 @@ class DawDispatch(RouteBase):
         self.assertEqual((code, res["available"]), (200, False))
         self.assertIn("no grid", res["reason"])
 
+    def test_utf16_doctype_refused_inf_max_files_and_md_escaping(self):
+        utf16_als = self.songs / "utf16_xxe.als"
+        xml = '<?xml version="1.0" encoding="utf-16"?><!DOCTYPE foo [<!ENTITY x "AAAA">]><Ableton>&x;</Ableton>'
+        utf16_als.write_bytes(xml.encode("utf-16"))
+        with self.assertRaises(ValueError):
+            SD._parse_als(utf16_als)
+        code, res = DSD.handle_scan({"folder": str(self.songs), "max_files": float("inf")})
+        self.assertEqual((code, res["ok"]), (400, False))
+        self.assertNotIn("[", SD._md("[click](javascript:alert(1))"))
+        self.assertNotIn("]", SD._md("[click](javascript:alert(1))"))
+
 
 if __name__ == "__main__":
     unittest.main()
