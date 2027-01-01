@@ -3,6 +3,30 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [2.3.3] - 2026-12-31
+
+### Added
+- **Meta Stem Fission optional backend & Vocal De-Reverb (`facebookresearch/stem-fission`, MIT code & MIT weights, optional extra `stem-fission`, Python 3.11+):** installable from **Setup → Extras** (`hypnomix[stem-fission]`, zero auto-downloads on startup). Adds three new separation modes across `hypnomix/ears/separate.py`, `hypnomix/app/daw_stems.py`, and HypnoDAW's Stem Separation & Batch Splitter drawers:
+  - `fission_fast` (`v1-Small`, ~1.8 GB, 4 GB VRAM, ~40× faster 4-stem separation)
+  - `fission_studio` (`v1-Large`, ~4.1 GB, 7 GB VRAM, studio-grade 4-stem separation with single-stem `vocals` subset optimization)
+  - `fission_dereverb` (`dereverb-v1-Large`, ~3.6 GB, dedicated neural Vocal De-Reverb splitting dry vocals and room tail)
+  - All Stem Fission outputs carry `.separated_stem.json` markers so the human-first slice-to-sampler guard applies seamlessly.
+- **12 curated SuperDuper DSP `v0.23.0` (MIT) MCP-controllable plugins in the Free Plugin Store (`hypnomix/store/catalogue.json`, `foss_catalog.js`, `daw_plugins.py`):** expands the Store from 108 → **120** items (100 open source, 96 direct-installable on Apple Silicon Macs, tagged `mcp`): `SuperDuper Limiter`, `LinEQ`, `Multiband`, `Spectrum`, `Saturator`, `Vocal`, `Tune`, `Supermass`, `Double`, `Vocoder`, `MidSide`, and `Morph`.
+- **Bar-Marked Scoped AI Edits (`hypnomix/app/daw_scoped_edits.py`, `ask_ai_selection.js`, `ask_ai_selection.css`, `/api/daw/scoped-edit/*`):** clean-room human-first scoped edit workflow inside **Ask AI About Selection** with:
+  - Explicit **Scope Pills** (`Moment (marked bars)` · `Track (whole track)` · `Whole Song` explicit opt-in) embedded as a structured contract in prompts sent to the Assistant.
+  - **`Try 3 Variations`** toggle, docked single-row **Mark Review Bar** (`B` Before/After A/B toggle, `X` Take Back with manual-edit guard, `1`/`2`/`3` variant chips, persistent **Check Now** button), and automatic multi-card **Dry-Lane Reach Check** verifying zero unauthorized changes outside the marked bars or tracks.
+  - Reversible `HX.commit` (`scopedSnapshot`) undo integration that preserves live clip waveform `peaks` in-place and strips display caches before HTTP transport (`~51 KB` payloads).
+- **Clean-room DSP Measurement Bench (`tools/dsp_bench.py`) & Unified Audio Restoration Drawer (`hypnomix/app/daw_restoration.py`, `audio_restoration.js`, `audio_restoration.css`, `/api/daw/restoration/*`):**
+  - `tools/dsp_bench.py` provides 8 deterministic audio measurement families (impulse/FR, phase/group delay, THD/aliasing, SMPTE IMD, dynamic transfer curve, attack/release ballistics, noise floor/DC/denormal safety, stereo correlation) with JSON/CSV export and `--compare-wavs dry.wav wet.wav`.
+  - **Audio Restoration** drawer (`⌘⇧P` → *Audio Restoration*) unifies non-destructive Clip Fix, De-Click, De-Hiss, De-Plosive, and Vocal De-Reverb (using Stem Fission `dereverb-v1-Large` when installed, or a click-free reflect-padded tail trim otherwise) onto new takes under `restored/` without touching original files.
+
+### Hardened
+- **Path, symlink, and decode safety:** added component-level `lstat` / `O_NOFOLLOW` / `os.path.lexists` symlink & reparse defenses across `daw_scoped_edits.py`, `daw_restoration.py`, and `separate.py`, pre-read `soundfile.info` decoded-sample caps in `daw_restoration.py` to block compressed FLAC memory bombs, bounded LRU(64) scoped-edit store caching, `--` argument separation before source paths in `separate.py`, and `HYPNOMIX_STEM_FISSION_MODELS_DIR` documentation in `docs/APP.md`.
+
+### Tested / Not yet tried
+- Verified on Apple Silicon (`MacBook-Pro.local`) with **339/339** combined unit & hygiene tests passing (`tests.test_stem_fission`, `test_extras`, `test_superduper_store`, `test_daw_foss_catalog`, `test_store`, `test_daw_plugins`, `test_v170_catalog_tune_chords`, `test_scoped_ai_edits`, `test_dsp_bench_and_restoration`, `test_page_clip_commands`, `test_macos12_compat`, `test_test_hygiene`, `test_repo_rules`), two independent `Claude Opus 5.5 High` adversarial security/math audits, and live real Google Chrome QA (`1440×900` & `1280×800`, 0 errors, 0 px overflow/overlap).
+- Not yet tried by hand: running a full real GPU download/inference of Meta Stem Fission weights (`v1-Small`/`v1-Large`/`dereverb-v1-Large`), installing SuperDuper DSP CLAP bundles on a clean Mac, or swapping restored WAV audio directly into a running engine session (engine `region_replace_source` tool is scoped for a follow-up; Audio Restoration currently writes the non-destructive take and updates the page/undo ledger cleanly).
+
 ## [2.3.2] - 2026-12-29
 
 ### Added
