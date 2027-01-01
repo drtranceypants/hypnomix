@@ -195,7 +195,10 @@ def _check_shape(obj: Any, limit: int = MAX_PAYLOAD_BYTES, what: str = "patch") 
 def _number(value: Any, where: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise PatchError(f"{where} must be a number")
-    f = float(value)
+    try:
+        f = float(value)
+    except OverflowError as exc:
+        raise PatchError(f"{where} must be a finite number") from exc
     if not math.isfinite(f):
         raise PatchError(f"{where} must be a finite number")
     return f
@@ -422,9 +425,8 @@ def to_hypnobass_params(patch: dict, bpm: float = 140.0) -> dict:
         "lfo1.to_wt": l["depth"] if l["target"] == "wt_pos" else 0.0,
         "lfo1.to_amp": l["depth"] if l["target"] == "amp" else 0.0,
     }
-    if o["fm_amount"] > 0:
-        params["osc1.warp_mode"] = 1                        # FM (Osc2)
-        params["osc1.warp_amt"] = o["fm_amount"]
+    params["osc1.warp_mode"] = 1 if o["fm_amount"] > 0 else 0   # FM (Osc2) when > 0, else clean off
+    params["osc1.warp_amt"] = o["fm_amount"]
     if f["type"] in _FILTER_TO_HB:
         params["flt.type"] = _FILTER_TO_HB[f["type"]]
     else:
@@ -540,8 +542,8 @@ def builtin_patch(patch_id: str) -> dict:
 
 
 # -------------------------------------------------------------------------------------------------------- saved bank
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
-_FILE_RE = re.compile(r"^([a-z0-9][a-z0-9_-]{0,47})\.json$")
+SLUG_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,47}\Z")
+_FILE_RE = re.compile(r"\A([a-z0-9][a-z0-9_-]{0,47})\.json\Z")
 WINDOWS_RESERVED = frozenset({"con", "prn", "aux", "nul", "clock$", "conin$", "conout$"}
                              | {f"com{i}" for i in range(10)} | {f"lpt{i}" for i in range(10)})
 
@@ -549,7 +551,7 @@ WINDOWS_RESERVED = frozenset({"con", "prn", "aux", "nul", "clock$", "conin$", "c
 def check_patch_id(patch_id: Any) -> str:
     """`patch_id` if it is a safe slug (a-z, 0-9, _ and -, at most 48), else PatchError. No dots, slashes, drive
     letters, backslashes or Windows device names ever reach the file system."""
-    if not isinstance(patch_id, str) or not SLUG_RE.match(patch_id):
+    if not isinstance(patch_id, str) or not SLUG_RE.fullmatch(patch_id):
         raise PatchError("a patch id is 1-48 of a-z, 0-9, _ and -, starting with a letter or digit")
     if patch_id in WINDOWS_RESERVED:
         raise PatchError(f"{patch_id!r} is a reserved device name on Windows")

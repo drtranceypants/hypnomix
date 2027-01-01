@@ -457,7 +457,10 @@ def _parse_float_opt(body: dict[str, Any], key: str, default: float, lo: float, 
     raw = body[key]
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         raise ValueError(f"{key} must be a finite number between {lo} and {hi}")
-    val = float(raw)
+    try:
+        val = float(raw)
+    except OverflowError as exc:
+        raise ValueError(f"{key} must be a finite number between {lo} and {hi}") from exc
     if not math.isfinite(val) or val < lo or val > hi:
         raise ValueError(f"{key} must be between {lo} and {hi} (got {raw})")
     return val

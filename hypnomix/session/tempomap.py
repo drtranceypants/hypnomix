@@ -82,7 +82,8 @@ def phaseit_grid_to_tempomap(grid, *, duration=None, meter_override=None, bpb=No
         raise ValueError("too few beats found to build a tempo map (is this a rhythmic recording?)")
 
     num, den = _phaseit_meter_tuple(getattr(grid, "meter", 4), meter_override=meter_override, bpb=bpb)
-    eff_bpb = int(bpb) if (bpb is not None and meter_override is None) else int(num)
+    eff_bpb = int(bpb) if (bpb is not None and int(bpb) >= 1 and meter_override is None) else max(1, int(num))
+    q_scale = 4.0 / float(max(1, den))
     meter_str = f"{num}/{den}"
 
     ibis = [raw_beats[i + 1] - raw_beats[i] for i in range(len(raw_beats) - 1) if raw_beats[i + 1] > raw_beats[i]]
@@ -102,10 +103,16 @@ def phaseit_grid_to_tempomap(grid, *, duration=None, meter_override=None, bpb=No
     if not downbeats_used:
         downbeats_used = [raw_beats[0]]
 
-    # Determine per-bar spans and bar BPMs
+    # Determine per-bar spans and bar BPMs (quarter-note basis to match tempo_solve / tempo_grid)
     raw_bar_bpms = [float(x) for x in (getattr(grid, "bar_bpms", None) or []) if math.isfinite(float(x)) and float(x) > 0]
     med_bar_dur = float(np.median(np.diff(downbeats_used))) if len(downbeats_used) >= 2 else max(0.2, eff_bpb * med_ibi)
-    meter_conf = float(getattr(grid, "meter_confidence", 0.0) or 0.0)
+    raw_mc = getattr(grid, "meter_confidence", 0.0)
+    try:
+        meter_conf = float(raw_mc) if raw_mc is not None else 0.0
+    except (TypeError, ValueError, OverflowError):
+        meter_conf = 0.0
+    if not math.isfinite(meter_conf):
+        meter_conf = 0.0
     sure_bar = round(float(np.clip(meter_conf if meter_conf > 0.0 else 0.9, 0.1, 1.0)), 3)
     if downbeat is not None:
         sure_bar = 1.0
@@ -121,9 +128,9 @@ def phaseit_grid_to_tempomap(grid, *, duration=None, meter_override=None, bpb=No
             be = min(bs + med_bar_dur * 1.25, last_est)
         span = max(0.08, be - bs)
         if idx < len(raw_bar_bpms) and downbeat is None and abs(mult - 1.0) < 1e-6:
-            b_bpm = round(float(np.clip(raw_bar_bpms[idx], 20.0, 400.0)), 2)
+            b_bpm = round(float(np.clip(raw_bar_bpms[idx] * q_scale, 20.0, 400.0)), 2)
         else:
-            b_bpm = round(float(np.clip((60.0 * eff_bpb) / span, 20.0, 400.0)), 2)
+            b_bpm = round(float(np.clip((60.0 * eff_bpb * q_scale) / span, 20.0, 400.0)), 2)
         bar_bpms_list.append(b_bpm)
         out_bars.append(dict(
             index=idx + 1,
@@ -139,15 +146,21 @@ def phaseit_grid_to_tempomap(grid, *, duration=None, meter_override=None, bpb=No
             runner_up=None,
         ))
 
-    grid_bpm = float(getattr(grid, "bpm_median", 0.0) or 0.0)
+    raw_gb = getattr(grid, "bpm_median", 0.0)
+    try:
+        grid_bpm = float(raw_gb) if raw_gb is not None else 0.0
+    except (TypeError, ValueError, OverflowError):
+        grid_bpm = 0.0
+    if not math.isfinite(grid_bpm) or grid_bpm <= 0.0:
+        grid_bpm = 0.0
     if abs(mult - 1.0) >= 1e-6:
-        med_bpm = round(float(60.0 / med_ibi), 2) if med_ibi > 0.0 else round(grid_bpm * mult, 2)
+        med_bpm = round(float((60.0 * q_scale) / med_ibi), 2) if med_ibi > 0.0 else round(grid_bpm * mult * q_scale, 2)
     elif grid_bpm > 0.0:
-        med_bpm = round(grid_bpm, 2)
+        med_bpm = round(grid_bpm * q_scale, 2)
     elif bar_bpms_list:
         med_bpm = round(float(np.median(bar_bpms_list)), 2)
     else:
-        med_bpm = round(float(60.0 / med_ibi), 2)
+        med_bpm = round(float((60.0 * q_scale) / med_ibi), 2)
     med_bpm = round(float(np.clip(med_bpm, 20.0, 400.0)), 2)
 
     lo_bpm = round(float(min(bar_bpms_list)), 2) if bar_bpms_list else med_bpm
@@ -186,7 +199,15 @@ def phaseit_grid_to_tempomap(grid, *, duration=None, meter_override=None, bpb=No
             pinned=bool(downbeat is not None and abs(bt - float(downbeat)) <= tol),
         ))
 
-    dur_val = float(duration) if (duration is not None and float(duration) > 0.0) else (
+    dur_f = None
+    if duration is not None:
+        try:
+            cand = float(duration)
+            if math.isfinite(cand) and cand > 0.0:
+                dur_f = cand
+        except (TypeError, ValueError, OverflowError):
+            dur_f = None
+    dur_val = dur_f if dur_f is not None else (
         max(out_bars[-1]["end"], raw_beats[-1] + med_ibi) if out_bars else (raw_beats[-1] + med_ibi)
     )
 

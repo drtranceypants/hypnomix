@@ -5909,6 +5909,8 @@ def _synth_patch_route(method, path, data):
 def _v240_post(path, payload):
     if _under(path, "/api/daw/synth-patches"):
         return _synth_patch_route("POST", path, payload)
+    if path in ("/api/daw/phaseit/status", "/api/daw/tempo-map/phaseit/status"):
+        return 405, {"ok": False, "error": f"use GET for {path}"}
     if path == "/api/daw/countermelody/generate":
         from hypnomix.app import daw_countermelody as DCM
         return DCM.handle_generate(payload)
@@ -5965,6 +5967,9 @@ def handle_get(path, q, token, headers=None, *, host_context=False, client_addr=
         r = _synth_patch_route("GET", path, q)
         if r is not None:
             return r
+    if path in ("/api/daw/countermelody/generate", "/api/daw/scala/parse",
+                "/api/daw/style-dna/scan", "/api/daw/style-dna/save-profile"):
+        return 405, {"ok": False, "error": f"use POST for {path}"}
     if path == "/api/daw/pad-flavors":
         from hypnomix.create import pad_sampler as PS
         return 200, {"ok": True, "flavors": PS.list_pad_flavors()}

@@ -44,6 +44,8 @@
     applied: false,
     appliedPath: '',
     swappedLive: false,
+    activeRegionId: '',
+    swapChain: Promise.resolve(),
     layer: null
   };
 
@@ -62,11 +64,20 @@
     return node;
   }
 
+  function authToken() {
+    if (typeof root.HX_TOKEN === 'string' && root.HX_TOKEN) return root.HX_TOKEN;
+    if (HX.api && typeof HX.api.token === 'string' && HX.api.token) return HX.api.token;
+    return '';
+  }
+
   function post(url, body) {
     if (HX.api && typeof HX.api.post === 'function') return Promise.resolve(HX.api.post(url, body));
+    var headers = { 'Content-Type': 'application/json' };
+    var tok = authToken();
+    if (tok) headers['X-Hypnomix'] = tok;
     return fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: headers,
       body: JSON.stringify(body)
     }).then(function (res) { return res.json(); });
   }
@@ -218,6 +229,9 @@
     var ids = op.engineSwap;
     if (!M || !M.connected || typeof M.call !== 'function' || !ids) return null;
     var restored = !!(v && op.after && v.path === op.after.path);
+    if (state.clip && op.key != null && String(op.key) === String(state.clip.id)) {
+      state.activeRegionId = restored ? ids.restoredRegionId : ids.originalRegionId;
+    }
     return Promise.all([
       M.call('region_mute', { region_id: ids.originalRegionId, muted: restored }),
       M.call('region_mute', { region_id: ids.restoredRegionId, muted: !restored })
@@ -400,34 +414,44 @@
     return isFinite(v) && v >= 0 ? v : null;
   }
 
-  /* The applied take, offered to the engine: on the clip's track at the clip's place, the original muted. */
+  /* The applied take, offered to the engine: on the clip's track at the clip's place (the engine knows its exact samples
+     and trim), the original muted. Undo may come before the answer: then the engine is put back to the original too.
+     Consecutive Applies in one open drawer chain on swapChain and target the currently active engine region id. */
   function swapInEngine(op, out, originalPath) {
-    var clip = op.clip;
-    var body = { restored_path: out, session_dir: state.sessionDir };
-    if (originalPath && originalPath !== out) body.original_path = originalPath;
-    if (op.trackId != null && op.trackId !== '') body.track_id = String(op.trackId);
-    if (clip && clip.id != null && clip.id !== '') body.region_id = String(clip.id);
-    var start = clipNumber(clip, 'start');
-    if (start !== null) body.start_beat = start;
-    var len = clipNumber(clip, 'len');
-    if (len) body.length_beats = len;
-    var pos = clipNumber(clip, 'pos');
-    if (pos !== null) body.position_samples = Math.round(pos);
-    var bpm = HX.S && HX.S.session ? Number(HX.S.session.tempo) : NaN;
-    if (isFinite(bpm) && bpm > 0) body.bpm = bpm;
-    return post(SWAP_URL, body).then(function (res) {
-      var live = !!(res && res.ok !== false && res.swapped_live === true && res.restored_region_id && body.region_id);
-      if (live) op.engineSwap = { originalRegionId: body.region_id, restoredRegionId: String(res.restored_region_id) };
-      state.swappedLive = live;
-      setStatus(live ? MSG_LIVE : MSG_LOCAL);
-      if (!live && res && (res.note || res.error) && HX.log) HX.log('info', 'restoration swap · ' + (res.note || res.error));
-      return res;
-    }, function (err) {
-      state.swappedLive = false;
-      setStatus(MSG_LOCAL);
-      if (HX.log) HX.log('err', 'restoration swap · ' + ((err && err.message) || err));
-      return null;
-    });
+    var run = function () {
+      var clip = op.clip;
+      var body = { restored_path: out, session_dir: state.sessionDir };
+      if (originalPath && originalPath !== out) body.original_path = originalPath;
+      if (op.trackId != null && op.trackId !== '') body.track_id = String(op.trackId);
+      var targetRegionId = state.activeRegionId || (clip && clip.id != null && clip.id !== '' ? String(clip.id) : '');
+      if (targetRegionId) body.region_id = targetRegionId;
+      var start = clipNumber(clip, 'start');
+      if (start !== null) body.start_beat = start;
+      var len = clipNumber(clip, 'len');
+      if (len) body.length_beats = len;
+      return post(SWAP_URL, body).then(function (res) {
+        var live = !!(res && res.ok !== false && res.swapped_live === true && res.restored_region_id && body.region_id);
+        if (live) op.engineSwap = { originalRegionId: body.region_id, restoredRegionId: String(res.restored_region_id) };
+        if (live && sourceOf(opClip(op).clip).path !== out) {
+          return Promise.resolve(sendEngineSwap(op, op.before)).catch(function (err) {
+            if (HX.log) HX.log('err', 'restoration swap · ' + ((err && err.message) || err));
+          }).then(function () { return res; });
+        }
+        if (live) state.activeRegionId = String(res.restored_region_id);
+        state.swappedLive = live;
+        setStatus(live ? MSG_LIVE : MSG_LOCAL);
+        if (!live && res && (res.note || res.error) && HX.log) HX.log('info', 'restoration swap · ' + (res.note || res.error));
+        return res;
+      }, function (err) {
+        state.swappedLive = false;
+        setStatus(MSG_LOCAL);
+        if (HX.log) HX.log('err', 'restoration swap · ' + ((err && err.message) || err));
+        return null;
+      });
+    };
+    var next = state.swapChain.then(run, run);
+    state.swapChain = next.then(function () {}, function () {});
+    return next;
   }
 
   function onApply() {
@@ -626,6 +650,8 @@
     state.applied = false;
     state.appliedPath = '';
     state.swappedLive = false;
+    state.activeRegionId = (state.clip && state.clip.id != null && state.clip.id !== '') ? String(state.clip.id) : '';
+    state.swapChain = Promise.resolve();
     state.intensity = 'standard';
     return post('/api/daw/restoration/analyze', { path: path, session_dir: state.sessionDir }).then(function (report) {
       if (!report || report.ok === false) throw new Error((report && report.error) || 'Could not measure this clip');

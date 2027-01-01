@@ -87,6 +87,7 @@ class TestPhaseItTempomapIntegration(unittest.TestCase):
         ):
             with self.subTest(meter=expected_meter_str):
                 fake_grid = _make_phaseit_grid(bpm=bpm, meter=meter_int, n_bars=4)
+                expected_qpm = bpm * (4.0 / expected_tuple[1])
                 with mock.patch.object(PG, "analyze_audio", return_value=fake_grid) as m_an:
                     res_m = TM.detect_tempo_map(self.wav, backend="phaseit")
                 m_an.assert_called_once()
@@ -94,12 +95,12 @@ class TestPhaseItTempomapIntegration(unittest.TestCase):
                 self.assertEqual(res_m["meter"], expected_meter_str)
                 self.assertEqual(res_m["meter_tuple"], expected_tuple)
                 self.assertEqual(res_m["bpb"], meter_int)
-                self.assertAlmostEqual(res_m["bpm"], bpm, places=2)
+                self.assertAlmostEqual(res_m["bpm"], expected_qpm, places=2)
                 self.assertEqual(len(res_m["beats"]), 4 * meter_int)
                 self.assertEqual(len(res_m["downbeats"]), 4)
                 self.assertEqual(len(res_m["bar_bpms"]), 4)
                 for b_bpm in res_m["bar_bpms"]:
-                    self.assertAlmostEqual(b_bpm, bpm, delta=0.5)
+                    self.assertAlmostEqual(b_bpm, expected_qpm, delta=0.5)
 
                 tmap = res_m["map"]
                 self.assertEqual(tmap["backend"], "phaseit")
@@ -108,7 +109,43 @@ class TestPhaseItTempomapIntegration(unittest.TestCase):
                 self.assertEqual(tmap["meters"][0]["den"], expected_tuple[1])
                 self.assertEqual(len(tmap["downbeats"]), 4)
                 self.assertEqual(len(tmap["bar_bpms"]), 4)
-                json.dumps(tmap)
+                json.dumps(tmap, allow_nan=False)
+
+    def test_phaseit_non_steady_7_8_quarter_note_bpm_no_double_jump_and_nan_guards(self):
+        from hypnomix.session import tempo_grid as TG
+
+        # Non-steady 7/8 with eighth-note rates 220, 236, 250 -> 110, 118, 125 QPM
+        beats = []
+        downs = []
+        t = 0.0
+        for eighth_bpm in (220.0, 236.0, 250.0, 240.0):
+            downs.append(round(t, 4))
+            ibi = 60.0 / eighth_bpm
+            for _ in range(7):
+                beats.append(round(t, 4))
+                t += ibi
+        grid = PG.PhaseItGrid(
+            beats=beats,
+            downbeats=downs,
+            bpm_median=236.0,
+            bar_bpms=[220.0, 236.0, 250.0],
+            meter=7,
+            meter_confidence=float("nan"),
+            backend="phaseit",
+            notes=[],
+        )
+        res = TM.phaseit_grid_to_tempomap(grid, duration=float("inf"), bpb=0)
+        tmap = res["map"]
+        # JSON must be strictly finite (no NaN / Inf)
+        json.dumps(tmap, allow_nan=False)
+        self.assertAlmostEqual(res["bpm"], 118.0, delta=1.0)
+        for b in tmap["bars"]:
+            self.assertLess(b["bpm"], 140.0)
+            self.assertGreater(b["bpm"], 100.0)
+        built = TG.build(tmap)
+        for pt in built["points"]:
+            self.assertLess(pt["bpm"], 140.0, built["points"])
+            self.assertGreater(pt["bpm"], 100.0, built["points"])
 
     def test_phaseit_backend_cli_writes_json_with_odd_meter(self):
         out_json = self.td / "out_7_8.json"
@@ -121,7 +158,7 @@ class TestPhaseItTempomapIntegration(unittest.TestCase):
         payload = json.loads(out_json.read_text(encoding="utf-8"))
         self.assertEqual(payload["backend"], "phaseit")
         self.assertEqual(payload["meter"], "7/8")
-        self.assertAlmostEqual(payload["bpm"], 138.0, places=2)
+        self.assertAlmostEqual(payload["bpm"], 69.0, places=2)
         self.assertEqual(payload["meters"][0]["num"], 7)
         self.assertEqual(payload["meters"][0]["den"], 8)
 
@@ -213,7 +250,7 @@ class TestDawTempoMapPhaseItPassThrough(unittest.TestCase):
         self.assertEqual(code, 200, analyzed)
         self.assertEqual(analyzed["backend"], "phaseit")
         self.assertEqual(analyzed["meter"], [7, 8])
-        self.assertAlmostEqual(analyzed["bpm"], 132.0, delta=0.5)
+        self.assertAlmostEqual(analyzed["bpm"], 66.0, delta=0.5)
         self.assertEqual(len(analyzed["downbeats"]), 4)
         self.assertEqual(len(analyzed["bar_bpms"]), 4)
         self.assertTrue(any(m["divisions_per_bar"] == 7 and m["note_value"] == 8 for m in analyzed["engine_meters"]))

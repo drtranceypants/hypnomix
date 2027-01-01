@@ -32,6 +32,7 @@ from hypnomix.create.scala_tuning import (
 
 MAX_INPUT_NOTES = 4096
 MAX_OUTPUT_NOTES = 8192
+MAX_CHORDS = 1024
 MAX_TIMELINE_BEATS = 2048.0
 MIN_DURATION_BEATS = 0.0625
 BASS_MIN_MIDI = 36
@@ -137,7 +138,10 @@ _PROFILE_MINOR = (6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.
 def _finite_float(val: Any) -> float | None:
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         return None
-    f = float(val)
+    try:
+        f = float(val)
+    except OverflowError:
+        return None
     return f if math.isfinite(f) else None
 
 
@@ -337,6 +341,9 @@ def _resolve_chords(
     n_bars = max(1, int(math.ceil(max(total_beats, beats_per_bar) / beats_per_bar)))
     out: list[dict[str, Any]] = []
 
+    if isinstance(chords, (list, tuple)):
+        if len(chords) > MAX_CHORDS:
+            raise ValueError(f"chords exceeds maximum of {MAX_CHORDS} entries (got {len(chords)})")
     if isinstance(chords, (list, tuple)) and chords:
         if all(isinstance(c, str) for c in chords):
             parsed = [_parse_chord_symbol(c) for c in chords]
@@ -1135,6 +1142,8 @@ def generate_countermelody(
 
     if scala_scale is not None and not isinstance(scala_scale, ScalaScale):
         raise ValueError("scala_scale must be a ScalaScale instance or None")
+    if chords is not None and isinstance(chords, (list, tuple)) and len(chords) > MAX_CHORDS:
+        raise ValueError(f"chords exceeds maximum of {MAX_CHORDS} entries (got {len(chords)})")
 
     clean_melody, warnings = _sanitize_melody(melody_notes)
     root_pc, resolved_scale = _parse_key_and_scale(key, scale, clean_melody)

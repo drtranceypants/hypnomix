@@ -1098,6 +1098,8 @@ def handle(method: str, path: str, body: dict | None = None):
                 return 200, phaseit_status()
             return 404, {"error": "not found"}
         if method == "POST":
+            if path in ("/api/daw/tempo-map/phaseit/status", "/api/daw/tempo-map/live/state"):
+                return 405, {"ok": False, "error": f"use GET for {path}"}
             if path == "/api/daw/tempo-map/first-file":
                 return 200, handle_first_file(body)
             if path == "/api/daw/tempo-map/probe":

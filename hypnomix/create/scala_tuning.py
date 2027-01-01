@@ -25,9 +25,9 @@ DEFAULT_ROOT_HZ = 261.6255653
 PITCH_BEND_CENTER = 8192
 PITCH_BEND_MAX = 16383
 
-_INT_RE = re.compile(r"^[+-]?\d+$")
-_RATIO_RE = re.compile(r"^([+-]?\d+)(?:/([+-]?\d+))?$")
-_CENTS_RE = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$")
+_INT_RE = re.compile(r"\A[+-]?\d+\Z", re.ASCII)
+_RATIO_RE = re.compile(r"\A([+-]?\d+)(?:/([+-]?\d+))?\Z", re.ASCII)
+_CENTS_RE = re.compile(r"\A[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?\Z", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -251,7 +251,7 @@ def _parse_pitch_line(line: str, line_index: int) -> ScalaPitch:
             raise ValueError(f"Malformed cents value '{token}' on line {line_index}")
         try:
             cents = float(token)
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
             raise ValueError(f"Invalid cents value '{token}' on line {line_index}") from exc
         if not math.isfinite(cents):
             raise ValueError(f"Non-finite cents value '{token}' on line {line_index}")
@@ -389,7 +389,10 @@ def _validate_midi_note(value: Any, label: str) -> int:
 def _validate_positive_float(value: Any, label: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{label} must be a positive finite number")
-    val = float(value)
+    try:
+        val = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{label} must be a positive finite number") from exc
     if not math.isfinite(val) or val <= 0.0:
         raise ValueError(f"{label} must be a positive finite number (got {value})")
     return val

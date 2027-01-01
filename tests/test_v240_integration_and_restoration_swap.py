@@ -194,8 +194,13 @@ class SwapLiveSecurityAndHonesty(unittest.TestCase):
         body.setdefault("restored_path", str(self.take))
         return R.handle_swap_live(body, engine=engine)
 
+    @staticmethod
+    def _info(**extra):
+        return dict({"regionId": "r1", "startSample": 192000, "lengthSamples": 96000, "sourceStartSamples": 0}, **extra)
+
     def _live(self, **extra):
-        answers = {"session_import_audio": {"imported": [{"regionId": "r-restored", "trackId": "t1"}]}}
+        answers = {"session_import_audio": {"imported": [{"regionId": "r-restored", "trackId": "t1"}]},
+                   "region_get_info": self._info()}
         answers.update(extra)
         return FakeEngine(self.song, answers=answers)
 
@@ -213,28 +218,42 @@ class SwapLiveSecurityAndHonesty(unittest.TestCase):
 
     def test_a_disconnected_engine_is_not_called(self):
         eng = FakeEngine(self.song, connected=False)
-        code, res = self.swap(eng, track_id="t1", region_id="r1", position_samples=0)
+        code, res = self.swap(eng, track_id="t1", region_id="r1")
         self.assertEqual((code, res["swapped_live"], res["mode"]), (200, False, "local_take"))
         self.assertEqual(eng.calls, [])
 
     def test_an_engine_without_the_import_and_mute_tools_is_not_asked(self):
         eng = FakeEngine(self.song, tools=("tracks_list", "session_get_info"))
-        code, res = self.swap(eng, track_id="t1", region_id="r1", position_samples=0)
+        code, res = self.swap(eng, track_id="t1", region_id="r1")
         self.assertEqual((code, res["swapped_live"]), (200, False))
         self.assertIn("session_import_audio", res["note"])
         self.assertEqual(eng.calls, [])
 
-    def test_without_the_clip_ids_or_position_nothing_is_placed(self):
+    def test_without_the_clip_ids_or_its_place_nothing_is_placed(self):
         eng = self._live()
-        self.assertFalse(self.swap(eng, position_samples=0)[1]["swapped_live"])
-        self.assertFalse(self.swap(eng, track_id="t1", region_id="r1")[1]["swapped_live"])
-        self.assertFalse(self.swap(eng, track_id="t1", region_id="r1", start_beat=4)[1]["swapped_live"])   # no tempo given
-        self.assertNotIn("session_import_audio", eng.names())
+        self.assertFalse(self.swap(eng)[1]["swapped_live"])
+        self.assertFalse(self.swap(eng, track_id="t1")[1]["swapped_live"])
+        self.assertEqual(eng.calls, [])
+        for info in ({"ok": True}, self._info(sourceStartSamples=None), self._info(lengthSamples=0), RuntimeError("no such region")):
+            eng = self._live(region_get_info=info)
+            code, res = self.swap(eng, track_id="t1", region_id="r1")
+            self.assertEqual((code, res["swapped_live"]), (200, False), info)
+            self.assertLessEqual(set(eng.names()), {"region_get_info", "region_get_warp"})
+
+    def test_a_clip_a_plain_region_cannot_match_is_left_alone_and_said(self):
+        for extra, warp, why in (({}, {"warped": True}, "warped"), ({}, {"followTempo": True}, "tempo"),
+                                 ({"warped": True}, {}, "warped"), ({"fx_count": 1}, {}, "effects"),
+                                 ({"envelopeActive": True}, {}, "gain line"), ({"muted": True}, {}, "muted")):
+            eng = self._live(region_get_info=self._info(**extra), region_get_warp=dict({"ok": True}, **warp))
+            code, res = self.swap(eng, track_id="t1", region_id="r1")
+            self.assertEqual((code, res["swapped_live"]), (200, False), extra)
+            self.assertIn(why, res["note"])
+            self.assertEqual(eng.names(), ["region_get_info", "region_get_warp"])
 
     # -- the live swap, with the engine's real tools only
     def test_a_connected_engine_places_the_take_and_mutes_the_original(self):
         eng = self._live()
-        code, res = self.swap(eng, track_id="t1", region_id="r1", start_beat=8, length_beats=4, position_samples=192000,
+        code, res = self.swap(eng, track_id="t1", region_id="r1", start_beat=8, length_beats=4,
                               original_path=str(self.original))
         self.assertEqual(code, 200, res)
         self.assertIs(res["swapped_live"], True)
@@ -243,41 +262,73 @@ class SwapLiveSecurityAndHonesty(unittest.TestCase):
         self.assertTrue(res["original_muted"])
         self.assertEqual(res["position_samples"], 192000)
         self.assertEqual(eng.calls, [
+            ("region_get_info", {"regionId": "r1"}),
+            ("region_get_warp", {"region_id": "r1"}),
             ("session_import_audio", {"paths": [str(self.take)], "mode": "to_track", "track_id": "t1", "position_samples": 192000}),
+            ("region_resize_samples", {"regionId": "r-restored", "startSample": 192000, "endSample": 288000}),
             ("region_mute", {"region_id": "r1", "muted": True}),
         ])
+        self._real_tools(eng)
+        self.assertTrue(self.original.is_file())   # never removed
+        self.assertTrue(self.take.is_file())
+
+    def _real_tools(self, eng):
         for name, args in eng.calls:
             self.assertIn(name, TOOLS)
             self.assertIn(name, SHAPE)
             self.assertLessEqual(set(args), set(TOOLS[name]["args"]))
             self.assertLessEqual(set(TOOLS[name]["required"]), set(args))
-        self.assertTrue(self.original.is_file())   # never removed
-        self.assertTrue(self.take.is_file())
 
-    def test_a_beat_position_uses_the_engine_sample_rate(self):
-        eng = self._live(session_get_info={"sampleRate": 48000})
-        code, res = self.swap(eng, track_id="t1", region_id="r1", start_beat=8, bpm=120)
+    def test_a_trimmed_clip_plays_the_same_part_of_the_take_with_its_gain_and_fades(self):
+        eng = self._live(region_get_info=self._info(sourceStartSamples=48000, audio={"gainDb": -6.0, "polarityInverted": True},
+                                                    fadeInSamples=100, fadeOutSamples=200, fadeOutActive=False))
+        code, res = self.swap(eng, track_id="t1", region_id="r1")
         self.assertTrue(res["swapped_live"], res)
-        self.assertEqual(res["position_samples"], 192000)   # 8 beats at 120 BPM = 4 s
-        self.assertEqual(eng.names(), ["session_get_info", "session_import_audio", "region_mute"])
+        self.assertEqual(res["position_samples"], 192000)
+        self.assertEqual(eng.calls[2:], [       # the file starts 48000 samples before the clip does
+            ("session_import_audio", {"paths": [str(self.take)], "mode": "to_track", "track_id": "t1", "position_samples": 144000}),
+            ("region_resize_samples", {"regionId": "r-restored", "startSample": 192000, "endSample": 288000}),
+            ("region_set_gain_db", {"regionId": "r-restored", "db": -6.0, "invertPolarity": True}),
+            ("region_set_fades", {"region_id": "r-restored", "fade_in_samples": 100, "fade_out_samples": 0}),
+            ("region_mute", {"region_id": "r1", "muted": True}),
+        ])
+        self._real_tools(eng)
+
+    def test_a_trimmed_clip_near_the_song_start_is_trimmed_and_then_moved(self):
+        eng = self._live(region_get_info=self._info(startSample=1000, sourceStartSamples=48000))
+        code, res = self.swap(eng, track_id="t1", region_id="r1")
+        self.assertTrue(res["swapped_live"], res)
+        self.assertEqual(eng.calls[2][1]["position_samples"], 0)
+        self.assertEqual(eng.calls[3:5], [
+            ("region_resize_samples", {"regionId": "r-restored", "startSample": 48000, "endSample": 144000}),
+            ("region_move_to_sample", {"regionId": "r-restored", "sample": 1000}),
+        ])
+        self._real_tools(eng)
+
+    def test_a_take_that_cannot_be_trimmed_is_silenced_and_the_original_still_plays(self):
+        eng = self._live(region_resize_samples=RuntimeError("locked"))
+        code, res = self.swap(eng, track_id="t1", region_id="r1")
+        self.assertEqual((code, res["swapped_live"]), (200, False))
+        self.assertIn("locked", res["note"])
+        self.assertEqual([a for n, a in eng.calls if n == "region_mute"], [{"region_id": "r-restored", "muted": True}])
 
     def test_a_refused_import_is_said_and_nothing_is_muted(self):
         eng = self._live(session_import_audio={"isError": True, "content": [{"type": "text", "text": "track not found"}]})
-        code, res = self.swap(eng, track_id="t9", region_id="r1", position_samples=0)
+        code, res = self.swap(eng, track_id="t9", region_id="r1")
         self.assertEqual((code, res["swapped_live"], res["mode"]), (200, False, "local_take"))
         self.assertIn("track not found", res["note"])
-        self.assertEqual(eng.names(), ["session_import_audio"])
+        self.assertEqual(eng.names(), ["region_get_info", "region_get_warp", "session_import_audio"])
 
     def test_an_import_that_adds_nothing_is_not_a_swap(self):
         eng = self._live(session_import_audio={"imported": []})
-        self.assertFalse(self.swap(eng, track_id="t1", region_id="r1", position_samples=0)[1]["swapped_live"])
+        self.assertFalse(self.swap(eng, track_id="t1", region_id="r1")[1]["swapped_live"])
         self.assertNotIn("region_mute", eng.names())
 
     def test_when_the_original_cannot_be_muted_the_new_region_is_silenced(self):
         def mute(args):
             return RuntimeError("region gone") if args["region_id"] == "r1" else {"ok": True}
         eng = self._live(region_mute=mute)
-        code, res = self.swap(eng, track_id="t1", region_id="r1", position_samples=0)
+        code, res = self.swap(eng, track_id="t1", region_id="r1")
         self.assertEqual((code, res["swapped_live"]), (200, False))
         self.assertEqual(res["restored_region_id"], "r-restored")
         self.assertIn("nothing plays twice", res["note"])
@@ -286,7 +337,7 @@ class SwapLiveSecurityAndHonesty(unittest.TestCase):
     def test_the_open_session_folder_is_the_root_and_a_relative_take_works(self):
         eng = self._live()
         code, res = R.handle_swap_live({"restored_path": "restored/take-restored.wav", "track_id": "t1",
-                                        "region_id": "r1", "position_samples": 0}, engine=eng)
+                                        "region_id": "r1"}, engine=eng)
         self.assertEqual(code, 200, res)
         self.assertTrue(res["swapped_live"])
         self.assertEqual(res["restored_path"], str(self.take))
@@ -350,7 +401,7 @@ class SwapLiveSecurityAndHonesty(unittest.TestCase):
     def test_bad_ids_numbers_and_originals_are_refused(self):
         for extra in ({"track_id": "../t1"}, {"region_id": "r 1"}, {"region_id": True}, {"track_id": ["t1"]},
                       {"start_beat": -1}, {"start_beat": "nan"}, {"start_beat": True}, {"length_beats": 0},
-                      {"position_samples": -5}, {"bpm": 5}, {"original_path": str(self.take)},
+                      {"original_path": str(self.take)},
                       {"original_path": str(self.base / "elsewhere.wav")}, {"original_path": 7},
                       {"original_path": "audio/../restored/take-restored.wav"}):
             code, res = self.swap(**extra)
@@ -450,7 +501,7 @@ run(async () => {
 
 DRAWER = r"""
 var posts = [], history = [], future = [], mcpCalls = [], n = 0;
-var SWAP = __SWAP__;
+var SWAP = __SWAP__, release, answered = new Promise(function (r) { release = r; });
 HX.mcp = { connected: __CONNECTED__, call: function (name, args) { mcpCalls.push([name, args]); return Promise.resolve({}); } };
 HX.log = function () {};
 var REPORT = { ok: true, clip_fix: { clipped_samples: 8, suggested: true }, declick: { clicks: 0, suggested: false },
@@ -459,7 +510,7 @@ var REPORT = { ok: true, clip_fix: { clipped_samples: 8, suggested: true }, decl
 HX.api = { post: function (url, body) {
   posts.push({ url: url, body: JSON.parse(JSON.stringify(body)) });
   if (url.indexOf('analyze') >= 0) return Promise.resolve(REPORT);
-  if (url.indexOf('swap-live') >= 0) return SWAP === 'throw' ? Promise.reject(new Error('offline')) : Promise.resolve(SWAP);
+  if (url.indexOf('swap-live') >= 0) return answered.then(function () { if (SWAP === 'throw') throw new Error('offline'); return SWAP; });
   n++;
   return Promise.resolve({ ok: true, output_path: '/song/restored/take-restored-' + n + '.wav' });
 } };
@@ -480,7 +531,16 @@ function pair() { return { path: clip.path, sourcePath: clip.sourcePath }; }
 function status() { var s = document.body.querySelector('.hx-restore-status'); return s ? s.textContent : ''; }
 (async function () {
   await HX.restoration.open({ clip: clip, track: track });
-  await HX.restoration.apply();
+  var applying = HX.restoration.apply();
+  if (__EARLY_UNDO__) {
+    while (!history.length) await null;
+    undo();
+    release();
+    await applying;
+    return { path: clip.path, calls: mcpCalls, swappedLive: HX.restoration.state().swappedLive, said: status() };
+  }
+  release();
+  await applying;
   var applied = pair(), st = HX.restoration.state(), said = status(), afterApplyCalls = mcpCalls.slice();
   undo();
   var undone = pair(), undoCalls = mcpCalls.slice(afterApplyCalls.length);
@@ -494,10 +554,11 @@ function status() { var s = document.body.querySelector('.hx-restore-status'); r
 
 
 class RestorationApplySwapsLive(unittest.TestCase):
-    def _run(self, swap, connected=True) -> dict:
+    def _run(self, swap, connected=True, early_undo=False) -> dict:
         from tests.test_daw_keys import FAKE_DOM
 
         stubs = DRAWER.replace("__SWAP__", json.dumps(swap)).replace("__CONNECTED__", "true" if connected else "false")
+        stubs = stubs.replace("__EARLY_UNDO__", "true" if early_undo else "false")
         script = FAKE_DOM + "\ndocument.body = document.createElement('body');\n" + RESTORE_JS.read_text(encoding="utf-8") + "\n" + stubs
         proc = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8",
                               timeout=_timeouts.scaled(30))
@@ -513,8 +574,7 @@ class RestorationApplySwapsLive(unittest.TestCase):
         self.assertTrue(got["swappedLive"])
         self.assertTrue(got["said"].startswith("Swapped live in engine (original muted)"), got["said"])
         self.assertEqual(got["swaps"], [{"restored_path": take, "session_dir": "/song", "original_path": "/song/audio/take.wav",
-                                         "track_id": "t1", "region_id": "c1", "start_beat": 8, "length_beats": 4,
-                                         "position_samples": 192000, "bpm": 120}])
+                                         "track_id": "t1", "region_id": "c1", "start_beat": 8, "length_beats": 4}])
         self.assertEqual(got["afterApplyCalls"], [])          # the server made the swap: nothing sent twice
         self.assertEqual(got["undone"], {"path": "/song/audio/take.wav", "sourcePath": "/song/audio/take.wav"})
         self.assertEqual(got["undoCalls"], [["region_mute", {"region_id": "c1", "muted": False}],
@@ -522,6 +582,15 @@ class RestorationApplySwapsLive(unittest.TestCase):
         self.assertEqual(got["redoCalls"], [["region_mute", {"region_id": "c1", "muted": True}],
                                             ["region_mute", {"region_id": "r9", "muted": False}]])
         self.assertEqual(got["redone"], {"path": take, "sourcePath": take})
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_an_undo_before_the_engine_answers_puts_the_engine_back_too(self):
+        got = self._run({"ok": True, "swapped_live": True, "restored_region_id": "r9"}, early_undo=True)
+        self.assertEqual(got["path"], "/song/audio/take.wav")
+        self.assertEqual(got["calls"], [["region_mute", {"region_id": "c1", "muted": False}],
+                                        ["region_mute", {"region_id": "r9", "muted": True}]])
+        self.assertFalse(got["swappedLive"])
+        self.assertFalse(got["said"].startswith("Swapped live"), got["said"])
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_no_engine_is_said_plainly_and_nothing_is_sent_to_it(self):
@@ -541,6 +610,135 @@ class RestorationApplySwapsLive(unittest.TestCase):
         self.assertFalse(got["swappedLive"])
         self.assertTrue(got["said"].startswith("Saved restored take & updated clip"))
         self.assertEqual(got["undoCalls"], [])
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_consecutive_applies_target_the_active_restored_region(self):
+        from tests.test_daw_keys import FAKE_DOM
+
+        script = (
+            FAKE_DOM
+            + "\ndocument.body = document.createElement('body');\n"
+            + RESTORE_JS.read_text(encoding="utf-8")
+            + r"""
+var clip = { id: 'c1', kind: 'audio', path: '/song/audio/take.wav', sourcePath: '/song/audio/take.wav', start: 0, len: 4 };
+var track = { id: 't1', clips: [clip] };
+var history = [], mcpCalls = [], swaps = [], n = 0;
+HX.S = { session: { path: '/song', tempo: 120, tracks: [track] }, ui: { trackId: 't1', clipId: 'c1' } };
+HX.findClip = function (id) { return id === 'c1' ? { clip: clip, track: track } : null; };
+HX.commit = function (label, ops) {
+  ops.forEach(function (op) { HX.opHandlers[op.param].apply(op, op.after); });
+  history.push(ops);
+};
+HX.mcp = { connected: true, call: function (name, args) { mcpCalls.push([name, args]); return Promise.resolve({}); } };
+HX.api = { post: function (url, body) {
+  if (url.indexOf('analyze') >= 0) return Promise.resolve({ ok: true, clip_fix: { clipped_samples: 4, suggested: true } });
+  if (url.indexOf('swap-live') >= 0) {
+    swaps.push(JSON.parse(JSON.stringify(body)));
+    return Promise.resolve({ ok: true, swapped_live: true, restored_region_id: 'r-' + swaps.length });
+  }
+  n++;
+  return Promise.resolve({ ok: true, output_path: '/song/restored/take-restored-' + n + '.wav' });
+} };
+(async function () {
+  await HX.restoration.open({ clip: clip, track: track });
+  await HX.restoration.apply();
+  await HX.restoration.apply();
+  var op2 = history[1][0];
+  HX.opHandlers[op2.param].apply(op2, op2.before);
+  HX.opHandlers[op2.param].send(op2, op2.before);
+  console.log(JSON.stringify({ swapRegions: swaps.map(function (s) { return s.region_id; }), undoCalls: mcpCalls }));
+})().catch(function (e) { console.error(e); process.exit(1); });
+"""
+        )
+        proc = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8",
+                              timeout=_timeouts.scaled(30))
+        self.assertEqual(proc.returncode, 0, proc.stdout + "\n" + proc.stderr)
+        got = json.loads([ln for ln in proc.stdout.splitlines() if ln.startswith("{")][-1])
+        self.assertEqual(got["swapRegions"], ["c1", "r-1"])
+        self.assertEqual(got["undoCalls"], [
+            ["region_mute", {"region_id": "r-1", "muted": False}],
+            ["region_mute", {"region_id": "r-2", "muted": True}],
+        ])
+
+
+class V240SecurityAndHardeningRegressions(unittest.TestCase):
+    def test_synth_patch_id_rejects_trailing_newline_bypass_and_sets_warp_off(self):
+        from hypnomix.app import daw_synth_ipc as DSI
+
+        for bad in ("warm_sub\n", "con\n", "ok_id\n", "nul\r\n"):
+            with self.assertRaises(DSI.PatchError):
+                DSI.check_patch_id(bad)
+        hb = DSI.to_hypnobass_params(DSI.builtin_patch("warm_sub"))["params"]
+        self.assertEqual(hb["osc1.warp_mode"], 0)
+        self.assertEqual(hb["osc1.warp_amt"], 0.0)
+
+    def test_huge_int_overflow_returns_400_across_all_v240_routes(self):
+        from hypnomix.app import daw as DW
+
+        huge = 10 ** 400
+        code, res = DW.handle_post("/api/daw/synth-patches/tweak", {"patch_id": "warm_sub", "delta": {"filter": {"cutoff_hz": huge}}})
+        self.assertEqual(code, 400, res)
+        code, res = DW.handle_post("/api/daw/countermelody/generate", {
+            "melody_notes": [{"pitch": 60, "start_beat": 0, "duration_beats": 1, "velocity": 80}],
+            "beats_per_bar": huge,
+        })
+        self.assertEqual(code, 400, res)
+        code, res = DW.handle_post("/api/daw/scala/parse", {"preset": "12tet", "root_hz": huge})
+        self.assertEqual(code, 400, res)
+        td = tempfile.mkdtemp(prefix="hx-ovf-")
+        self.addCleanup(shutil.rmtree, td, True)
+        song = Path(os.path.realpath(td)) / "song"
+        take = _silence(song / "restored" / "t.wav")
+        code, res = R.handle_swap_live({"session_dir": str(song), "restored_path": str(take), "start_beat": huge})
+        self.assertEqual(code, 400, res)
+
+    def test_restoration_swap_refuses_uppercase_preview_and_fake_wav_and_missing_dir_404(self):
+        td = tempfile.mkdtemp(prefix="hx-sec-")
+        self.addCleanup(shutil.rmtree, td, True)
+        song = Path(os.path.realpath(td)) / "song"
+        song.mkdir(parents=True)
+        # Missing restored/ folder gives friendly 404 without raw OS path leak
+        code, res = R.handle_swap_live({"session_dir": str(song), "restored_path": str(song / "restored" / "missing.wav")})
+        self.assertEqual(code, 404, res)
+        self.assertNotIn("Errno", res["error"])
+        # Case-insensitive PREVIEW refusal
+        prev = _silence(song / "restored" / "PREVIEW" / "p.wav")
+        code, res = R.handle_swap_live({"session_dir": str(song), "restored_path": str(prev)})
+        self.assertEqual(code, 400, res)
+        self.assertIn("preview", res["error"].lower())
+        # Non-audio text masquerading as .wav refused via sf.info
+        fake = song / "restored" / "notaudio.wav"
+        fake.write_text("hello world not a wav", encoding="utf-8")
+        code, res = R.handle_swap_live({"session_dir": str(song), "restored_path": str(fake)})
+        self.assertEqual(code, 400, res)
+        self.assertIn("could not be read", res["error"].lower())
+
+    def test_wrong_http_methods_return_405_and_chords_cap_and_ascii_scala(self):
+        from hypnomix.app import daw as DW
+        from hypnomix.app import daw_tempo_map as DTM
+        from hypnomix.create import countermelody as CM
+        from hypnomix.create import scala_tuning as ST
+
+        for path in ("/api/daw/countermelody/generate", "/api/daw/scala/parse",
+                     "/api/daw/style-dna/scan", "/api/daw/style-dna/save-profile",
+                     "/api/daw/restoration/swap-live"):
+            code, _ = DW.handle_get(path, {}, "tok")
+            self.assertEqual(code, 405, path)
+        for path in ("/api/daw/phaseit/status", "/api/daw/restoration/status"):
+            code, _ = DW.handle_post(path, {})
+            self.assertEqual(code, 405, path)
+        code, _ = DTM.handle("POST", "/api/daw/tempo-map/phaseit/status", {})
+        self.assertEqual(code, 405)
+
+        # MAX_CHORDS cap
+        code, res = DW.handle_post("/api/daw/countermelody/generate", {
+            "melody_notes": [{"pitch": 60, "start_beat": 0, "duration_beats": 1, "velocity": 80}],
+            "chords": ["C"] * (CM.MAX_CHORDS + 1),
+        })
+        self.assertEqual(code, 400, res)
+        # Non-ASCII digits rejected in Scala .scl
+        with self.assertRaises(ValueError):
+            ST.parse_scl("Arabic digits\n 1\n ١٢٠٠.٠\n")
 
 
 if __name__ == "__main__":
