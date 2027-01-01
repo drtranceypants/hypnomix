@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "2026.12.25",
+  "version": "2026.12.29",
   "about": "The HypnoMix store's catalogue: free plug-ins, instruments and sample content from their publishers' own download pages. Each source was checked on the publisher's site or GitHub releases API when it was added. GitHub sources are resolved when you install, to the newest release asset matching the pattern, and checked against the sha256 GitHub publishes for it (when it publishes one). An item with no fingerprint to check against is installed only after a second, plain-words confirmation that it is not verified. To add an item, copy an entry, fill every field, and run python -m unittest tests.test_store.",
   "left_out": [
     {
@@ -3972,6 +3972,452 @@
       ],
       "plugin_type": "Synth",
       "order": 27
+    },
+    {
+      "id": "superduper-limiter",
+      "name": "SuperDuper Limiter",
+      "kind": "effect",
+      "vendor": "SuperDuper DSP",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/fortunto2/superduper-dsp/blob/main/effects/superduper-limiter/README.md",
+      "about": "A lookahead brickwall limiter for mastering with 8x true-peak detection, dither and a live gain-reduction meter.",
+      "source": {
+        "type": "github",
+        "repo": "fortunto2/superduper-dsp",
+        "asset": "^SuperDuperLimiter-[0-9.]+-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "2 MB",
+      "note": "For Macs with Apple silicon only: the maker publishes no Intel Mac build. This installs the CLAP plug-in; the maker's VST3 and AU versions are separate downloads on its release page and need this CLAP beside them. The build is not notarised, so approve it once in System Settings, Privacy and Security.",
+      "category": "mastering",
+      "tags": [
+        "limiter",
+        "mastering",
+        "true-peak",
+        "dynamics",
+        "clap",
+        "mcp"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Limiter & Mastering",
+      "order": 72
+    },
+    {
+      "id": "superduper-lineq",
+      "name": "SuperDuper LinEQ",
+      "kind": "effect",
+      "vendor": "SuperDuper DSP",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/fortunto2/superduper-dsp/blob/main/effects/superduper-lineq/README.md",
+      "about": "A linear-phase three-band mastering EQ (low shelf, mid peak, high shelf) that changes the tone without shifting phase. It adds about 21 ms of latency and reports it to the DAW, so tracks stay in time.",
+      "source": {
+        "type": "github",
+        "repo": "fortunto2/superduper-dsp",
+        "asset": "^SuperDuperLineq-[0-9.]+-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "2 MB",
+      "note": "For Macs with Apple silicon only: the maker publishes no Intel Mac build. This installs the CLAP plug-in; the maker's VST3 and AU versions are separate downloads on its release page and need this CLAP beside them. The build is not notarised, so approve it once in System Settings, Privacy and Security.",
+      "category": "mixing",
+      "tags": [
+        "eq",
+        "linear-phase",
+        "mastering",
+        "clap",
+        "mcp"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "EQ & Filter",
+      "order": 71
+    },
+    {
+      "id": "superduper-multiband",
+      "name": "SuperDuper Multiband",
+      "kind": "effect",
+      "vendor": "SuperDuper DSP",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/fortunto2/superduper-dsp/blob/main/effects/superduper-multiband/README.md",
+      "about": "A multiband compressor with two to four bands that leaves the sound untouched when idle, compresses upwards below 1:1 and can duck a single band under another track; presets include mastering glue and de-mud.",
+      "source": {
+        "type": "github",
+        "repo": "fortunto2/superduper-dsp",
+        "asset": "^SuperDuperMultiband-[0-9.]+-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "2 MB",
+      "note": "For Macs with Apple silicon only: the maker publishes no Intel Mac build. This installs the CLAP plug-in; the maker's VST3 and AU versions are separate downloads on its release page and need this CLAP beside them. The build is not notarised, so approve it once in System Settings, Privacy and Security.",
+      "category": "mixing",
+      "tags": [
+        "compressor",
+        "multiband",
+        "dynamics",
+        "mixing",
+        "mastering",
+        "clap",
+        "mcp"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Compressor & Dynamics",
+      "order": 70
+    },
+    {
+      "id": "superduper-spectrum",
+      "name": "SuperDuper Spectrum",
+      "kind": "effect",
+      "vendor": "SuperDuper DSP",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/fortunto2/superduper-dsp/blob/main/effects/superduper-spectrum/README.md",
+      "about": "A pass-through analyzer with spectrum, spectrogram and split views, BS.1770 loudness (momentary, short-term and integrated LUFS) and true peak. Its mix view draws every SuperDuper track as a curve, to show which parts mask each other.",
+      "source": {
+        "type": "github",
+        "repo": "fortunto2/superduper-dsp",
+        "asset": "^SuperDuperSpectrum-[0-9.]+-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "2 MB",
+      "note": "For Macs with Apple silicon only: the maker publishes no Intel Mac build. This installs the CLAP plug-in; the maker's VST3 and AU versions are separate downloads on its release page and need this CLAP beside them. The build is not notarised, so approve it once in System Settings, Privacy and Security.",
+      "category": "mastering",
+      "tags": [
+        "analyzer",
+        "spectrum",
+        "metering",
+        "loudness",
+        "lufs",
+        "true-peak",
+        "clap",
+        "mcp"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Analyzer & Utility",
+      "order": 68
+    },
+    {
+      "id": "superduper-saturator",
+      "name": "SuperDuper Saturator",
+      "kind": "effect",
+      "vendor": "SuperDuper DSP",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/fortunto2/superduper-dsp/blob/main/effects/superduper-saturator/README.md",
+      "about": "Tape, tube and soft saturation with a tone tilt and 2x or 4x oversampling, for warmth and drive on a track or a bus.",
+      "source": {
+        "type": "github",
+        "repo": "fortunto2/superduper-dsp",
+        "asset": "^SuperDuperSaturator-[0-9.]+-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "2 MB",
+      "note": "For Macs with Apple silicon only: the maker publishes no Intel Mac build. This installs the CLAP plug-in; the maker's VST3 and AU versions are separate downloads on its release page and need this CLAP beside them. The build is not notarised, so approve it once in System Settings, Privacy and Security.",
+      "category": "mixing",
+      "tags": [
+        "saturation",
+        "tape",
+        "tube",
+        "warmth",
+        "mixing",
+        "clap",
+        "mcp"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Distortion & Saturation",
+      "order": 66
+    },
+    {
+      "id": "superduper-vocal",
+      "name": "SuperDuper Vocal",
+      "kind": "effect",
+      "vendor": "SuperDuper DSP",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/fortunto2/superduper-dsp/blob/main/effects/superduper-vocal/README.md",
+      "about": "A vocal repair strip: a phase-coherent de-esser that follows the sibilance frequency, plus plosive, hum and click removal.",
+      "source": {
+        "type": "github",
+        "repo": "fortunto2/superduper-dsp",
+        "asset": "^SuperDuperVocal-[0-9.]+-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "2 MB",
+      "note": "For Macs with Apple silicon only: the maker publishes no Intel Mac build. This installs the CLAP plug-in; the maker's VST3 and AU versions are separate downloads on its release page and need this CLAP beside them. The build is not notarised, so approve it once in System Settings, Privacy and Security.",
+      "category": "mixing",
+      "tags": [
+        "vocal",
+        "de-esser",
+        "restoration",
+        "mixing",
+        "clap",
+        "mcp"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Vocal & Pitch",
+      "order": 65
+    },
+    {
+      "id": "superduper-tune",
+      "name": "SuperDuper Tune",
+      "kind": "effect",
+      "vendor": "SuperDuper DSP",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/fortunto2/superduper-dsp/blob/main/effects/superduper-tune/README.md",
+      "about": "Real-time pitch correction that snaps a voice to a key and scale, to notes played over MIDI or to the pitch of a sidechain voice. A retune time of 0 ms gives the hard-tuned effect, longer times glide naturally, and formants are kept.",
+      "source": {
+        "type": "github",
+        "repo": "fortunto2/superduper-dsp",
+        "asset": "^SuperDuperTune-[0-9.]+-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "2 MB",
+      "note": "For Macs with Apple silicon only: the maker publishes no Intel Mac build. This installs the CLAP plug-in; the maker's VST3 and AU versions are separate downloads on its release page and need this CLAP beside them. The build is not notarised, so approve it once in System Settings, Privacy and Security.",
+      "category": "effect",
+      "tags": [
+        "pitch",
+        "pitch-correction",
+        "vocal",
+        "clap",
+        "mcp"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Vocal & Pitch",
+      "order": 64
+    },
+    {
+      "id": "superduper-supermass",
+      "name": "SuperDuper Supermass",
+      "kind": "effect",
+      "vendor": "SuperDuper DSP",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/fortunto2/superduper-dsp/blob/main/effects/superduper-supermass/README.md",
+      "about": "A huge wash of space: reverb into stereo chorus into reverb, with tails up to 28 seconds and ducking from a sidechain input, so the wash makes room for a voice.",
+      "source": {
+        "type": "github",
+        "repo": "fortunto2/superduper-dsp",
+        "asset": "^SuperDuperSupermass-[0-9.]+-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "2 MB",
+      "note": "For Macs with Apple silicon only: the maker publishes no Intel Mac build. This installs the CLAP plug-in; the maker's VST3 and AU versions are separate downloads on its release page and need this CLAP beside them. The build is not notarised, so approve it once in System Settings, Privacy and Security.",
+      "category": "effect",
+      "tags": [
+        "reverb",
+        "chorus",
+        "space",
+        "ambient",
+        "clap",
+        "mcp"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Reverb & Space",
+      "order": 63
+    },
+    {
+      "id": "superduper-double",
+      "name": "SuperDuper Double",
+      "kind": "effect",
+      "vendor": "SuperDuper DSP",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/fortunto2/superduper-dsp/blob/main/effects/superduper-double/README.md",
+      "about": "A vocal doubler with up to four doubles that drift in time and pitch like real extra takes, with formants kept; its tuned modes snap the doubles to a scale.",
+      "source": {
+        "type": "github",
+        "repo": "fortunto2/superduper-dsp",
+        "asset": "^SuperDuperDouble-[0-9.]+-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "2 MB",
+      "note": "For Macs with Apple silicon only: the maker publishes no Intel Mac build. This installs the CLAP plug-in; the maker's VST3 and AU versions are separate downloads on its release page and need this CLAP beside them. The build is not notarised, so approve it once in System Settings, Privacy and Security.",
+      "category": "mixing",
+      "tags": [
+        "vocal",
+        "doubler",
+        "pitch",
+        "stereo",
+        "clap",
+        "mcp"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Vocal & Pitch",
+      "order": 62
+    },
+    {
+      "id": "superduper-vocoder",
+      "name": "SuperDuper Vocoder",
+      "kind": "effect",
+      "vendor": "SuperDuper DSP",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/fortunto2/superduper-dsp/blob/main/effects/superduper-vocoder/README.md",
+      "about": "A classic channel vocoder for robot vocals, with 11, 16 or 20 bands, played by its own oscillators following the voice's pitch, by chords from a MIDI keyboard or by a synth on its sidechain. Zero latency, with formant shift and natural sibilants.",
+      "source": {
+        "type": "github",
+        "repo": "fortunto2/superduper-dsp",
+        "asset": "^SuperDuperVocoder-[0-9.]+-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "2 MB",
+      "note": "For Macs with Apple silicon only: the maker publishes no Intel Mac build. This installs the CLAP plug-in; the maker's VST3 and AU versions are separate downloads on its release page and need this CLAP beside them. The build is not notarised, so approve it once in System Settings, Privacy and Security.",
+      "category": "effect",
+      "tags": [
+        "vocoder",
+        "vocal",
+        "robot",
+        "midi",
+        "clap",
+        "mcp"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Vocal & Pitch",
+      "order": 61
+    },
+    {
+      "id": "superduper-midside",
+      "name": "SuperDuper MidSide",
+      "kind": "effect",
+      "vendor": "SuperDuper DSP",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/fortunto2/superduper-dsp/blob/main/effects/superduper-midside/README.md",
+      "about": "Mid/side encoding and decoding with separate mid and side gain and a width control, to widen or narrow a sound or to put other plug-ins on just the mid or the side.",
+      "source": {
+        "type": "github",
+        "repo": "fortunto2/superduper-dsp",
+        "asset": "^SuperDuperMidSide-[0-9.]+-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "2 MB",
+      "note": "For Macs with Apple silicon only: the maker publishes no Intel Mac build. This installs the CLAP plug-in; the maker's VST3 and AU versions are separate downloads on its release page and need this CLAP beside them. The build is not notarised, so approve it once in System Settings, Privacy and Security.",
+      "category": "mixing",
+      "tags": [
+        "stereo",
+        "mid-side",
+        "utility",
+        "mixing",
+        "clap",
+        "mcp"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Analyzer & Utility",
+      "order": 59
+    },
+    {
+      "id": "superduper-morph",
+      "name": "SuperDuper Morph",
+      "kind": "effect",
+      "vendor": "SuperDuper DSP",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/fortunto2/superduper-dsp/blob/main/effects/superduper-morph/README.md",
+      "about": "Moves the timbre of one sound toward another while pitch, timing and consonants stay, with the target taken from a sidechain input or a captured sound.",
+      "source": {
+        "type": "github",
+        "repo": "fortunto2/superduper-dsp",
+        "asset": "^SuperDuperMorph-[0-9.]+-macos-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "2 MB",
+      "note": "For Macs with Apple silicon only: the maker publishes no Intel Mac build. This installs the CLAP plug-in; the maker's VST3 and AU versions are separate downloads on its release page and need this CLAP beside them. The build is not notarised, so approve it once in System Settings, Privacy and Security.",
+      "category": "effect",
+      "tags": [
+        "spectral",
+        "morph",
+        "filter",
+        "texture",
+        "clap",
+        "mcp"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "EQ & Filter",
+      "order": 58
     }
   ],
   "first_party": [

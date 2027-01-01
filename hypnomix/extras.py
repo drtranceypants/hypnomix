@@ -142,6 +142,18 @@ EXTRAS = {
                     commands=["midi"],
                     what="Transcribes full mixes or stems locally into separate instrument MIDI tracks and a drum track (Python 3.10+, runs on Apple Silicon MPS, CUDA, or CPU).",
                     requires_py310=True),
+    "stem_fission": dict(
+        title="Stem Fission (Meta · MIT)",
+        modules=["stem_fission"],
+        extra_name="stem-fission",
+        license="MIT (Meta Stem Fission inference code & model weights); brings PyTorch (BSD)",
+        size="weights on first use: v1-Small (~1.8 GB, 4 GB VRAM, ~40x faster), v1-Large (~4.1 GB, 7 GB VRAM), dereverb-v1-Large (~3.6 GB)",
+        commands=["separate"],
+        what="Meta's MIT-licensed 4-stem separation — v1-Small (~1.8 GB, 4 GB VRAM, ~40x faster) and v1-Large (~4.1 GB, 7 GB VRAM, studio quality) — "
+             "plus dedicated vocal de-reverb (dereverb-v1-Large, ~3.6 GB, removes room reverb from isolated vocals). "
+             "Requires Python 3.11+; weights never auto-download on startup and are fetched only when you run a Stem Fission split.",
+        requires_py311=True,
+    ),
     # Anthropic's library needs Python 3.10 or newer (pyproject.toml): on 3.9 the extra is the OpenAI-compatible providers
     "assistant": dict(title="The Assistant tab", modules=["anthropic", "openai"] if sys.version_info >= (3, 10) else ["openai"],
                       license="MIT", size="included",
@@ -208,15 +220,18 @@ def requirements(name):
         reqs = metadata.requires("hypnomix") or []
     except metadata.PackageNotFoundError:
         reqs = []
+    pat = re.sub(r"\\?[-_]", "[-_]", re.escape(name))
     for r in reqs:
         spec, _, marker = r.partition(";")
-        if re.search(r"""extra\s*==\s*['"]%s['"]""" % re.escape(name), marker):
+        if re.search(r"""extra\s*==\s*['"]%s['"]""" % pat, marker):
             out.append(spec.strip())
     return out
 
 
 def _extra_support(name):
     """Return (supported, reason) for hardware-gated or Python-version-gated extras."""
+    if EXTRAS[name].get("requires_py311") and sys.version_info < (3, 11):
+        return False, "Needs Python 3.11 or newer (included in the HypnoDAW / HypnoMix installers)"
     if EXTRAS[name].get("requires_py310") and sys.version_info < (3, 10):
         return False, "Needs Python 3.10 or newer (included in the HypnoDAW / HypnoMix installers)"
     if EXTRAS[name].get("requires_mrt_gpu") or EXTRAS[name].get("requires_cuda"):
@@ -255,6 +270,12 @@ def installed(name):
             return has_rt and has_models
         except Exception:
             return False
+    if name == "stem_fission":
+        try:
+            from hypnomix.ears import separate as ears_separate
+            return ears_separate.stem_fission_available()
+        except Exception:
+            return False
     return all(util.find_spec(m) is not None for m in EXTRAS[name]["modules"])
 
 
@@ -262,7 +283,8 @@ def hint(name):
     """What to tell someone who runs a command that needs a missing extra."""
     if bundled():
         return f"this needs the optional extra '{name}': open Setup in the app, then Extras, and install \"{EXTRAS[name]['title']}\""
-    return f"this needs the optional extra '{name}': in the HypnoMix folder, run: uv pip install -e \".[{name}]\""
+    extra_key = EXTRAS[name].get("extra_name", name)
+    return f"this needs the optional extra '{name}': in the HypnoMix folder, run: uv pip install -e \".[{extra_key}]\""
 
 
 def _python():

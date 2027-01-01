@@ -3,7 +3,7 @@
    category (Sounds, Drums, Instruments, Audio Effects, MIDI Effects, Plug-ins,
    HypnoMix Tools, Grooves, Clips, Samples) with authentic FOSS instruments, SFZ libraries,
    drum kits, DSP effects, plugin suites, MIDI utilities, grooves, clips, and sample packs,
-   incorporating all 100 items from the HypnoMix Store catalogue without duplicating any
+   incorporating every item from the HypnoMix Store catalogue without duplicating any
    existing entry, and dynamically recalculating every HX.BROWSER.cats[i].n count. */
 (function () {
   'use strict';
@@ -365,6 +365,20 @@
       { name: 'Youlean Loudness Meter', cat: 'Metering & Analysis', type: 'Freeware', sub: 'Freeware · LUFS & True Peak', vendor: 'Youlean', license: 'freeware', storeId: 'youlean-loudness-meter', foss: false },
       { name: 'TDR Prism', cat: 'Metering & Analysis', type: 'Freeware', sub: 'Freeware · Spectral Analyzer', vendor: 'Tokyo Dawn Labs', license: 'freeware', storeId: 'tdr-prism', foss: false },
       { name: 'x42 EBU R128 Meter', cat: 'Metering & Analysis', type: 'Free / Open Source', sub: 'FOSS · GPL-2.0 · Loudness', vendor: 'x42 Plugins', license: 'GPL-2.0', foss: true },
+
+      /* SuperDuper DSP v0.23.0 (MIT, CLAP for Apple silicon Macs; every parameter reachable over the maker's MCP server) */
+      { name: 'SuperDuper Limiter', cat: 'Limiters & Maximizers', type: 'Free / Open Source', sub: 'FOSS · MIT · True-Peak Limiter · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-limiter', foss: true },
+      { name: 'SuperDuper LinEQ', cat: 'EQ & Filters', type: 'Free / Open Source', sub: 'FOSS · MIT · Linear-Phase EQ · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-lineq', foss: true },
+      { name: 'SuperDuper Multiband', cat: 'Dynamics & Compressors', type: 'Free / Open Source', sub: 'FOSS · MIT · 2-4 Band Comp · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-multiband', foss: true },
+      { name: 'SuperDuper Spectrum', cat: 'Metering & Analysis', type: 'Free / Open Source', sub: 'FOSS · MIT · FFT, LUFS & True Peak · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-spectrum', foss: true },
+      { name: 'SuperDuper Saturator', cat: 'Tape & Saturation', type: 'Free / Open Source', sub: 'FOSS · MIT · Tape/Tube Drive · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-saturator', foss: true },
+      { name: 'SuperDuper Vocal', cat: 'Pitch & Vocal', type: 'Free / Open Source', sub: 'FOSS · MIT · De-Ess & Repair · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-vocal', foss: true },
+      { name: 'SuperDuper Tune', cat: 'Pitch & Vocal', type: 'Free / Open Source', sub: 'FOSS · MIT · Pitch Correct · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-tune', foss: true },
+      { name: 'SuperDuper Supermass', cat: 'Reverbs & Convolvers', type: 'Free / Open Source', sub: 'FOSS · MIT · 28 s Ambient Wash · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-supermass', foss: true },
+      { name: 'SuperDuper Double', cat: 'Pitch & Vocal', type: 'Free / Open Source', sub: 'FOSS · MIT · Vocal Doubler · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-double', foss: true },
+      { name: 'SuperDuper Vocoder', cat: 'Pitch & Vocal', type: 'Free / Open Source', sub: 'FOSS · MIT · Channel Vocoder · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-vocoder', foss: true },
+      { name: 'SuperDuper MidSide', cat: 'Stereo & Multi-FX', type: 'Free / Open Source', sub: 'FOSS · MIT · M/S Width · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-midside', foss: true },
+      { name: 'SuperDuper Morph', cat: 'Stereo & Multi-FX', type: 'Free / Open Source', sub: 'FOSS · MIT · Timbre Morph · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-morph', foss: true },
     ],
 
     /* ── 5. MIDI EFFECTS (Target: 20-25+) ───────────────────────────────────── */
@@ -479,6 +493,20 @@
       { name: 'TDR Kotelnikov', cat: 'Freeware · Mix & Master', type: 'Freeware', sub: 'Freeware · VST3/AU', vendor: 'Tokyo Dawn Labs', license: 'freeware', foss: false },
       { name: 'TDR Prism', cat: 'Freeware · Mix & Master', type: 'Freeware', sub: 'Freeware · VST3/AU', vendor: 'Tokyo Dawn Labs', license: 'freeware', storeId: 'tdr-prism', foss: false },
       { name: 'LoudMax', cat: 'Freeware · Mix & Master', type: 'Freeware', sub: 'Freeware · VST3/AU', vendor: 'Thomas Mundt', license: 'freeware', storeId: 'loudmax', foss: false },
+
+      /* SuperDuper DSP v0.23.0 (Rust, MIT; the Store installs the CLAP build for Apple silicon Macs) */
+      { name: 'SuperDuper Limiter', cat: 'SuperDuper DSP', type: 'Free / Open Source', sub: 'FOSS · CLAP · MIT · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-limiter', foss: true },
+      { name: 'SuperDuper LinEQ', cat: 'SuperDuper DSP', type: 'Free / Open Source', sub: 'FOSS · CLAP · MIT · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-lineq', foss: true },
+      { name: 'SuperDuper Multiband', cat: 'SuperDuper DSP', type: 'Free / Open Source', sub: 'FOSS · CLAP · MIT · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-multiband', foss: true },
+      { name: 'SuperDuper Spectrum', cat: 'SuperDuper DSP', type: 'Free / Open Source', sub: 'FOSS · CLAP · MIT · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-spectrum', foss: true },
+      { name: 'SuperDuper Saturator', cat: 'SuperDuper DSP', type: 'Free / Open Source', sub: 'FOSS · CLAP · MIT · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-saturator', foss: true },
+      { name: 'SuperDuper Vocal', cat: 'SuperDuper DSP', type: 'Free / Open Source', sub: 'FOSS · CLAP · MIT · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-vocal', foss: true },
+      { name: 'SuperDuper Tune', cat: 'SuperDuper DSP', type: 'Free / Open Source', sub: 'FOSS · CLAP · MIT · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-tune', foss: true },
+      { name: 'SuperDuper Supermass', cat: 'SuperDuper DSP', type: 'Free / Open Source', sub: 'FOSS · CLAP · MIT · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-supermass', foss: true },
+      { name: 'SuperDuper Double', cat: 'SuperDuper DSP', type: 'Free / Open Source', sub: 'FOSS · CLAP · MIT · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-double', foss: true },
+      { name: 'SuperDuper Vocoder', cat: 'SuperDuper DSP', type: 'Free / Open Source', sub: 'FOSS · CLAP · MIT · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-vocoder', foss: true },
+      { name: 'SuperDuper MidSide', cat: 'SuperDuper DSP', type: 'Free / Open Source', sub: 'FOSS · CLAP · MIT · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-midside', foss: true },
+      { name: 'SuperDuper Morph', cat: 'SuperDuper DSP', type: 'Free / Open Source', sub: 'FOSS · CLAP · MIT · MCP', vendor: 'SuperDuper DSP', license: 'MIT', storeId: 'superduper-morph', foss: true },
     ],
 
     /* ── 7. HYNOMIX TOOLS (Target: 20+) ─────────────────────────────────────── */
@@ -755,7 +783,7 @@
   }
 
   HX.FOSS_CATALOG = {
-    version: '2026.12.02',
+    version: '2026.12.29',
     categories: Object.keys(ADDITIONS),
     apply: applyFossCatalog,
     installLiveHook: patchLiveBrowserActivate,

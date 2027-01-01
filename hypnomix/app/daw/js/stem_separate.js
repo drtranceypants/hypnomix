@@ -91,6 +91,48 @@
         { role: 'room', label: 'Room', color: '#6b8fa8' },
       ],
     },
+    fission_fast: {
+      id: 'fission_fast',
+      stage: 1,
+      backend: 'stem-fission',
+      label: 'Stem Fission Fast — 4 Stems, MIT',
+      shortLabel: 'Stem Fission Fast — 4 Stems, MIT',
+      description: 'Meta Stem Fission v1-Small (~1.8 GB, 4 GB VRAM, ~40x faster): 4-stem MIT split into Drums, Bass, Vocals, and Other.',
+      roles: [
+        { role: 'drums', label: 'Drums', color: '#e05a54' },
+        { role: 'bass', label: 'Bass', color: '#56a6cf' },
+        { role: 'vocals', label: 'Vocals', color: '#cf72b2' },
+        { role: 'other', label: 'Other', color: '#56b986' },
+      ],
+    },
+    fission_studio: {
+      id: 'fission_studio',
+      stage: 1,
+      backend: 'stem-fission',
+      label: 'Stem Fission Studio — 4 Stems, MIT',
+      shortLabel: 'Stem Fission Studio — 4 Stems, MIT',
+      description: 'Meta Stem Fission v1-Large (~4.1 GB, 7 GB VRAM): studio-grade 4-stem MIT split into Drums, Bass, Vocals, and Other.',
+      roles: [
+        { role: 'drums', label: 'Drums', color: '#e05a54' },
+        { role: 'bass', label: 'Bass', color: '#56a6cf' },
+        { role: 'vocals', label: 'Vocals', color: '#cf72b2' },
+        { role: 'other', label: 'Other', color: '#56b986' },
+      ],
+    },
+    fission_dereverb: {
+      id: 'fission_dereverb',
+      stage: 2,
+      backend: 'stem-fission',
+      cascadeFrom: 'vocals',
+      stage1Role: 'vocals',
+      label: 'Vocal De-Reverb (Stem Fission, MIT)',
+      shortLabel: 'Vocal De-Reverb (Stem Fission, MIT)',
+      description: 'Meta Stem Fission dereverb-v1-Large (~3.6 GB, MIT): strips room reverb from an isolated vocal into Dry Vocal and Room.',
+      roles: [
+        { role: 'dry_vocal', label: 'Dry Vocal', color: '#cf72b2' },
+        { role: 'room', label: 'Room', color: '#6b8fa8' },
+      ],
+    },
   };
 
   const ROLE_COLORS = {
@@ -728,6 +770,7 @@
     if (sdir) payload.session_dir = sdir;
     if (opts && opts.skipStage1) payload.skip_stage1 = true;
     if (opts && opts.includeCompanionStems) payload.include_companion_stems = true;
+    if (opts && Array.isArray(opts.stems) && opts.stems.length) payload.stems = opts.stems.slice();
     /* the app skips the first split for a clip whose role says it is that part already: not when the person said no */
     const stemRole = inferClipRole(track, clip);
     if (stemRole && !(opts && opts.skipStage1 === false)) payload.clip_role = stemRole;
@@ -1012,6 +1055,31 @@
     ];
   }
 
+  function fissionMenuItems(track, clip) {
+    if (!clip || clip.kind !== 'audio') return [];
+    const role = inferClipRole(track, clip);
+    return [
+      {
+        label: 'Stem Fission Fast — 4 Stems, MIT',
+        mode: 'fission_fast',
+        stage: 1,
+        run: function () { return separateClip(track, clip, 'fission_fast'); },
+      },
+      {
+        label: 'Stem Fission Studio — 4 Stems, MIT',
+        mode: 'fission_studio',
+        stage: 1,
+        run: function () { return separateClip(track, clip, 'fission_studio'); },
+      },
+      {
+        label: 'Vocal De-Reverb (Stem Fission, MIT)',
+        mode: 'fission_dereverb',
+        stage: 2,
+        run: function () { return separateClip(track, clip, 'fission_dereverb', { skipStage1: role === 'vocals' }); },
+      },
+    ];
+  }
+
   function menuItems(track, clip, opts) {
     if (!clip || clip.kind !== 'audio') return [];
     const base = [
@@ -1020,7 +1088,7 @@
       { label: 'Separate Stems (Vocals / Instrumental)', run: function () { return separateClip(track, clip, 'vocals'); } },
     ];
     if (opts && opts.includeDeep) {
-      return base.concat([{ sep: true }], deepMenuItems(track, clip));
+      return base.concat([{ sep: true }], deepMenuItems(track, clip), [{ sep: true }], fissionMenuItems(track, clip));
     }
     return base;
   }
@@ -1094,9 +1162,7 @@
     title.textContent = 'Separate Stems (the original clip is kept, muted)';
     wrap.appendChild(title);
 
-    const list = document.createElement('div');
-    list.className = 'hx-stem-sel-list';
-    Object.keys(STEM_MODES).forEach(function (modeId) {
+    function makeModeButton(modeId) {
       const spec = STEM_MODES[modeId];
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1110,7 +1176,9 @@
 
       const badge = document.createElement('span');
       badge.className = 'hx-stem-sel-stage';
-      badge.textContent = spec.stage === 2 ? 'Deep Split' : 'Quick Split';
+      badge.textContent = spec.backend === 'stem-fission'
+        ? 'MIT · Fission'
+        : (spec.stage === 2 ? 'Deep Split' : 'Quick Split');
       btn.appendChild(badge);
 
       const desc = document.createElement('small');
@@ -1125,9 +1193,36 @@
           separateClip(track, clip, modeId, { skipStage1: skip1 });
         }
       });
-      list.appendChild(btn);
+      return btn;
+    }
+
+    const list = document.createElement('div');
+    list.className = 'hx-stem-sel-list';
+    const fissionModes = [];
+    Object.keys(STEM_MODES).forEach(function (modeId) {
+      if (STEM_MODES[modeId].backend === 'stem-fission') {
+        fissionModes.push(modeId);
+        return;
+      }
+      list.appendChild(makeModeButton(modeId));
     });
     wrap.appendChild(list);
+
+    if (fissionModes.length) {
+      const fissionWrap = document.createElement('div');
+      fissionWrap.className = 'hx-stem-fission-section';
+      const fissionTitle = document.createElement('div');
+      fissionTitle.className = 'hx-stem-sel-title';
+      fissionTitle.textContent = 'Meta Stem Fission (MIT · Optional Extra)';
+      fissionWrap.appendChild(fissionTitle);
+      const fissionList = document.createElement('div');
+      fissionList.className = 'hx-stem-sel-list hx-stem-fission-list';
+      fissionModes.forEach(function (modeId) {
+        fissionList.appendChild(makeModeButton(modeId));
+      });
+      fissionWrap.appendChild(fissionList);
+      wrap.appendChild(fissionWrap);
+    }
 
     const soloRow = document.createElement('label');
     soloRow.className = 'hx-stem-sel-solo';
@@ -1195,6 +1290,7 @@
     addCompanionTrack: addCompanionTrack,
     menuItems: menuItems,
     deepMenuItems: deepMenuItems,
+    fissionMenuItems: fissionMenuItems,
     clipContextActions: clipContextActions,
     renderModeSelector: renderModeSelector,
     openModeSelector: openModeSelector,
