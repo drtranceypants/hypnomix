@@ -1,0 +1,178 @@
+/* HypnoDAW · Synth Patch Lab drawer (synth_patch_agent.js). No horizontal overflow at 1280x800 or 1440x900. */
+
+.hx-spatch-drawer {
+  position: fixed;
+  right: 14px;
+  top: 88px;
+  width: min(440px, calc(100vw - 28px));
+  max-height: min(760px, calc(100vh - 110px));
+  z-index: 946;
+  box-sizing: border-box;
+  background: var(--bg1, #1b1b1f);
+  border: 1px solid var(--line2, #3a3a42);
+  border-radius: 10px;
+  box-shadow: 0 14px 42px rgba(0, 0, 0, 0.58);
+  color: var(--tx0, #ececf1);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: 12px;
+}
+.hx-spatch-drawer[hidden] { display: none !important; }
+.hx-spatch-drawer *,
+.hx-spatch-drawer *::before,
+.hx-spatch-drawer *::after { box-sizing: border-box; }
+.hx-spatch-drawer.is-before { border-color: var(--warn, #d9a441); }
+
+.hx-spatch-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg2, #24242a);
+  border-bottom: 1px solid var(--line, #2e2e35);
+  min-width: 0;
+}
+.hx-spatch-title { font-weight: 700; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hx-spatch-spacer { flex: 1 1 auto; min-width: 0; }
+
+.hx-spatch-btn {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid var(--line2, #3a3a42);
+  background: var(--bg1, #1b1b1f);
+  color: var(--tx0, #ececf1);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.hx-spatch-btn:focus-visible,
+.hx-spatch-select:focus-visible,
+.hx-spatch-name:focus-visible,
+.hx-spatch-range:focus-visible { outline: 2px solid var(--acc, #8be9fd); outline-offset: 1px; }
+.hx-spatch-btn.is-primary {
+  background: var(--acc, #8be9fd);
+  border-color: var(--acc, #8be9fd);
+  color: var(--acc-ink, #121212);
+}
+.hx-spatch-ab.is-before {
+  background: var(--warn, #d9a441);
+  border-color: var(--warn, #d9a441);
+  color: #121212;
+}
+.hx-spatch-close { width: 25px; padding: 0; font-size: 15px; line-height: 1; }
+
+.hx-spatch-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line, #2e2e35);
+  min-width: 0;
+}
+.hx-spatch-select,
+.hx-spatch-name {
+  height: 25px;
+  min-width: 0;
+  width: 100%;
+  border-radius: 5px;
+  border: 1px solid var(--line2, #3a3a42);
+  background: var(--bg0, #141417);
+  color: var(--tx0, #ececf1);
+  font-size: 11.5px;
+  padding: 0 6px;
+}
+
+.hx-spatch-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 8px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.hx-spatch-section {
+  margin: 0;
+  min-width: 0;
+  padding: 6px 8px 8px;
+  border: 1px solid var(--line, #2e2e35);
+  border-radius: 7px;
+  background: var(--bg2, #24242a);
+}
+.hx-spatch-macros { grid-column: 1 / -1; }
+.hx-spatch-legend {
+  padding: 0 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--tx2, #a0a0ab);
+}
+.hx-spatch-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) 50px;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+.hx-spatch-macros .hx-spatch-row { grid-template-columns: 72px minmax(0, 1fr) 44px; }
+.hx-spatch-label {
+  font-size: 11px;
+  color: var(--tx1, #c8c8d0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hx-spatch-range { width: 100%; min-width: 0; margin: 0; accent-color: var(--acc, #8be9fd); }
+.hx-spatch-val {
+  font-family: var(--mono, ui-monospace, Menlo, monospace);
+  font-size: 10.5px;
+  color: var(--tx2, #a0a0ab);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hx-spatch-json {
+  border-top: 1px solid var(--line, #2e2e35);
+  padding: 6px 12px 4px;
+  min-width: 0;
+}
+.hx-spatch-json-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; min-width: 0; }
+.hx-spatch-json-title { font-size: 11px; font-weight: 600; color: var(--tx2, #a0a0ab); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hx-spatch-pre {
+  margin: 6px 0 0;
+  max-height: 140px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  font-family: var(--mono, ui-monospace, Menlo, monospace);
+  font-size: 10.5px;
+  line-height: 1.35;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg0, #141417);
+  color: var(--tx1, #c8c8d0);
+  user-select: text;
+}
+.hx-spatch-status {
+  min-height: 20px;
+  padding: 2px 12px 8px;
+  font-size: 11px;
+  color: var(--tx2, #a0a0ab);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .hx-spatch-body { grid-template-columns: minmax(0, 1fr); }
+  .hx-spatch-bar { grid-template-columns: minmax(0, 1fr) auto; }
+  .hx-spatch-name { grid-column: 1 / -1; grid-row: 2; }
+}
