@@ -35,7 +35,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build
         run: python3 packaging/acestep/fetch_or_build.py --dest dist --work "$RUNNER_TEMP/ace" --arch ${{ matrix.arch }}
@@ -56,7 +56,7 @@ jobs:
           (cd dist && zip -q -r "../ace-server-mac-${{ matrix.arch }}.zip" acestep)
           shasum -a 256 "ace-server-mac-${{ matrix.arch }}.zip" | tee "SHA256SUMS-mac-${{ matrix.arch }}.txt"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ace-server-mac-${{ matrix.arch }}
           if-no-files-found: error
@@ -68,7 +68,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
@@ -100,7 +100,7 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 ace-server-windows-x64.zip).Hash.ToLower()
           "$hash  ace-server-windows-x64.zip" | Tee-Object -FilePath SHA256SUMS-windows-x64.txt
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ace-server-windows-x64
           if-no-files-found: error
