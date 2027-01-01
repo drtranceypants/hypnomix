@@ -94,7 +94,7 @@ class SuperDuperCatalogue(unittest.TestCase):
         self.assertEqual(C.validate(self.data), [])
         ids = [it["id"] for it in self.data["items"]]
         self.assertEqual(len(ids), len(set(ids)), "duplicate ids in the catalogue")
-        self.assertEqual(len(self.data["items"]), 120)
+        self.assertEqual(len(self.data["items"]), 121)
         self.assertEqual(C.load()["version"], self.data["version"])          # the loader accepts it as shipped
 
     def test_exactly_the_twelve_chosen_plugins(self):

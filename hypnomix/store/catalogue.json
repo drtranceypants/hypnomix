@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "2026.12.29",
+  "version": "2027.01.01",
   "about": "The HypnoMix store's catalogue: free plug-ins, instruments and sample content from their publishers' own download pages. Each source was checked on the publisher's site or GitHub releases API when it was added. GitHub sources are resolved when you install, to the newest release asset matching the pattern, and checked against the sha256 GitHub publishes for it (when it publishes one). An item with no fingerprint to check against is installed only after a second, plain-words confirmation that it is not verified. To add an item, copy an entry, fill every field, and run python -m unittest tests.test_store.",
   "left_out": [
     {
@@ -4418,6 +4418,46 @@
       ],
       "plugin_type": "EQ & Filter",
       "order": 58
+    },
+    {
+      "id": "ye-chopper",
+      "name": "Ye Chopper",
+      "kind": "instrument",
+      "vendor": "Vibe Audio",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/Phillmeeh/ye-chopper",
+      "about": "A 16-slice varispeed sampler and 4-bar (64-step) chop sequencer with Beat Grid, Transient, Sandwich and 6/8 Sway auto-slicing, live key detection, 96 pattern presets across 4 banks, 8-voice polyphonic extended chops, and drag-and-drop WAV or MIDI loop export.",
+      "source": {
+        "type": "url",
+        "url": "https://github.com/Phillmeeh/ye-chopper/releases/download/v1.0.0/Ye-Chopper-v1.0.0-macOS-VST3-AU.zip",
+        "version": "1.0.0",
+        "sha256": "658b2ea0798ab98459ab157a34426bd2101427b54e380cef15e6b9b982c9ff81"
+      },
+      "method": "bundles",
+      "size": "11 MB",
+      "note": "For Macs with Apple silicon only: the v1.0.0 release contains arm64-only VST3 and AU bundles, with no Intel Mac, Windows or Linux build. Not notarised, so approve it once in System Settings, Privacy and Security (or clear quarantine). Pinned to v1.0.0 and checked against its SHA-256 fingerprint.",
+      "category": "instrument",
+      "tags": [
+        "instrument",
+        "sampler",
+        "slicer",
+        "chopper",
+        "sequencer",
+        "varispeed"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "plugin_type": "Instrument & Sampler",
+      "order": 74
     }
   ],
   "first_party": [

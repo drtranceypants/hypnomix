@@ -523,6 +523,7 @@ KNOWN = {
     "superduper-vocoder": [("superduper vocoder", "vocoder")],
     "superduper-midside": [("superduper midside", "mid/side tool")],
     "superduper-morph": [("superduper morph", "timbre morph")],
+    "ye-chopper": [("ye chopper", "varispeed sample slicer"), ("yechopper", "varispeed sample slicer")],
 }
 
 # A plug-in's own category, in the words its format uses (LV2 class local names, the VST3 sub-categories, the AU

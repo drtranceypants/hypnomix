@@ -215,6 +215,7 @@
       { name: 'sfizz', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · BSD-2 · SFZ Player', vendor: 'SFZTools', license: 'BSD-2-Clause', storeId: 'sfizz', foss: true },
       { name: 'Shortcircuit XT (beta)', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · AGPL-3.0 · Multi-Zone', vendor: 'Surge Synth Team', license: 'AGPL-3.0', storeId: 'shortcircuit-xt', foss: true },
       { name: 'INTERSECT', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Time-Stretch Slicer', vendor: 'INTERSECT project', license: 'GPL-3.0', storeId: 'intersect', foss: true },
+      { name: 'Ye Chopper', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · MIT · 16-Slice Varispeed Sampler', vendor: 'Vibe Audio', license: 'MIT', storeId: 'ye-chopper', foss: true },
       { name: 'plugdata', cat: 'Synths · Physical & Modular', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Pure Data', vendor: 'plugdata team', license: 'GPL-3.0', storeId: 'plugdata', foss: true },
       { name: 'ChowKick', cat: 'Drum Synths & Percussion', type: 'Free / Open Source', sub: 'FOSS · BSD-3 · Kick Synth', vendor: 'Chowdhury DSP', license: 'BSD-3-Clause', storeId: 'chowkick', foss: true },
       { name: 'Membrum', cat: 'Drum Synths & Percussion', type: 'Free / Open Source', sub: 'FOSS · MIT · 32-Pad Drum Synth', vendor: 'Krate Audio', license: 'MIT', storeId: 'membrum', foss: true },
@@ -783,7 +784,7 @@
   }
 
   HX.FOSS_CATALOG = {
-    version: '2026.12.29',
+    version: '2027.01.01',
     categories: Object.keys(ADDITIONS),
     apply: applyFossCatalog,
     installLiveHook: patchLiveBrowserActivate,
