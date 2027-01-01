@@ -3,6 +3,26 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [2.3.4] - 2027-01-01
+
+### Added
+- **PhaseIt v1.0 optional neural beat-grid & odd-meter backend (`Alluja-LLC/PhaseIt`, Apache-2.0, optional extra `phaseit`):**
+  - Installable from **Setup → Extras** (`hypnomix[phaseit]`, zero auto-downloads on import or startup; explicit `download_phaseit_model()` pinned to `v1.0.0` with exact size `82,314,602` bytes, SHA-256 verification, `O_EXCL|O_NOFOLLOW` temp file creation, and atomic replace).
+  - Exact 2-channel 50 FPS Slaney log-mel preprocessing (`SAMPLE_RATE = 22050`, `HOP_LENGTH = 441`, `N_FFT_HARM = 2048`, `N_FFT_PERC = 256`, active-region `-14 dB` RMS normalization, `log1p(1000 * mel)`), real `onnxruntime.InferenceSession` inference in `hypnomix/session/phaseit_grid.py` (`analyze_audio`), `log(beats/sec)` tempo decoding, `to_tempo_map()` adapter, and read-only `GET /api/daw/phaseit/status`.
+- **Producer Style-DNA Analyzer & `MUSIC.md` profile export (`hypnomix/session/style_dna.py`, `hypnomix/app/daw_style_dna.py`, `/api/daw/style-dna/*`):**
+  - Scans folders of Ableton Live (`.als`), REAPER (`.rpp`), binary `.flp` projects, and HypnoMix (`.hypnomix`/`.json`) files using pure Python stdlib (`struct` binary `.flp` parser, UTF-8/UTF-16 `<!DOCTYPE`/`<!ENTITY` XML refusal, 25 MB gzip-bomb cap, `os.lstat` symlink/reparse skip).
+  - Renders structured **`MUSIC.md`** producer style profiles (DAW mix, tempo sweet spot & histogram, meters, keys, track density, signature plugins, recurring sections) and saves strictly inside `HYPNOMIX_HOME/profiles/<slug>_MUSIC.md` with atomic `O_EXCL|O_NOFOLLOW` writes and path-traversal refusal.
+- **Ye Chopper `v1.0.0` (MIT, Vibe Audio) in the Free Plugin Store (`120 → 121` items):**
+  - 16-slice varispeed sampler and 4-bar (64-step) chop sequencer (`VST3` + `AU`, macOS Apple Silicon `arm64`-only, pinned to `v1.0.0` with exact SHA-256 and `11,054,561`-byte check), mirrored across `hypnomix/store/catalogue.json`, `foss_catalog.js`, `daw_plugins.py`, `18-store.html`, and `README.md`.
+- **Score-First ABC → MIDI Sketch, Command Palette Clip Actions & ACE Music V1 Flash `v0.4.4` cover options (`hypnomix/create/abc_midi.py`, `hypnomix/app/daw_generate.py`, `command_palette.js`, `POST /api/daw/generate/abc-midi`):**
+  - Deterministic fractional-time ABC notation parser (`hypnomix/create/abc_midi.py`) with key signatures, accidentals, chords, ties, tuplets, broken-rhythm guards, and input/output DoS caps, exposed via `daw_generate.abc_to_midi_sketch` and `POST /api/daw/generate/abc-midi`.
+  - Adds **Replace Part… (AI Arranger: Redo a Section)** (`act:clipReplacePart`) and unified `clip actions` discovery keywords across Command Palette (`⇧⌘P`) without duplicate entries.
+  - Adds `ace_flash_v044_cover_options()` and `vram_fallback_tier()` supporting Cover BPM control (explicit or extracted from prompt), 20-second vocal/style reference windows, 1-switch Instrumental covers, and honest GPU VRAM fallback guidance.
+
+### Tested / Not yet tried
+- Verified on Apple Silicon (`MacBook-Pro.local`) with **397 combined unit & hygiene tests** passing across all 4 new suites, `test_repo_rules`, `test_engine_tool_calls`, `test_fix_portability`, and `test_test_hygiene`; independent `Claude Opus 5.5 High` adversarial security/DSP audit (all 2 HIGH + 6 MEDIUM + key LOW findings closed with regression tests); and live real Google Chrome QA (`1440×900` & `1280×800`, 0 errors, 0 horizontal overflow, all new routes + Store + Setup → Extras + Wiki + DAW Command Palette verified).
+- Not yet tried by hand: downloading and running the real 78.5 MB `phaseit.onnx` weights with `onnxruntime` installed, or loading the `Ye Chopper` AU/VST3 bundle inside a live audio engine session.
+
 ## [2.3.3] - 2026-12-31
 
 ### Added
