@@ -252,6 +252,38 @@
     if (typeof HX.openHypnoJam === 'function') {
       add('act:hypnoJam', 'AI', 'AI Jam Track — HypnoJam…', 'An AI player that joins in while you play', '', 'jam from here live accompaniment bandmate hypnojam', () => { HX.openHypnoJam(); });
     }
+    /* Clip Actions: one group for the selected clip, each calling the same function as its right-click menu or Tools ▾ item. */
+    const onClipAction = (id, title, subtitle, keywords, what, run) => {
+      add(id, 'Clip Actions', title, subtitle, '', 'clip actions selected audio ' + keywords, () => {
+        const f = selectedAudio(what);
+        if (!f) return;
+        Promise.resolve(run(f.track, f.clip)).catch((e) => { if (HX.toast) HX.toast(String((e && e.message) || e), 4000); });
+      });
+    };
+    if (HX.restoration && typeof HX.restoration.open === 'function') {
+      onClipAction('act:clipRestore', 'Restore This Clip… (Audio Restoration)', 'Clip fix, de-click, de-hiss and de-reverb for the selected audio clip, without changing the original', 'restore restoration repair declip declick dehiss dereverb cleanup', 'to restore it',
+        (t, c) => HX.restoration.open({ clip: c, track: t }));
+    }
+    if (HX.stemSeparate && typeof HX.stemSeparate.separateClip === 'function') {
+      onClipAction('act:clipSplitStems6', 'Split Stems (6-Stem: Drums/Bass/Vocals/Guitar/Piano/Other)', 'Separates the selected audio clip into 6 stems, each on its own track', 'split stems 6-stem separate vocals drums bass guitar piano', 'to split it into stems',
+        (t, c) => HX.stemSeparate.separateClip(t, c, '6stem'));
+    }
+    if (HX.sliceMidi && typeof HX.sliceMidi.convertClip === 'function') {
+      onClipAction('act:clipAudioToMidi', 'Audio to MIDI (Selected Clip)', 'Writes the notes and chords of the selected audio clip on a new MIDI track', 'audio to midi transcribe convert notes chords harmony', 'to turn it into MIDI',
+        (t, c) => HX.sliceMidi.convertClip(t, c, 'harmony'));
+    }
+    const arrangerOpen = HX.aiArranger && typeof HX.aiArranger.open === 'function' ? HX.aiArranger.open
+      : (typeof HX.openAiArranger === 'function' ? HX.openAiArranger : null);
+    if (arrangerOpen) {
+      add('act:clipReplacePart', 'Clip Actions', 'Replace Part… (AI Arranger: Redo a Section)', 'Opens the AI Arranger on Redo a section, for the loop range: the model on your computer, or Lyria 4 with your own key', '', 'clip actions replace part redo section ai arranger lyria inpaint rewrite', () => {
+        arrangerOpen('redo');
+      });
+    }
+    if (typeof HX.openHypnoJam === 'function') {
+      add('act:clipJamFromHere', 'Clip Actions', 'Jam From Here (HypnoJam)…', 'Opens HypnoJam, the AI player that joins in while you play', '', 'clip actions jam from here hypnojam magenta realtime accompaniment bandmate', () => {
+        HX.openHypnoJam();
+      });
+    }
     add('act:insertMidi', 'Create', 'Insert Empty MIDI Clip', 'Create a blank MIDI clip at the playhead or selection', '⇧⌘M', 'new midi clip notes', () => {
       if (typeof HX.insertEmptyMidiClip === 'function') HX.insertEmptyMidiClip();
     });

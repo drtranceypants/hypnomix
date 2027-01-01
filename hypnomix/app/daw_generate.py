@@ -513,6 +513,7 @@ _LOCAL_MODELS: dict[str, tuple[str, tuple[str, ...]]] = {
     "tangoflux": ("tangoflux", ("tangoflux", "tango-flux")),
     "musicgen": ("audiocraft", ("musicgen",)),
     "stable_audio": ("stable_audio_tools", ("stable-audio",)),
+    "ace_flash": ("acemusic", ("ace-music-v1-flash",)),
 }
 _MODEL_FOLDERS = tuple(n for _, names in _LOCAL_MODELS.values() for n in names)
 _model_cache: tuple[float, tuple[Any, ...], dict[str, bool]] | None = None
@@ -588,6 +589,7 @@ def get_status(daw_name: str | None = None) -> dict[str, Any]:
     models = local_models()
     ace_step, tangoflux = models["ace_step"], models["tangoflux"]
     musicgen, stable_audio = models["musicgen"], models["stable_audio"]
+    ace_flash = bool(models.get("ace_flash"))
 
     engines = [
         {
@@ -631,6 +633,17 @@ def get_status(daw_name: str | None = None) -> dict[str, Any]:
             "ready": stable_audio,
             "tag": "ready" if stable_audio else "optional local weights",
             "desc": "Open-weight local texture, soundscape, and rhythmic loop generator (~2.4 GB weights in ~/.hypnomix/models/stable-audio).",
+        },
+        {
+            "id": "ace-flash",
+            "name": "ACE Music V1 Flash v0.4.4 (Local Audio)",
+            "kind": "local-audio",
+            "ready": ace_flash,
+            "tag": "ready" if ace_flash else "optional local weights",
+            "desc": "Fast open-weight local music generator (local-only; code Apache-2.0, weights ACE Community License) with "
+                    "cover BPM control, a 20-second reference window, a one-switch instrumental cover, memory fallback "
+                    "for smaller GPUs and editable ABC-notation Score-First MIDI sketches (~/.hypnomix/models/ace-music-v1-flash).",
+            **ace_flash_v044_capabilities(),
         },
     ]
     # Notes always work. A model of the person's own is only worth naming when it is there: this build does not install one here.
@@ -1646,3 +1659,174 @@ def handle_post(
         except ValueError as exc:
             return 400, {"ok": False, "error": str(exc)}
     return None
+
+
+# ---------------------------------------------------------------- ACE Music V1 Flash v0.4.4: Score-First MIDI + cover options
+
+ACE_FLASH_V044_VERSION = "0.4.4"
+ACE_FLASH_COVER_BPM_RANGE = (40.0, 240.0)          # ACE Music V1 Flash v0.4.4's cover BPM control
+ACE_FLASH_REF_WINDOW_DEFAULT_S = 20.0              # the 20-second vocal / style reference window
+ACE_FLASH_REF_WINDOW_RANGE = (1.0, 60.0)
+ACE_FLASH_REF_START_MAX_S = 24 * 3600.0            # a start past a day is a mistake, not a song
+ACE_FLASH_VRAM_FULL_GB = 12.0
+ACE_FLASH_VRAM_REDUCED_GB = 6.0
+_PROMPT_SCAN_CHARS = 2000
+_PROMPT_BPM_RE = re.compile(
+    r"(?<![\w.])(\d{1,3}(?:\.\d{1,2})?)\s*-?\s*bpm\b"      # "124 BPM", "124bpm", "124-bpm"
+    r"|\bbpm\s*[:=]?\s*(\d{1,3}(?:\.\d{1,2})?)(?![\w.])",  # "BPM: 124", "bpm=124"
+    re.IGNORECASE,
+)
+_TRUE_WORDS = frozenset({"1", "true", "yes", "on", "y", "instrumental"})
+_FALSE_WORDS = frozenset({"0", "false", "no", "off", "n", "", "vocals"})
+
+
+def ace_flash_v044_capabilities() -> dict[str, Any]:
+    """The ACE Music V1 Flash v0.4.4 flags shown on the `ace-flash` engine card."""
+    return {
+        "ace_flash_v044": True,
+        "model_version": ACE_FLASH_V044_VERSION,
+        "supports_abc_midi": True,
+        "supports_cover_bpm": True,
+        "supports_ref_window_20s": True,
+        "supports_instrumental_cover": True,
+        "cover_bpm_range": list(ACE_FLASH_COVER_BPM_RANGE),
+        "ref_window_default_sec": ACE_FLASH_REF_WINDOW_DEFAULT_S,
+        "license_note": "Local-only: check the ACE Community License before any hosted use.",
+    }
+
+
+def _clamp_bpm(v: float) -> float:
+    lo, hi = ACE_FLASH_COVER_BPM_RANGE
+    return round(max(lo, min(hi, float(v))), 2)
+
+
+def bpm_from_prompt(prompt: Any) -> float | None:
+    """A tempo the prompt names ("124 BPM", "124bpm", "bpm: 124"), clamped to the cover BPM range; else None."""
+    if not isinstance(prompt, str) or not prompt:
+        return None
+    m = _PROMPT_BPM_RE.search(prompt[:_PROMPT_SCAN_CHARS])
+    if not m:
+        return None
+    v = float(m.group(1) or m.group(2))
+    if not math.isfinite(v) or v <= 0:
+        return None
+    return _clamp_bpm(v)
+
+
+def _parse_switch(body: dict[str, Any], key: str, default: bool) -> bool:
+    if key not in body or body[key] is None:
+        return default
+    raw = body[key]
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)) and math.isfinite(raw) and raw in (0, 1):
+        return bool(raw)
+    if isinstance(raw, str) and raw.strip().lower() in _TRUE_WORDS | _FALSE_WORDS:
+        return raw.strip().lower() in _TRUE_WORDS
+    raise ValueError(f"{key}: must be true or false")
+
+
+def vram_fallback_tier(vram_gb: float | None) -> dict[str, Any]:
+    """Which ACE Music V1 Flash v0.4.4 memory tier fits this GPU, and why, in one honest sentence.
+
+    ``full`` at 12 GB or more, ``reduced`` from 6 GB up to 12 GB, ``cpu_offload`` under 6 GB.
+    An unknown or unreadable amount (None, a bool, not a finite number, negative) is treated as the safest tier.
+    """
+    v: float | None
+    if vram_gb is None or isinstance(vram_gb, bool):
+        v = None
+    else:
+        try:
+            v = float(vram_gb)
+        except (TypeError, ValueError, OverflowError):
+            v = None
+        if v is not None and (not math.isfinite(v) or v < 0):
+            v = None
+    if v is None:
+        return {
+            "tier": "cpu_offload",
+            "vram_gb": None,
+            "settings": {"batch_size": 1, "precision": "fp16", "cpu_offload": True},
+            "message": "The GPU memory could not be read, so the safest setting is used: parts of the model wait in "
+                       "system memory and move to the GPU when needed. A cover takes longer this way.",
+        }
+    shown = f"{v:g} GB"
+    if v >= ACE_FLASH_VRAM_FULL_GB:
+        return {
+            "tier": "full",
+            "vram_gb": v,
+            "settings": {"batch_size": 2, "precision": "bf16", "cpu_offload": False},
+            "message": f"{shown} of GPU memory is enough for full settings (12 GB or more), so nothing is reduced.",
+        }
+    if v >= ACE_FLASH_VRAM_REDUCED_GB:
+        return {
+            "tier": "reduced",
+            "vram_gb": v,
+            "settings": {"batch_size": 1, "precision": "fp16", "cpu_offload": False},
+            "message": f"{shown} of GPU memory is under the 12 GB full settings need, so reduced settings are used "
+                       "(one take at a time, half precision) to fit in memory. A cover takes longer.",
+        }
+    return {
+        "tier": "cpu_offload",
+        "vram_gb": v,
+        "settings": {"batch_size": 1, "precision": "fp16", "cpu_offload": True},
+        "message": f"{shown} of GPU memory is under the 6 GB reduced settings need, so parts of the model wait in "
+                   "system memory and move to the GPU when needed. A cover takes noticeably longer.",
+    }
+
+
+def ace_flash_v044_cover_options(body: dict[str, Any]) -> dict[str, Any]:
+    """Build ACE Music V1 Flash v0.4.4 cover options from a request body.
+
+    * ``cover_bpm``: an explicit number, else a tempo named in ``prompt`` ("124 BPM" / "124bpm"), clamped to
+      40-240; None when neither gives one (the cover keeps the reference's tempo).
+    * ``ref_start_sec`` / ``ref_duration_sec``: the vocal / style reference window (20 s by default, 1-60 s).
+    * ``instrumental``: one switch that turns the cover into an instrumental (False by default).
+    * ``vram``: :func:`vram_fallback_tier` for ``vram_gb`` when given.
+
+    A value that is there but is not a number (or not a switch) raises ValueError, as the other parsers here do.
+    """
+    body = body if isinstance(body, dict) else {}
+    cover_bpm: float | None = None
+    source: str | None = None
+    raw_bpm = body.get("cover_bpm")
+    if raw_bpm is not None and not (isinstance(raw_bpm, str) and not raw_bpm.strip()):
+        lo, hi = ACE_FLASH_COVER_BPM_RANGE
+        cover_bpm = round(_parse_finite_float({"cover_bpm": raw_bpm}, "cover_bpm", 120.0, lo, hi), 2)
+        source = "explicit"
+    else:
+        cover_bpm = bpm_from_prompt(body.get("prompt"))
+        if cover_bpm is not None:
+            source = "prompt"
+    ref_start = _parse_finite_float(body, "ref_start_sec", 0.0, 0.0, ACE_FLASH_REF_START_MAX_S) \
+        if body.get("ref_start_sec") is not None else 0.0
+    ref_dur = _parse_finite_float(body, "ref_duration_sec", ACE_FLASH_REF_WINDOW_DEFAULT_S, *ACE_FLASH_REF_WINDOW_RANGE) \
+        if body.get("ref_duration_sec") is not None else ACE_FLASH_REF_WINDOW_DEFAULT_S
+    instrumental = _parse_switch(body, "instrumental", False)
+    return {
+        "engine": "ace-flash",
+        "model_version": ACE_FLASH_V044_VERSION,
+        "cover_bpm": cover_bpm,
+        "cover_bpm_source": source,
+        "ref_start_sec": round(ref_start, 3),
+        "ref_duration_sec": round(ref_dur, 3),
+        "ref_end_sec": round(ref_start + ref_dur, 3),
+        "instrumental": instrumental,
+        "vram": vram_fallback_tier(body.get("vram_gb")),
+    }
+
+
+def abc_to_midi_sketch(abc_text: str, *, max_chars: int | None = None) -> dict[str, Any]:
+    """Convert an ACE Music V1 Flash ABC-notation score into editable HypnoDAW MIDI clips (Melody and Chords).
+
+    Text longer than `hypnomix.create.abc_midi.MAX_ABC_CHARS` (or `max_chars`, when smaller) is cut and says so.
+    """
+    from hypnomix.create import abc_midi
+
+    if not isinstance(abc_text, str):
+        return {"ok": False, "error": "abc_text: must be ABC-notation text", "clips": [],
+                "license_note": abc_midi.LICENSE_NOTE}
+    limit = abc_midi.MAX_ABC_CHARS
+    if isinstance(max_chars, int) and not isinstance(max_chars, bool):
+        limit = max(0, min(limit, max_chars))
+    return abc_midi.score_to_midi_clips(abc_text, max_chars=limit)
