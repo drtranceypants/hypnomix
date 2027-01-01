@@ -147,7 +147,7 @@ class DspBenchMeasures(unittest.TestCase):
                 [__import__("sys").executable, str(ROOT / "tools" / "dsp_bench.py"),
                  "--builtin", "identity", "--out-json", str(folder / "id.json"),
                  "--out-csv", str(folder / "id.csv")],
-                cwd=str(ROOT), capture_output=True, text=True, timeout=60,
+                cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", timeout=60,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             ident = json.loads((folder / "id.json").read_text(encoding="utf-8"))
