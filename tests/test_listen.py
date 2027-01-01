@@ -106,7 +106,8 @@ class Listener(unittest.TestCase):
         text = len(L.PROMPT) // 4                                          # the prompt goes along too
         self.assertEqual(e["tokens_in"], 4 * 25 + text)
         self.assertEqual(e["tokens"], e["tokens_in"] + L.NOTES_TOKENS)
-        self.assertAlmostEqual(e["cost"], (e["tokens_in"] * 0.75 + L.NOTES_TOKENS * 3.75) / 1e6, places=4)   # from the price table
+        pi, po = L.prices.gemini_price()
+        self.assertAlmostEqual(e["cost"], (e["tokens_in"] * pi + L.NOTES_TOKENS * po) / 1e6, places=4)   # from the price table
         self.assertIn("free tier", e["basis"])
         # the review, the measurements and the question are counted: 10,000 characters is 2,500 tokens
         e2 = L.estimate(song, "gemini", "gemini-4-carbon", context="r" * 10_000, question="q" * 400)
