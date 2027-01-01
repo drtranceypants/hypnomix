@@ -39,7 +39,7 @@ jobs:
       HAS_NOTARY: ${{ secrets.APPLE_APP_PASSWORD != '' }}
       HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check the signing secrets
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
@@ -50,7 +50,7 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: packaging/mac/check_signing_secrets.sh
       - name: Checkout engine source (r29 mac-arm64)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: drtranceypants/hypnomix-daw
           ref: ${{ inputs.engine_ref }}
@@ -96,14 +96,14 @@ jobs:
           else
             : > "${arc}.sig"
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: engine-darwin-arm64
           path: dist/HypnoMix-engine-*
           if-no-files-found: error
       - name: Keep the kit of a failed job      # Apple may still accept it: see notarize.sh, HYPNOMIX_NOTARY_SUBMISSION
         if: ${{ failure() && env.HAS_NOTARY == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: failed-kit-darwin-arm64      # not engine-*: the release job takes everything called that
           path: ${{ runner.temp }}/kit.zip
@@ -122,7 +122,7 @@ jobs:
       HAS_NOTARY: ${{ secrets.APPLE_APP_PASSWORD != '' }}
       HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check the signing secrets
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
@@ -133,7 +133,7 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: packaging/mac/check_signing_secrets.sh
       - name: Checkout engine source (r29 mac-intel)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: drtranceypants/hypnomix-daw
           ref: ${{ inputs.engine_ref }}
@@ -179,14 +179,14 @@ jobs:
           else
             : > "${arc}.sig"
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: engine-darwin-x86_64
           path: dist/HypnoMix-engine-*
           if-no-files-found: error
       - name: Keep the kit of a failed job      # Apple may still accept it: see notarize.sh, HYPNOMIX_NOTARY_SUBMISSION
         if: ${{ failure() && env.HAS_NOTARY == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: failed-kit-darwin-x86_64      # not engine-*: the release job takes everything called that
           path: ${{ runner.temp }}/kit.zip
@@ -203,9 +203,9 @@ jobs:
       HAS_WIN_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
       HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Checkout engine source (r29 windows-x64)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: drtranceypants/hypnomix-daw
           ref: ${{ inputs.engine_ref }}
@@ -249,7 +249,7 @@ jobs:
           } else {
             Set-Content -Path "${arc}.sig" -Value "" -NoNewline
           }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: engine-windows-x64
           path: dist/HypnoMix-engine-*
@@ -261,9 +261,9 @@ jobs:
       PLATFORM: linux-x86_64
       HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Checkout engine source (r29 linux-x86_64)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: drtranceypants/hypnomix-daw
           ref: ${{ inputs.engine_ref }}
@@ -287,7 +287,7 @@ jobs:
           else
             : > "${arc}.sig"
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: engine-linux-x86_64
           path: dist/HypnoMix-engine-*
@@ -299,8 +299,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: engine-*
           path: dist
