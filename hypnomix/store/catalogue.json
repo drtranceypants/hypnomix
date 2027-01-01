@@ -4418,6 +4418,45 @@
       ],
       "plugin_type": "EQ & Filter",
       "order": 58
+    },
+    {
+      "id": "ye-chopper",
+      "name": "Ye Chopper",
+      "kind": "instrument",
+      "vendor": "Vibe Audio",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/Phillmeeh/ye-chopper",
+      "about": "A 16-slice varispeed sampler and 4-bar, 64-step soul chop workstation built in JUCE with drag-and-drop sample chopping for any DAW.",
+      "source": {
+        "type": "github",
+        "repo": "Phillmeeh/ye-chopper",
+        "asset": "^Ye-Chopper-v[0-9.]+-macOS-VST3-AU\\.zip$"
+      },
+      "method": "bundles",
+      "size": "11 MB",
+      "category": "instrument",
+      "plugin_type": "Instrument & Sampler",
+      "tags": [
+        "sampler",
+        "chopping",
+        "varispeed",
+        "sequencer",
+        "hip-hop",
+        "soul",
+        "beats"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoDAW"
+      ],
+      "order": 59
     }
   ],
   "first_party": [
