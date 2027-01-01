@@ -5908,6 +5908,15 @@ def handle_get(path, q, token, headers=None, *, host_context=False, client_addr=
     r = _human_first_get(path, q, headers, host_context, client_addr)
     if r is not None:
         return r
+    if path == "/api/daw/phaseit/status":             # Phase-It grid: is it there (session/phaseit_grid.py, when installed)
+        try:
+            from hypnomix.session.phaseit_grid import phaseit_available
+            st = phaseit_available()
+        except ImportError:
+            return 200, {"ok": True, "available": False, "reason": "Phase-It grid is not installed in this build."}
+        except Exception as e:
+            return 200, {"ok": True, "available": False, "reason": f"Phase-It grid check failed: {e}"}
+        return 200, (dict({"ok": True, "available": bool(st.get("ready", False))}, **st) if isinstance(st, dict) else {"ok": True, "available": bool(st)})
     if path == "/api/daw/pad-flavors":
         from hypnomix.create import pad_sampler as PS
         return 200, {"ok": True, "flavors": PS.list_pad_flavors()}
@@ -7956,6 +7965,15 @@ def handle_post(path, body, headers=None, *, host_context=False, client_addr="")
     r = _human_first_post(path, body, headers, host_context, client_addr)
     if r is not None:
         return r
+    if path in ("/api/daw/style-dna/scan", "/api/daw/style-dna/save-profile"):   # Producer Style-DNA (daw_style_dna.py)
+        from hypnomix.app import daw_style_dna as DSD
+        payload = body if isinstance(body, dict) else {}
+        return DSD.handle_scan(payload) if path.endswith("/scan") else DSD.handle_save_profile(payload)
+    if path == "/api/daw/generate/abc-midi":            # Score-First ABC-notation -> MIDI sketch (daw_generate.py)
+        from hypnomix.app import daw_generate as DG
+        payload = body if isinstance(body, dict) else {}
+        res = DG.abc_to_midi_sketch(payload.get("abc") if "abc" in payload else payload.get("abc_text"))
+        return (200 if res.get("ok") else 400), res
     if path in ("/api/daw/start", "/api/daw/engine/start"):
         _clear_m4l_pause()
         return 200, ENGINE.start(session=_text(body, "session", required=False))
