@@ -154,6 +154,37 @@ class DspBenchMeasures(unittest.TestCase):
             self.assertLess(ident["impulse_frequency"]["ripple_db"], 0.05)
             self.assertIn("frequency_response", (folder / "id.csv").read_text(encoding="utf-8"))
 
+    def test_import_vista_json_normalizes_all_eight_families(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            vista_in = folder / "vista_export.json"
+            vista_in.write_text(json.dumps({
+                "plugin": "HypnoComp",
+                "sample_rate": 48000,
+                "frequency_response": {"ripple_db": 0.12, "low_rolloff_hz": 18.5, "high_rolloff_hz": 21400.0},
+                "latency_samples": 64,
+                "thd_db": -92.4,
+                "sinad_db": 91.8,
+                "smpte_imd_db": -88.0,
+                "comp_threshold_db": -18.0,
+                "comp_ratio": 4.0,
+                "attack_ms": 12.5,
+                "release_ms": 95.0,
+                "noise_floor_dbfs": -128.0,
+                "stereo_correlation": 0.99,
+            }), encoding="utf-8")
+            out_json = folder / "normalized.json"
+            code = B.main(["--import-vista-json", str(vista_in), "--out-json", str(out_json)])
+            self.assertEqual(code, 0)
+            rep = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertEqual(rep["source"], "acustica_vista_cli")
+            self.assertEqual(rep["name"], "HypnoComp")
+            self.assertAlmostEqual(rep["distortion"]["thd_db"], -92.4)
+            self.assertAlmostEqual(rep["dynamics"]["ratio"], 4.0)
+            self.assertAlmostEqual(rep["envelope"]["attack_ms"], 12.5)
+            self.assertAlmostEqual(rep["stereo"]["correlation"], 0.99)
+            self.assertGreaterEqual(rep["vista_metric_count"], 12)
+
 
 class RestorationWav(unittest.TestCase):
     def _session(self, tmp: str) -> tuple[Path, Path]:

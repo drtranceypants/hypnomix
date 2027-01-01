@@ -729,21 +729,101 @@ def _emit(report: dict, out_json: str | None, out_csv: str | None) -> None:
         write_csv(out_csv, report)
 
 
+def import_vista_json(path) -> dict:
+    """Normalize an Acustica Audio VISTA CLI JSON export into dsp_bench's 8-family schema.
+
+    Accepts flat or nested VISTA metric dicts (case-insensitive keys) so agents can
+    diff external VISTA measurements against clean-room dsp_bench baselines.
+    """
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("VISTA JSON root must be an object")
+
+    flat: dict[str, float] = {}
+
+    def _walk(obj, prefix=""):
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                key = f"{prefix}.{k}".lstrip(".").lower()
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    flat[key] = float(v)
+                    flat.setdefault(str(k).lower(), float(v))
+                elif isinstance(v, dict):
+                    _walk(v, key)
+
+    _walk(raw)
+
+    def _pick(*names: str) -> float | None:
+        for n in names:
+            if n in flat:
+                return flat[n]
+        return None
+
+    report = {
+        "bench_version": BENCH_VERSION,
+        "source": "acustica_vista_cli",
+        "name": str(raw.get("plugin") or raw.get("name") or Path(path).stem),
+        "sr": int(_pick("sample_rate", "sr") or SR_DEFAULT),
+        "impulse_frequency": {
+            "ripple_db": _pick("ripple_db", "freq_ripple_db", "frequency_response.ripple_db"),
+            "low_rolloff_hz": _pick("low_rolloff_hz", "f_low_3db_hz"),
+            "high_rolloff_hz": _pick("high_rolloff_hz", "f_high_3db_hz"),
+            "bands": raw.get("bands") if isinstance(raw.get("bands"), list) else [],
+        },
+        "phase_group_delay": {
+            "latency_samples": _pick("latency_samples", "latency", "delay_samples"),
+            "group_delay_ms": _pick("group_delay_ms", "avg_group_delay_ms"),
+        },
+        "distortion": {
+            "thd_db": _pick("thd_db", "thd_1khz_db"),
+            "thd_n_db": _pick("thd_n_db", "thdn_db"),
+            "sinad_db": _pick("sinad_db", "sinad"),
+            "aliasing_db": _pick("aliasing_db", "foldback_aliasing_db"),
+        },
+        "imd": {
+            "smpte_imd_db": _pick("smpte_imd_db", "imd_db"),
+        },
+        "dynamics": {
+            "threshold_db": _pick("threshold_db", "comp_threshold_db"),
+            "ratio": _pick("ratio", "comp_ratio"),
+            "curve": raw.get("curve") if isinstance(raw.get("curve"), list) else [],
+        },
+        "envelope": {
+            "attack_ms": _pick("attack_ms", "attack_63_ms"),
+            "release_ms": _pick("release_ms", "release_63_ms"),
+        },
+        "noise": {
+            "noise_floor_dbfs": _pick("noise_floor_dbfs", "idle_noise_dbfs"),
+            "dc_offset": _pick("dc_offset", "dc_offset_db"),
+        },
+        "stereo": {
+            "correlation": _pick("correlation", "stereo_correlation"),
+            "width": _pick("width", "mid_side_width"),
+        },
+        "vista_metric_count": len(flat),
+    }
+    return _clean(report)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="dsp_bench", description="Clean-room DSP measurement bench")
     ap.add_argument("--builtin", choices=sorted(BUILTINS), help="measure a built-in processor")
     ap.add_argument("--compare-wavs", nargs=2, metavar=("DRY", "WET"), help="measure a dry/wet render pair")
+    ap.add_argument("--import-vista-json", metavar="JSON", help="normalize an Acustica Audio VISTA CLI JSON export")
     ap.add_argument("--out-json", help="write the report JSON here")
     ap.add_argument("--out-csv", help="write frequency and transfer curves as CSV")
     ap.add_argument("--sr", type=int, default=SR_DEFAULT, help="sample rate for --builtin (default 48000)")
     args = ap.parse_args(argv)
-    if bool(args.builtin) == bool(args.compare_wavs):
-        ap.error("pass exactly one of --builtin or --compare-wavs")
+    modes = sum(bool(x) for x in (args.builtin, args.compare_wavs, args.import_vista_json))
+    if modes != 1:
+        ap.error("pass exactly one of --builtin, --compare-wavs, or --import-vista-json")
     try:
         if args.builtin:
             report = measure(BUILTINS[args.builtin], sr=args.sr, name=args.builtin)
-        else:
+        elif args.compare_wavs:
             report = compare_wavs(args.compare_wavs[0], args.compare_wavs[1])
+        else:
+            report = import_vista_json(args.import_vista_json)
         _emit(report, args.out_json, args.out_csv)
     except (OSError, ValueError) as exc:
         print(f"dsp_bench: {exc}", file=sys.stderr)
