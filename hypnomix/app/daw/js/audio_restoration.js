@@ -4,8 +4,12 @@
 
    The clip's audio is swapped through one op (`clipAudioSource`): `path` and `sourcePath`
    always move together. Preview A/B swaps it live without an undo entry (Close always puts
-   the original back); Apply is one HX.commit step, so Undo restores both fields and the
-   engine hears the change. */
+   the original back); Apply is one HX.commit step, so Undo restores both fields.
+
+   After Apply the take is offered to the running engine (POST /api/daw/restoration/swap-live):
+   when the engine imports it onto the clip's track and mutes the original region, the same
+   undo step afterwards flips the two regions' mute (`region_mute`) on Undo / Redo. With no
+   engine the page's clip swap is all there is, and the status line says so. */
 (function () {
   'use strict';
   var root = typeof window !== 'undefined' ? window : globalThis;
@@ -21,6 +25,9 @@
   var LEVELS = ['subtle', 'standard', 'strong'];
   var LEVEL_LABEL = { subtle: 'Subtle', standard: 'Standard', strong: 'Strong' };
   var PARAM = 'clipAudioSource';
+  var SWAP_URL = '/api/daw/restoration/swap-live';
+  var MSG_LIVE = 'Swapped live in engine (original muted). Undo puts the original back.';
+  var MSG_LOCAL = 'Saved restored take & updated clip. Undo puts the original back.';
 
   var state = {
     clip: null,
@@ -36,6 +43,7 @@
     hearingRestored: false,
     applied: false,
     appliedPath: '',
+    swappedLive: false,
     layer: null
   };
 
@@ -190,6 +198,7 @@
       }
     },
     send: function (op, v) {
+      if (op && op.engineSwap) return sendEngineSwap(op, v);
       var f = opClip(op);
       var clip = f.clip;
       var path = v && v.path;
@@ -202,6 +211,18 @@
   };
   HX.opHandlers = HX.opHandlers || {};
   HX.opHandlers[PARAM] = handler;
+
+  /* An Apply the engine took live: two regions, one heard. Undo hears the original again, Redo the take. */
+  function sendEngineSwap(op, v) {
+    var M = HX.mcp;
+    var ids = op.engineSwap;
+    if (!M || !M.connected || typeof M.call !== 'function' || !ids) return null;
+    var restored = !!(v && op.after && v.path === op.after.path);
+    return Promise.all([
+      M.call('region_mute', { region_id: ids.originalRegionId, muted: restored }),
+      M.call('region_mute', { region_id: ids.restoredRegionId, muted: !restored })
+    ]);
+  }
 
   function makeOp(before, after) {
     var clip = state.clip;
@@ -231,8 +252,7 @@
   }
 
   /* Apply: one undo step through HX.commit (setLocal + send), falling back to commitUndoable. */
-  function commitTake(before, after) {
-    var op = makeOp(before, after);
+  function commitTake(op, before, after) {
     if (typeof HX.commit === 'function') return Promise.resolve(HX.commit('Audio restoration', [op]));
     handler.apply(op, after);
     try { Promise.resolve(handler.send(op, after)).catch(function () {}); } catch (err) { /* page copy is right */ }
@@ -375,6 +395,41 @@
     }).catch(fail);
   }
 
+  function clipNumber(clip, key) {
+    var v = clip ? Number(clip[key]) : NaN;
+    return isFinite(v) && v >= 0 ? v : null;
+  }
+
+  /* The applied take, offered to the engine: on the clip's track at the clip's place, the original muted. */
+  function swapInEngine(op, out, originalPath) {
+    var clip = op.clip;
+    var body = { restored_path: out, session_dir: state.sessionDir };
+    if (originalPath && originalPath !== out) body.original_path = originalPath;
+    if (op.trackId != null && op.trackId !== '') body.track_id = String(op.trackId);
+    if (clip && clip.id != null && clip.id !== '') body.region_id = String(clip.id);
+    var start = clipNumber(clip, 'start');
+    if (start !== null) body.start_beat = start;
+    var len = clipNumber(clip, 'len');
+    if (len) body.length_beats = len;
+    var pos = clipNumber(clip, 'pos');
+    if (pos !== null) body.position_samples = Math.round(pos);
+    var bpm = HX.S && HX.S.session ? Number(HX.S.session.tempo) : NaN;
+    if (isFinite(bpm) && bpm > 0) body.bpm = bpm;
+    return post(SWAP_URL, body).then(function (res) {
+      var live = !!(res && res.ok !== false && res.swapped_live === true && res.restored_region_id && body.region_id);
+      if (live) op.engineSwap = { originalRegionId: body.region_id, restoredRegionId: String(res.restored_region_id) };
+      state.swappedLive = live;
+      setStatus(live ? MSG_LIVE : MSG_LOCAL);
+      if (!live && res && (res.note || res.error) && HX.log) HX.log('info', 'restoration swap · ' + (res.note || res.error));
+      return res;
+    }, function (err) {
+      state.swappedLive = false;
+      setStatus(MSG_LOCAL);
+      if (HX.log) HX.log('err', 'restoration swap · ' + ((err && err.message) || err));
+      return null;
+    });
+  }
+
   function onApply() {
     var ops = selectedOps();
     if (!ops.length) { setStatus('Choose at least one repair.'); return Promise.resolve(null); }
@@ -385,8 +440,10 @@
       if (!out) throw new Error('Restore failed');
       var before = state.original || (state.clip ? sourceOf(state.clip) : take(state.path));
       var after = take(out);
+      var originalPath = (before && before.path) || state.originalPath;
       state.applied = true;
       state.appliedPath = out;
+      state.swappedLive = false;
       state.hearingRestored = false;
       state.previewPath = '';
       state.previewKey = '';
@@ -394,9 +451,11 @@
       state.originalPath = out;
       state.path = out;
       setPreviewButton('Preview A/B');
-      var done = state.clip ? commitTake(before, after) : Promise.resolve(null);
-      setStatus('New take is ready. Undo puts the original back.');
-      return done;
+      var op = state.clip ? makeOp(before, after) : null;
+      var done = op ? commitTake(op, before, after) : Promise.resolve(null);
+      setStatus(MSG_LOCAL);
+      var live = op && state.sessionDir ? swapInEngine(op, out, originalPath) : Promise.resolve(null);
+      return Promise.all([done, live]).then(function (both) { return both[0]; });
     }).catch(fail);
   }
 
@@ -566,6 +625,7 @@
     state.hearingRestored = false;
     state.applied = false;
     state.appliedPath = '';
+    state.swappedLive = false;
     state.intensity = 'standard';
     return post('/api/daw/restoration/analyze', { path: path, session_dir: state.sessionDir }).then(function (report) {
       if (!report || report.ok === false) throw new Error((report && report.error) || 'Could not measure this clip');
@@ -599,6 +659,7 @@
         hearingRestored: state.hearingRestored,
         applied: state.applied,
         appliedPath: state.appliedPath,
+        swappedLive: state.swappedLive,
         open: !!state.layer
       };
     },

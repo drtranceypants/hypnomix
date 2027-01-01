@@ -135,6 +135,14 @@
     add('act:customDevice', 'AI', 'Create Custom MIDI Instrument / FX Device…', 'Design a custom synth, dubstep bass, or FX rack with 8 macros and optional free upgrades from the Store', '', 'custom instrument synth dubstep bass ai device plugin builder', () => {
       if (HX.customDeviceBuilder && HX.customDeviceBuilder.open) HX.customDeviceBuilder.open({ kind: 'instrument_rack' });
     });
+    add('act:styleDna', 'Tools', 'Producer Style-DNA & PhaseIt (MUSIC.md)…', 'Scan your own songs into a MUSIC.md style profile, and check whether the optional PhaseIt tempo grid is ready', '', 'ai style dna producer profile music.md phaseit tempo grid taste scan', () => {
+      if (HX.styleDna && typeof HX.styleDna.open === 'function') return HX.styleDna.open();
+      return undefined;
+    });
+    add('act:synthPatchAgent', 'Sound', 'Synth Patch Agent (HypnoBass JSON IPC)…', 'Browse, tweak with an exact before/after list, A/B and save HypnoBass patches as JSON', '', 'ai synth patch agent hypnobass bass sound design preset tweak json ipc', () => {
+      if (HX.synthPatchAgent && typeof HX.synthPatchAgent.open === 'function') return HX.synthPatchAgent.open();
+      return undefined;
+    });
     add('act:addReturn', 'Track', 'Insert Return / Bus Track', 'Add a new aux return bus', '⌥⌘T', 'new return aux bus', () => {
       if (typeof HX.addTrack === 'function') HX.addTrack('bus');
     });
