@@ -159,9 +159,9 @@ EXTRAS = {
         modules=["onnxruntime"],
         license="Apache-2.0 (Alluja LLC PhaseIt v1.0 model & weights); brings ONNX Runtime (MIT)",
         size="about 78.5 MB ONNX model on explicit opt-in download (plus ONNX Runtime)",
-        commands=[],
+        commands=["tempomap"],
         what="Alluja LLC's Apache-2.0 neural beat, downbeat, tempo-ramp, and odd-meter (2/4 through 7/8) tracker via ONNX Runtime "
-             "(hypnomix.session.phaseit_grid & /api/daw/phaseit/status). "
+             "(hypnomix tempomap --backend phaseit, hypnomix.session.phaseit_grid, and /api/daw/phaseit/status). "
              "The ~78.5 MB model never auto-downloads on import or startup and is fetched only when you explicitly download it.",
     ),
     # Anthropic's library needs Python 3.10 or newer (pyproject.toml): on 3.9 the extra is the OpenAI-compatible providers

@@ -22,8 +22,10 @@ Modes when writing to a project (--follow is the default when --apply or --engin
 """
 import argparse
 import json
+import logging
 import math
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +33,9 @@ import soundfile as sf
 
 from hypnomix.core import args as A
 from hypnomix.session import beats as B, tempo_evidence as TE, tempo_solve as TS
+
+_LOG = logging.getLogger(__name__)
+VALID_BACKENDS = ("auto", "dsp", "phaseit")
 
 
 def _parse_meter(text):
@@ -43,6 +48,306 @@ def _parse_meter(text):
     if not (1 <= num <= 32 and den in (1, 2, 4, 8, 16)):
         raise ValueError(f"unsupported meter {num}/{den}")
     return (num, den)
+
+
+def _phaseit_meter_tuple(meter_num, *, meter_override=None, bpb=None):
+    """Map PhaseIt's integer meter class (2..7, 0=other) to a (numerator, denominator) signature."""
+    if meter_override is not None:
+        return (int(meter_override[0]), int(meter_override[1]))
+    try:
+        m_int = int(meter_num)
+    except (TypeError, ValueError):
+        m_int = 0
+    if m_int in (2, 3, 4, 5):
+        return (m_int, 4)
+    if m_int in (6, 7):
+        return (m_int, 8)
+    return (int(bpb) if bpb and int(bpb) >= 1 else 4, 4)
+
+
+def phaseit_grid_to_tempomap(grid, *, duration=None, meter_override=None, bpb=None, mult=1.0, downbeat=None, bpm_hint=None):
+    """Convert a `phaseit_grid.PhaseItGrid` into tempomap's exact tempo-map representation.
+
+    Preserves all legacy `beats.track(...)` keys, full versioned `map` schema (`tempo_solve`-compatible),
+    plus explicit `downbeats`, `bar_bpms`, `meter` (supporting odd meters 2/4–7/8), and `backend="phaseit"`.
+    """
+    raw_beats = sorted(float(t) for t in (getattr(grid, "beats", None) or []) if math.isfinite(float(t)))
+    if mult >= 1.9 and len(raw_beats) >= 2:
+        mids = [(raw_beats[i] + raw_beats[i + 1]) * 0.5 for i in range(len(raw_beats) - 1)]
+        raw_beats = sorted(raw_beats + mids)
+    elif mult <= 0.55 and len(raw_beats) >= 4:
+        raw_beats = raw_beats[::2]
+
+    if len(raw_beats) < 2:
+        raise ValueError("too few beats found to build a tempo map (is this a rhythmic recording?)")
+
+    num, den = _phaseit_meter_tuple(getattr(grid, "meter", 4), meter_override=meter_override, bpb=bpb)
+    eff_bpb = int(bpb) if (bpb is not None and meter_override is None) else int(num)
+    meter_str = f"{num}/{den}"
+
+    ibis = [raw_beats[i + 1] - raw_beats[i] for i in range(len(raw_beats) - 1) if raw_beats[i + 1] > raw_beats[i]]
+    med_ibi = float(np.median(ibis)) if ibis else 0.5
+
+    raw_downs = sorted(float(t) for t in (getattr(grid, "downbeats", None) or []) if math.isfinite(float(t)))
+    if downbeat is not None:
+        db_target = float(downbeat)
+        start_idx = int(np.argmin(np.abs(np.asarray(raw_beats, dtype=float) - db_target)))
+        phase = start_idx % max(1, eff_bpb)
+        downbeats_used = [raw_beats[i] for i in range(phase, len(raw_beats), max(1, eff_bpb))]
+    elif raw_downs:
+        downbeats_used = list(raw_downs)
+    else:
+        downbeats_used = [raw_beats[i] for i in range(0, len(raw_beats), max(1, eff_bpb))]
+
+    if not downbeats_used:
+        downbeats_used = [raw_beats[0]]
+
+    # Determine per-bar spans and bar BPMs
+    raw_bar_bpms = [float(x) for x in (getattr(grid, "bar_bpms", None) or []) if math.isfinite(float(x)) and float(x) > 0]
+    med_bar_dur = float(np.median(np.diff(downbeats_used))) if len(downbeats_used) >= 2 else max(0.2, eff_bpb * med_ibi)
+    meter_conf = float(getattr(grid, "meter_confidence", 0.0) or 0.0)
+    sure_bar = round(float(np.clip(meter_conf if meter_conf > 0.0 else 0.9, 0.1, 1.0)), 3)
+    if downbeat is not None:
+        sure_bar = 1.0
+    sure_beat = 0.92
+
+    out_bars = []
+    bar_bpms_list = []
+    for idx, bs in enumerate(downbeats_used):
+        if idx + 1 < len(downbeats_used):
+            be = downbeats_used[idx + 1]
+        else:
+            last_est = max(bs + med_bar_dur, raw_beats[-1] + med_ibi) if raw_beats[-1] >= bs else bs + med_bar_dur
+            be = min(bs + med_bar_dur * 1.25, last_est)
+        span = max(0.08, be - bs)
+        if idx < len(raw_bar_bpms) and downbeat is None and abs(mult - 1.0) < 1e-6:
+            b_bpm = round(float(np.clip(raw_bar_bpms[idx], 20.0, 400.0)), 2)
+        else:
+            b_bpm = round(float(np.clip((60.0 * eff_bpb) / span, 20.0, 400.0)), 2)
+        bar_bpms_list.append(b_bpm)
+        out_bars.append(dict(
+            index=idx + 1,
+            start=round(bs, 4),
+            end=round(be, 4),
+            num=num,
+            den=den,
+            bpm=b_bpm,
+            sure=sure_bar,
+            kind="bar",
+            style="phaseit",
+            resolution="bar",
+            runner_up=None,
+        ))
+
+    grid_bpm = float(getattr(grid, "bpm_median", 0.0) or 0.0)
+    if abs(mult - 1.0) >= 1e-6:
+        med_bpm = round(float(60.0 / med_ibi), 2) if med_ibi > 0.0 else round(grid_bpm * mult, 2)
+    elif grid_bpm > 0.0:
+        med_bpm = round(grid_bpm, 2)
+    elif bar_bpms_list:
+        med_bpm = round(float(np.median(bar_bpms_list)), 2)
+    else:
+        med_bpm = round(float(60.0 / med_ibi), 2)
+    med_bpm = round(float(np.clip(med_bpm, 20.0, 400.0)), 2)
+
+    lo_bpm = round(float(min(bar_bpms_list)), 2) if bar_bpms_list else med_bpm
+    hi_bpm = round(float(max(bar_bpms_list)), 2) if bar_bpms_list else med_bpm
+    wander_pct = (
+        round(float((np.percentile(bar_bpms_list, 95) - np.percentile(bar_bpms_list, 5)) / max(med_bpm, 1.0) * 100.0), 2)
+        if len(bar_bpms_list) >= 2
+        else 0.0
+    )
+    steady = bool(wander_pct < 0.8)
+    for b in out_bars:
+        b["resolution"] = "steady" if steady else "bar"
+
+    # Assign each beat to its enclosing bar and 1-based beat index within the bar
+    out_beats = []
+    bar_counts = {}
+    tol = min(0.08, med_ibi * 0.35)
+    for bt in raw_beats:
+        bar_idx = 0
+        for b in out_bars:
+            if bt >= b["start"] - tol and bt < b["end"] - tol:
+                bar_idx = b["index"]
+                break
+        if bar_idx == 0 and out_bars and bt >= out_bars[-1]["start"] - tol:
+            bar_idx = out_bars[-1]["index"]
+        bar_counts[bar_idx] = bar_counts.get(bar_idx, 0) + 1
+        beat_in_bar = bar_counts[bar_idx]
+        if bar_idx > 0 and beat_in_bar > eff_bpb:
+            beat_in_bar = ((beat_in_bar - 1) % eff_bpb) + 1
+        out_beats.append(dict(
+            t=round(bt, 4),
+            bar=bar_idx,
+            beat=beat_in_bar,
+            sure=sure_beat,
+            on_hit=True,
+            pinned=bool(downbeat is not None and abs(bt - float(downbeat)) <= tol),
+        ))
+
+    dur_val = float(duration) if (duration is not None and float(duration) > 0.0) else (
+        max(out_bars[-1]["end"], raw_beats[-1] + med_ibi) if out_bars else (raw_beats[-1] + med_ibi)
+    )
+
+    meters = [dict(start=out_bars[0]["start"], bar=1, num=num, den=den, sure=sure_bar)] if out_bars else [
+        dict(start=0.0, bar=1, num=num, den=den, sure=sure_bar)
+    ]
+    if steady and out_bars:
+        daw_points = [dict(t=out_bars[0]["start"], bar=1, beat=1, bpm=med_bpm, num=num, den=den, ramp=False)]
+    else:
+        daw_points = [
+            dict(t=b["start"], bar=b["index"], beat=1, bpm=b["bpm"], num=b["num"], den=b["den"], ramp=False)
+            for b in out_bars
+        ]
+    tempo_curve = [dict(t=b["start"], bpm=b["bpm"], resolution=b["resolution"]) for b in out_bars]
+    notes = list(getattr(grid, "notes", None) or [])
+    reasons = [
+        f"PhaseIt v1.0 neural beat grid: {med_bpm:.2f} BPM median, meter {meter_str} (confidence {sure_bar * 100:.0f}%)."
+    ]
+    if bpm_hint is not None:
+        reasons.append(f"BPM hint {float(bpm_hint):.1f} noted (PhaseIt uses whole-song neural phase oscillators).")
+
+    res = dict(
+        version=TS.SCHEMA_VERSION,
+        backend="phaseit",
+        duration=round(dur_val, 4),
+        bpm=med_bpm,
+        bpm_lo=lo_bpm,
+        bpm_hi=hi_bpm,
+        wander_pct=wander_pct,
+        steady=steady,
+        resolution="steady" if steady else "bar",
+        beats=out_beats,
+        downbeats=[round(float(x), 4) for x in downbeats_used],
+        bar_bpms=list(bar_bpms_list),
+        meter=meter_str,
+        meter_confidence=round(meter_conf, 4),
+        bars=out_bars,
+        meters=meters,
+        free=[],
+        confidence=dict(beats=sure_beat, bars=sure_bar, unsure_bars=[]),
+        tempo_curve=tempo_curve,
+        daw_points=daw_points,
+        alternatives=[],
+        reasons=reasons,
+        tracks=[],
+        notes=notes,
+    )
+
+    beats_arr = np.array(raw_beats, dtype=float)
+    bars_arr = np.array([b["start"] for b in out_bars] + [out_bars[-1]["end"]], dtype=float) if out_bars else np.zeros(0, dtype=float)
+    down_idx = int(np.argmin(np.abs(beats_arr - out_bars[0]["start"]))) if out_bars else 0
+
+    return dict(
+        beats=beats_arr,
+        downbeats=np.array(downbeats_used, dtype=float),
+        on_hit=np.ones(len(beats_arr), dtype=bool),
+        down=down_idx % max(1, eff_bpb),
+        bars=bars_arr,
+        bar_bpm=np.array(bar_bpms_list, dtype=float),
+        bar_bpms=list(bar_bpms_list),
+        bpm=med_bpm,
+        bpb=eff_bpb,
+        meter=meter_str,
+        meter_tuple=(num, den),
+        meter_confidence=round(meter_conf, 4),
+        lo=lo_bpm,
+        hi=hi_bpm,
+        wander_pct=wander_pct,
+        snapped=1.0,
+        downbeat_sure=sure_bar,
+        duration=round(dur_val, 4),
+        backend="phaseit",
+        map=res,
+    )
+
+
+def _run_phaseit_on_audio(audio, *, meter=None, bpb=None, mult=1.0, downbeat=None, bpm=None):
+    """Run PhaseIt v1.0 on a file path or multitrack audio list without ever auto-downloading weights."""
+    from hypnomix.session import phaseit_grid as PG
+
+    if isinstance(audio, (list, tuple)):
+        y, sr = _load_audio_for_click(audio)
+        dur = len(y) / float(sr) if sr else 0.0
+        with tempfile.TemporaryDirectory(prefix="hypnomix-phaseit-mix-") as td:
+            mix_p = Path(td) / "mix.wav"
+            sf.write(str(mix_p), y, sr, subtype="PCM_16")
+            grid = PG.analyze_audio(mix_p)
+        return phaseit_grid_to_tempomap(
+            grid, duration=dur, meter_override=meter, bpb=bpb, mult=mult, downbeat=downbeat, bpm_hint=bpm,
+        )
+
+    audio_p = Path(audio)
+    dur = None
+    try:
+        info = sf.info(str(audio_p))
+        if info.samplerate:
+            dur = float(info.frames) / float(info.samplerate)
+    except Exception:
+        dur = None
+    grid = PG.analyze_audio(audio_p)
+    return phaseit_grid_to_tempomap(
+        grid, duration=dur, meter_override=meter, bpb=bpb, mult=mult, downbeat=downbeat, bpm_hint=bpm,
+    )
+
+
+def detect_tempo_map(
+    audio,
+    *,
+    bpb=None,
+    bpm=None,
+    downbeat=None,
+    mult=1.0,
+    meter=None,
+    fixes=None,
+    guide=None,
+    separate=False,
+    backend="auto",
+    phaseit_opt_in=False,
+):
+    """Detect a tempo map using the requested backend ('auto', 'dsp', or 'phaseit').
+
+    - 'dsp': runs the built-in DSP tempo-map path unchanged.
+    - 'phaseit': runs PhaseIt v1.0 ONNX inference; raises RuntimeError if onnxruntime or phaseit.onnx is missing
+      (never auto-downloads silently).
+    - 'auto': uses PhaseIt only when `phaseit_available()['ready']` is True AND `phaseit_opt_in=True`; if PhaseIt
+      fails, logs and falls back cleanly to 'dsp' with an explicit note. Otherwise runs 'dsp' unchanged.
+    """
+    chosen = str(backend or "auto").strip().lower()
+    if chosen not in VALID_BACKENDS:
+        raise ValueError(f"backend must be one of {', '.join(VALID_BACKENDS)} (got {backend!r})")
+
+    if chosen == "phaseit":
+        return _run_phaseit_on_audio(audio, meter=meter, bpb=bpb, mult=mult, downbeat=downbeat, bpm=bpm)
+
+    fallback_note = None
+    if chosen == "auto" and phaseit_opt_in:
+        try:
+            from hypnomix.session import phaseit_grid as PG
+            avail = PG.phaseit_available()
+            if isinstance(avail, dict) and avail.get("ready"):
+                return _run_phaseit_on_audio(audio, meter=meter, bpb=bpb, mult=mult, downbeat=downbeat, bpm=bpm)
+            fallback_note = "PhaseIt is not ready (missing onnxruntime or phaseit.onnx); used built-in DSP tempo map."
+            _LOG.info(fallback_note)
+        except Exception as exc:
+            fallback_note = f"PhaseIt failed ({exc}); fell back to built-in DSP tempo map."
+            _LOG.warning(fallback_note)
+
+    m = B.track(
+        audio, bpb=bpb, bpm=bpm, downbeat=downbeat, mult=mult,
+        meter=meter, fixes=fixes or None, guide=guide, separate=separate,
+    )
+    m["backend"] = "dsp"
+    if isinstance(m.get("map"), dict):
+        m["map"]["backend"] = "dsp"
+        if fallback_note:
+            reasons = list(m["map"].get("reasons") or [])
+            reasons.append(fallback_note)
+            m["map"]["reasons"] = reasons
+    if fallback_note:
+        m["fallback_reason"] = fallback_note
+    return m
 
 
 def describe(m, name):
@@ -183,6 +488,8 @@ def main(argv=None):
     ap.add_argument("--half", action="store_true", help="the beat is half as fast as found")
     ap.add_argument("--fixes", metavar="JSON", help="path to JSON list of corrections (one/bar/beat/taps/scale/meter/free)")
     ap.add_argument("--separate", action="store_true", help="use optional stem separation purely for measuring a mix (never in the song)")
+    ap.add_argument("--backend", choices=VALID_BACKENDS, default="auto",
+                    help="tempo-map backend: 'auto' (default, built-in DSP unless PhaseIt is opted in), 'dsp', or 'phaseit' (optional PhaseIt v1.0 ONNX neural tracker)")
     ap.add_argument("--live", action="store_true", help="run the causal real-time tempo follower over the audio instead of offline mapping")
     ap.add_argument("--feel", choices=("tight", "relaxed"), default="tight", help="with --live: tight or relaxed follow")
     ap.add_argument("--click", metavar="OUT.wav", help="write the audio with a click on every beat (high = bar line, silent in free time)")
@@ -302,9 +609,10 @@ def main(argv=None):
 
     a.guide = _guide_name(a.guide, audio, label)
     try:
-        m = B.track(audio, bpb=a.bpb, bpm=a.bpm, downbeat=a.downbeat, mult=mult,
-                    meter=meter, fixes=fixes or None, guide=a.guide, separate=bool(a.separate))
-    except ValueError as e:
+        m = detect_tempo_map(audio, bpb=a.bpb, bpm=a.bpm, downbeat=a.downbeat, mult=mult,
+                             meter=meter, fixes=fixes or None, guide=a.guide, separate=bool(a.separate),
+                             backend=a.backend)
+    except (ValueError, RuntimeError) as e:
         sys.exit(str(e))
     res = m["map"]
     if a.free_time == "off" and res.get("free"):

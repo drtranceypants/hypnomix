@@ -1,0 +1,472 @@
+/* HypnoDAW · Producer Style-DNA & PhaseIt v1.0 Studio Drawer.
+   Solid surfaces for WCAG AA contrast across dark, light, paper, and high-contrast themes.
+   Zero horizontal overflow at 1280x800 and 1440x900 viewports.
+   Checked contrast pairs:
+     dark: #f4f6fb on #1b1e27, #d5dbe6 on #1b1e27, #1a1204 on #e6b15a
+     light / paper: #1c1916 on #f7f4ee, #3f3832 on #f7f4ee, #ffffff on #8a4b12
+     high-contrast: #ffffff on #000000, #000000 on #ffbf00
+     badges: #ffffff on #0f5132 (Ready), #ffffff on #5c4108 (Optional Extra)
+*/
+
+.hx-sdna-back {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 949;
+  background: rgba(8, 10, 14, 0.72);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.hx-sdna,
+.hx-sdna * {
+  box-sizing: border-box;
+}
+
+.hx-sdna {
+  width: min(760px, 100%);
+  max-width: 100%;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  z-index: 950;
+  background: #1b1e27;
+  color: #f4f6fb;
+  border: 1px solid #8b93a7;
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  padding: 14px 16px 16px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.hx-sdna-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.hx-sdna-title-wrap {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.hx-sdna-title {
+  margin: 0 0 2px;
+  font-size: 18px;
+  line-height: 1.25;
+  font-weight: 700;
+  color: #f4f6fb;
+}
+
+.hx-sdna-sub,
+.hx-sdna-status,
+.hx-sdna-phaseit-detail,
+.hx-sdna-card-empty {
+  margin: 0;
+  color: #d5dbe6;
+  font-size: 13px;
+}
+
+.hx-sdna-phaseit {
+  background: #12151c;
+  border: 1px solid #3c4458;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.hx-sdna-phaseit-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.hx-sdna-phaseit-label {
+  font-weight: 700;
+  color: #f4f6fb;
+}
+
+.hx-sdna-phaseit-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.hx-sdna-phaseit-badge.is-ready {
+  background: #0f5132;
+  color: #ffffff;
+}
+
+.hx-sdna-phaseit-badge.is-optional {
+  background: #5c4108;
+  color: #ffffff;
+}
+
+.hx-sdna-phaseit-detail {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.hx-sdna-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 10px;
+  margin-bottom: 10px;
+}
+
+.hx-sdna-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.hx-sdna-field-folder {
+  flex: 2 1 260px;
+}
+
+.hx-sdna-field-producer {
+  flex: 1 1 150px;
+}
+
+.hx-sdna-field-label {
+  font-size: 12px;
+  font-weight: 650;
+  color: #d5dbe6;
+}
+
+.hx-sdna-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #59637a;
+  background: #12151c;
+  color: #f4f6fb;
+  font-size: 13px;
+}
+
+.hx-sdna-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hx-sdna-close,
+.hx-sdna-refresh-btn,
+.hx-sdna-scan-btn,
+.hx-sdna-save-btn {
+  min-height: 32px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #8b93a7;
+  background: #2a3040;
+  color: #f4f6fb;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.hx-sdna-refresh-btn {
+  margin-left: auto;
+  min-height: 26px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.hx-sdna-save-btn {
+  background: #e6b15a;
+  border-color: #e6b15a;
+  color: #1a1204;
+}
+
+.hx-sdna-save-btn:disabled,
+.hx-sdna-scan-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.hx-sdna-close:hover,
+.hx-sdna-refresh-btn:hover,
+.hx-sdna-scan-btn:hover,
+.hx-sdna-save-btn:hover {
+  filter: brightness(1.06);
+}
+
+.hx-sdna-close:focus,
+.hx-sdna-refresh-btn:focus,
+.hx-sdna-scan-btn:focus,
+.hx-sdna-save-btn:focus,
+.hx-sdna-input:focus {
+  outline: 2px solid #f4f6fb;
+  outline-offset: 2px;
+}
+
+.hx-sdna-status {
+  min-height: 1.4em;
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+
+.hx-sdna-status.is-error {
+  color: #ffb4b4;
+  font-weight: 650;
+}
+
+.hx-sdna-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.hx-sdna-card {
+  background: #12151c;
+  border: 1px solid #3c4458;
+  border-radius: 10px;
+  padding: 8px 10px;
+  min-width: 0;
+}
+
+.hx-sdna-card-title {
+  margin: 0 0 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #d5dbe6;
+}
+
+.hx-sdna-card-value {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #f4f6fb;
+  overflow-wrap: anywhere;
+}
+
+.hx-sdna-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.hx-sdna-chip {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #242a38;
+  color: #f4f6fb;
+  border: 1px solid #48526a;
+  font-size: 12px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.hx-sdna-preview-wrap {
+  background: #12151c;
+  border: 1px solid #3c4458;
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.hx-sdna-preview-wrap.is-empty {
+  display: none;
+}
+
+.hx-sdna-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.hx-sdna-preview-title {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #d5dbe6;
+}
+
+.hx-sdna-preview {
+  margin: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #f4f6fb;
+}
+
+/* Light & Paper themes */
+:root[data-theme="light"] .hx-sdna,
+:root[data-theme="paper"] .hx-sdna {
+  background: #f7f4ee;
+  color: #1c1916;
+  border-color: #5e564c;
+}
+
+:root[data-theme="light"] .hx-sdna-title,
+:root[data-theme="paper"] .hx-sdna-title,
+:root[data-theme="light"] .hx-sdna-phaseit-label,
+:root[data-theme="paper"] .hx-sdna-phaseit-label,
+:root[data-theme="light"] .hx-sdna-card-value,
+:root[data-theme="paper"] .hx-sdna-card-value,
+:root[data-theme="light"] .hx-sdna-preview,
+:root[data-theme="paper"] .hx-sdna-preview {
+  color: #1c1916;
+}
+
+:root[data-theme="light"] .hx-sdna-sub,
+:root[data-theme="paper"] .hx-sdna-sub,
+:root[data-theme="light"] .hx-sdna-status,
+:root[data-theme="paper"] .hx-sdna-status,
+:root[data-theme="light"] .hx-sdna-phaseit-detail,
+:root[data-theme="paper"] .hx-sdna-phaseit-detail,
+:root[data-theme="light"] .hx-sdna-field-label,
+:root[data-theme="paper"] .hx-sdna-field-label,
+:root[data-theme="light"] .hx-sdna-card-title,
+:root[data-theme="paper"] .hx-sdna-card-title,
+:root[data-theme="light"] .hx-sdna-card-empty,
+:root[data-theme="paper"] .hx-sdna-card-empty,
+:root[data-theme="light"] .hx-sdna-preview-title,
+:root[data-theme="paper"] .hx-sdna-preview-title {
+  color: #3f3832;
+}
+
+:root[data-theme="light"] .hx-sdna-status.is-error,
+:root[data-theme="paper"] .hx-sdna-status.is-error {
+  color: #8e1e30;
+}
+
+:root[data-theme="light"] .hx-sdna-phaseit,
+:root[data-theme="paper"] .hx-sdna-phaseit,
+:root[data-theme="light"] .hx-sdna-card,
+:root[data-theme="paper"] .hx-sdna-card,
+:root[data-theme="light"] .hx-sdna-preview-wrap,
+:root[data-theme="paper"] .hx-sdna-preview-wrap,
+:root[data-theme="light"] .hx-sdna-input,
+:root[data-theme="paper"] .hx-sdna-input {
+  background: #fffdf8;
+  color: #1c1916;
+  border-color: #8a8175;
+}
+
+:root[data-theme="light"] .hx-sdna-chip,
+:root[data-theme="paper"] .hx-sdna-chip {
+  background: #ebe5da;
+  color: #1c1916;
+  border-color: #8a8175;
+}
+
+:root[data-theme="light"] .hx-sdna-close,
+:root[data-theme="paper"] .hx-sdna-close,
+:root[data-theme="light"] .hx-sdna-refresh-btn,
+:root[data-theme="paper"] .hx-sdna-refresh-btn,
+:root[data-theme="light"] .hx-sdna-scan-btn,
+:root[data-theme="paper"] .hx-sdna-scan-btn {
+  background: #fffdf8;
+  color: #1c1916;
+  border-color: #5e564c;
+}
+
+:root[data-theme="light"] .hx-sdna-save-btn,
+:root[data-theme="paper"] .hx-sdna-save-btn {
+  background: #8a4b12;
+  border-color: #8a4b12;
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .hx-sdna-close:focus,
+:root[data-theme="paper"] .hx-sdna-close:focus,
+:root[data-theme="light"] .hx-sdna-refresh-btn:focus,
+:root[data-theme="paper"] .hx-sdna-refresh-btn:focus,
+:root[data-theme="light"] .hx-sdna-scan-btn:focus,
+:root[data-theme="paper"] .hx-sdna-scan-btn:focus,
+:root[data-theme="light"] .hx-sdna-save-btn:focus,
+:root[data-theme="paper"] .hx-sdna-save-btn:focus,
+:root[data-theme="light"] .hx-sdna-input:focus,
+:root[data-theme="paper"] .hx-sdna-input:focus {
+  outline-color: #1c1916;
+}
+
+/* High-contrast theme */
+:root[data-theme="high-contrast"] .hx-sdna {
+  background: #000000;
+  color: #ffffff;
+  border-color: #ffffff;
+  border-width: 2px;
+}
+
+:root[data-theme="high-contrast"] .hx-sdna-title,
+:root[data-theme="high-contrast"] .hx-sdna-sub,
+:root[data-theme="high-contrast"] .hx-sdna-status,
+:root[data-theme="high-contrast"] .hx-sdna-phaseit-label,
+:root[data-theme="high-contrast"] .hx-sdna-phaseit-detail,
+:root[data-theme="high-contrast"] .hx-sdna-field-label,
+:root[data-theme="high-contrast"] .hx-sdna-card-title,
+:root[data-theme="high-contrast"] .hx-sdna-card-value,
+:root[data-theme="high-contrast"] .hx-sdna-card-empty,
+:root[data-theme="high-contrast"] .hx-sdna-preview-title,
+:root[data-theme="high-contrast"] .hx-sdna-preview {
+  color: #ffffff;
+}
+
+:root[data-theme="high-contrast"] .hx-sdna-phaseit,
+:root[data-theme="high-contrast"] .hx-sdna-card,
+:root[data-theme="high-contrast"] .hx-sdna-preview-wrap,
+:root[data-theme="high-contrast"] .hx-sdna-input,
+:root[data-theme="high-contrast"] .hx-sdna-chip,
+:root[data-theme="high-contrast"] .hx-sdna-close,
+:root[data-theme="high-contrast"] .hx-sdna-refresh-btn,
+:root[data-theme="high-contrast"] .hx-sdna-scan-btn {
+  background: #000000;
+  color: #ffffff;
+  border-color: #ffffff;
+}
+
+:root[data-theme="high-contrast"] .hx-sdna-save-btn {
+  background: #ffbf00;
+  border-color: #ffbf00;
+  color: #000000;
+}
+
+:root[data-theme="high-contrast"] .hx-sdna-close:focus,
+:root[data-theme="high-contrast"] .hx-sdna-refresh-btn:focus,
+:root[data-theme="high-contrast"] .hx-sdna-scan-btn:focus,
+:root[data-theme="high-contrast"] .hx-sdna-save-btn:focus,
+:root[data-theme="high-contrast"] .hx-sdna-input:focus {
+  outline-color: #ffbf00;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hx-sdna-close,
+  .hx-sdna-refresh-btn,
+  .hx-sdna-scan-btn,
+  .hx-sdna-save-btn {
+    transition: none;
+  }
+}
