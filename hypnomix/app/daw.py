@@ -5869,11 +5869,54 @@ def _human_first_post(path, body, headers, host_context, client_addr):
         return DSE.handle_post(path, payload, engine=ENGINE)
     if _under(path, "/api/daw/restoration"):
         from hypnomix.app import daw_restoration as DR
+        if path == DR.SWAP_ROUTE:                           # v2.4.0 live clip swap: import the restored take, mute the original
+            return DR.handle_swap_live(payload, engine=ENGINE)
         return DR.handle_post(path, payload, engine=ENGINE)
     if _under(path, "/api/daw/collab"):
         from hypnomix.app import daw_collab_bridge as DCB
         return DCB.handle_post(path, body if isinstance(body, (bytes, bytearray)) else payload, ENGINE,
                                headers=headers, host_context=host_context, client_addr=client_addr)
+    return None
+
+
+# ---------------------------------------------------------------- v2.4.0 routes (synth patches, countermelody, Scala)
+def _query_one(q, key):
+    value = q.get(key) if isinstance(q, dict) else None
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else None
+    return value
+
+
+def _synth_patch_route(method, path, data):
+    """The Synth Patch Agent's JSON IPC (daw_synth_ipc.ROUTES names the paths), or None when the path is not one."""
+    from hypnomix.app import daw_synth_ipc as DSI
+    name = next((k for k, (_m, p) in DSI.ROUTES.items() if p == path), None)
+    if name is None:
+        return None
+    want = DSI.ROUTES[name][0]
+    if method != want:
+        return 405, {"ok": False, "error": f"use {want} for {path}"}
+    if name == "list":
+        res = DSI.handle_list()
+    elif name == "get":
+        res = DSI.handle_get(_query_one(data, "id"))
+    else:
+        res = getattr(DSI, "handle_" + name)(data if isinstance(data, dict) else {})
+    status = 200 if res.get("ok") else int(res.get("status") or 400)
+    return status, res
+
+
+def _v240_post(path, payload):
+    if _under(path, "/api/daw/synth-patches"):
+        return _synth_patch_route("POST", path, payload)
+    if path in ("/api/daw/phaseit/status", "/api/daw/tempo-map/phaseit/status"):
+        return 405, {"ok": False, "error": f"use GET for {path}"}
+    if path == "/api/daw/countermelody/generate":
+        from hypnomix.app import daw_countermelody as DCM
+        return DCM.handle_generate(payload)
+    if path == "/api/daw/scala/parse":
+        from hypnomix.app import daw_countermelody as DCM
+        return DCM.handle_scala_parse(payload)
     return None
 
 
@@ -5917,6 +5960,16 @@ def handle_get(path, q, token, headers=None, *, host_context=False, client_addr=
         except Exception as e:
             return 200, {"ok": True, "available": False, "reason": f"Phase-It grid check failed: {e}"}
         return 200, (dict({"ok": True, "available": bool(st.get("ready", False))}, **st) if isinstance(st, dict) else {"ok": True, "available": bool(st)})
+    if path == "/api/daw/tempo-map/phaseit/status":   # the same readiness, as the tempo map reports it (daw_tempo_map.py)
+        from hypnomix.app import daw_tempo_map as DTM
+        return 200, DTM.phaseit_status()
+    if _under(path, "/api/daw/synth-patches"):         # Synth Patch Agent: list and one patch (daw_synth_ipc.py)
+        r = _synth_patch_route("GET", path, q)
+        if r is not None:
+            return r
+    if path in ("/api/daw/countermelody/generate", "/api/daw/scala/parse",
+                "/api/daw/style-dna/scan", "/api/daw/style-dna/save-profile"):
+        return 405, {"ok": False, "error": f"use POST for {path}"}
     if path == "/api/daw/pad-flavors":
         from hypnomix.create import pad_sampler as PS
         return 200, {"ok": True, "flavors": PS.list_pad_flavors()}
@@ -7969,6 +8022,9 @@ def handle_post(path, body, headers=None, *, host_context=False, client_addr="")
         from hypnomix.app import daw_style_dna as DSD
         payload = body if isinstance(body, dict) else {}
         return DSD.handle_scan(payload) if path.endswith("/scan") else DSD.handle_save_profile(payload)
+    r = _v240_post(path, body if isinstance(body, dict) else {})   # synth patches, countermelody, Scala .scl
+    if r is not None:
+        return r
     if path == "/api/daw/generate/abc-midi":            # Score-First ABC-notation -> MIDI sketch (daw_generate.py)
         from hypnomix.app import daw_generate as DG
         payload = body if isinstance(body, dict) else {}

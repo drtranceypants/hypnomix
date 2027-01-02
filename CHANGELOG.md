@@ -3,6 +3,30 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [2.4.0] - 2027-01-01
+
+### Added
+- **PhaseIt v1.0 Tempo Map Integration & Producer Style-DNA Studio UI (`hypnomix/session/tempomap.py`, `hypnomix/app/daw_tempo_map.py`, `style_dna_panel.js`, `style_dna_panel.css`):**
+  - Wires optional **PhaseIt v1.0** (`Alluja-LLC/PhaseIt`, Apache-2.0) directly into `detect_tempo_map(..., backend="auto"|"dsp"|"phaseit", phaseit_opt_in=False)`, CLI `hypnomix tempomap --backend {auto,dsp,phaseit}`, and `/api/daw/tempo-map/analyze` & `/first-file` with quarter-note BPM alignment across odd meters (`5/4`, `6/8`, `7/8`) and `GET /api/daw/tempo-map/phaseit/status`. Existing DSP path remains default with zero auto-downloads.
+  - Adds the **Producer Style-DNA & PhaseIt** Studio drawer (`⌘⇧P` → *Producer Style-DNA & PhaseIt*) to scan folders of Ableton Live (`.als`), REAPER (`.rpp`), `.flp`, and `.hypnomix` projects, inspect summary metrics and `MUSIC.md` preview safely, save Taste Memory profiles into `HYPNOMIX_HOME/profiles/`, and view live PhaseIt v1.0 readiness.
+- **Synth Patch JSON IPC Agent Control & Studio Drawer (`hypnomix/app/daw_synth_ipc.py`, `synth_patch_agent.js`, `synth_patch_agent.css`, `/api/daw/synth-patches*`):**
+  - Structured versioned synth patch schema (`osc`, `filter`, `env`, `lfo`, `macros`) with strict clamping/validation, 6 built-in starter patches (`Warm Sub`, `Acid Squelch Line`, `Neuro Reese Wall`, `Wobble Bass`, `FM Glass Pluck`, `Glass Pad`), exact 1:1 parameter mapping onto `HypnoBass` (`hb_params_gen.h`), and confined atomic `PatchBankStore` (`HYPNOMIX_HOME/patches/`, `O_EXCL|O_NOFOLLOW`, Windows reserved-name & slug guards).
+  - Adds the **Synth Patch Agent** Studio drawer (`⌘⇧P` → *Synth Patch Agent*) with instant A/B compare, live JSON delta tweaking, parameter diff chips, and bank save/delete.
+- **Clean-Room Countermelody Generator, Installed-Plugin Auto-Pick & Scala `.scl` Microtuning (`hypnomix/create/countermelody.py`, `hypnomix/create/scala_tuning.py`, `hypnomix/app/daw_countermelody.py`, `/api/daw/countermelody/generate`, `/api/daw/scala/parse`):**
+  - Deterministic voice-led companion MIDI generation across 4 roles (`countermelody`, `harmony_3rd`, `bass_counterpoint`, `arp_pad`) preferring contrary/oblique motion, avoiding parallel perfect 5ths/8ves, and capping input notes (`4,096`) and chords (`1,024`).
+  - Installed-plugin instrument auto-picker (`pick_installed_instrument`) that filters out FX/utilities/drums and falls back honestly (`installed=False`) when no matching instrument is installed.
+  - Clean-room ASCII-strict Scala `.scl` parser (`MAX_SCL_BYTES = 64 KB`, 1–128 monotonic steps, 5 offline presets: `12tet`, `just_5limit`, `pythagorean`, `bohlen_pierce`, `quarter_tone_24`) and MPE 14-bit pitch-bend / frequency mapper.
+- **Live Audio Restoration Engine Clip Swap (`hypnomix/app/daw_restoration.py`, `audio_restoration.js`, `POST /api/daw/restoration/swap-live`):**
+  - Imports the applied restored take onto the clip's track via real shipped engine tools (`region_get_info`, `region_get_warp`, `session_import_audio`, `region_resize_samples`, `region_move_to_sample`, `region_set_gain_db`, `region_set_fades`, `region_mute`), matching position, trim, gain, and fades while keeping the original region non-destructively muted.
+  - Honestly falls back to a local take when no engine is connected or when the clip is muted, warped, has clip FX, or has an active gain line; rolls back on partial failure; reconciles early Undo races and chains consecutive Applies cleanly against the active region ID.
+
+### Hardened
+- Enforced unconditional `X-Hypnomix` page-token authorization on `GET /api/daw/phaseit/status` and `GET /api/daw/synth-patches*`, `405 Method Not Allowed` on wrong HTTP methods across all new routes, `\A...\Z` fullmatch slug anchoring (blocking trailing-newline bypasses), `OverflowError` guards on huge JSON integers (`10**400`), case-insensitive `preview` path refusal, and `soundfile.info` audio-header verification before live swap.
+
+### Tested / Not yet tried
+- Verified on Apple Silicon (`MacBook-Pro.local`) with full unit, CSS/JS hygiene, engine-tool contract, portability, and repo-rules test suites; independent adversarial security/math audit (all 5 HIGH + 5 MEDIUM + key LOW findings closed with regression tests); and live real Google Chrome QA (`1440×900` & `1280×800`, 0 errors, 0 horizontal overflow, all new routes, drawers, Command Palette entries, and Wiki updated).
+- Not yet tried by hand: executing a live trimmed-clip Apply → Undo → Redo swap inside a running native audio engine session, or downloading/running the real 78.5 MB `phaseit.onnx` weights with `onnxruntime` installed.
+
 ## [2.3.4] - 2027-01-01
 
 ### Added

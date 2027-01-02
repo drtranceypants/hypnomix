@@ -2866,6 +2866,9 @@ def make_handler(port):
                         return self.send(403, {"error": "open the app's own page to do this"})
                     from hypnomix.app import daw_chains as FXC
                     return self.send(*FXC.handle("GET", u.path, q))
+                if u.path == "/api/daw/phaseit/status" or u.path == "/api/daw/synth-patches" or u.path.startswith("/api/daw/synth-patches/"):
+                    if not AC.is_authorized(self.headers, TOKEN):
+                        return self.send(403, {"error": "open the app's own page to do this"})
                 if u.path == "/api/daw/push/stream":
                     return self.push_event_stream(q)
                 if u.path.startswith("/api/daw/hypnojam/") or u.path == "/api/daw/separate-stems/status":

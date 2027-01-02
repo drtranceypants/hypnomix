@@ -5,9 +5,10 @@
   - Causal real-time tempo follower controls (tight/relaxed, lock/freeze, record tempo map)
 
 Routes (all under /api/daw/tempo-map/, authenticated by server.py):
+  GET  /api/daw/tempo-map/phaseit/status report PhaseIt v1.0 optional backend readiness
   POST /api/daw/tempo-map/first-file     analyse first dropped file(s) for an empty project
   POST /api/daw/tempo-map/probe          lightweight BPM + sample-rate probe for existing-project drops
-  POST /api/daw/tempo-map/analyze        compute & cache Evidence, run tempo_solve.solve
+  POST /api/daw/tempo-map/analyze        compute & cache Evidence, run tempo_solve.solve (or backend='phaseit')
   POST /api/daw/tempo-map/solve          sub-second re-solve from cached Evidence + fixes
   POST /api/daw/tempo-map/click-preview  render dry / click / unsure-click WAVs + optional chat A/B card
   GET  /api/daw/tempo-map/audio          stream a rendered preview WAV from temp dir only
@@ -39,6 +40,9 @@ from hypnomix.session import tempo_evidence as TE
 from hypnomix.session import tempo_follow as TF
 from hypnomix.session import tempo_grid as TG
 from hypnomix.session import tempo_solve as TS
+from hypnomix.session import tempomap as TM
+
+VALID_BACKENDS = TM.VALID_BACKENDS
 
 AUDIO_EXTS = frozenset({
     ".wav", ".wave", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a", ".aac", ".opus", ".caf", ".w64",
@@ -153,9 +157,66 @@ def _audio_meta(p: Path) -> dict:
         return {"sample_rate": 0, "duration_s": 0.0, "channels": 0}
 
 
+def phaseit_status() -> dict:
+    """Report optional PhaseIt v1.0 backend readiness without touching the network."""
+    try:
+        from hypnomix.session import phaseit_grid as PG
+        st = PG.phaseit_available()
+        if isinstance(st, dict):
+            return dict({"ok": True, "available": bool(st.get("ready", False))}, **st)
+        return {"ok": True, "available": bool(st), "ready": bool(st)}
+    except ImportError:
+        return {
+            "ok": True,
+            "available": False,
+            "ready": False,
+            "onnxruntime": False,
+            "model_present": False,
+            "reason": "PhaseIt grid is not installed in this build.",
+        }
+    except Exception as e:
+        return {
+            "ok": True,
+            "available": False,
+            "ready": False,
+            "onnxruntime": False,
+            "model_present": False,
+            "reason": f"PhaseIt grid check failed: {e}",
+        }
+
+
+def _normalize_backend(body: dict) -> str:
+    raw = body.get("backend")
+    if raw is None or str(raw).strip() == "":
+        return "auto"
+    val = str(raw).strip().lower()
+    if val not in VALID_BACKENDS:
+        raise ValueError(f"backend must be one of {', '.join(VALID_BACKENDS)} (got {raw!r})")
+    return val
+
+
+def _should_use_phaseit(backend: str, body: dict) -> bool:
+    if backend == "phaseit":
+        return True
+    if backend == "auto" and bool(body.get("phaseit_opt_in", False)):
+        return bool(phaseit_status().get("ready", False))
+    return False
+
+
 def _solve(entry: dict, fixes: list, ev=None) -> dict:
     """tempo_solve on an entry, counted from 0:00 when its audio starts there exactly on a beat (tempo_grid.on_bar_one)."""
+    if ev is None and entry.get("ev") is None:
+        if entry.get("phaseit_res") is not None and not fixes:
+            res = dict(entry["phaseit_res"])
+            return res if entry.get("late") else TG.on_bar_one(res)
+        if entry.get("tracks"):
+            entry["ev"] = TE.from_tracks(entry["tracks"])
+        elif entry.get("path"):
+            entry["ev"] = TS._evidence_for_file(str(entry["path"]), separate=False)
+        else:
+            raise ValueError("analyze the audio first so the tempo map can re-solve quickly")
     res = TS.solve(ev if ev is not None else entry["ev"], fixes=fixes)
+    res.setdefault("backend", "dsp")
     return res if entry.get("late") else TG.on_bar_one(res)
 
 
@@ -194,6 +255,7 @@ def _pack_solution(key: str, entry: dict, res: dict, fixes: list, solve_ms: floa
         "mode": "steady" if TS.is_steady(res) else "follow",
         "fixes": fixes,
         "solve_ms": round(float(solve_ms), 1),
+        "backend": str(res.get("backend") or entry.get("backend") or "dsp"),
     })
     return out
 
@@ -337,6 +399,8 @@ def handle_first_file(body: dict) -> dict:
         paths = [_resolve_audio_path(body.get("path"), session_dir=sess)]
 
     quick = bool(body.get("quick", False))
+    backend = _normalize_backend(body)
+    opt_in = bool(body.get("phaseit_opt_in", False))
     others: list[Path] = []
     chosen, key, entry = _choose_best_first_file(paths, others)
     meta = entry.get("meta") or _audio_meta(chosen)
@@ -347,11 +411,17 @@ def handle_first_file(body: dict) -> dict:
         quick = False
         key, entry = _ensure_clips_evidence([{"path": str(chosen), "name": chosen.name, "start": start}], sess)
     t0 = time.perf_counter()
-    if quick and entry["ev"].dur > 50.0:
+    if _should_use_phaseit(backend, body):
+        audio_input = entry["tracks"] if entry.get("tracks") else chosen
+        detected = TM.detect_tempo_map(audio_input, backend=backend, phaseit_opt_in=opt_in)
+        res = detected["map"]
+        if not entry.get("late"):
+            res = TG.on_bar_one(res)
+    elif quick and entry["ev"].dur > 50.0:
         res = _solve(entry, [], ev=TE.evidence(str(chosen), start=0.0, seconds=45.0))
     else:
         res = _solve(entry, [])
-    if others and not res.get("steady"):
+    if others and not res.get("steady") and res.get("backend", "dsp") == "dsp":
         click = _click_of(others)
         if click:
             res = TG.on_click(res, *click)
@@ -360,6 +430,7 @@ def handle_first_file(body: dict) -> dict:
     return {
         "version": TS.SCHEMA_VERSION,
         "key": key,
+        "backend": packed["backend"],
         "chosen_path": str(chosen),
         "chosen_name": chosen.name,
         "file_count": len(paths),
@@ -411,13 +482,54 @@ def handle_probe(body: dict) -> dict:
 
 
 def handle_analyze(body: dict) -> dict:
-    """POST /api/daw/tempo-map/analyze -> compute & cache Evidence, solve tempo map."""
+    """POST /api/daw/tempo-map/analyze -> compute & cache Evidence, solve tempo map (DSP or optional PhaseIt)."""
     sess = body.get("session_dir") or body.get("session")
     fixes = TS._norm_fixes(body.get("fixes"))
     separate = bool(body.get("separate", False))
     guide = body.get("guide")
+    backend = _normalize_backend(body)
+    opt_in = bool(body.get("phaseit_opt_in", False))
 
     raw_tracks = body.get("tracks")
+    if _should_use_phaseit(backend, body):
+        t0 = time.perf_counter()
+        if isinstance(raw_tracks, list) and raw_tracks:
+            key, entry = _ensure_clips_evidence(raw_tracks, sess, guide)
+            audio_input = entry["tracks"]
+        else:
+            p = _resolve_audio_path(body.get("path"), session_dir=sess)
+            audio_input = p
+            key = _file_sig(p) + ":phaseit"
+            entry = {
+                "ev": None,
+                "path": str(p),
+                "name": p.name,
+                "tracks": None,
+                "meta": _audio_meta(p),
+                "backend": "phaseit",
+            }
+        meter_override = None
+        for fx in fixes:
+            if fx.get("kind") == "meter":
+                meter_override = (int(fx["num"]), int(fx["den"]))
+        detected = TM.detect_tempo_map(
+            audio_input,
+            meter=meter_override,
+            fixes=fixes or None,
+            guide=guide,
+            separate=separate,
+            backend=backend,
+            phaseit_opt_in=opt_in,
+        )
+        res = detected["map"]
+        entry["phaseit_res"] = res
+        entry["backend"] = res.get("backend", "dsp")
+        _cache_put(key, entry)
+        if not entry.get("late"):
+            res = TG.on_bar_one(res)
+        solve_ms = (time.perf_counter() - t0) * 1000.0
+        return _pack_solution(key, entry, res, fixes, solve_ms)
+
     if isinstance(raw_tracks, list) and raw_tracks:
         key, entry = _ensure_clips_evidence(raw_tracks, sess, guide)
     else:
@@ -982,8 +1094,12 @@ def handle(method: str, path: str, body: dict | None = None):
         if method == "GET":
             if path == "/api/daw/tempo-map/live/state":
                 return 200, handle_live_state()
+            if path == "/api/daw/tempo-map/phaseit/status":
+                return 200, phaseit_status()
             return 404, {"error": "not found"}
         if method == "POST":
+            if path in ("/api/daw/tempo-map/phaseit/status", "/api/daw/tempo-map/live/state"):
+                return 405, {"ok": False, "error": f"use GET for {path}"}
             if path == "/api/daw/tempo-map/first-file":
                 return 200, handle_first_file(body)
             if path == "/api/daw/tempo-map/probe":
@@ -1009,6 +1125,8 @@ def handle(method: str, path: str, body: dict | None = None):
     except (KeyError, TypeError, ValueError, FileNotFoundError) as e:
         return 400, {"error": str(e) or type(e).__name__}
     except Exception as e:
+        if isinstance(e, RuntimeError) and ("phaseit" in str(e).lower() or "onnxruntime" in str(e).lower()):
+            return 400, {"error": str(e)}
         if isinstance(e, (OSError, RuntimeError, EOFError)) or type(e).__module__.startswith(("soundfile", "audioread", "librosa")):
             return 400, {"error": f"that audio file could not be read ({str(e)[:160] or type(e).__name__})"}
         raise

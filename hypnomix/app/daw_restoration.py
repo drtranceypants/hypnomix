@@ -12,10 +12,19 @@ Routes, for a two-line hook in the DAW server:
     GET  /api/daw/restoration/status
     POST /api/daw/restoration/analyze     {"path", "session_dir"?}
     POST /api/daw/restoration/apply       {"path", "operations", "intensity", "preview", "session_dir"?}
+    POST /api/daw/restoration/swap-live   {"restored_path", "session_dir"?, "original_path"?, "track_id"?,
+                                           "region_id"?, "start_beat"?, "length_beats"?}
+
+swap-live puts an applied take into the running engine without touching the original. The take covers the whole
+source file, so the engine is asked which part of it the clip plays and where (``region_get_info``): the take is
+imported onto the clip's track (``session_import_audio``), trimmed to that same part, given the clip's gain and fades,
+and the original region is muted (``region_mute``). When no engine is connected, or it lacks those tools, or the clip
+cannot be matched exactly (warped, clip effects, a gain line, already muted), it answers ``swapped_live: False`` and says why; the page keeps its own clip swap (one undo step) either way.
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import stat
@@ -819,17 +828,310 @@ def _flag(value) -> bool:
     return bool(value)
 
 
+# ---------------------------------------------------------------- live clip swap
+SWAP_ROUTE = "/api/daw/restoration/swap-live"
+RESTORED_DIR = "restored"
+SWAP_TOOLS = ("session_import_audio", "region_mute", "region_get_info", "region_get_warp", "region_resize_samples",
+              "region_move_to_sample")
+MAX_BEATS = 1_000_000.0
+_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:\-]{0,127}")
+
+
+def _opt_id(data: dict, key: str) -> str | None:
+    value = data.get(key)
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise ValueError(f"{key} must be text")
+    text = str(value).strip()
+    if not _ID_RE.fullmatch(text):
+        raise ValueError(f"invalid {key}")
+    return text
+
+
+def _opt_number(data: dict, key: str, lo: float, hi: float, above: bool = False) -> float | None:
+    value = data.get(key)
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"{key} must be a number")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{key} must be a number") from exc
+    if not math.isfinite(number) or number < lo or number > hi or (above and number <= lo):
+        raise ValueError(f"{key} is out of range")
+    return number
+
+
+def _spellings(session_dir, root: Path) -> list[Path]:
+    """The real session folder, plus the way the client spelled it when that spelling is the same folder
+    (a temp folder under /var is /private/var once resolved). Lexical only: nothing here follows a link."""
+    out = [root]
+    raw = str(session_dir or "").strip()
+    if raw and not _traversal(raw):
+        lex = Path(os.path.abspath(Path(raw).expanduser()))
+        for cand in (lex, lex.parent):
+            try:
+                if Path(os.path.realpath(cand)) == root and cand not in out:
+                    out.append(cand)
+                    break
+            except OSError:
+                continue
+    return out
+
+
+def resolve_restored_take(raw, root: Path, session_dir=None) -> Path:
+    """An applied take inside ``<session>/restored/``: every folder on the way and the file itself are checked with
+    ``lstat`` (no symlink or junction anywhere), ``..`` is refused before the disk is touched, preview takes are
+    refused, and only audio files are taken."""
+    if raw is None or not isinstance(raw, str):
+        raise ValueError("restored_path is required")
+    text = raw.strip()
+    if not text:
+        raise ValueError("restored_path is required")
+    if _traversal(text):
+        raise ValueError("invalid restored_path: directory traversal is not allowed")
+    root = Path(os.path.realpath(root))
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        path = root / path
+    lex = Path(os.path.abspath(path))
+    rel = None
+    for base in _spellings(session_dir, root):
+        try:
+            rel = lex.relative_to(base)
+            break
+        except ValueError:
+            continue
+    if rel is None or len(rel.parts) < 2 or rel.parts[0] != RESTORED_DIR:
+        raise ValueError("restored_path must stay inside the session's restored folder")
+    if any(p.lower() == "preview" for p in rel.parts[1:-1]):
+        raise ValueError("a preview take is not swapped in: Apply writes the take first")
+    if Path(rel.parts[-1]).suffix.lower() not in _AUDIO:
+        raise ValueError(f"unsupported audio format: {Path(rel.parts[-1]).suffix or rel.parts[-1]}")
+    try:
+        folder = _safe_dirs(root, root.joinpath(*rel.parts[:-1]), create=False)
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"restored take not found: {rel.parts[-1]}") from exc
+    dest = folder / rel.parts[-1]
+    try:
+        st = os.lstat(dest)
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"restored take not found: {dest.name}") from exc
+    if _is_link(st):
+        raise ValueError("restored_path must not be a symlink")
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError("restored_path is not a regular file")
+    if st.st_size > MAX_BYTES:
+        raise ValueError("audio file exceeds the 256 MB cap")
+    if Path(os.path.realpath(dest)) != dest or not _inside(dest, root / RESTORED_DIR):
+        raise ValueError("restored_path must stay inside the session's restored folder")
+    import soundfile as sf
+    try:
+        info = sf.info(str(dest))
+    except Exception as exc:
+        raise ValueError("that restored audio file could not be read") from exc
+    if int(info.samplerate or 0) <= 0 or int(info.channels or 0) <= 0:
+        raise ValueError("that restored audio file could not be read")
+    return dest
+
+
+def _connected(engine) -> bool:
+    if engine is None or isinstance(engine, (str, Path)):
+        return False
+    flag = getattr(engine, "connected", None)
+    try:
+        return bool(flag() if callable(flag) else flag)
+    except Exception:
+        return False
+
+
+def _tool_names(engine) -> set[str]:
+    lister = getattr(engine, "tools", None)
+    if not callable(lister):
+        return set()
+    try:
+        listed = lister() or []
+    except Exception:
+        return set()
+    return {str(t.get("name")) for t in listed if isinstance(t, dict) and t.get("name")}
+
+
+def _tool(engine, name: str, arguments: dict, timeout: float = 25.0):
+    """One engine tool call -> its JSON answer (RuntimeError with the engine's words when it refuses)."""
+    res = engine.call("tools/call", {"name": name, "arguments": arguments}, timeout=timeout) or {}
+    content = res.get("content") if isinstance(res, dict) else None
+    first = content[0] if isinstance(content, list) and content and isinstance(content[0], dict) else {}
+    if isinstance(res, dict) and res.get("isError"):
+        raise RuntimeError(f"{name}: {first.get('text') or 'refused'}")
+    if first:
+        try:
+            return json.loads(first.get("text") or "null")
+        except ValueError:
+            return first.get("text")
+    return res
+
+
+def _whole(info: dict, key: str) -> int | None:
+    value = info.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        f = float(value)
+    except OverflowError:
+        return None
+    if not math.isfinite(f) or f < 0:
+        return None
+    return int(value)
+
+
+def _unlike(info: dict, warp: dict) -> str | None:
+    """Why a plain region with the restored audio would not sound like this clip, or None."""
+    if info.get("muted"):
+        return "the clip is muted"
+    if any(d.get("warped") or d.get("followTempo") for d in (info, warp)):
+        return "the clip is warped or follows the tempo"
+    if info.get("fx_count"):
+        return "the clip has its own effects"
+    if info.get("envelopeActive"):
+        return "the clip has a gain line"
+    return None
+
+
+def _match_clip(engine, rid: str, info: dict, start: int, length: int, offset: int) -> str:
+    """Trim the imported take to the part of the file the clip plays, at the clip's place, with its gain and fades.
+    The file starts at ``start - offset``; when that is before the song's start it was imported at 0 and is moved."""
+    at = max(0, start - offset)
+    got = _tool(engine, "region_resize_samples", {"regionId": rid, "startSample": at + offset,
+                                                  "endSample": at + offset + length})
+    if isinstance(got, dict) and got.get("regionId"):
+        rid = str(got["regionId"])
+    if at + offset != start:
+        got = _tool(engine, "region_move_to_sample", {"regionId": rid, "sample": start})
+        if isinstance(got, dict) and got.get("regionId"):
+            rid = str(got["regionId"])
+    audio = info.get("audio") if isinstance(info.get("audio"), dict) else {}
+    gain = audio.get("gainDb")
+    if gain or audio.get("polarityInverted"):
+        args: dict[str, Any] = {"regionId": rid, "db": float(gain or 0.0)}
+        if audio.get("polarityInverted"):
+            args["invertPolarity"] = True
+        _tool(engine, "region_set_gain_db", args)
+    fade_in, fade_out = _whole(info, "fadeInSamples"), _whole(info, "fadeOutSamples")
+    if fade_in is not None and fade_out is not None:
+        _tool(engine, "region_set_fades", {"region_id": rid,
+                                           "fade_in_samples": fade_in if info.get("fadeInActive", True) else 0,
+                                           "fade_out_samples": fade_out if info.get("fadeOutActive", True) else 0})
+    return rid
+
+
+def _local(base: dict, note: str) -> tuple[int, dict]:
+    return 200, dict(base, swapped_live=False, mode="local_take", note=note)
+
+
+def swap_live(data: dict, engine=None) -> tuple[int, dict[str, Any]]:
+    root = _session_dir(data.get("session_dir"), engine)
+    take = resolve_restored_take(data.get("restored_path"), root, data.get("session_dir"))
+    original = None
+    raw_original = data.get("original_path")
+    if raw_original not in (None, ""):
+        if not isinstance(raw_original, str):
+            raise ValueError("original_path must be text")
+        original, _root = resolve_audio(raw_original, session_dir=root, engine=engine)
+        if os.path.realpath(original) == os.path.realpath(take):
+            raise ValueError("the restored take and the original are the same file")
+    track_id = _opt_id(data, "track_id")
+    region_id = _opt_id(data, "region_id")
+    start_beat = _opt_number(data, "start_beat", 0.0, MAX_BEATS)
+    length_beats = _opt_number(data, "length_beats", 0.0, MAX_BEATS, above=True)
+    base: dict[str, Any] = {
+        "ok": True,
+        "restored_path": str(take),
+        "original_path": str(original) if original is not None else None,
+        "track_id": track_id,
+        "region_id": region_id,
+        "start_beat": start_beat,
+        "length_beats": length_beats,
+    }
+    if not _connected(engine):
+        return _local(base, "No engine is connected: the restored take is saved and the clip now points at it.")
+    missing = [name for name in SWAP_TOOLS if name not in _tool_names(engine)]
+    if missing:
+        return _local(base, "The connected engine cannot import, trim and mute regions (" + ", ".join(missing)
+                      + " missing): the restored take is saved and the clip now points at it.")
+    if not track_id or not region_id:
+        return _local(base, "The clip's track and region are not known: the restored take is saved and the clip "
+                            "now points at it.")
+    try:
+        info = _tool(engine, "region_get_info", {"regionId": region_id})
+        warp = _tool(engine, "region_get_warp", {"region_id": region_id})
+    except Exception as exc:
+        return _local(base, f"The engine could not say where the clip is ({exc}): the take was not placed live.")
+    info = info if isinstance(info, dict) else {}
+    start, length, offset = (_whole(info, k) for k in ("startSample", "lengthSamples", "sourceStartSamples"))
+    if start is None or not length or offset is None:
+        return _local(base, "The engine did not say which part of the file the clip plays: the take was not placed live.")
+    why = _unlike(info, warp if isinstance(warp, dict) else {})
+    if why:
+        return _local(base, f"The take was not placed live because {why}: it is saved and the clip now points at it.")
+    try:
+        imp = _tool(engine, "session_import_audio", {
+            "paths": [str(take)], "mode": "to_track", "track_id": track_id, "position_samples": max(0, start - offset),
+        }, timeout=600.0)
+        made = next((m for m in (imp.get("imported") if isinstance(imp, dict) else None) or []
+                     if isinstance(m, dict) and (m.get("regionId") or m.get("region_id"))), None)
+        if made is None:
+            raise RuntimeError("nothing was imported")
+    except Exception as exc:
+        return _local(base, f"The engine did not take the restored file ({exc}): the take is saved and the clip "
+                            "now points at it.")
+    new_region = str(made.get("regionId") or made.get("region_id"))
+    step = "matched to the clip"
+    try:
+        new_region = _match_clip(engine, new_region, info, start, length, offset)
+        step = "swapped in: the original could not be muted"
+        _tool(engine, "region_mute", {"region_id": region_id, "muted": True})
+    except Exception as exc:
+        note = f"The restored take was imported but not {step} ({exc})."
+        try:
+            _tool(engine, "region_mute", {"region_id": new_region, "muted": True})
+            note += " The restored region was muted, so nothing plays twice."
+        except Exception:
+            note += " Both regions are playing: mute one of them."
+        return _local(dict(base, restored_region_id=new_region), note)
+    return 200, dict(base, swapped_live=True, mode="engine", restored_region_id=new_region,
+                     position_samples=start, original_muted=True,
+                     note="Swapped live in the engine: the restored take is on the track and the original is muted.")
+
+
+def handle_swap_live(body, engine=None) -> tuple[int, dict[str, Any]]:
+    """POST /api/daw/restoration/swap-live -> (status, answer). A bad path is 400, a missing file is 404."""
+    try:
+        return swap_live(_as_dict(body), engine=engine)
+    except FileNotFoundError as exc:
+        return 404, {"ok": False, "error": str(exc)}
+    except ValueError as exc:
+        return 400, {"ok": False, "error": str(exc)}
+
+
 def handle_get(path, engine=None, q=None):
     """GET /api/daw/restoration/status -> (200, report), or None when the path is not ours."""
     clean = str(path or "").split("?", 1)[0].rstrip("/")
     if clean == "/api/daw/restoration/status":
         return 200, status_report()
+    if clean in (SWAP_ROUTE, "/api/daw/restoration/analyze", "/api/daw/restoration/apply"):
+        return 405, {"ok": False, "error": f"use POST for {clean}"}
     return None
 
 
 def handle_post(path, body, engine=None):
     """POST analyze or apply. A bad path is 400, a missing file is 404."""
     clean = str(path or "").split("?", 1)[0].rstrip("/")
+    if clean == "/api/daw/restoration/status":
+        return 405, {"ok": False, "error": f"use GET for {clean}"}
+    if clean == SWAP_ROUTE:
+        return handle_swap_live(body, engine=engine)
     if clean not in ("/api/daw/restoration/analyze", "/api/daw/restoration/apply"):
         return None
     try:
